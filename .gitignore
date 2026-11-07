@@ -11,3 +11,6 @@ sites-validation/
 !.env.example
 .DS_Store
 *.local
+
+# Claude Code 本机个人设置
+.claude/settings.local.json
