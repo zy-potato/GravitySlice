@@ -20,6 +20,7 @@ color: green
 - E2E 用 Playwright，模拟定位用 context.setGeolocation / 拒绝权限；mobile（webkit，iPhone 13，375×812）和 desktop（chromium，1280×800）各跑一遍；断言零 console error。
 - 每个里程碑的验收标准要有对应的计时用例（M1：新访客 10 秒内看到附近信号；M3：60 秒走完完整流程）。
 - 隐私用例：遍历界面数据与 DOM，不出现坐标字段或高精度经纬度。
+- M2 起：站点实现的契约测试用 tests 里的假数据库直接调用 sites/functions/routes.mjs，与内存实现跑同一组用例；E2E 分别覆盖 VITE_DATA_MODE=local 和 site（site 模式连本地假后端）。
 - 不对线上站点做压测；性能测试只在本地。发布后只做一次无痕窗口冒烟。
 
 # 报告（reports/test-日期.md）

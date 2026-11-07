@@ -16,6 +16,15 @@ React 19 + Vite + TypeScript strict + pnpm｜Tailwind v4（CSS-first，令牌在
 站点：Qoder 站点，Postgres 风格数据库 + Deno 站点函数（依赖 Qoder 的 _qoder/backend.mjs），能力边界见 DECISIONS.md。
 查任何库的用法先用 Context7 MCP 读当前文档，不凭记忆写 API。
 
+## 开发与部署方式（用户已定，2026-11-07）
+- 全部开发在 Claude Code 里完成；Qoder 额度已用完，只在最后用 Qoder 部署到站点一次。所以 Qoder 那一步要短、要一次成功。
+- 两种数据模式，用构建变量切换：
+  - `VITE_DATA_MODE=local`（默认）：内存实现 + 本机存储 + 演示模式。纯静态，可单独发布为静态站点（个人 Free 版也支持），是比赛的保底版本。
+  - `VITE_DATA_MODE=site`：调用站点函数 `/api/...`，多个访客互相看到信号。
+- 站点后端代码放在 sites/，结构照搬 sites-validation/：`sites/functions/routes.mjs` 放全部业务逻辑，数据库对象通过参数传入；`sites/functions/index.ts` 只是一层薄壳，引用 Qoder 部署时才提供的 `_qoder/backend.mjs`；建表语句放 `sites/migrations/*.sql`，遵守 DECISIONS.md 里的 DDL 限制。
+- 本地验证：tests 里写一个模仿站点数据库链式查询（select/eq/order/range/insert/update）的假数据库，直接调用 routes.mjs，跑和内存实现同一组契约测试。Qoder 部署前，站点代码必须已在本地全部测通。
+- 部署手册：docs/DEPLOY-QODER.md，写清在 Qoder 里粘贴的指令、建表、填密钥、发布、开公开访问、冒烟的每一步。
+
 ## 常用命令
 - 验收四道：`pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`
 - 本地预览：`pnpm dev`（5173 端口）
@@ -31,16 +40,16 @@ React 19 + Vite + TypeScript strict + pnpm｜Tailwind v4（CSS-first，令牌在
 | qa-engineer | 单测、E2E、本地性能、冒烟、测试报告 | tests/**、reports/** |
 | design-reviewer | 观感、交互、可访问性、动效审查 | reviews/design-*.md |
 | code-reviewer | 隐私、安全、契约、正确性、性能审查 | reviews/code-*.md |
-| launch-manager | 发布清单、作品介绍、演示视频脚本、截图、README | docs/submission/**、README.md |
+| launch-manager | 部署手册、发布清单、作品介绍、演示视频脚本、截图、README | docs/submission/**、docs/DEPLOY-QODER.md、README.md |
 需要跨目录修改时，先告诉负责人，由负责人安排先后。
 
 ## 各里程碑阵容（只拉本轮需要的人）
 | 里程碑 | 开发 | 验证 | 重点 |
 | --- | --- | --- | --- |
 | M1 广场与演示模式 | backend（定位工具、演示信号）+ frontend（首屏、广场、各状态） | qa → design-reviewer + code-reviewer | 10 秒内看到附近信号；定位被拒也能用 |
-| M2 发起与身份 | backend（站点数据库实现 + 站点函数）+ frontend（访客进入、发起抽屉） | qa → code-reviewer（重点）+ design-reviewer | 两个浏览器互相看到信号；站点实现通过同一组契约测试 |
+| M2 发起与身份 | backend（sites/ 站点函数与建表 + src/data 站点模式 + 本地假数据库）+ frontend（访客进入、发起抽屉、两种模式切换） | qa → code-reviewer（重点）+ design-reviewer | local 模式完整可用；site 模式在本地假数据库下两个访客互相看到信号，并通过同一组契约测试 |
 | M3 回应与接头 | backend（回应流转、演示伙伴）+ frontend（回应、接头房间） | qa → design-reviewer + code-reviewer | 新访客 60 秒走完完整流程 |
-| M4 打磨与发布 | frontend/backend 修问题 + launch-manager（清单与材料） | qa（发布后冒烟）+ 两位审查员终审 | 审查清零；用户在 Qoder 发布并开公开访问 |
+| M4 打磨与发布 | frontend/backend 修问题 + launch-manager（部署手册、清单与材料） | 两位审查员终审；用户在 Qoder 部署后 qa 冒烟 | 审查清零；部署手册演练无误；用户按手册在 Qoder 一次部署成功并开公开访问 |
 推进任一里程碑用 `/run-milestone M2` 这样的命令启动。
 
 ## 红线
