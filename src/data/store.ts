@@ -1,0 +1,819 @@
+import { bandOrder, boundingBox, distanceBand, inBoundingBox, type DistanceBand } from '@/lib/distance'
+import { snapToGrid } from '@/lib/grid'
+import { haversineMeters } from '@/lib/haversine'
+import { newId } from '@/lib/id'
+import { containsSensitive } from '@/lib/sensitive'
+
+export type SliceKey = 'fresh-air' | 'coffee' | 'meal' | 'basketball' | 'badminton' | 'gaming'
+
+export interface SliceDef {
+  key: SliceKey
+  name: string
+  order: number
+}
+
+export const SLICES: readonly SliceDef[] = [
+  { key: 'fresh-air', name: '下楼放风', order: 1 },
+  { key: 'coffee', name: '咖啡', order: 2 },
+  { key: 'meal', name: '饭搭子', order: 3 },
+  { key: 'basketball', name: '篮球', order: 4 },
+  { key: 'badminton', name: '羽毛球', order: 5 },
+  { key: 'gaming', name: '开黑', order: 6 },
+]
+
+export type TtlMinutes = 15 | 30 | 60 | 120
+export const TTL_MINUTES: readonly TtlMinutes[] = [15, 30, 60, 120]
+
+export type RadiusMeters = 500 | 2000 | 5000
+export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000]
+
+export type SignalStatus = 'active' | 'collapsed' | 'expired' | 'removed'
+export type ResponseStatus = 'pending' | 'accepted' | 'declined'
+export type ReportTargetType = 'signal' | 'visitor'
+
+export interface Visitor {
+  id: string
+  name: string
+  avatarSeed: string
+  ageConfirmedAt: string | null
+  createdAt: string
+}
+
+/** endedAt 为实现附加字段：进入 collapsed/expired/removed 的时刻，用于接头房间 2 小时只读判定 */
+export interface Signal {
+  id: string
+  visitorId: string
+  slice: SliceKey
+  latGrid: number
+  lngGrid: number
+  placeLabel: string
+  note: string
+  need: number
+  ttlMinutes: TtlMinutes
+  status: SignalStatus
+  isDemo: boolean
+  expiresAt: string
+  createdAt: string
+  endedAt: string | null
+}
+
+export interface Response {
+  id: string
+  signalId: string
+  responderId: string
+  status: ResponseStatus
+  createdAt: string
+}
+
+export interface MeetRoom {
+  id: string
+  signalId: string
+  initiatorId: string
+  responderId: string
+  createdAt: string
+}
+
+export interface MeetMessage {
+  id: string
+  roomId: string
+  senderId: string
+  text: string
+  createdAt: string
+}
+
+export interface Report {
+  id: string
+  reporterId: string
+  targetType: ReportTargetType
+  targetId: string
+  reason: string
+  createdAt: string
+}
+
+export interface Block {
+  blockerId: string
+  blockedId: string
+  createdAt: string
+}
+
+export interface VisitorPublic {
+  id: string
+  name: string
+  avatarSeed: string
+}
+
+/** 对外信号视图：红线——不含任何坐标字段 */
+export interface SignalView {
+  id: string
+  slice: SliceKey
+  initiator: VisitorPublic
+  placeLabel: string
+  note: string
+  need: number
+  ttlMinutes: TtlMinutes
+  status: SignalStatus
+  isDemo: boolean
+  responseCount: number
+  expiresAt: string
+  endedAt: string | null
+  createdAt: string
+}
+
+export interface NearbySignal extends SignalView {
+  distanceBand: DistanceBand
+}
+
+export interface ResponseView extends Response {
+  responder: VisitorPublic
+}
+
+type CoordinateField =
+  | 'lat'
+  | 'lng'
+  | 'latGrid'
+  | 'lngGrid'
+  | 'latitude'
+  | 'longitude'
+  | 'coordinate'
+  | 'coordinates'
+  | 'origin'
+type AssertTrue<T extends true> = T
+/** 类型级红线守卫：给任一对外视图加上坐标字段会让本类型编译报错 */
+export type ViewsContainNoCoordinates = AssertTrue<
+  Extract<
+    keyof SignalView | keyof NearbySignal | keyof ResponseView | keyof MeetRoom | keyof MeetMessage | keyof Visitor | keyof Report | keyof Block,
+    CoordinateField
+  > extends never
+    ? true
+    : false
+>
+
+export class DataError extends Error {
+  readonly reason: string
+  constructor(reason: string) {
+    super(reason)
+    this.name = 'DataError'
+    this.reason = reason
+  }
+}
+
+export interface EnsureVisitorInput {
+  id?: string
+  name?: string
+  avatarSeed?: string
+  ageConfirmedAt?: string | null
+}
+
+export interface EmitSignalInput {
+  slice: SliceKey
+  lat: number
+  lng: number
+  placeLabel: string
+  note: string
+  need: number
+  ttlMinutes: TtlMinutes
+  isDemo?: boolean
+}
+
+export interface NearbyQuery {
+  slice: SliceKey
+  origin: { lat: number; lng: number }
+  radiusMeters: RadiusMeters
+}
+
+export interface ReportInput {
+  targetType: ReportTargetType
+  targetId: string
+  reason: string
+}
+
+export type SeedVisitorInput = EnsureVisitorInput
+
+export interface SeedSignalInput {
+  id?: string
+  visitorId: string
+  slice: SliceKey
+  lat: number
+  lng: number
+  placeLabel: string
+  note: string
+  need: number
+  ttlMinutes: TtlMinutes
+  isDemo?: boolean
+  createdAt?: string
+  expiresAt?: string
+}
+
+export interface SeedInput {
+  visitors?: SeedVisitorInput[]
+  signals?: SeedSignalInput[]
+}
+
+export interface SeedResult {
+  visitors: Visitor[]
+  signals: SignalView[]
+}
+
+export interface DataStore {
+  ensureVisitor(input?: EnsureVisitorInput): Visitor
+  getVisitor(visitorId: string): Visitor | null
+
+  getNearbySignals(viewerId: string, query: NearbyQuery): NearbySignal[]
+  emitSignal(visitorId: string, input: EmitSignalInput): SignalView
+  collapseSignal(visitorId: string, signalId: string): void
+  getSignal(viewerId: string, signalId: string): SignalView | null
+  listMySignals(visitorId: string): SignalView[]
+
+  respond(visitorId: string, signalId: string): Response
+  listResponses(viewerId: string, signalId: string): ResponseView[]
+  accept(visitorId: string, responseId: string): MeetRoom
+  decline(visitorId: string, responseId: string): Response
+
+  getMeetRoom(visitorId: string, signalId: string): MeetRoom | null
+  listMeetMessages(visitorId: string, roomId: string): MeetMessage[]
+  sendMeetMessage(visitorId: string, roomId: string, text: string): MeetMessage
+
+  report(visitorId: string, input: ReportInput): Report
+  block(visitorId: string, targetVisitorId: string): Block
+
+  /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
+  seed(input: SeedInput): SeedResult
+}
+
+export interface MemoryStoreOptions {
+  now?: () => number
+}
+
+const SIGNAL_GRID_METERS = 200
+const ORIGIN_GRID_METERS = 100
+const ROOM_READONLY_MS = 2 * 60 * 60 * 1000
+const AUTO_REMOVE_REPORTS = 3
+
+const NAME_ADJECTIVES: readonly string[] = [
+  '散步', '发呆', '晒太阳', '买咖啡', '夜跑', '投篮',
+  '摸鱼', '元气满满', '遛弯', '拉伸', '追风', '看云',
+  '哼歌', '蹦跶', '犯困', '充电', '冒雨', '追日落', '打哈欠', '躲进云里',
+]
+const NAME_ANIMALS: readonly string[] = [
+  '企鹅', '柴犬', '橘猫', '柯基', '考拉', '羊驼',
+  '海鸥', '刺猬', '松鼠', '仓鼠', '水獭', '火烈鸟',
+  '熊猫', '浣熊', '兔子', '狐狸', '猫头鹰', '水豚', '小恐龙', '金毛',
+]
+
+function pick(list: readonly string[]): string {
+  const item = list[Math.floor(Math.random() * list.length)]
+  return item ?? '散步的企鹅'
+}
+
+function checkLength(text: string, max: number, label: string): void {
+  if ([...text].length > max) {
+    throw new DataError(`${label}不能超过 ${max} 字`)
+  }
+}
+
+function checkText(text: string, max: number, label: string): void {
+  checkLength(text, max, label)
+  const hit = containsSensitive(text)
+  if (hit) {
+    throw new DataError(`${label}包含敏感词「${hit}」，请修改后重试`)
+  }
+}
+
+export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore {
+  const now = options.now ?? ((): number => Date.now())
+  const iso = (): string => new Date(now()).toISOString()
+
+  const visitors = new Map<string, Visitor>()
+  const signals = new Map<string, Signal>()
+  const responses = new Map<string, Response>()
+  const rooms = new Map<string, MeetRoom>()
+  const messages = new Map<string, MeetMessage>()
+  const reports = new Map<string, Report>()
+  const blocks = new Map<string, Block>()
+
+  function requireVisitor(visitorId: string): Visitor {
+    const visitor = visitors.get(visitorId)
+    if (!visitor) throw new DataError('访客不存在')
+    return visitor
+  }
+
+  function isBlocked(a: string, b: string): boolean {
+    return blocks.has(`${a}:${b}`) || blocks.has(`${b}:${a}`)
+  }
+
+  /** 读取时惰性过期：把到期仍 active 的信号落为 expired */
+  function expireOverdue(): void {
+    const t = now()
+    for (const signal of signals.values()) {
+      if (signal.status === 'active' && Date.parse(signal.expiresAt) <= t) {
+        signal.status = 'expired'
+        signal.endedAt = signal.expiresAt
+      }
+    }
+  }
+
+  function publicOf(visitor: Visitor): VisitorPublic {
+    return { id: visitor.id, name: visitor.name, avatarSeed: visitor.avatarSeed }
+  }
+
+  function fallbackPublic(visitorId: string): VisitorPublic {
+    return { id: visitorId, name: '未知访客', avatarSeed: visitorId }
+  }
+
+  function responseCountOf(signalId: string): number {
+    let count = 0
+    for (const response of responses.values()) {
+      if (response.signalId === signalId && response.status !== 'declined') count += 1
+    }
+    return count
+  }
+
+  function toView(signal: Signal): SignalView {
+    const initiator = visitors.get(signal.visitorId)
+    return {
+      id: signal.id,
+      slice: signal.slice,
+      initiator: initiator ? publicOf(initiator) : fallbackPublic(signal.visitorId),
+      placeLabel: signal.placeLabel,
+      note: signal.note,
+      need: signal.need,
+      ttlMinutes: signal.ttlMinutes,
+      status: signal.status,
+      isDemo: signal.isDemo,
+      responseCount: responseCountOf(signal.id),
+      expiresAt: signal.expiresAt,
+      endedAt: signal.endedAt,
+      createdAt: signal.createdAt,
+    }
+  }
+
+  function checkSlice(slice: SliceKey): void {
+    if (!SLICES.some((item) => item.key === slice)) {
+      throw new DataError('未知的话题')
+    }
+  }
+
+  function checkNeed(need: number): void {
+    if (!Number.isInteger(need) || need < 1 || need > 9) {
+      throw new DataError('还缺的人数需要是 1–9 的整数')
+    }
+  }
+
+  function checkTtl(ttlMinutes: TtlMinutes): void {
+    if (!(TTL_MINUTES as readonly number[]).includes(ttlMinutes)) {
+      throw new DataError('有效期只能是 15/30/60/120 分钟')
+    }
+  }
+
+  function checkLatLng(lat: number, lng: number): void {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      throw new DataError('定位坐标无效，请重新定位或手动选择地标')
+    }
+  }
+
+  function requireSignal(signalId: string): Signal {
+    const signal = signals.get(signalId)
+    if (!signal) throw new DataError('信号不存在')
+    return signal
+  }
+
+  function findResponse(signalId: string, responderId: string): Response | undefined {
+    for (const response of responses.values()) {
+      if (response.signalId === signalId && response.responderId === responderId) return response
+    }
+    return undefined
+  }
+
+  function findRoom(signalId: string, responderId: string): MeetRoom | undefined {
+    for (const room of rooms.values()) {
+      if (room.signalId === signalId && room.responderId === responderId) return room
+    }
+    return undefined
+  }
+
+  function requireRoomParty(roomId: string, visitorId: string, denyReason: string): MeetRoom {
+    const room = rooms.get(roomId)
+    if (!room) throw new DataError('接头房间不存在')
+    if (room.initiatorId !== visitorId && room.responderId !== visitorId) {
+      throw new DataError(denyReason)
+    }
+    return room
+  }
+
+  function requireWritableRoom(roomId: string, visitorId: string): MeetRoom {
+    const room = requireRoomParty(roomId, visitorId, '只有接头双方能发消息')
+    if (isBlocked(room.initiatorId, room.responderId)) {
+      throw new DataError('双方已拉黑，无法继续发消息')
+    }
+    const signal = signals.get(room.signalId)
+    if (signal?.endedAt && now() > Date.parse(signal.endedAt) + ROOM_READONLY_MS) {
+      throw new DataError('信号结束已超过 2 小时，接头房间已转为只读')
+    }
+    return room
+  }
+
+  function generateName(): string {
+    const used = new Set<string>()
+    for (const visitor of visitors.values()) used.add(visitor.name)
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const name = `${pick(NAME_ADJECTIVES)}的${pick(NAME_ANIMALS)}`
+      if (!used.has(name)) return name
+    }
+    return `${pick(NAME_ADJECTIVES)}的${pick(NAME_ANIMALS)}${Math.floor(1000 + Math.random() * 9000)}`
+  }
+
+  function ensureVisitorImpl(input: EnsureVisitorInput): Visitor {
+    if (input.id) {
+      const existing = visitors.get(input.id)
+      if (existing) {
+        if (input.ageConfirmedAt && !existing.ageConfirmedAt) {
+          existing.ageConfirmedAt = input.ageConfirmedAt
+        }
+        return { ...existing }
+      }
+    }
+    return { ...createVisitor(input) }
+  }
+
+  function createVisitor(input: EnsureVisitorInput): Visitor {
+    const id = input.id ?? newId()
+    const name = input.name?.trim() || generateName()
+    if ([...name].length > 20) throw new DataError('代号不能超过 20 字')
+    const visitor: Visitor = {
+      id,
+      name,
+      avatarSeed: input.avatarSeed ?? newId(),
+      ageConfirmedAt: input.ageConfirmedAt ?? null,
+      createdAt: iso(),
+    }
+    visitors.set(id, visitor)
+    return visitor
+  }
+
+  function buildSignal(input: {
+    id?: string
+    visitorId: string
+    slice: SliceKey
+    lat: number
+    lng: number
+    placeLabel: string
+    note: string
+    need: number
+    ttlMinutes: TtlMinutes
+    isDemo: boolean
+    createdAt: string
+    expiresAt?: string
+  }): Signal {
+    checkSlice(input.slice)
+    checkLatLng(input.lat, input.lng)
+    checkNeed(input.need)
+    checkTtl(input.ttlMinutes)
+    requireVisitor(input.visitorId)
+    const createdAtMs = Date.parse(input.createdAt)
+    if (Number.isNaN(createdAtMs)) throw new DataError('createdAt 时间无效')
+    const expiresAt = input.expiresAt ?? new Date(createdAtMs + input.ttlMinutes * 60_000).toISOString()
+    const expiresAtMs = Date.parse(expiresAt)
+    if (Number.isNaN(expiresAtMs)) throw new DataError('expiresAt 时间无效')
+    const snapped = snapToGrid(input.lat, input.lng, SIGNAL_GRID_METERS)
+    const alreadyEnded = now() >= expiresAtMs
+    return {
+      id: input.id ?? newId(),
+      visitorId: input.visitorId,
+      slice: input.slice,
+      latGrid: snapped.lat,
+      lngGrid: snapped.lng,
+      placeLabel: input.placeLabel,
+      note: input.note,
+      need: input.need,
+      ttlMinutes: input.ttlMinutes,
+      status: alreadyEnded ? 'expired' : 'active',
+      isDemo: input.isDemo,
+      expiresAt,
+      createdAt: input.createdAt,
+      endedAt: alreadyEnded ? expiresAt : null,
+    }
+  }
+
+  return {
+    ensureVisitor(input: EnsureVisitorInput = {}): Visitor {
+      return ensureVisitorImpl(input)
+    },
+
+    getVisitor(visitorId: string): Visitor | null {
+      const visitor = visitors.get(visitorId)
+      return visitor ? { ...visitor } : null
+    },
+
+    getNearbySignals(viewerId: string, query: NearbyQuery): NearbySignal[] {
+      expireOverdue()
+      requireVisitor(viewerId)
+      checkSlice(query.slice)
+      checkLatLng(query.origin.lat, query.origin.lng)
+      if (!(RADIUS_OPTIONS as readonly number[]).includes(query.radiusMeters)) {
+        throw new DataError('无效的搜索半径')
+      }
+      const origin = snapToGrid(query.origin.lat, query.origin.lng, ORIGIN_GRID_METERS)
+      const box = boundingBox(origin.lat, origin.lng, query.radiusMeters)
+      const result: NearbySignal[] = []
+      for (const signal of signals.values()) {
+        if (signal.status !== 'active') continue
+        if (signal.slice !== query.slice) continue
+        if (signal.visitorId === viewerId) continue
+        if (isBlocked(viewerId, signal.visitorId)) continue
+        if (!inBoundingBox(signal.latGrid, signal.lngGrid, box)) continue
+        const meters = haversineMeters(origin.lat, origin.lng, signal.latGrid, signal.lngGrid)
+        if (meters > query.radiusMeters) continue
+        result.push({ ...toView(signal), distanceBand: distanceBand(meters) })
+      }
+      result.sort(
+        (a, b) =>
+          bandOrder[a.distanceBand] - bandOrder[b.distanceBand] ||
+          Number(a.isDemo) - Number(b.isDemo) ||
+          b.createdAt.localeCompare(a.createdAt),
+      )
+      return result
+    },
+
+    emitSignal(visitorId: string, input: EmitSignalInput): SignalView {
+      expireOverdue()
+      requireVisitor(visitorId)
+      const placeLabel = input.placeLabel.trim()
+      if (!placeLabel) throw new DataError('请填写一个模糊地标')
+      checkText(placeLabel, 30, '地标')
+      const note = input.note.trim()
+      checkText(note, 40, '一句话')
+      const createdAtMs = now()
+      const signal = buildSignal({
+        visitorId,
+        slice: input.slice,
+        lat: input.lat,
+        lng: input.lng,
+        placeLabel,
+        note,
+        need: input.need,
+        ttlMinutes: input.ttlMinutes,
+        isDemo: input.isDemo ?? false,
+        createdAt: new Date(createdAtMs).toISOString(),
+      })
+      // 一人一信号：全部校验通过后才收拢旧 active 信号，与新建在同一同步操作内完成
+      for (const old of signals.values()) {
+        if (old.visitorId === visitorId && old.status === 'active') {
+          old.status = 'collapsed'
+          old.endedAt = new Date(createdAtMs).toISOString()
+        }
+      }
+      signals.set(signal.id, signal)
+      return toView(signal)
+    },
+
+    collapseSignal(visitorId: string, signalId: string): void {
+      expireOverdue()
+      requireVisitor(visitorId)
+      const signal = requireSignal(signalId)
+      if (signal.visitorId !== visitorId) throw new DataError('只能结束自己发起的信号')
+      if (signal.status !== 'active') throw new DataError('该信号已经结束')
+      signal.status = 'collapsed'
+      signal.endedAt = iso()
+    },
+
+    getSignal(viewerId: string, signalId: string): SignalView | null {
+      expireOverdue()
+      const signal = signals.get(signalId)
+      if (!signal) return null
+      if (signal.visitorId !== viewerId) {
+        if (signal.status === 'removed') return null
+        if (isBlocked(viewerId, signal.visitorId)) return null
+      }
+      return toView(signal)
+    },
+
+    listMySignals(visitorId: string): SignalView[] {
+      expireOverdue()
+      requireVisitor(visitorId)
+      const mine: SignalView[] = []
+      for (const signal of signals.values()) {
+        if (signal.visitorId === visitorId) mine.push(toView(signal))
+      }
+      mine.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      return mine
+    },
+
+    respond(visitorId: string, signalId: string): Response {
+      expireOverdue()
+      requireVisitor(visitorId)
+      const signal = requireSignal(signalId)
+      if (signal.visitorId === visitorId) throw new DataError('不能回应自己发起的信号')
+      if (isBlocked(visitorId, signal.visitorId)) throw new DataError('双方存在拉黑关系，无法回应')
+      if (signal.status === 'removed') throw new DataError('该信号不可用')
+      if (signal.status !== 'active') throw new DataError('该信号已经结束')
+      const existing = findResponse(signalId, visitorId)
+      if (existing) {
+        // 幂等：pending/accepted 原样返回；declined 允许重新举手
+        if (existing.status === 'declined') {
+          existing.status = 'pending'
+          existing.createdAt = iso()
+        }
+        return { ...existing }
+      }
+      const response: Response = {
+        id: newId(),
+        signalId,
+        responderId: visitorId,
+        status: 'pending',
+        createdAt: iso(),
+      }
+      responses.set(response.id, response)
+      return { ...response }
+    },
+
+    listResponses(viewerId: string, signalId: string): ResponseView[] {
+      expireOverdue()
+      requireVisitor(viewerId)
+      const signal = requireSignal(signalId)
+      if (signal.visitorId !== viewerId) throw new DataError('只有发起人能查看回应列表')
+      const result: ResponseView[] = []
+      for (const response of responses.values()) {
+        if (response.signalId !== signalId) continue
+        const responder = visitors.get(response.responderId)
+        result.push({
+          ...response,
+          responder: responder ? publicOf(responder) : fallbackPublic(response.responderId),
+        })
+      }
+      result.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      return result
+    },
+
+    accept(visitorId: string, responseId: string): MeetRoom {
+      expireOverdue()
+      const response = responses.get(responseId)
+      if (!response) throw new DataError('回应记录不存在')
+      const signal = requireSignal(response.signalId)
+      if (signal.visitorId !== visitorId) throw new DataError('只有发起人能处理回应')
+      if (isBlocked(visitorId, response.responderId)) throw new DataError('双方存在拉黑关系，无法同意加入')
+      if (signal.status !== 'active') throw new DataError('信号已结束，无法再同意加入')
+      if (response.status === 'declined') throw new DataError('该回应已被婉拒，无法再同意')
+      const existingRoom = findRoom(response.signalId, response.responderId)
+      if (response.status === 'accepted' && existingRoom) return { ...existingRoom }
+      response.status = 'accepted'
+      if (existingRoom) return { ...existingRoom }
+      const room: MeetRoom = {
+        id: newId(),
+        signalId: response.signalId,
+        initiatorId: visitorId,
+        responderId: response.responderId,
+        createdAt: iso(),
+      }
+      rooms.set(room.id, room)
+      return { ...room }
+    },
+
+    decline(visitorId: string, responseId: string): Response {
+      expireOverdue()
+      const response = responses.get(responseId)
+      if (!response) throw new DataError('回应记录不存在')
+      const signal = requireSignal(response.signalId)
+      if (signal.visitorId !== visitorId) throw new DataError('只有发起人能处理回应')
+      if (response.status === 'accepted') throw new DataError('该回应已被同意，无法再婉拒')
+      response.status = 'declined'
+      return { ...response }
+    },
+
+    getMeetRoom(visitorId: string, signalId: string): MeetRoom | null {
+      expireOverdue()
+      if (!signals.has(signalId)) return null
+      const matched: MeetRoom[] = []
+      for (const room of rooms.values()) {
+        if (room.signalId !== signalId) continue
+        if (room.initiatorId !== visitorId && room.responderId !== visitorId) continue
+        matched.push(room)
+      }
+      matched.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      const latest = matched[0]
+      return latest ? { ...latest } : null
+    },
+
+    listMeetMessages(visitorId: string, roomId: string): MeetMessage[] {
+      expireOverdue()
+      requireRoomParty(roomId, visitorId, '只有接头双方能查看消息')
+      const result: MeetMessage[] = []
+      for (const message of messages.values()) {
+        if (message.roomId === roomId) result.push({ ...message })
+      }
+      result.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      return result
+    },
+
+    sendMeetMessage(visitorId: string, roomId: string, text: string): MeetMessage {
+      expireOverdue()
+      const room = requireWritableRoom(roomId, visitorId)
+      const trimmed = text.trim()
+      if (!trimmed) throw new DataError('消息不能为空')
+      checkText(trimmed, 40, '消息')
+      const message: MeetMessage = {
+        id: newId(),
+        roomId: room.id,
+        senderId: visitorId,
+        text: trimmed,
+        createdAt: iso(),
+      }
+      messages.set(message.id, message)
+      return { ...message }
+    },
+
+    report(visitorId: string, input: ReportInput): Report {
+      expireOverdue()
+      requireVisitor(visitorId)
+      if (input.targetType !== 'signal' && input.targetType !== 'visitor') {
+        throw new DataError('未知的举报目标类型')
+      }
+      if (input.targetType === 'signal' ? !signals.has(input.targetId) : !visitors.has(input.targetId)) {
+        throw new DataError('举报目标不存在')
+      }
+      if (input.targetType === 'visitor' && input.targetId === visitorId) {
+        throw new DataError('不能举报自己')
+      }
+      if (input.targetType === 'signal' && signals.get(input.targetId)?.visitorId === visitorId) {
+        throw new DataError('不能举报自己发起的信号')
+      }
+      for (const existing of reports.values()) {
+        if (
+          existing.reporterId === visitorId &&
+          existing.targetType === input.targetType &&
+          existing.targetId === input.targetId
+        ) {
+          return { ...existing }
+        }
+      }
+      const report: Report = {
+        id: newId(),
+        reporterId: visitorId,
+        targetType: input.targetType,
+        targetId: input.targetId,
+        reason: input.reason,
+        createdAt: iso(),
+      }
+      reports.set(report.id, report)
+      if (input.targetType === 'signal') {
+        const reporters = new Set<string>()
+        for (const item of reports.values()) {
+          if (item.targetType === 'signal' && item.targetId === input.targetId) {
+            reporters.add(item.reporterId)
+          }
+        }
+        const signal = signals.get(input.targetId)
+        if (signal && signal.status !== 'removed' && reporters.size >= AUTO_REMOVE_REPORTS) {
+          signal.status = 'removed'
+          signal.endedAt = iso()
+        }
+      }
+      return { ...report }
+    },
+
+    block(visitorId: string, targetVisitorId: string): Block {
+      requireVisitor(visitorId)
+      requireVisitor(targetVisitorId)
+      if (visitorId === targetVisitorId) throw new DataError('不能拉黑自己')
+      const key = `${visitorId}:${targetVisitorId}`
+      const existing = blocks.get(key)
+      if (existing) return { ...existing }
+      const record: Block = { blockerId: visitorId, blockedId: targetVisitorId, createdAt: iso() }
+      blocks.set(key, record)
+      return { ...record }
+    },
+
+    seed(input: SeedInput): SeedResult {
+      expireOverdue()
+      const createdVisitors: Visitor[] = []
+      for (const seedVisitor of input.visitors ?? []) {
+        createdVisitors.push(ensureVisitorImpl(seedVisitor))
+      }
+      const createdSignals: SignalView[] = []
+      for (const seedSignal of input.signals ?? []) {
+        const placeLabel = seedSignal.placeLabel.trim()
+        if (!placeLabel) throw new DataError('地标不能为空')
+        checkLength(placeLabel, 30, '地标')
+        const note = seedSignal.note.trim()
+        checkLength(note, 40, '一句话')
+        const createdAt = seedSignal.createdAt ?? iso()
+        const signal = buildSignal({
+          id: seedSignal.id,
+          visitorId: seedSignal.visitorId,
+          slice: seedSignal.slice,
+          lat: seedSignal.lat,
+          lng: seedSignal.lng,
+          placeLabel,
+          note,
+          need: seedSignal.need,
+          ttlMinutes: seedSignal.ttlMinutes,
+          isDemo: seedSignal.isDemo ?? false,
+          createdAt,
+          expiresAt: seedSignal.expiresAt,
+        })
+        signals.set(signal.id, signal)
+        createdSignals.push(toView(signal))
+      }
+      return { visitors: createdVisitors, signals: createdSignals }
+    },
+  }
+}

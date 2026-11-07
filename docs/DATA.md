@@ -1,0 +1,467 @@
+# DATA.md — 数据层契约（唯一事实来源）
+
+> 后端维护。`src/data/` 的实现必须符合本文档；代码与本文档不一致时，以本文档为准，改契约需负责人确认。
+> 界面代码不直接访问存储，只调用 `src/data` 导出的函数。内存实现与站点数据库实现必须通过同一组契约测试（tests/**，测试工程师负责）。
+> 更新日期：2026-11-06
+
+## 0. 总红线
+
+1. **任何函数返回值不含坐标字段**（类型层面禁止，见 §1.3 编译期守卫）；坐标只在写入前吸附后存库，读取路径永不外泄。
+2. 所有时间判断（过期、只读）以数据层时钟为准；前端倒计时只用于展示。
+3. 拉黑双向生效：互相看不到信号、不能回应、不能同意/婉拒、不能发消息。
+4. 错误一律抛 `DataError`，`reason` 为可直接展示给用户的中文（见 §6）。
+
+## 1. 数据结构契约
+
+字段名是契约，**不可改名**；实现可新增字段（如 `Signal.endedAt`），新增须在本文档登记。
+
+### 1.1 基础枚举与常量
+
+```ts
+export type SliceKey = 'fresh-air' | 'coffee' | 'meal' | 'basketball' | 'badminton' | 'gaming'
+
+export interface SliceDef {
+  key: SliceKey
+  name: string   // 界面中文名
+  order: number  // 切片栏排序，1 起
+}
+
+export const SLICES: readonly SliceDef[] = [
+  { key: 'fresh-air', name: '下楼放风', order: 1 },
+  { key: 'coffee',    name: '咖啡',     order: 2 },
+  { key: 'meal',      name: '饭搭子',   order: 3 },
+  { key: 'basketball',name: '篮球',     order: 4 },
+  { key: 'badminton', name: '羽毛球',   order: 5 },
+  { key: 'gaming',    name: '开黑',     order: 6 },
+]
+
+export type TtlMinutes = 15 | 30 | 60 | 120
+export const TTL_MINUTES: readonly TtlMinutes[] = [15, 30, 60, 120]
+
+export type RadiusMeters = 500 | 2000 | 5000
+export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000]
+
+export type SignalStatus = 'active' | 'collapsed' | 'expired' | 'removed'
+export type ResponseStatus = 'pending' | 'accepted' | 'declined'
+export type ReportTargetType = 'signal' | 'visitor'
+```
+
+所有时间字段（`createdAt` / `expiresAt` / `endedAt` / `ageConfirmedAt`）为 ISO 8601 字符串（UTC）。
+
+### 1.2 实体
+
+```ts
+export interface Visitor {
+  id: string
+  name: string                    // 自动中文代号，如「散步的企鹅」
+  avatarSeed: string              // 头像生成种子
+  ageConfirmedAt: string | null   // 年满 18 确认时刻，未确认为 null
+  createdAt: string
+}
+
+export interface Signal {
+  id: string
+  visitorId: string               // 发起人
+  slice: SliceKey
+  latGrid: number                 // 约 200m 网格吸附后的粗坐标，仅存库，绝不返回
+  lngGrid: number
+  placeLabel: string              // 发起人自填模糊地标，1–30 字
+  note: string                    // 一句话，0–40 字
+  need: number                    // 还缺几人，1–9 整数
+  ttlMinutes: TtlMinutes
+  status: SignalStatus
+  isDemo: boolean                 // 演示信号标记
+  expiresAt: string
+  createdAt: string
+  endedAt: string | null          // 附加字段：进入 collapsed/expired/removed 的时刻，用于接头房间 2 小时只读判定
+}
+
+export interface Response {
+  id: string
+  signalId: string
+  responderId: string
+  status: ResponseStatus
+  createdAt: string
+}
+
+export interface MeetRoom {
+  id: string
+  signalId: string
+  initiatorId: string             // 信号发起人
+  responderId: string             // 被同意的回应者
+  createdAt: string
+}
+
+export interface MeetMessage {
+  id: string
+  roomId: string
+  senderId: string
+  text: string                    // 1–40 字
+  createdAt: string
+}
+
+export interface Report {
+  id: string
+  reporterId: string
+  targetType: ReportTargetType
+  targetId: string
+  reason: string
+  createdAt: string
+}
+
+export interface Block {
+  blockerId: string
+  blockedId: string
+  createdAt: string
+}
+```
+
+唯一性约束（两套实现都必须保证）：
+
+| 实体 | 约束 |
+| --- | --- |
+| Signal | 同一 visitor 至多 1 条 `status='active'`（发新信号时同一同步操作内收拢旧信号） |
+| Response | `(signalId, responderId)` 唯一 |
+| MeetRoom | `(signalId, responderId)` 唯一 |
+| Report | `(reporterId, targetType, targetId)` 唯一（重复举报幂等） |
+| Block | `(blockerId, blockedId)` 有向唯一；生效按双向判定 |
+
+### 1.3 对外视图类型（返回值形状）
+
+```ts
+export interface VisitorPublic {
+  id: string
+  name: string
+  avatarSeed: string
+}
+
+/** 对外信号视图：不含任何坐标字段 */
+export interface SignalView {
+  id: string
+  slice: SliceKey
+  initiator: VisitorPublic
+  placeLabel: string
+  note: string
+  need: number
+  ttlMinutes: TtlMinutes
+  status: SignalStatus
+  isDemo: boolean
+  responseCount: number           // 非 declined 的回应数
+  expiresAt: string
+  endedAt: string | null
+  createdAt: string
+}
+
+export interface NearbySignal extends SignalView {
+  distanceBand: DistanceBand      // 见 §3
+}
+
+export interface ResponseView extends Response {
+  responder: VisitorPublic
+}
+```
+
+编译期守卫（`src/data/store.ts` 已内置）：给 `SignalView`/`NearbySignal`/`ResponseView`/`MeetRoom`/`MeetMessage`/`Visitor`/`Report`/`Block` 任一类型加上 `lat`/`lng`/`latGrid`/`lngGrid`/`latitude`/`longitude`/`coordinate(s)`/`origin` 字段，`ViewsContainNoCoordinates` 类型即编译报错。站点实现同样不得在返回值中携带坐标。
+
+## 2. 函数契约（`src/data` 对外接口）
+
+```ts
+export interface DataStore {
+  ensureVisitor(input?: EnsureVisitorInput): Visitor
+  getVisitor(visitorId: string): Visitor | null
+
+  getNearbySignals(viewerId: string, query: NearbyQuery): NearbySignal[]
+  emitSignal(visitorId: string, input: EmitSignalInput): SignalView
+  collapseSignal(visitorId: string, signalId: string): void
+  getSignal(viewerId: string, signalId: string): SignalView | null
+  listMySignals(visitorId: string): SignalView[]
+
+  respond(visitorId: string, signalId: string): Response
+  listResponses(viewerId: string, signalId: string): ResponseView[]
+  accept(visitorId: string, responseId: string): MeetRoom
+  decline(visitorId: string, responseId: string): Response
+
+  getMeetRoom(visitorId: string, signalId: string): MeetRoom | null
+  listMeetMessages(visitorId: string, roomId: string): MeetMessage[]
+  sendMeetMessage(visitorId: string, roomId: string, text: string): MeetMessage
+
+  report(visitorId: string, input: ReportInput): Report
+  block(visitorId: string, targetVisitorId: string): Block
+
+  seed(input: SeedInput): SeedResult   // 仅内存实现提供，站点实现禁止，见 §7.3
+}
+
+export interface EnsureVisitorInput {
+  id?: string                 // 传入且已存在 → 幂等返回；传入但不存在 → 用该 id 创建
+  name?: string               // 缺省自动生成中文代号
+  avatarSeed?: string         // 缺省自动生成
+  ageConfirmedAt?: string | null  // 年满 18 确认；已有值不会被覆盖
+}
+
+export interface EmitSignalInput {
+  slice: SliceKey
+  lat: number                 // 精确定位，立即吸附约 200m 网格后存 latGrid/lngGrid
+  lng: number
+  placeLabel: string          // 1–30 字，过敏感词
+  note: string                // 0–40 字，过敏感词
+  need: number                // 1–9 整数
+  ttlMinutes: TtlMinutes
+  isDemo?: boolean            // 缺省 false
+}
+
+export interface NearbyQuery {
+  slice: SliceKey
+  origin: { lat: number; lng: number }   // 查询原点，先吸附约 100m 网格
+  radiusMeters: RadiusMeters
+}
+
+export interface ReportInput {
+  targetType: ReportTargetType
+  targetId: string
+  reason: string
+}
+```
+
+### 2.1 各函数行为
+
+| 函数 | 行为与权限 | 幂等性 | 典型错误 reason |
+| --- | --- | --- | --- |
+| `ensureVisitor` | 无参调用即「访客一键进入」：自动生成代号与头像种子 | 同 id 重复调用返回已有记录 | `代号不能超过 20 字` |
+| `getVisitor` | 任意调用；不存在返回 `null` | — | — |
+| `getNearbySignals` | 原点吸附 100m → 包围盒粗筛 → Haversine 精算；只返回 `active` 且未过期（读取时把到期信号状态落为 `expired`）；排除本人发起的、双向拉黑的、`removed` 的；排序见 §3；返回值含 `distanceBand`、`placeLabel`，绝不含坐标 | 纯读（附带惰性过期副作用） | `未知的话题`、`定位坐标无效…`、`无效的搜索半径`、`访客不存在` |
+| `emitSignal` | 校验全部通过后，先把本人旧 `active` 信号置 `collapsed`（同一同步操作内），再吸附 200m 网格入库；返回不含坐标的 `SignalView` | — | `请填写一个模糊地标`、`地标不能超过 30 字`、`一句话包含敏感词「××」，请修改后重试`、`还缺的人数需要是 1–9 的整数`、`有效期只能是 15/30/60/120 分钟` |
+| `collapseSignal` | 仅本人；仅 `active` 可结束 | — | `只能结束自己发起的信号`、`该信号已经结束` |
+| `getSignal` | 补充接口：详情抽屉用。非本人时，`removed` 或双向拉黑一律返回 `null` | — | — |
+| `listMySignals` | 补充接口：「我的」页用；返回本人全部信号（含历史），`createdAt` 降序 | — | — |
+| `respond` | 拉黑（双向）、非 `active`、`removed`、本人信号 → 抛错；已有记录：`pending`/`accepted` 原样返回，`declined` 重新置 `pending`（允许再次举手） | `(signalId, responderId)` 幂等 | `不能回应自己发起的信号`、`双方存在拉黑关系，无法回应`、`该信号已经结束`、`该信号不可用` |
+| `listResponses` | 仅发起人 | — | `只有发起人能查看回应列表` |
+| `accept` | 仅发起人；信号须仍 `active`；已 `declined` 的回应不能同意；创建或返回 `(signalId, responderId)` 对应 `MeetRoom` | 重复 accept 返回已有房间 | `只有发起人能处理回应`、`信号已结束，无法再同意加入`、`该回应已被婉拒，无法再同意`、`双方存在拉黑关系，无法同意加入` |
+| `decline` | 仅发起人；已 `accepted` 不能婉拒 | 重复 decline 结果一致 | `该回应已被同意，无法再婉拒` |
+| `getMeetRoom` | 仅双方可见：非双方（含信号不存在）一律返回 `null`；发起人有多间时返回最新一间 | — | — |
+| `listMeetMessages` | 仅双方；只读期后仍可查看 | — | `只有接头双方能查看消息` |
+| `sendMeetMessage` | 仅双方；双向拉黑拒发；信号结束（`expired`/`collapsed`/`removed`）2 小时后只读拒发；`text` 1–40 字 + 敏感词 | — | `信号结束已超过 2 小时，接头房间已转为只读`、`双方已拉黑，无法继续发消息`、`消息不能超过 40 字`、`消息包含敏感词「××」，请修改后重试` |
+| `report` | 目标须存在；不能举报自己（含自己发起的信号——发起人可 `collapseSignal` 结束自己的信号，无需举报）；同一信号被 **3 个不同人**（发起人被拒，故不计入）举报自动置 `removed`（记 `endedAt`） | `(reporterId, targetType, targetId)` 幂等，重复举报返回已有记录 | `举报目标不存在`、`不能举报自己`（visitor 目标）、`不能举报自己发起的信号`（signal 目标） |
+| `block` | 不能拉黑自己；生效后双向过滤（§0.3） | 重复拉黑返回已有记录 | `不能拉黑自己` |
+
+## 3. 距离与排序规则
+
+- 距离档位 `DistanceBand` 与换算函数在 `src/lib/distance.ts`：`'<100m' | '~200m' | '~500m' | '~1km' | '1-2km' | '2km+'`（分档边界 100/300/750/1500/2000 米）。
+- 写入吸附约 200m 网格（`snapToGrid(lat, lng, 200)`）；查询原点吸附约 100m 网格；距离 = 吸附后坐标间 Haversine。
+- `getNearbySignals` 排序（依次比较）：
+  1. `bandOrder[distanceBand]` 升序（近的在前）；
+  2. 真实信号在 `isDemo` 之前（同档位内）；
+  3. `createdAt` 降序（新的在前）。
+- 半径只接受 500 / 2000 / 5000 米三档。
+- 防三角定位：原点吸附 100m + 固定三档半径已消除大部分风险；界面侧按 15 秒轮询、不提供更频繁的原点变更入口。数据层不再单独频控（内存版无法跨会话频控，站点实现如需频控在验证后补充）。
+
+## 4. 过期与只读规则
+
+- `expiresAt = createdAt + ttlMinutes`；到期由**读取时惰性落状态**：任何数据层调用入口先把到期的 `active` 信号置 `expired`（`endedAt = expiresAt`），信号不删除，供「我的记录」展示。
+- 接头房间：信号结束（`expired`/`collapsed`/`removed`，以 `endedAt` 为准）后 2 小时内仍可发消息，超过 2 小时只读（拒发，可读原因）。
+- 过期信号的坐标在库中保留 200m 网格值（比赛版）；正式版按 ARCHITECTURE §4.4 进一步粗化到约 1km，属赛后范围。
+
+## 5. 内容与长度校验
+
+| 字段 | 规则 |
+| --- | --- |
+| `placeLabel` | 去首尾空白后 1–30 字，过敏感词 |
+| `note` | 去首尾空白后 0–40 字，过敏感词（可为空） |
+| `MeetMessage.text` | 去首尾空白后 1–40 字，过敏感词 |
+| `Visitor.name` | ≤20 字（自动生成或调用方传入） |
+| `Report.reason` | 不设长度上限、不过敏感词（非公开内容，仅供人工复核） |
+
+字数按 Unicode 码点计（`[...text].length`），一个汉字或一个 emoji 均计 1 字。敏感词表在 `src/lib/sensitive.ts`（本地兜底小词表）；站点实现必须叠加平台侧内容审核。
+
+## 6. 错误约定
+
+```ts
+export class DataError extends Error {
+  readonly reason: string   // 可直接展示给用户的中文原因
+}
+```
+
+所有业务失败抛 `DataError`；`message` 与 `reason` 相同。界面层捕获后用 sonner 轻提示展示 `reason`，不需要再做文案映射。参数/程序性错误（如 `snapToGrid` 收到非法数值）仍可能抛原生 `RangeError`，属 bug 不属业务流。
+
+## 7. 内存实现说明（src/data/store.ts + index.ts）
+
+### 7.1 工厂与时钟
+
+```ts
+export interface MemoryStoreOptions {
+  now?: () => number   // 毫秒时间戳工厂，缺省 Date.now；契约测试注入假时钟验证过期/只读
+}
+export function createMemoryStore(options?: MemoryStoreOptions): DataStore & MemoryStorePrune
+```
+
+所有过期判断、`endedAt`、只读判定、ISO 时间生成都走注入时钟，测试不得依赖真实 `Date.now()`。
+
+### 7.2 默认单例
+
+```ts
+// src/data/index.ts
+export const store = createMemoryStore()
+```
+
+界面与 `src/demo` 统一 `import { store } from '@/data'`。内存实现刷新页面即清空——比赛版可接受：演示数据本来就只在该访客本机生成（PRODUCT §6.5），真实多人互通依赖站点实现（M2 前切换）。
+
+### 7.3 seed（仅测试/演示数据注入）
+
+```ts
+export interface SeedSignalInput {
+  id?: string            // 可显式指定；与已有 id 冲突时直接覆盖（测试便利）
+  visitorId: string      // 必须已存在（可同批 seed visitors）
+  slice: SliceKey
+  lat: number            // 同样吸附约 200m 网格后入库
+  lng: number
+  placeLabel: string     // 结构校验保留（1–30 字），敏感词校验跳过
+  note: string           // 结构校验保留（0–40 字），敏感词校验跳过
+  need: number
+  ttlMinutes: TtlMinutes
+  isDemo?: boolean
+  createdAt?: string     // 可回填历史时间；缺省当前时钟
+  expiresAt?: string     // 缺省 createdAt + ttlMinutes；已过期则直接落 expired
+}
+
+export interface SeedInput {
+  visitors?: EnsureVisitorInput[]
+  signals?: SeedSignalInput[]
+}
+
+export interface SeedResult {
+  visitors: Visitor[]
+  signals: SignalView[]
+}
+```
+
+规则：
+
+- **seed 绕过敏感词校验，但保留全部结构校验**（切片、坐标范围、need 1–9、ttl 档位、长度、访客存在性）。
+- seed 不执行「一人一信号」收拢，可注入任意状态组合，由调用方（tests/fixtures、src/demo 生成器）自行保证场景合理。
+- **站点数据库实现不得提供 seed**：演示数据只在本机内存生成，不写进公共数据（PRODUCT §6.5）。契约测试中 seed 相关用例标记为内存实现专属。
+
+### 7.4 prune（内存实现专属，M1 新增）
+
+```ts
+/** 内存实现专属能力：按 id 移除数据。站点实现不提供（演示数据不得进公共库）。 */
+export interface MemoryStorePrune {
+  prune(input: { signalIds?: string[]; visitorIds?: string[] }): void
+}
+```
+
+- 移除指定信号（连带其 `Response`/`MeetRoom`/`MeetMessage`/指向它的 `Report`）与指定访客（连带其 `Block`、指向它的 `Report`）。
+- 不存在的 id 静默忽略，重复调用结果一致（幂等）。
+- 只供 `src/demo`（隐藏演示数据、切换原点重生成）与 `tests/**` 使用；**界面代码不得调用**，界面只依赖 `DataStore` 接口。
+- `src/data/index.ts` 的单例 `store` 类型即 `DataStore & MemoryStorePrune`；`src/demo` 通过可选 `store` 参数接收，缺省用单例。
+
+## 8. 站点数据库实现说明
+
+**M0 站点能力验证已完成**，四个问题的结论与证据见 docs/DECISIONS.md「M0 站点能力验证结论（2026-11-06，已验证）」。M0 只交付内存实现；站点数据库实现留待 M1+，届时按下列已验证事实落地（函数签名与本文档不变，前端零改动）：
+
+1. **表结构与字段映射**：站点库为 Postgres 风格关系库，业务表建在 `app.` schema，经受审 migration 建表。列类型仅 `boolean/integer/bigint/text/uuid/timestamptz/jsonb`——§1 字段映射：`id` 用 `uuid`；坐标 `latGrid/lngGrid` 用 `text` 或拆成两个 `integer` 网格键（绝不存原始经纬度，契合 §0 红线）；`slice/status/need/ttlMinutes` 用 `text`/`integer`；时间戳 `createdAt/expiresAt/endedAt` 用 `timestamptz`；`note/placeLabel/name` 用 `text`。唯一约束：DDL 支持 `PRIMARY KEY/UNIQUE`，`(signal_id, responder_id)` 幂等用 `UNIQUE` 落库；「一人一活跃信号」因不支持部分唯一索引（`WHERE` 谓词），改为在 Edge Function 内以「先收拢旧 active 再插新」的同步事务保证（与内存实现 emitSignal 一致）。
+2. **附近查询**：函数内 SDK 为 supabase 风格链式 `.select().eq().order().range(offset, offset+limit-1)`，`count:'exact'` 取总数（已验证筛选/排序/offset 分页/精确计数均可用）。半径过滤：因不支持 PostGIS `ST_DWithin`，沿用内存实现策略——原点吸附 100m 网格后用 `boundingBox` 粗筛（`latGrid/lngGrid` 范围条件）+ 函数内 `haversineMeters` 精筛 + `distanceBand` 分档；分页按 §3 排序键（距离档→真实优先→createdAt desc）。
+3. **未登录互见**：public 站点下匿名访客可互读互写（已验证：跨访客写入+列出成立）。关键约束——匿名写入必须带同源 `Origin` 头，否则网关 403 `sites_gateway_origin_forbidden`；浏览器 fetch 自动带。访客身份用前端生成的 visitorId（无登录），函数 `requireUser` 仅在有 Qoder 登录态时注入。private 模式会挡住匿名访客（401），故正式比赛站点须 public + 依赖 §0 隐私红线保护，访问范围变更属红线、发布前先问用户。
+4. **服务端校验与过期清理**：校验（长度/类型/敏感词）在 Edge Function 内做，敏感词叠加平台内容审核；过期清理继续用「读取时惰性落状态」（函数查询时先 `UPDATE … WHERE status='active' AND expires_at<=now()` 再查），不依赖站点定时任务（平台未提供业务级 cron）。
+5. **写入频率与防滥用**：平台不提供业务级限流（小样本 20 连写未触发限流，仅有平台级 `sites_rate_limited`/配额）；防刷靠函数内业务约束——幂等键、单访客单信号、3 个不同上报者才 `removed`。举报自动 removed 的落库一致性：在函数内统计 distinct reporter 数达阈值后 `UPDATE status='removed'`，与内存实现 report 路径一致。
+6. **密钥**：如需第三方密钥（地图/AI），走 `prepare_site.secretNames` 声明名字、值只在站点设置手填、函数 `Deno.env.get` 读且绝不回传；未填值发布会被 `sites_secret_not_ready` 门禁挡下（§0 红线：代码里不存密钥）。
+7. **切换方式**：`src/data/index.ts` 把默认导出从内存 store 换成站点实现（同源 `/functions/v1/app` 调用），函数签名与本文档不变，前端零改动；契约测试两套实现共用，seed 相关用例标记为内存实现专属（站点实现不得提供 seed）。
+
+## 9. M1 接口契约：定位、附近查询与演示模式
+
+> 2026-11-06 由负责人补齐。M1 只做「看到附近信号」：首屏 → 定位 → 广场列表；发起/回应/接头房间属 M2、M3，本节不含。
+
+### 9.1 定位工具（`src/lib/location.ts`、`src/lib/geolocation.ts`，后端维护）
+
+```ts
+export interface Place {
+  id: string        // 稳定短 id，用于 localStorage 记忆（见 §9.5）
+  name: string      // 界面中文名
+  lat: number
+  lng: number
+}
+
+export const DEFAULT_PLACE: Place        // 上海人民广场 31.2304,121.4737（brief 指定默认城市坐标）
+export const PLACES: readonly Place[]    // 手动可选地标，含 DEFAULT_PLACE；首项即默认
+
+export type LocationResult =
+  | { status: 'granted'; lat: number; lng: number; accuracyMeters: number }
+  | { status: 'denied' }                                  // PERMISSION_DENIED
+  | { status: 'unavailable'; message: string }            // 不支持 / 超时 / POSITION_UNAVAILABLE；message 可直接展示
+
+export function requestLocation(options?: { timeoutMs?: number }): Promise<LocationResult>
+```
+
+规则：
+
+- `requestLocation` **不抛异常**、不 reject，界面不需要 try/catch：拒绝 → `denied`，其余失败 → `unavailable`。
+- `timeoutMs` 缺省 **4000**：M1 验收要求「打开到看到信号 ≤10 秒」，定位最多占 4 秒，其余留给演示生成与渲染。超时按 `unavailable` 处理，不无限等待。
+- 返回的 `lat/lng` 是浏览器精确坐标，调用方必须立刻按 §9.2 吸附，之后不得再使用精确值。
+- `PLACES` 的坐标是公开地标中心点，不含任何个人位置信息；数量 6 个（覆盖上海/北京/深圳/广州，评委在各地拒绝定位后也能看到演示数据）。
+
+### 9.2 坐标吸附红线（M1 起生效，对应 PRODUCT §7.1）
+
+1. 拿到定位后，界面第一时间执行 `snapToGrid(lat, lng, 200)`；此后 React state、localStorage、`getNearbySignals` 的 `origin`、`src/demo` 的中心点**只用吸附值**。精确坐标不落任何存储、不进任何组件 props、不进 URL。
+2. 已验证事实：200m 网格点是 100m 吸附的不动点（`snapToGrid(snapToGrid(p, 200), 100)` 与 `snapToGrid(p, 200)` 相同），所以数据层对原点再做 100m 吸附不会二次偏移，距离档位稳定。
+3. localStorage 只允许存 `placeId` 或吸附后的网格坐标（键名见 §9.5）；存网格坐标时必须带 `snapped: true` 标记，便于审查。
+
+### 9.3 演示数据生成（`src/demo/`，后端维护）
+
+```ts
+export interface DemoOptions {
+  origin: { lat: number; lng: number }   // 已按 §9.2 吸附的访客原点
+  count?: number                         // 缺省 30
+  seed?: number                          // 缺省由 origin 派生：同一原点每次生成同一批演示信号
+  store?: DataStore                      // 缺省 `@/data` 单例；测试可注入独立内存 store
+}
+
+export interface DemoResult {
+  visitorIds: string[]
+  signalIds: string[]
+  count: number
+}
+
+export function generateDemoSignals(options: DemoOptions): DemoResult
+export function clearDemoSignals(store?: DataStore): void
+```
+
+分布契约（可被测试逐条断言，`count=30` 时）：
+
+| 维度 | 要求 |
+| --- | --- |
+| 切片 | 6 个切片全覆盖，每切片恰好 `count/6` 条 |
+| 距离 | 全部落在 **80m–3km**；其中 ≤500m 至少 6 条且**每切片至少 1 条**（保证最小半径也不空）；500m–2km 至少 12 条 |
+| 剩余时间 | `expiresAt - now` ∈ **5–90 分钟**；每切片至少 1 条 >30 分钟 |
+| ttl | 只取 15/30/60/120；`createdAt = expiresAt - ttlMinutes`（用 §7.3 的 `createdAt`/`expiresAt` 回填） |
+| 标记 | 全部 `isDemo: true`；发起人全部是本次生成的演示访客（`Visitor` 也是演示数据） |
+| 文案 | 从 `src/demo` 内置短语池组合，读起来像真人随手发的；不含真实姓名、门牌号、联系方式、二维码/外链；`placeLabel` ≤30 字、`note` ≤40 字 |
+| 代号 | 显式传入 `name`/`avatarSeed`（由 `seed` 派生的确定性 PRNG 生成），**不依赖 store 内部 `Math.random`**，保证同一原点刷新后演示伙伴不变 |
+
+行为契约：
+
+- 只调用 `store.seed`（内存实现专属，§7.3）→ 演示数据只在本机内存，**绝不写进公共数据**（PRODUCT §6.5、红线）。站点实现下 `seed` 不存在，本模块不得改为向站点写入。
+- 幂等：`generateDemoSignals` 内部先 `clearDemoSignals` 再生成；同一 `origin` 重复调用结果一致，不产生重复数据；`origin` 变化时同样先清后建。
+- `clearDemoSignals` 只删除本模块生成的演示信号与演示访客，真实访客、真实信号、拉黑/举报记录一律不动。
+- 「隐藏演示数据」开关（§9.5 `gs.demoHidden`）由**前端**持有：置为 true 时前端调 `clearDemoSignals()` 并停止注入，广场因此可进入空状态；`src/demo` 不读 localStorage（Vitest 为 node 环境，无 `localStorage`）。
+- 站点实现（M2 切换）下：演示数据仍走本机内存 store，广场列表由前端合并「站点真实信号 + 本机演示信号」两路结果，合并后排序仍按 §3；本节函数签名不变。
+- M3 追加（本节不实现）：演示伙伴的自动回应/同意/发消息一律走标准接口（`respond` / `accept` / `sendMeetMessage`），不开后门。
+
+### 9.4 M1 广场调用序列（前端必须按此顺序，数据只经 `src/data`）
+
+1. 启动：读 `gs.visitorId`（无则生成），调 `ensureVisitor({ id })` → 幂等拿到访客（§2.1）。刷新页面内存清空，但 id 稳定，身份不漂移。
+2. 定位：`requestLocation()`；`granted` → 按 §9.2 吸附；`denied`/`unavailable` → 展示原因 + 「手动选地标」入口，缺省回落 `DEFAULT_PLACE`（或 `gs.origin` 记忆值）。定位失败**不阻塞**广场渲染。
+3. 演示注入：`gs.demoHidden !== true` 时 `generateDemoSignals({ origin })`。
+4. 查询：`getNearbySignals(visitorId, { slice, origin, radiusMeters })` → 渲染列表（距离档位、倒计时、演示标签）。
+5. 刷新：每 **15 秒**重复第 4 步（`document.hidden` 时跳过）；切片/半径变更立即重复第 4 步；原点变更（重新定位、换地标）回到第 3 步。
+6. 错误：`DataError` → sonner 展示 `reason` + 列表区内联错误状态（可重试）；定位失败 → 内联提示，不用弹窗打断。
+
+### 9.5 本地持久化键（前端维护，只用 localStorage）
+
+| 键 | 值 | 说明 |
+| --- | --- | --- |
+| `gs.visitorId` | string | 访客 id（§9.4 第 1 步） |
+| `gs.origin` | `{ placeId: string }` 或 `{ lat: number; lng: number; snapped: true }` | 上次原点；坐标形式必须是 200m 网格值 |
+| `gs.radius` | `500 \| 2000 \| 5000` | 半径选择，缺省 `2000` |
+| `gs.slice` | `SliceKey` | 上次切片，缺省 `'fresh-air'` |
+| `gs.demoHidden` | boolean | 隐藏演示数据开关，缺省 `false`（显示） |
+| `gs.demoBannerClosed` | boolean | 顶部演示提示条是否已关闭，缺省 `false` |
+
+禁止存精确坐标、禁止存他人数据（信号内容、访客代号等一律不进 localStorage）。

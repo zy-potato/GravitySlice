@@ -1,0 +1,92 @@
+CLICK_TARGETS<44h: []
+TAB_STOPS: [
+ {
+  "tag": "BUTTON",
+  "text": "切换到深色",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ },
+ {
+  "tag": "BUTTON",
+  "text": "底色 bg",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ },
+ {
+  "tag": "BUTTON",
+  "text": "列表面 surface",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ },
+ {
+  "tag": "BUTTON",
+  "text": "次级填充 subtle",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ },
+ {
+  "tag": "BUTTON",
+  "text": "文字 text",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ },
+ {
+  "tag": "BUTTON",
+  "text": "次级文字 text-secondary",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ },
+ {
+  "tag": "BUTTON",
+  "text": "分隔线 line",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ },
+ {
+  "tag": "BUTTON",
+  "text": "强调色 accent（候选 A · 待选定）",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ },
+ {
+  "tag": "BUTTON",
+  "text": "危险 danger",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ },
+ {
+  "tag": "BUTTON",
+  "text": "按压反馈scale(0.97) · 140ms",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ },
+ {
+  "tag": "BUTTON",
+  "text": "入场opacity 0 + scale(0.96",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ },
+ {
+  "tag": "BUTTON",
+  "text": "退场比入场快约 20% · 160ms",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ },
+ {
+  "tag": "BUTTON",
+  "text": "微交互120–180ms",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ },
+ {
+  "tag": "BUTTON",
+  "text": "底部抽屉进 280ms / 出 220ms",
+  "outline": "auto 1px rgb(0, 95, 204)",
+  "boxShadow": "none"
+ }
+]
+TEXTAREA_FOCUS: {"outline":"none 1px","boxShadow":"none"}
+PUBLISH_EMPTY_TOAST: "信号已发布（演示，不会真的发出）|信号已发布（演示，不会真的发出）"
+REDUCED_MOTION_TRANSITION: 1e-05s
+GEIST_LOADED: true
+PROBE_DONE
