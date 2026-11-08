@@ -4,7 +4,7 @@
  */
 import path from 'node:path'
 
-import { test as base, expect, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
+import { test as base, expect, type BrowserContext, type Locator, type Page, type TestInfo } from '@playwright/test'
 
 import { snapToGrid } from '@/lib/grid'
 import { PLACES } from '@/lib/location'
@@ -21,6 +21,7 @@ export const ALLOWED_KEYS = [
   'gs.slice',
   'gs.demoHidden',
   'gs.demoBannerClosed',
+  'gs.recentPlaces',
 ] as const
 
 /** 每个用例自动收集 console error / pageerror，结束时断言为空 */
@@ -186,4 +187,33 @@ export async function shot(page: Page, testInfo: TestInfo, name: string, fullPag
 export function recordTiming(testInfo: TestInfo, label: string, ms: number): void {
   testInfo.annotations.push({ type: 'timing', description: `${label}=${ms}ms` })
   console.log(`[timing][${testInfo.project.name}] ${label} = ${ms} ms`)
+}
+
+/**
+ * 位置抽屉的城市选择：现为 group「城市」+ button(aria-pressed)，前端将改为 radiogroup「城市」+ radio。
+ * 选择器集中在这里，两种形态都能用。
+ */
+export function cityOption(page: Page, city: string): Locator {
+  return page
+    .getByRole('dialog')
+    .locator('[aria-label="城市"]')
+    .locator('button, [role="radio"]')
+    .filter({ hasText: new RegExp(`^${city}$`) })
+}
+
+export async function expectCitySelected(page: Page, city: string): Promise<void> {
+  const option = cityOption(page, city)
+  await expect(option).toHaveCount(1)
+  await expect
+    .poll(async () => (await option.getAttribute('aria-pressed')) === 'true' || (await option.getAttribute('aria-checked')) === 'true')
+    .toBe(true)
+}
+
+/** 抽屉里「当前位置」分块，前端将改名「定位」 */
+export const currentBlock = (page: Page): Locator => page.getByRole('dialog').getByRole('region', { name: /^(当前位置|定位)$/ })
+
+/** 位置抽屉：先点城市，再点该城分组里的地点短名 */
+export async function pickPlace(page: Page, city: string, shortName: string): Promise<void> {
+  await cityOption(page, city).click()
+  await page.getByRole('dialog').getByRole('region', { name: '按城市推荐' }).getByRole('button', { name: shortName, exact: true }).click()
 }

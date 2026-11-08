@@ -14,7 +14,7 @@ import {
   test,
 } from './helpers'
 
-test('精确坐标在任何时刻都不出现在存储、DOM、URL 与请求里', async ({ page, context }) => {
+test('精确坐标在任何时刻都不出现在存储、DOM、URL 与请求里', async ({ page, context, baseURL }) => {
   const requests: string[] = []
   page.on('request', (req) => requests.push(req.url()))
   await grantGeolocation(context, PRECISE)
@@ -57,7 +57,7 @@ test('精确坐标在任何时刻都不出现在存储、DOM、URL 与请求里'
   for (const url of requests) {
     const { protocol, host } = new URL(url)
     if (protocol === 'data:' || protocol === 'blob:') continue
-    expect(host, `外部请求 ${url}`).toBe('localhost:5173')
+    expect(host, `外部请求 ${url}`).toBe(new URL(baseURL!).host)
     expect(url).not.toContain(String(PRECISE.latitude))
     expect(url).not.toContain(String(PRECISE.longitude))
     expect(url).not.toContain(String(origin.lat))

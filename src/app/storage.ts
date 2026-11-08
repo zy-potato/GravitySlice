@@ -1,4 +1,5 @@
 import { RADIUS_OPTIONS, SLICES, type RadiusMeters, type SliceKey } from '@/data'
+import { findPlace } from '@/lib/location'
 
 /**
  * 本地持久化：只用 DATA.md §9.5 列出的 gs.* 键。
@@ -10,6 +11,7 @@ const KEYS = {
   visitorId: 'gs.visitorId',
   origin: 'gs.origin',
   radius: 'gs.radius',
+  recentPlaces: 'gs.recentPlaces',
   slice: 'gs.slice',
   demoHidden: 'gs.demoHidden',
   demoBannerClosed: 'gs.demoBannerClosed',
@@ -61,6 +63,8 @@ export function isValidVisitorId(value: string): boolean {
   return UUID_PATTERN.test(value)
 }
 
+export const RECENT_PLACES_MAX = 5
+
 export const storage = {
   /** 只返回格式合法的 id；hasVisitorId 区分「从没来过」与「存着无效值」 */
   getVisitorId(): string | null {
@@ -108,6 +112,22 @@ export const storage = {
   },
   setRadius(radius: RadiusMeters) {
     write(KEYS.radius, radius)
+  },
+
+  /** 最近使用的内置地点 id（最近的在前，最多 5 个）；失效 id、重复项、非字符串一律丢掉（DATA §9.5、§10.2） */
+  getRecentPlaces(): string[] {
+    const value = read(KEYS.recentPlaces)
+    if (!Array.isArray(value)) return []
+    const ids: string[] = []
+    for (const item of value) {
+      if (typeof item === 'string' && findPlace(item) && !ids.includes(item)) ids.push(item)
+      if (ids.length === RECENT_PLACES_MAX) break
+    }
+    return ids
+  },
+  /** 只存内置地点 id，不存坐标 */
+  setRecentPlaces(ids: readonly string[]) {
+    write(KEYS.recentPlaces, ids.slice(0, RECENT_PLACES_MAX))
   },
 
   getSlice(): SliceKey {

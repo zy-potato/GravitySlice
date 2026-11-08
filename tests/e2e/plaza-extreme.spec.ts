@@ -40,7 +40,10 @@ const EXPIRING_MS = 6_000
 async function injectWorstCase(page: Page, visitorCount: number): Promise<{ count: number; expiringAt: number; expiring: number }> {
   return page.evaluate(
     async ({ origin, placeLabels, notes, count, expiringMs }) => {
-      const url = '/src/data/index.ts'
+      // dev server 热更新后页面模块带 ?t= 时间戳，必须取页面实际加载的 URL 才是同一个单例
+      const url =
+        performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/src\/data\/index\.ts/.test(n)) ??
+        '/src/data/index.ts'
       const mod = (await import(/* @vite-ignore */ url)) as {
         store: { seed: (input: unknown) => { signals: unknown[] } }
       }
@@ -163,7 +166,10 @@ test('当前切片唯一一条信号到期：≤2 秒移除并进入空状态', 
   await expect(page.getByText('附近还没有真实的「开黑」信号')).toBeVisible()
 
   const expiringAt = await page.evaluate(async (origin) => {
-    const url = '/src/data/index.ts'
+    // dev server 热更新后页面模块带 ?t= 时间戳，必须取页面实际加载的 URL 才是同一个单例
+    const url =
+      performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/src\/data\/index\.ts/.test(n)) ??
+      '/src/data/index.ts'
     const mod = (await import(/* @vite-ignore */ url)) as { store: { seed: (input: unknown) => unknown } }
     const expiresAt = Date.now() + 4000
     mod.store.seed({

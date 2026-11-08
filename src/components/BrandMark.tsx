@@ -28,12 +28,33 @@ export function BrandMark({ size = 28, className }: { size?: number; className?:
   )
 }
 
-/** 图标 + 「引力切片」字样：首屏与电脑左栏用 */
-export function BrandLockup({ className }: { className?: string }) {
+/**
+ * 品牌锁定组合（DESIGN §5.1）：图标在左，右侧两行字——「引力切片」为主名，英文副标「GravitySlice」在下。
+ * 副标层级明显低于主名：次级文字色、400 字重、字号约为主名一半（17→13，28→15），不加粗、不上强调色。
+ * - md：电脑左栏，图标 28 + 17/600 主名（168px 窄栏放不下同一行，所以叠放）
+ * - lg：首屏，图标 44 + 28/600 主名，主名渲染为页面 h1（副标不进 h1，读屏只念「引力切片」）
+ * 手机顶栏与平板图标栏不用本组件：手机只显示中文页面标题，平板只放图标。
+ */
+export function BrandLockup({ size = 'md', className }: { size?: 'md' | 'lg'; className?: string }) {
+  const lg = size === 'lg'
+  const Name = lg ? 'h1' : 'span'
   return (
-    <span className={cx('inline-flex items-center gap-2 text-text', className)}>
-      <BrandMark size={28} />
-      <span className="text-base font-semibold">引力切片</span>
+    <span className={cx('inline-flex items-center text-text', lg ? 'gap-3' : 'gap-2', className)}>
+      <BrandMark size={lg ? 44 : 28} />
+      <span className="flex flex-col">
+        <Name className={lg ? 'text-xl font-semibold' : 'text-base leading-[22px] font-semibold'}>
+          引力切片
+        </Name>
+        <span
+          lang="en"
+          className={cx(
+            'font-normal tracking-[0.01em] text-text-secondary',
+            lg ? '-mt-1 text-sm leading-5' : 'text-xs leading-4',
+          )}
+        >
+          GravitySlice
+        </span>
+      </span>
     </span>
   )
 }

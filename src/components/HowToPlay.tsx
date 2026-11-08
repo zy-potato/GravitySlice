@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react'
+import { SliceIcon } from '@/components/SliceIcon'
 import { SLICES } from '@/components/slices'
 
-function SliceDots() {
+function SlicePreview() {
   return (
-    <span className="flex flex-wrap gap-x-3">
+    <span className="grid grid-cols-[repeat(3,max-content)] gap-x-3">
       {SLICES.map((slice) => (
         <span key={slice.key} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-          <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: slice.dot }} />
+          <SliceIcon slice={slice.key} size={16} />
           {slice.name}
         </span>
       ))}
@@ -15,7 +16,7 @@ function SliceDots() {
 }
 
 const STEPS: { title: string; detail: ReactNode }[] = [
-  { title: '选一件此刻想做的事', detail: <SliceDots /> },
+  { title: '选一件此刻想做的事', detail: <SlicePreview /> },
   { title: '看看附近谁也想做，举手说想加入', detail: '信号到点自动消失，只显示大概距离' },
   { title: '对方同意后，约个地方碰头', detail: '十几分钟内线下见，不加好友、不留私聊' },
 ]

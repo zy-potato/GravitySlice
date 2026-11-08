@@ -49,13 +49,18 @@ describe('formatCountdown（<10 分钟 m:ss；10–59 分钟「N 分钟」向上
 })
 
 describe('formatDistanceBand / formatRadius', () => {
-  it('六个档位都有中文文案', () => {
+  it('八个档位都有中文文案', () => {
     expect(formatDistanceBand('<100m')).toBe('100m 内')
     expect(formatDistanceBand('~200m')).toBe('约 200m')
     expect(formatDistanceBand('~500m')).toBe('约 500m')
     expect(formatDistanceBand('~1km')).toBe('约 1km')
     expect(formatDistanceBand('1-2km')).toBe('1–2km')
-    expect(formatDistanceBand('2km+')).toBe('2km 外')
+    expect(formatDistanceBand('2-5km')).toBe('2–5km')
+    expect(formatDistanceBand('5-10km')).toBe('5–10km')
+    expect(formatDistanceBand('10km+')).toBe('10km 外')
+    for (const band of ['<100m', '~200m', '~500m', '~1km', '1-2km', '2-5km', '5-10km', '10km+'] as const) {
+      expect(formatDistanceBand(band), band).toBeTruthy()
+    }
   })
 
   it('半径 500/2000/5000', () => {

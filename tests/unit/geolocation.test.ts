@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { requestLocation } from '@/lib/geolocation'
 import { DEFAULT_PLACE, PLACES, findPlace } from '@/lib/location'
+import { CITIES, findCity } from '@/lib/places'
 
 type GetCurrentPosition = (
   success: PositionCallback,
@@ -287,17 +288,19 @@ describe('PLACES / DEFAULT_PLACE / findPlace', () => {
     expect(PLACES[0]).toBe(DEFAULT_PLACE)
   })
 
-  it('6 个地标、id 唯一、覆盖上海/北京/深圳/广州、坐标有效', () => {
-    expect(PLACES).toHaveLength(6)
-    expect(new Set(PLACES.map((p) => p.id)).size).toBe(6)
-    const names = PLACES.map((p) => p.name).join('|')
-    for (const city of ['上海', '北京', '深圳', '广州']) expect(names).toContain(city)
+  it('地点表：id 唯一、覆盖四个一线城市、短名不带城市前缀、坐标有效', () => {
+    expect(PLACES.length).toBeGreaterThanOrEqual(6)
+    expect(new Set(PLACES.map((p) => p.id)).size).toBe(PLACES.length)
+    const cityNames = new Set(PLACES.map((p) => findCity(p.cityId)?.name))
+    for (const city of ['上海', '北京', '深圳', '广州']) expect(cityNames.has(city)).toBe(true)
     for (const p of PLACES) {
       expect(p.lat).toBeGreaterThan(18)
       expect(p.lat).toBeLessThan(54)
       expect(p.lng).toBeGreaterThan(73)
       expect(p.lng).toBeLessThan(136)
       expect(p.name.length).toBeGreaterThan(0)
+      expect(p.name).not.toContain('·')
+      for (const c of CITIES) expect(p.name.startsWith(`${c.name} `)).toBe(false)
     }
   })
 

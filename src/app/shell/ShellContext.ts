@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { RadiusMeters } from '@/data'
 import type { useOrigin } from '@/app/nearby/useOrigin'
+import { CITY_RADIUS, formatRadius } from '@/components/format'
 
 /**
  * 布局层共享状态：定位原点与半径由外壳持有，附近页与电脑右栏的位置卡读同一份（DECISIONS 2026-11-08）。
@@ -26,4 +27,14 @@ export function useShell(): ShellValue {
 /** 当前位置的展示名：定位中统一显示「正在定位…」，从不显示坐标 */
 export function locationLabelOf(location: ShellValue['location']): string {
   return location.locating ? '正在定位…' : (location.origin?.label ?? '正在定位…')
+}
+
+/**
+ * 当前范围的展示名（DATA §10.3）：普通半径为「2km 内」；同城为「同城 · 上海」，
+ * 原点附近 80km 内没有内置城市（或还没定下原点）时为「同城 · 50km 内」。附近页计数行、空状态与右栏位置卡共用。
+ */
+export function scopeLabelOf(radius: RadiusMeters, location: ShellValue['location']): string {
+  if (radius !== CITY_RADIUS) return `${formatRadius(radius)} 内`
+  const city = location.locating ? null : location.origin?.city
+  return city ? `同城 · ${city.name}` : '同城 · 50km 内'
 }

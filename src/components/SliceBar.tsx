@@ -1,6 +1,7 @@
 import { useRef, type KeyboardEvent } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { clsx as cx } from 'clsx'
+import { SliceIcon } from '@/components/SliceIcon'
 import { SLICES, sliceTabId, type SliceKey } from '@/components/slices'
 
 export interface SliceBarProps {
@@ -45,7 +46,7 @@ export function SliceBar({ value, onChange, panelId, className }: SliceBarProps)
       aria-label="话题"
       onKeyDown={handleKeyDown}
       className={cx(
-        'flex gap-1 overflow-x-auto bg-glass px-2 pt-1 pb-2 backdrop-blur-xl',
+        'flex gap-1 overflow-x-auto bg-glass px-2 pt-1 pb-2 backdrop-blur-xl lg:gap-0 xl:gap-1',
         '[-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
         className,
       )}
@@ -67,24 +68,20 @@ export function SliceBar({ value, onChange, panelId, className }: SliceBarProps)
             tabIndex={active ? 0 : -1}
             onClick={() => select(slice.key)}
             className={cx(
-              'relative flex h-11 min-w-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] px-3 lg:px-2 xl:px-3',
+              'relative flex h-11 min-w-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] px-3 lg:gap-1 lg:px-1.5 xl:gap-1.5 xl:px-3',
               'text-sm whitespace-nowrap transition-colors duration-micro',
               'focus-ring',
               active ? 'font-medium text-text' : 'text-text-secondary',
             )}
           >
-            <span
-              aria-hidden
-              className="size-1.5 shrink-0 rounded-full"
-              style={{ backgroundColor: slice.dot }}
-            />
+            <SliceIcon slice={slice.key} size={18} />
             {slice.name}
             {active ? (
               <motion.span
                 layoutId="slice-indicator"
                 layoutDependency={value}
                 transition={spring}
-                className="absolute inset-x-3 -bottom-[5px] h-[2px] rounded-full bg-accent lg:inset-x-2 xl:inset-x-3"
+                className="absolute inset-x-3 -bottom-[5px] h-[2px] rounded-full bg-accent lg:inset-x-1.5 xl:inset-x-3"
               />
             ) : null}
           </button>

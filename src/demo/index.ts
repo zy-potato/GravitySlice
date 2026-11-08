@@ -20,6 +20,8 @@ export type DemoStore = DataStore & MemoryStorePrune
 export interface DemoOptions {
   origin: { lat: number; lng: number }
   count?: number
+  /** 远距离组条数（5–45km，同城视图用）；缺省 12，须为 6 的倍数，0 不生成 */
+  farCount?: number
   seed?: number
   store?: DemoStore
 }
@@ -31,12 +33,13 @@ export interface DemoResult {
 }
 
 const DEFAULT_COUNT = 30
+const DEFAULT_FAR_COUNT = 12
 const SIGNAL_GRID_METERS = 200
 const ORIGIN_GRID_METERS = 100
 const METERS_PER_DEGREE_LAT = 111320
 const MAX_PLACEMENT_ATTEMPTS = 64
 
-type Tier = 'near' | 'mid' | 'far'
+type Tier = 'near' | 'mid' | 'far' | 'city-a' | 'city-b'
 
 /**
  * 每档的目标距离（生成用）与验收距离（按吸附后实际距离判定）。
@@ -46,6 +49,9 @@ const TIERS: Record<Tier, { target: [number, number]; accept: [number, number] }
   near: { target: [150, 480], accept: [80, 490] },
   mid: { target: [600, 1900], accept: [510, 1990] },
   far: { target: [2100, 2900], accept: [2010, 2990] },
+  // 同城远距离组：5–10km 与 10–45km（边界同样留余量）
+  'city-a': { target: [5300, 9500], accept: [5100, 9900] },
+  'city-b': { target: [10500, 44000], accept: [10100, 44500] },
 }
 
 const MINUTE_MS = 60_000
@@ -74,15 +80,22 @@ export function generateDemoSignals(options: DemoOptions): DemoResult {
   if (!Number.isInteger(count) || count < 0) {
     throw new RangeError('count 需要是非负整数')
   }
+  const farCount = options.farCount ?? DEFAULT_FAR_COUNT
+  if (!Number.isInteger(farCount) || farCount < 0 || farCount % SLICES.length !== 0) {
+    throw new RangeError('farCount 需要是 6 的倍数（可为 0）')
+  }
   const seed = (options.seed ?? seedFromOrigin(options.origin)) >>> 0
   const rng = createRng(seed)
+  // 远距离组用独立随机流，保证 farCount 变化不改变近距离组的结果
+  const farRng = createRng((seed ^ 0x9e3779b9) >>> 0)
   const tag = seed.toString(36)
 
   clearDemoSignals(store)
-  if (count === 0) return { visitorIds: [], signalIds: [], count: 0 }
+  if (count === 0 && farCount === 0) return { visitorIds: [], signalIds: [], count: 0 }
 
-  const visitorIds = Array.from({ length: count }, (_, i) => `demo-v-${tag}-${i}`)
-  const signalIds = Array.from({ length: count }, (_, i) => `demo-s-${tag}-${i}`)
+  const total = count + farCount
+  const visitorIds = Array.from({ length: total }, (_, i) => `demo-v-${tag}-${i}`)
+  const signalIds = Array.from({ length: total }, (_, i) => `demo-s-${tag}-${i}`)
   // 先登记再写入：即使写入中途失败，下次清理也能把半成品删干净
   registry.set(store, { visitorIds, signalIds })
 
@@ -90,7 +103,7 @@ export function generateDemoSignals(options: DemoOptions): DemoResult {
   const visitors: SeedVisitorInput[] = visitorIds.map((id, i) => ({
     id,
     name: names[i % names.length] ?? '散步的企鹅',
-    avatarSeed: `${id}-${Math.floor(rng.next() * 0xffffffff).toString(36)}`,
+    avatarSeed: `${id}-${Math.floor((i < count ? rng : farRng).next() * 0xffffffff).toString(36)}`,
   }))
   // store 未暴露时钟，但 ensureVisitor 的 createdAt 就是数据层时钟（演示访客刚被清掉，必为新建）
   const seeded = store.seed({ visitors })
@@ -106,13 +119,19 @@ export function generateDemoSignals(options: DemoOptions): DemoResult {
   }
 
   const signals: SeedSignalInput[] = signalIds.map((id, i) => {
-    const sliceIndex = i % SLICES.length
+    const sliceIndex = (i >= count ? i - count : i) % SLICES.length
     const rank = Math.floor(i / SLICES.length)
     const slice = SLICES[sliceIndex]!.key
     const deck = sliceDecks.get(slice)!
-    const point = placePoint(rng, queryOrigin, tierFor(rng, sliceIndex, rank))
-    const remainingMs = remainingFor(rng, rank)
-    const ttlMinutes = ttlFor(rng, remainingMs)
+    const isFar = i >= count
+    const r = isFar ? farRng : rng
+    // 远距离组名次从 0 重新数；文案牌组接在近距离组之后取，避免与近距离重复
+    const farRank = Math.floor((i - count) / SLICES.length)
+    const tier = isFar ? (farRank < Math.ceil(farCount / SLICES.length / 2) ? 'city-a' : 'city-b') : tierFor(rng, sliceIndex, rank)
+    const phraseRank = isFar ? Math.ceil(count / SLICES.length) + farRank : rank
+    const point = placePoint(r, queryOrigin, tier)
+    const remainingMs = remainingFor(r, isFar ? farRank : rank)
+    const ttlMinutes = ttlFor(r, remainingMs)
     const expiresAtMs = nowMs + remainingMs
     const [needMin, needMax] = SLICE_PHRASES[slice].need
     return {
@@ -121,9 +140,9 @@ export function generateDemoSignals(options: DemoOptions): DemoResult {
       slice,
       lat: point.lat,
       lng: point.lng,
-      placeLabel: deck.places[rank % deck.places.length]!,
-      note: deck.notes[rank % deck.notes.length]!,
-      need: rng.int(needMin, needMax),
+      placeLabel: deck.places[phraseRank % deck.places.length]!,
+      note: deck.notes[phraseRank % deck.notes.length]!,
+      need: r.int(needMin, needMax),
       ttlMinutes,
       isDemo: true,
       createdAt: new Date(expiresAtMs - ttlMinutes * MINUTE_MS).toISOString(),

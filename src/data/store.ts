@@ -24,8 +24,8 @@ export const SLICES: readonly SliceDef[] = [
 export type TtlMinutes = 15 | 30 | 60 | 120
 export const TTL_MINUTES: readonly TtlMinutes[] = [15, 30, 60, 120]
 
-export type RadiusMeters = 500 | 2000 | 5000
-export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000]
+export type RadiusMeters = 500 | 2000 | 5000 | 50000 // 50000 = 同城
+export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000, 50000]
 
 export type SignalStatus = 'active' | 'collapsed' | 'expired' | 'removed'
 export type ResponseStatus = 'pending' | 'accepted' | 'declined'

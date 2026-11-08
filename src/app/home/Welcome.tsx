@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from 'motion/react'
-import { BrandMark } from '@/components/BrandMark'
+import { BrandLockup } from '@/components/BrandMark'
 import { Button } from '@/components/Button'
 import { HowToPlay } from '@/components/HowToPlay'
 
@@ -17,12 +17,8 @@ export function Welcome({ onEnter }: { onEnter: () => void }) {
     <main className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col px-4 pt-16 pb-[calc(env(safe-area-inset-bottom)+64px)] sm:justify-center sm:pt-12">
       <motion.div {...enter} className="flex flex-1 flex-col sm:flex-none">
         <header>
-          <BrandMark size={44} className="text-text" />
-          <h1 className="mt-6 text-xl font-semibold">
-            引力切片
-            <span className="ml-2 text-sm font-normal text-text-secondary">GravitySlice</span>
-          </h1>
-          <p className="mt-2 text-base text-text-secondary">
+          <BrandLockup size="lg" />
+          <p className="mt-6 text-base text-text-secondary">
             选一件此刻想做的事，附近想做同一件事的人会回应你。
           </p>
         </header>

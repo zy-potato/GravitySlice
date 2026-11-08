@@ -1,13 +1,16 @@
+import type { RadiusMeters } from '@/data'
 import type { DistanceBand } from '@/lib/distance'
 
-/** 距离档位的界面文案，与 PRODUCT §8.1 一致；只显示档位，不显示精确距离 */
+/** 距离档位的界面文案，与 PRODUCT §8.1、DATA §10.1 一致（8 档）；只显示档位，不显示精确距离 */
 const BAND_LABEL: Record<DistanceBand, string> = {
   '<100m': '100m 内',
   '~200m': '约 200m',
   '~500m': '约 500m',
   '~1km': '约 1km',
   '1-2km': '1–2km',
-  '2km+': '2km 外',
+  '2-5km': '2–5km',
+  '5-10km': '5–10km',
+  '10km+': '10km 外',
 }
 
 export function formatDistanceBand(band: DistanceBand): string {
@@ -30,4 +33,12 @@ export function formatCountdown(totalSeconds: number): string {
 
 export function formatRadius(meters: number): string {
   return meters >= 1000 ? `${meters / 1000}km` : `${meters}m`
+}
+
+/** 「同城」半径（DATA §10.1）。前端只在这里写一次，其余地方一律引用它 */
+export const CITY_RADIUS = 50000 satisfies RadiusMeters
+
+/** 半径切换上的档位名：同城档叫「同城」，其余同 formatRadius */
+export function formatRadiusOption(meters: number): string {
+  return meters === CITY_RADIUS ? '同城' : formatRadius(meters)
 }

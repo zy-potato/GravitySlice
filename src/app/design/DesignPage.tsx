@@ -10,12 +10,13 @@ import { EmptyState } from '@/components/EmptyState'
 import { GroupList, GroupListItem } from '@/components/GroupList'
 import { SignalCard } from '@/components/SignalCard'
 import { SliceBar } from '@/components/SliceBar'
+import { SliceIcon } from '@/components/SliceIcon'
 import { SLICES, type SliceKey, type SliceMeta } from '@/components/slices'
 
 const COFFEE_SLICE: SliceMeta = SLICES.find((s) => s.key === 'coffee') ?? {
   key: 'coffee',
   name: '咖啡',
-  dot: '#9C7F63',
+  color: 'var(--slice-coffee)',
 }
 
 const BASE_COLORS = [
@@ -165,14 +166,14 @@ export function DesignPage() {
           ))}
         </ul>
 
-        <h3 className="mt-8 mb-2 text-sm font-medium">切片色点</h3>
+        <h3 className="mt-8 mb-2 text-sm font-medium">切片图标</h3>
         <p className="mb-3 text-xs text-text-secondary">
-          每个切片只用一个 6–8px 低饱和色点区分，不给整块上色
+          自绘线条图标（24 视窗、1.5 线宽、圆端），只给图标上切片色，不给整块上色；尺寸 16 / 18 / 20
         </p>
         <div className="flex flex-wrap gap-x-4 gap-y-3 rounded-card bg-surface px-4 py-3">
           {SLICES.map((s) => (
             <span key={s.key} className="flex items-center gap-1.5 text-xs text-text-secondary">
-              <span className="size-1.5 rounded-full" style={{ backgroundColor: s.dot }} />
+              <SliceIcon slice={s.key} size={16} />
               {s.name}
             </span>
           ))}

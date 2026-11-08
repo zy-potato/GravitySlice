@@ -4,6 +4,7 @@ import { Drawer } from 'vaul'
 import { toast } from 'sonner'
 import { clsx as cx } from 'clsx'
 import { Button } from '@/components/Button'
+import { SliceIcon } from '@/components/SliceIcon'
 import { SLICES, type SliceKey } from '@/components/slices'
 
 const PHRASES = ['下楼透口气', '拼一杯咖啡', '现在就去', '球场缺我一个', '等我 5 分钟']
@@ -84,10 +85,7 @@ export function EmitDrawer({ trigger }: { trigger: ReactNode }) {
                     onClick={() => setSliceKey(slice.key)}
                     className="focus-ring flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left"
                   >
-                    <span
-                      className="size-1.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: slice.dot }}
-                    />
+                    <SliceIcon slice={slice.key} size={20} />
                     <span className="flex-1 text-sm">{slice.name}</span>
                     {slice.key === sliceKey ? (
                       <Check size={18} strokeWidth={1.5} className="text-accent" />

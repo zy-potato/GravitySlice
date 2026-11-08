@@ -20,6 +20,7 @@ import {
   test,
   wide,
   railDemo,
+  pickPlace,
 } from './helpers'
 
 const TEN_SECONDS = 10_000
@@ -85,7 +86,7 @@ test.describe('新访客 10 秒看到附近信号', () => {
     await expect(drawer).toBeVisible()
     await expect(drawer.getByText('看哪里的信号')).toBeVisible()
     await shot(page, testInfo, 'place-picker')
-    await drawer.getByRole('button', { name: '北京 · 国贸' }).click()
+    await pickPlace(page, '北京', '国贸')
     await expect(drawer).toBeHidden()
 
     await expect(locationButton(page)).toHaveAccessibleName(/北京 · 国贸/)
@@ -152,7 +153,7 @@ test.describe('权限迟到（DATA §9.1 迟到结果）', () => {
 
     await notice(page).getByRole('button', { name: '换个地方' }).click()
     const drawer = page.getByRole('dialog')
-    await drawer.getByRole('button', { name: '深圳 · 市民中心' }).click()
+    await pickPlace(page, '深圳', '市民中心')
     await expect(drawer).toBeHidden()
     await expect(locationButton(page)).toHaveAccessibleName(/深圳 · 市民中心/)
     const picked = await rowTexts(page)

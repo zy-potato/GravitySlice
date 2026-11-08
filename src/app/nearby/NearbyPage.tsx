@@ -4,13 +4,14 @@ import { ChevronDown, CloudOff, MapPin, Radar } from 'lucide-react'
 import { toast } from 'sonner'
 import type { NearbySignal, RadiusMeters, SliceKey } from '@/data'
 import { DEFAULT_PLACE } from '@/lib/location'
+import { placeDisplayName } from '@/lib/places'
 import { storage } from '@/app/storage'
 import { createNearbyFeed, type FeedState } from '@/app/nearby/nearbyFeed'
-import { locationLabelOf, useShell } from '@/app/shell/ShellContext'
+import { locationLabelOf, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
 import { DemoBanner } from '@/components/DemoBanner'
 import { EmptyState } from '@/components/EmptyState'
-import { formatDistanceBand, formatRadius } from '@/components/format'
+import { CITY_RADIUS, formatDistanceBand, formatRadius } from '@/components/format'
 import { LocateNoticeBar } from '@/components/LocateNoticeBar'
 import { PageHeader } from '@/components/PageHeader'
 import { RadiusSwitch } from '@/components/RadiusSwitch'
@@ -94,7 +95,7 @@ export function NearbyPage() {
         )}
         {locating && !origin ? (
           <div className="lg:mt-4">
-            <LocateNoticeBar kind="pending" fallbackLabel={DEFAULT_PLACE.name} onPickPlace={openPlacePicker} />
+            <LocateNoticeBar kind="pending" fallbackLabel={placeDisplayName(DEFAULT_PLACE)} onPickPlace={openPlacePicker} />
           </div>
         ) : notice && origin ? (
           <div className="lg:mt-4">
@@ -112,6 +113,7 @@ export function NearbyPage() {
         state={feedState}
         slice={slice}
         radius={radius}
+        scope={scopeLabelOf(radius, location)}
         demoHidden={demoHidden}
         onRadiusChange={setRadius}
         onRetry={feed.refresh}
@@ -134,6 +136,8 @@ interface LiveFeedProps {
   state: FeedState
   slice: SliceKey
   radius: RadiusMeters
+  /** 范围展示名：「2km 内」或「同城 · 上海」 */
+  scope: string
   demoHidden: boolean
   onRadiusChange: (radius: RadiusMeters) => void
   onRetry: () => void
@@ -144,7 +148,7 @@ interface LiveFeedProps {
  * 计数行 + 列表面板。订阅共享时钟：倒计时归零的信号立即从展示层移除（数据层仍按惰性过期，下次查询落库），
  * 当前切片因此变空就进入空状态。时钟每秒只让本组件重渲染，行组件靠 memo 跳过。
  */
-function LiveFeed({ state, slice, radius, demoHidden, onRadiusChange, onRetry, onShowDemo }: LiveFeedProps) {
+function LiveFeed({ state, slice, radius, scope, demoHidden, onRadiusChange, onRetry, onShowDemo }: LiveFeedProps) {
   const now = useNow()
   const reduceMotion = useReducedMotion()
   const live = useMemo<FeedState>(() => {
@@ -156,11 +160,13 @@ function LiveFeed({ state, slice, radius, demoHidden, onRadiusChange, onRetry, o
 
   return (
     <>
-      <div className="flex items-center justify-between gap-3 px-4 pt-6 pb-2">
+      {/* 手机：半径切换整行在上、计数作为列表的组标题在下；≥640 两者同一行（计数左、切换右） */}
+      <div className="flex flex-col gap-2 px-4 pt-6 pb-2 sm:flex-row-reverse sm:items-center sm:justify-between sm:gap-3">
+        <RadiusSwitch value={radius} onChange={onRadiusChange} className="w-full shrink-0 sm:w-[232px]" />
         <p aria-live="polite" className="min-w-0 pl-4 text-xs text-text-secondary tnum">
-          {formatRadius(radius)} 内{count === null ? '' : ` · ${count} 条`}
+          {scope}
+          {count === null ? '' : ` · ${count} 条`}
         </p>
-        <RadiusSwitch value={radius} onChange={onRadiusChange} className="w-[184px] shrink-0" />
       </div>
 
       <section
@@ -183,7 +189,7 @@ function LiveFeed({ state, slice, radius, demoHidden, onRadiusChange, onRetry, o
             radius={radius}
             demoHidden={demoHidden}
             onRetry={onRetry}
-            onWiden={() => onRadiusChange(5000)}
+            onWiden={() => onRadiusChange(radius < 5000 ? 5000 : CITY_RADIUS)}
             onShowDemo={onShowDemo}
           />
         </motion.div>
@@ -244,12 +250,12 @@ function FeedBody({ state, slice, radius, demoHidden, onRetry, onWiden, onShowDe
       <div className="rounded-card bg-surface">
         <EmptyState
           icon={Radar}
-          title={`${formatRadius(radius)} 内还没人发「${sliceName}」`}
-          description={radius < 5000 ? '换个话题看看，或者把范围放大一些。' : '换个话题看看，或者晚点再来。'}
+          title={radius === CITY_RADIUS ? `同城还没人发「${sliceName}」` : `${formatRadius(radius)} 内还没人发「${sliceName}」`}
+          description={radius < CITY_RADIUS ? '换个话题看看，或者把范围放大一些。' : '换个话题看看，或者晚点再来。'}
           action={
-            radius < 5000 ? (
+            radius < CITY_RADIUS ? (
               <Button variant="secondary" className="px-6" onClick={onWiden}>
-                扩大到 5km
+                {radius < 5000 ? '扩大到 5km' : '扩大到同城'}
               </Button>
             ) : undefined
           }

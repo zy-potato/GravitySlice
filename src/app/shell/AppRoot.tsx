@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { DataError, store, type RadiusMeters } from '@/data'
-import { DEFAULT_PLACE, PLACES } from '@/lib/location'
-import { storage } from '@/app/storage'
+import { DEFAULT_PLACE } from '@/lib/location'
+import { pushRecentPlace } from '@/lib/places'
+import { RECENT_PLACES_MAX, storage } from '@/app/storage'
 import { Welcome } from '@/app/home/Welcome'
 import { originFromPlace, restoreOrigin, useOrigin } from '@/app/nearby/useOrigin'
 import { AppShell } from '@/app/shell/AppShell'
@@ -39,6 +40,7 @@ export function AppRoot() {
   const location = useOrigin(() => (visitorId ? (restoreOrigin() ?? originFromPlace(DEFAULT_PLACE)) : null))
   const [radius, setRadiusState] = useState<RadiusMeters>(storage.getRadius)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [recentPlaceIds, setRecentPlaceIds] = useState(storage.getRecentPlaces)
   const [composeOpen, setComposeOpen] = useState(false)
 
   const setRadius = useCallback((next: RadiusMeters) => {
@@ -75,11 +77,15 @@ export function AppRoot() {
           <PlacePickerDrawer
             open={pickerOpen}
             onOpenChange={setPickerOpen}
-            places={PLACES}
             currentPlaceId={origin && !locating ? origin.placeId : null}
+            currentCityId={origin?.city?.id ?? null}
+            recentPlaceIds={recentPlaceIds}
             locating={locating}
             onPick={(place) => {
               choosePlace(place)
+              const next = pushRecentPlace(recentPlaceIds, place.id, RECENT_PLACES_MAX)
+              setRecentPlaceIds(next)
+              storage.setRecentPlaces(next)
               setPickerOpen(false)
             }}
             onLocate={() => {

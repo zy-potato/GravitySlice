@@ -2,6 +2,7 @@ import { clsx as cx } from 'clsx'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
 import { formatCountdown } from '@/components/format'
+import { SliceIcon } from '@/components/SliceIcon'
 import type { SliceMeta } from '@/components/slices'
 import { useNow } from '@/components/useNow'
 
@@ -65,11 +66,7 @@ export function SignalCard({
     >
       {showSlice ? (
         <div className="mb-1 flex items-center gap-1.5">
-          <span
-            aria-hidden
-            className="size-1.5 shrink-0 rounded-full"
-            style={{ backgroundColor: slice.dot }}
-          />
+          <SliceIcon slice={slice.key} size={16} />
           <span className="text-xs text-text-secondary">{slice.name}</span>
           {demo ? <DemoBadge className="ml-1" /> : null}
           <span className="flex-1" />

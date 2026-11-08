@@ -23,6 +23,7 @@ import {
   toasts,
   wide,
   railDemo,
+  pickPlace,
 } from './helpers'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -55,7 +56,7 @@ test.describe('pending 提示（权限弹窗挂着、还没有原点）', () => 
 
     await notice(page).getByRole('button', { name: '换个地方' }).click()
     const drawer = page.getByRole('dialog')
-    await drawer.getByRole('button', { name: '北京 · 中关村' }).click()
+    await pickPlace(page, '北京', '中关村')
     await expect(drawer).toBeHidden()
     // 跳过等待：选完立即有信号，早于 4 秒兜底
     await expect(demoRows(page).first()).toBeVisible()
@@ -169,7 +170,7 @@ test.describe('L-2 gs.visitorId 篡改容错', () => {
       }
       // 换地标（重新生成演示数据）后仍正常
       await locationButton(page).click()
-      await page.getByRole('dialog').getByRole('button', { name: '上海 · 陆家嘴' }).click()
+      await pickPlace(page, '上海', '陆家嘴')
       await expect(demoRows(page).first()).toBeVisible()
       await expect(errorState(page)).toHaveCount(0)
       await expect(toasts(page)).toHaveCount(0)

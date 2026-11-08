@@ -2,7 +2,7 @@
 
 > 后端维护。`src/data/` 的实现必须符合本文档；代码与本文档不一致时，以本文档为准，改契约需负责人确认。
 > 界面代码不直接访问存储，只调用 `src/data` 导出的函数。内存实现与站点数据库实现必须通过同一组契约测试（tests/**，测试工程师负责）。
-> 更新日期：2026-11-07
+> 更新日期：2026-11-09（M1.5-2：§10）
 
 ## 0. 总红线
 
@@ -38,8 +38,8 @@ export const SLICES: readonly SliceDef[] = [
 export type TtlMinutes = 15 | 30 | 60 | 120
 export const TTL_MINUTES: readonly TtlMinutes[] = [15, 30, 60, 120]
 
-export type RadiusMeters = 500 | 2000 | 5000
-export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000]
+export type RadiusMeters = 500 | 2000 | 5000 | 50000   // 50000 = 「同城」（M1.5-2 新增，见 §10）
+export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000, 50000]
 
 export type SignalStatus = 'active' | 'collapsed' | 'expired' | 'removed'
 export type ResponseStatus = 'pending' | 'accepted' | 'declined'
@@ -245,13 +245,13 @@ export interface ReportInput {
 
 ## 3. 距离与排序规则
 
-- 距离档位 `DistanceBand` 与换算函数在 `src/lib/distance.ts`：`'<100m' | '~200m' | '~500m' | '~1km' | '1-2km' | '2km+'`（分档边界 100/300/750/1500/2000 米）。
+- 距离档位 `DistanceBand` 与换算函数在 `src/lib/distance.ts`：`'<100m' | '~200m' | '~500m' | '~1km' | '1-2km' | '2-5km' | '5-10km' | '10km+'`（分档边界 100/300/750/1500/2000/5000/10000 米；M1.5-2 起原 `'2km+'` 拆为后三档，不再存在）。
 - 写入吸附约 200m 网格（`snapToGrid(lat, lng, 200)`）；查询原点吸附约 100m 网格；距离 = 吸附后坐标间 Haversine。
 - `getNearbySignals` 排序（依次比较）：
   1. `bandOrder[distanceBand]` 升序（近的在前）；
   2. 真实信号在 `isDemo` 之前（同档位内）；
   3. `createdAt` 降序（新的在前）。
-- 半径只接受 500 / 2000 / 5000 米三档。
+- 半径只接受 500 / 2000 / 5000 / 50000（同城）米四档。
 - 防三角定位：原点吸附 100m + 固定三档半径已消除大部分风险；界面侧按 15 秒轮询、不提供更频繁的原点变更入口。数据层不再单独频控（内存版无法跨会话频控，站点实现如需频控在验证后补充）。
 
 ## 4. 过期与只读规则
@@ -406,7 +406,7 @@ export function requestLocation(options?: {
 - `timeoutMs` 缺省 **4000**：M1 验收要求「打开到看到信号 ≤10 秒」，定位最多占 4 秒，其余留给演示生成与渲染。超时按 `unavailable` 处理，不无限等待。
 - 返回的 `lat/lng` 是浏览器精确坐标，调用方必须立刻按 §9.2 吸附，之后不得再使用精确值。
 - **迟到结果（2026-11-07 补充）**：外层兜底到 `timeoutMs` 时照常 resolve `{ status: 'unavailable', timedOut: true, … }`，但**不放弃**浏览器的那次请求：若在 `lateWindowMs` 内浏览器才给出 granted（典型场景：评委看权限弹窗超过 4 秒才点「允许」）或 denied，就调用一次 `onLateResult`；未传 `onLateResult`、超出窗口或非 granted/denied 的迟到结果一律忽略。`onLateResult` 至多调用一次，且只在 promise 已因超时 resolve 之后才可能调用。界面拿到迟到的 granted 同样立即按 §9.2 吸附；若用户在此期间已手动选了地标，则丢弃。
-- `PLACES` 的坐标是公开地标中心点，不含任何个人位置信息；数量 6 个（覆盖上海/北京/深圳/广州，评委在各地拒绝定位后也能看到演示数据）。
+- `PLACES` 的坐标是公开地标中心点，不含任何个人位置信息；数量 6 个（覆盖上海/北京/深圳/广州，评委在各地拒绝定位后也能看到演示数据）。（M1.5-2 起 `Place` 扩为 §10.2 的形状，数据移到 `src/lib/places/`，`name` 改为不带城市前缀的短名，界面展示用 `placeDisplayName`。）
 
 ### 9.2 坐标吸附红线（M1 起生效，对应 PRODUCT §7.1）
 
@@ -420,6 +420,7 @@ export function requestLocation(options?: {
 export interface DemoOptions {
   origin: { lat: number; lng: number }   // 已按 §9.2 吸附的访客原点
   count?: number                         // 缺省 30
+  farCount?: number                      // 缺省 12，M1.5-2 新增，见 §10.4
   seed?: number                          // 缺省由 origin 派生：同一原点每次生成同一批演示信号
   store?: DemoStore                      // 缺省 `@/data` 单例；测试可注入独立内存 store
 }
@@ -479,9 +480,73 @@ export function clearDemoSignals(store?: DemoStore): void
 | --- | --- | --- |
 | `gs.visitorId` | string | 访客 id（§9.4 第 1 步） |
 | `gs.origin` | `{ placeId: string }` 或 `{ lat: number; lng: number; snapped: true }` | 上次原点；坐标形式必须是 200m 网格值 |
-| `gs.radius` | `500 \| 2000 \| 5000` | 半径选择，缺省 `2000` |
+| `gs.radius` | `500 \| 2000 \| 5000 \| 50000` | 半径选择，缺省 `2000`；非法值回落 `2000` |
+| `gs.recentPlaces` | `string[]`（placeId，最多 5 个，最近的在前） | M1.5-2 新增：位置抽屉「最近使用」；只存内置地点 id，读取时用 `findPlace` 过滤失效 id |
 | `gs.slice` | `SliceKey` | 上次切片，缺省 `'fresh-air'` |
 | `gs.demoHidden` | boolean | 隐藏演示数据开关，缺省 `false`（显示） |
 | `gs.demoBannerClosed` | boolean | 顶部演示提示条是否已关闭，缺省 `false` |
 
 禁止存精确坐标、禁止存他人数据（信号内容、访客代号等一律不进 localStorage）。
+
+## 10. M1.5-2 接口契约：同城与自选位置（2026-11-09，负责人）
+
+> 来源：CHANGES-2026-11-08 变更 1、2。隐私红线不变：任何视图无坐标；界面只显示档位；localStorage 只存 placeId 或 200m 网格坐标。
+
+### 10.1 半径与档位
+- `RadiusMeters` 增加 `50000`（界面文案「同城」）；`RADIUS_OPTIONS = [500, 2000, 5000, 50000]`；`getNearbySignals` 接受这四档，其他值照旧报 `DataError('INVALID_INPUT')`。
+- `DistanceBand` 改为 8 档（§3）；`bandOrder` 依次 0–7。排序规则不变。
+
+### 10.2 城市与地点表（`src/lib/places/`，后端维护，平台无关）
+
+```ts
+export interface City {
+  id: string          // 'bj' | 'sh' | 'gz' | 'sz' | 'hz' | 'cd' | 'wh' | 'nj'，稳定不可改
+  name: string        // '北京'
+  lat: number         // 城市中心（公开坐标），仅用于 nearestCity
+  lng: number
+}
+
+export type PlaceKind = 'district' | 'campus' | 'landmark'   // 商圈 / 高校 / 地标
+
+export interface Place {
+  id: string          // 稳定短 id；M1 已有的 6 个 id 保持不变（gs.origin 里可能存着）
+  cityId: string
+  name: string        // 短名，不含城市前缀，如 '人民广场'
+  kind: PlaceKind
+  aliases?: string[]  // 搜索用别名，如 ['五道口']
+  lat: number
+  lng: number
+}
+
+export const CITIES: readonly City[]                 // 8 城，顺序即界面顺序：北京 上海 广州 深圳 杭州 成都 武汉 南京
+export const PLACES: readonly Place[]                // 每城 8–12 个；DEFAULT_PLACE 仍是首项
+export const DEFAULT_PLACE: Place                    // 'sh-peoples-square'
+export function findPlace(id: string): Place | undefined
+export function findCity(id: string): City | undefined
+export function placesInCity(cityId: string): Place[]           // 表内顺序
+export function placeDisplayName(place: Place): string          // '上海 · 人民广场'
+export function searchPlaces(query: string, limit?: number): Place[]   // limit 缺省 20
+export function nearestCity(lat: number, lng: number, maxKm?: number): City | undefined  // maxKm 缺省 80
+export function pushRecentPlace(recent: readonly string[], placeId: string, max?: number): string[]  // max 缺省 5
+```
+
+规则：
+- `src/lib/location.ts` 继续导出 `Place`、`PLACES`、`DEFAULT_PLACE`、`findPlace`（从 `places/` 转导出），M1 的调用点不必改路径；`requestLocation` 等不变。
+- `searchPlaces`：去首尾空格、忽略大小写；匹配 `name`、`aliases`、城市名（搜「成都」返回成都全部地点）；空串返回 `[]`；排序：完全相等 → 前缀匹配 → 包含，同级按表内顺序。验收：「中关村」「天河」「五道口」各至少命中 1 个。
+- `nearestCity`：Haversine 到城市中心，`maxKm` 内最近者，否则 `undefined`。调用方只传 §9.2 吸附后的坐标。
+- `pushRecentPlace`：去重后放到最前，截断到 `max`；纯函数，不读写存储（存储由前端 `src/app/storage.ts` 负责，键 `gs.recentPlaces`）。
+- 坐标为公开商圈/高校/地标的大致中心点；不收录住宅小区、具体门牌。
+
+### 10.3 同城标签（前端按此计算，不入库）
+- 原点来自内置地点 → `同城 · <该地点城市名>`。
+- 原点来自浏览器定位 → `nearestCity(吸附后坐标)`，有则 `同城 · <城市名>`，否则 `同城 · 50km 内`。
+- 换原点的频控：从列表选地点是固定坐标，不计入；只有浏览器定位（及将来的地图选点）计入（当前无频控实现，维持 §3 说明）。
+
+### 10.4 演示数据补充（修订 §9.3）
+- `DemoOptions` 新增 `farCount?: number`（缺省 12，须为 6 的倍数，0 表示不生成远距离组）。
+- 近距离组（`count`，缺省 30）的分布契约**完全不变**（80m–3km）。
+- 远距离组：每切片 `farCount/6` 条，其中一半落在 **5–10km**，另一半落在 **10–45km**（`farCount/6` 为奇数时多出的一条归 5–10km）；剩余时间、ttl、标记、文案、代号规则同近距离组；id 继续用 `demo-s-<seed36>-<i>`（i 接着近距离组编号）。
+- 远距离组总是随近距离组一起生成（不随半径切换重新生成，避免倒计时回跳）；小半径下被 `getNearbySignals` 自然过滤。
+- 结果：同城视图每切片至少各有 1 条 `5-10km` 与 `10km+`。
+
+2026-11-09 实现登记（M1.5-2 #2）：远距离组使用独立随机流（`seed ^ 0x9e3779b9`），故 `farCount` 变化不影响近距离组的位置、文案与代号；`farCount` 非 6 的倍数抛 `RangeError`；`visitorIds/signalIds` 含远距离组（共 `count + farCount` 条），`DemoResult.count` 只计近距离组（等于 `options.count`，负责人 2026-11-09 按实现订正）。地点表在 `src/lib/places/data.ts`（8 城共 68 个地点，每城 8–10 个）。

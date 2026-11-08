@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { ChevronRight, MapPin } from 'lucide-react'
-import { locationLabelOf, useShell } from '@/app/shell/ShellContext'
-import { formatRadius } from '@/components/format'
+import { locationLabelOf, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
 import { HowToPlay } from '@/components/HowToPlay'
 
 function RailSection({ id, title, children }: { id: string; title: string; children: ReactNode }) {
@@ -22,7 +21,7 @@ function RailSection({ id, title, children }: { id: string; title: string; child
 export function RightRail() {
   const { location, radius, openPlacePicker } = useShell()
   const label = locationLabelOf(location)
-  const range = `${formatRadius(radius)} 内的信号`
+  const range = scopeLabelOf(radius, location)
 
   return (
     <aside

@@ -15,7 +15,7 @@ import {
   type RadiusMeters,
   type SliceKey,
 } from '@/data/store'
-import { bandOrder, distanceBand } from '@/lib/distance'
+import { bandOrder, boundingBox, distanceBand, inBoundingBox } from '@/lib/distance'
 import { snapToGrid } from '@/lib/grid'
 import { haversineMeters } from '@/lib/haversine'
 import { containsSensitive } from '@/lib/sensitive'
@@ -195,7 +195,7 @@ describe('3. 排序：距离档 → 真实先于演示 → createdAt 降序', ()
     expect(orders).toEqual([...orders].sort((x, y) => x - y))
     // e 确实更远
     expect(bandOrder[results[4]?.distanceBand ?? '<100m']).toBeGreaterThan(
-      bandOrder[results[0]?.distanceBand ?? '2km+'],
+      bandOrder[results[0]?.distanceBand ?? '10km+'],
     )
   })
 
@@ -302,18 +302,14 @@ describe('4. 隐私红线：视图无坐标 + 200m 网格吸附', () => {
     expect(results[0]?.distanceBand).toBe(results[1]?.distanceBand)
   })
 
-  it('distanceBand 分档边界符合契约（100/300/750/1500/2000）', () => {
-    expect(distanceBand(0)).toBe('<100m')
-    expect(distanceBand(99.9)).toBe('<100m')
-    expect(distanceBand(100)).toBe('~200m')
-    expect(distanceBand(299)).toBe('~200m')
-    expect(distanceBand(300)).toBe('~500m')
-    expect(distanceBand(749)).toBe('~500m')
-    expect(distanceBand(750)).toBe('~1km')
-    expect(distanceBand(1499)).toBe('~1km')
-    expect(distanceBand(1500)).toBe('1-2km')
-    expect(distanceBand(2000)).toBe('2km+')
-    expect(distanceBand(50000)).toBe('2km+')
+  it('distanceBand 8 档边界符合契约（100/300/750/1500/2000/5000/10000）', () => {
+    const cases: Array<[number, string]> = [
+      [0, '<100m'], [99.9, '<100m'], [100, '~200m'], [299, '~200m'], [300, '~500m'], [749, '~500m'],
+      [750, '~1km'], [1499, '~1km'], [1500, '1-2km'], [1999, '1-2km'], [2000, '2-5km'], [4999, '2-5km'],
+      [5000, '5-10km'], [9999, '5-10km'], [10000, '10km+'], [50000, '10km+'],
+    ]
+    for (const [m, band] of cases) expect(distanceBand(m), `${m}m`).toBe(band)
+    expect(Object.values(bandOrder).sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
     // haversine 基准：1 个纬度 ≈ 111.19km
     expect(haversineMeters(0, 0, 1, 0)).toBeCloseTo(111194.9, -1)
     expect(haversineMeters(BASE.lat, BASE.lng, BASE.lat, BASE.lng)).toBe(0)
@@ -786,5 +782,87 @@ describe('10. 半径过滤', () => {
       }),
     )
     expect(reason).toBe('无效的搜索半径')
+  })
+
+  it('半径 50000（同城）被接受；RADIUS_OPTIONS 含四档；其他值仍报错', () => {
+    expect([...RADIUS_OPTIONS]).toEqual([500, 2000, 5000, 50000])
+    const fx = createSeededStore()
+    const origin = { lat: fx.baseLat, lng: fx.baseLng }
+    expect(() =>
+      fx.store.getNearbySignals(fx.observerId, { slice: 'coffee', origin, radiusMeters: 50000 }),
+    ).not.toThrow()
+    for (const bad of [0, -1, 1000, 49999, 50001, 100000, Number.NaN]) {
+      expectDataError(() =>
+        fx.store.getNearbySignals(fx.observerId, { slice: 'coffee', origin, radiusMeters: bad as RadiusMeters }),
+      )
+    }
+  })
+
+  it('同城半径能看到 5-10km 与 10km+ 的信号，5km 半径看不到', () => {
+    const { store } = manualStore()
+    store.ensureVisitor({ id: 'v-far', name: '远方' })
+    store.ensureVisitor({ id: 'v-obs', name: '观察者' })
+    const mk = (id: string, km: number) =>
+      store.seed({
+        signals: [{
+          id, visitorId: 'v-far', slice: 'coffee', lat: BASE.lat + km / 111.195, lng: BASE.lng,
+          placeLabel: '某处', note: '', need: 1, ttlMinutes: 60, isDemo: true,
+        }],
+      })
+    mk('km7', 7)
+    mk('km20', 20)
+    const q = (radiusMeters: RadiusMeters) =>
+      store.getNearbySignals('v-obs', { slice: 'coffee', origin: BASE, radiusMeters })
+    expect(q(5000)).toHaveLength(0)
+    const city = q(50000)
+    expect(city.map((s) => s.id)).toEqual(['km7', 'km20'])
+    expect(city.map((s) => s.distanceBand)).toEqual(['5-10km', '10km+'])
+    expect(JSON.stringify(city)).not.toMatch(/"(lat|lng|latGrid|lngGrid)"/)
+  })
+})
+
+describe('C-1 同城半径边缘：包围盒不能比 Haversine 圆窄', () => {
+  it('50000 半径下约 49.99km 的信号在多个纬度、多个方位都能返回', () => {
+    const lats = [22.5, 31.23, 39.9, 55]
+    const bearings = [0, 30, 60, 90, 135, 180, 225, 270, 315, 350]
+    for (const lat0 of lats) {
+      const { store } = manualStore()
+      store.ensureVisitor({ id: 'v-far', name: '远方' })
+      store.ensureVisitor({ id: 'v-obs', name: '观察者' })
+      const origin = snapToGrid(lat0, 114.0, 100)
+      const kept: string[] = []
+      for (const b of bearings) {
+        // 在 49.97–49.99km 圆周上取点，再吸附到 200m 网格后须仍 ≤ 50km 才计入期望
+        const rad = (b * Math.PI) / 180
+        const d = 49_990
+        const lat = origin.lat + (d * Math.cos(rad)) / 111_194.9
+        const lng = origin.lng + (d * Math.sin(rad)) / (111_194.9 * Math.cos((origin.lat * Math.PI) / 180))
+        const g = snapToGrid(lat, lng, 200)
+        if (haversineMeters(origin.lat, origin.lng, g.lat, g.lng) > 50_000) continue
+        const id = `edge-${lat0}-${b}`
+        store.seed({
+          signals: [{ id, visitorId: 'v-far', slice: 'coffee', lat, lng, placeLabel: '边缘', note: '', need: 1, ttlMinutes: 60, isDemo: true }],
+        })
+        kept.push(id)
+      }
+      expect(kept.length, `lat ${lat0}`).toBeGreaterThanOrEqual(4)
+      const got = store
+        .getNearbySignals('v-obs', { slice: 'coffee', origin, radiusMeters: 50000 })
+        .map((s) => s.id)
+        .sort()
+      expect(got, `lat ${lat0}`).toEqual([...kept].sort())
+    }
+  })
+
+  it('boundingBox 覆盖 Haversine 圆：49.95–50km 圆周上的点全部在盒内', () => {
+    for (const lat0 of [22.5, 31.23, 39.9]) {
+      const box = boundingBox(lat0, 114, 50000)
+      for (let b = 0; b < 360; b += 5) {
+        const rad = (b * Math.PI) / 180
+        const lat = lat0 + (49_990 * Math.cos(rad)) / 111_194.9
+        const lng = 114 + (49_990 * Math.sin(rad)) / (111_194.9 * Math.cos((lat0 * Math.PI) / 180))
+        if (haversineMeters(lat0, 114, lat, lng) <= 50_000) expect(inBoundingBox(lat, lng, box), `${lat0}/${b}`).toBe(true)
+      }
+    }
   })
 })
