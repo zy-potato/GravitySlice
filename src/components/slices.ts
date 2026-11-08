@@ -1,10 +1,6 @@
-export type SliceKey =
-  | 'fresh-air'
-  | 'coffee'
-  | 'meal'
-  | 'basketball'
-  | 'badminton'
-  | 'gaming'
+import type { SliceKey } from '@/data'
+
+export type { SliceKey }
 
 export interface SliceMeta {
   key: SliceKey
@@ -13,7 +9,7 @@ export interface SliceMeta {
   dot: string
 }
 
-/** M0 展示用写死数据；正式数据以 src/data 为准 */
+/** 切片顺序与名称同 src/data 的 SLICES；色点是纯界面信息，只放这里 */
 export const SLICES: readonly SliceMeta[] = [
   { key: 'fresh-air', name: '下楼放风', dot: '#7FA3A0' },
   { key: 'coffee', name: '咖啡', dot: '#9C7F63' },
@@ -22,3 +18,12 @@ export const SLICES: readonly SliceMeta[] = [
   { key: 'badminton', name: '羽毛球', dot: '#8AA878' },
   { key: 'gaming', name: '开黑', dot: '#7C87A8' },
 ]
+
+export function sliceMeta(key: SliceKey): SliceMeta {
+  return SLICES.find((s) => s.key === key) ?? SLICES[0]!
+}
+
+/** SliceBar 中每个 tab 的 DOM id，供 tabpanel 的 aria-labelledby 引用 */
+export function sliceTabId(key: SliceKey): string {
+  return `slice-tab-${key}`
+}

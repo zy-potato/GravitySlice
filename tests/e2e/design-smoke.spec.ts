@@ -1,6 +1,6 @@
 /**
  * M0 E2E 冒烟：/design 设计规范页在 mobile(375×812) 与 desktop(1280×800) 两个项目下
- * 均应正常渲染且无 console 错误；截图落盘 reports/e2e-2026-11-06/。
+ * 均应正常渲染且无 console 错误；截图默认写 test-results/，设 GS_REPORT_DATE 时归档到 reports/e2e-<日期>/。
  *
  * 注意：M0 阶段唯一的页面是 /design（token/组件展示）。广场/发信号/回应/演示模式等
  * 业务 UI 属 M1–M3，对应 E2E 一并延后，清单见 tests/e2e/README.md。
@@ -10,7 +10,7 @@ import path from 'node:path'
 
 import { expect, test } from '@playwright/test'
 
-const SHOT_DIR = path.join(process.cwd(), 'reports', 'e2e-2026-11-06')
+import { e2eArchiveDir } from '../report-output'
 
 test('/design 渲染正常且无 console 错误', async ({ page }, testInfo) => {
   const consoleErrors: string[] = []
@@ -38,7 +38,8 @@ test('/design 渲染正常且无 console 错误', async ({ page }, testInfo) => 
   await page.waitForTimeout(600)
   const project = testInfo.project.name
   const shotName = project === 'mobile' ? 'design-mobile.png' : 'design-desktop.png'
-  await page.screenshot({ path: path.join(SHOT_DIR, shotName), fullPage: true })
+  const dir = e2eArchiveDir()
+  await page.screenshot({ path: dir ? path.join(dir, shotName) : testInfo.outputPath(shotName), fullPage: true })
 
   expect(consoleErrors, `发现 console 错误:\n${consoleErrors.join('\n')}`).toEqual([])
 })

@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Moon, Radar, Sun } from 'lucide-react'
-import { toast, Toaster } from 'sonner'
+import { toast } from 'sonner'
+import { AppToaster } from '@/components/AppToaster'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
 import { EmitDrawer } from '@/components/EmitDrawer'
@@ -91,6 +92,7 @@ export function DesignPage() {
   )
   const [slice, setSlice] = useState<SliceKey>('fresh-air')
   const [enterKey, setEnterKey] = useState(0)
+  const [sampleExpiresAt] = useState(() => new Date(Date.now() + 765_000).toISOString())
   const reduceMotion = useReducedMotion()
 
   useEffect(() => {
@@ -271,7 +273,7 @@ export function DesignPage() {
         <p className="mb-3 text-xs text-text-secondary">
           横向滚动 · motion layoutId 弹簧指示条 · 毛玻璃背板（全站仅两处毛玻璃之一）
         </p>
-        <SliceBar value={slice} onChange={setSlice} />
+        <SliceBar value={slice} onChange={setSlice} className="rounded-card" />
         <p className="mt-2 text-xs text-text-secondary">
           当前选中：{SLICES.find((s) => s.key === slice)?.name}
         </p>
@@ -311,7 +313,7 @@ export function DesignPage() {
           landmark="3 号楼咖啡机旁"
           distance="约 500m"
           need={2}
-          remaining={765}
+          expiresAt={sampleExpiresAt}
           demo
           onJoin={() => toast.success('已回应（演示）')}
         />
@@ -323,22 +325,7 @@ export function DesignPage() {
         </p>
       </footer>
 
-      <Toaster
-        position="top-center"
-        theme={theme}
-        toastOptions={{
-          style: {
-            background: 'var(--surface)',
-            border: '1px solid var(--line)',
-            borderRadius: '999px',
-            color: 'var(--text)',
-            fontSize: '15px',
-            lineHeight: '22px',
-            boxShadow: 'none',
-            padding: '10px 20px',
-          },
-        }}
-      />
+      <AppToaster theme={theme} />
     </main>
   )
 }

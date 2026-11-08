@@ -6,10 +6,9 @@
  *
  * 说明：内存 store 是同步实现，"并发"以大量交错操作建模——
  * 按 70% 附近查询 / 15% 发信号 / 10% 回应 / 5% 接头消息 的比例混合 20k 次操作，
- * 逐操作记录延迟并统计 P50/P95/P99 与错误率；结果写入 reports/perf-2026-11-06.md。
+ * 逐操作记录延迟并统计 P50/P95/P99 与错误率；结果写入 test-results/perf-latest.md，
+ * 设置 GS_REPORT_DATE 时另归档为 reports/perf-<日期>.md（不覆盖已有归档，见 tests/report-output.ts）。
  */
-import { writeFileSync } from 'node:fs'
-import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 
 import { afterAll, describe, expect, it } from 'vitest'
@@ -21,6 +20,7 @@ import {
   createSeededStore,
   mulberry32,
 } from '../fixtures/virtual-users'
+import { REPORT_DATE, writeTextReport } from '../report-output'
 
 // ---------- 结果收集，afterAll 统一落盘 ----------
 
@@ -78,7 +78,7 @@ afterAll(() => {
   const w = reportData.workload
   const s = reportData.scale
   const lines: string[] = [
-    '# 性能测试报告 — 2026-11-06（M0 数据层）',
+    `# 性能测试报告 — ${REPORT_DATE ?? '未归档运行'}（数据层内存实现）`,
     '',
     '> 由 tests/perf/load.test.ts 在 `pnpm test` 运行时自动生成。',
     '> 环境：本机 Vitest（node environment），被测对象为进程内 `createMemoryStore`；未触达任何线上站点。',
@@ -124,8 +124,7 @@ afterAll(() => {
     '- 本压测不触网、不打线上站点，符合项目红线。',
     '',
   )
-  const dir = path.resolve(process.cwd(), 'reports')
-  writeFileSync(path.join(dir, 'perf-2026-11-06.md'), lines.join('\n'), 'utf8')
+  writeTextReport('perf-latest.md', (date) => `perf-${date}.md`, lines.join('\n'))
 })
 
 // ---------- 1. 混合负载 ----------

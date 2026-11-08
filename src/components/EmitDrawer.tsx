@@ -54,13 +54,13 @@ export function EmitDrawer({ trigger }: { trigger: ReactNode }) {
     <Drawer.Root open={open} onOpenChange={handleOpenChange} shouldScaleBackground={false}>
       <Drawer.Trigger asChild>{trigger}</Drawer.Trigger>
       <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 bg-overlay data-[state=closed]:animate-overlay-out data-[state=open]:animate-overlay-in" />
+        <Drawer.Overlay className="fixed inset-0 bg-overlay" />
         <Drawer.Content
           aria-describedby={undefined}
           className={cx(
             'fixed inset-x-0 bottom-0 mx-auto flex max-h-[85dvh] w-full max-w-[480px] flex-col outline-none',
+            // 进出场动画由 vaul 提供，时长在 index.css 按 DESIGN §6 改写（280ms / 220ms）
             'rounded-t-sheet border-t border-line bg-glass backdrop-blur-xl',
-            'data-[state=closed]:animate-sheet-out data-[state=open]:animate-sheet-in',
           )}
         >
           <div className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
@@ -99,14 +99,20 @@ export function EmitDrawer({ trigger }: { trigger: ReactNode }) {
 
             {step === 1 ? (
               <div className="space-y-4">
-                <textarea
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  rows={3}
-                  maxLength={NOTE_MAX}
-                  placeholder="此刻想说的一句话（40 字内）"
-                  className="focus-ring w-full resize-none rounded-card bg-subtle px-3 py-3 text-sm placeholder:text-text-secondary"
-                />
+                <div>
+                  <label htmlFor="emit-note" className="mb-2 block text-xs text-text-secondary">
+                    此刻想说的一句话（40 字内）
+                  </label>
+                  <textarea
+                    id="emit-note"
+                    value={message}
+                    onChange={(e) => setMessage(e.target.value)}
+                    rows={3}
+                    maxLength={NOTE_MAX}
+                    placeholder="例如：下楼买杯咖啡，有人拼单吗"
+                    className="focus-ring w-full resize-none rounded-card bg-subtle px-3 py-3 text-sm placeholder:text-text-secondary"
+                  />
+                </div>
                 <div>
                   <p className="mb-2 text-xs text-text-secondary">或者选一句短语</p>
                   <div className="flex flex-wrap gap-2">

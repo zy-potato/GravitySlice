@@ -17,10 +17,10 @@
   --surface: #ffffff;
   --subtle: rgba(0, 0, 0, 0.05);
   --text: #111111;
-  --text-secondary: #6b6b6b;
+  --text-secondary: #666666; /* 对 subtle 4.80 / bg 5.35 / surface 5.74（2026-11-07 设计审查 A-1） */
   --line: rgba(0, 0, 0, 0.06);
   --line-strong: rgba(0, 0, 0, 0.12);
-  --accent: #c2410c; /* 候选 A「信号橙」·待用户选定，见 docs/DESIGN.md */
+  --accent: #c2410c; /* A「信号橙」，用户 2026-11-06 选定，见 docs/DESIGN.md */
   --on-accent: #ffffff;
   --danger: #b91c1c;
   --on-danger: #ffffff;
@@ -45,7 +45,7 @@
   --on-danger: #0b0b0c;
   --overlay: rgba(0, 0, 0, 0.6);
   --glass: rgba(11, 11, 12, 0.72);
-  --focus-ring: #fb8c3c; /* 焦点环＝深色强调色，对 --bg 8.7:1 ≥ 3:1 */
+  --focus-ring: #fb8c3c; /* 焦点环＝深色强调色，对 --bg 实测 8.36:1 ≥ 3:1 */
 }
 
 /* ---------- 语义色变量：深色（跟随系统，未手动指定时） ---------- */
@@ -65,7 +65,7 @@
     --on-danger: #0b0b0c;
     --overlay: rgba(0, 0, 0, 0.6);
     --glass: rgba(11, 11, 12, 0.72);
-    --focus-ring: #fb8c3c; /* 焦点环＝深色强调色，对 --bg 8.7:1 ≥ 3:1 */
+    --focus-ring: #fb8c3c; /* 焦点环＝深色强调色，对 --bg 实测 8.36:1 ≥ 3:1 */
   }
 }
 
@@ -173,6 +173,43 @@
    2px 品牌焦点环 + 2px 页面底色偏移，保证环与相邻背景对比 ≥ 3:1。 */
 @utility focus-ring {
   @apply focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg focus-visible:outline-none;
+}
+
+/* vaul 运行时注入的抽屉样式（未分层，0.5s）会盖过 animate-sheet-* 工具类，这里按 DESIGN §6 改写时长：
+   抽屉进 280ms / 出 220ms，遮罩进 200ms / 出 160ms；曲线沿用 vaul 的 cubic-bezier(.32,.72,0,1)（= --ease-sheet）。
+   选择器比 vaul 设时长的 [data-vaul-drawer] / [data-vaul-overlay][data-vaul-snap-points=false] 更具体；拖拽松手的 transition 不动。 */
+[data-vaul-drawer][data-vaul-drawer-direction='bottom'] {
+  animation-duration: 280ms;
+}
+[data-vaul-drawer][data-vaul-drawer-direction='bottom'][data-state='closed'] {
+  animation-duration: 220ms;
+}
+[data-vaul-overlay][data-vaul-snap-points='false'][data-state] {
+  animation-duration: 200ms;
+}
+[data-vaul-overlay][data-vaul-snap-points='false'][data-state='closed'] {
+  animation-duration: 160ms;
+}
+
+/* 信号元信息行的前导分隔符「·」：装饰性，用 CSS 替代文本 '' 让它不进可访问树；
+   不支持替代文本语法的浏览器仍显示「·」（读屏可能念出，属可接受的退化） */
+.meta-item {
+  position: relative;
+  min-width: 0;
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+.meta-item::before {
+  position: absolute;
+  left: 0;
+  width: 16px;
+  text-align: center;
+  content: '·';
+}
+@supports (content: '·' / '') {
+  .meta-item::before {
+    content: '·' / '';
+  }
 }
 
 /* 尊重 prefers-reduced-motion：保留透明度变化，去掉位移与缩放 */

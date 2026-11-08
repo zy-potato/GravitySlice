@@ -240,6 +240,11 @@ export interface DataStore {
   seed(input: SeedInput): SeedResult
 }
 
+/** 内存实现专属能力：按 id 移除数据。站点实现不提供（演示数据不得进公共库）。 */
+export interface MemoryStorePrune {
+  prune(input: { signalIds?: string[]; visitorIds?: string[] }): void
+}
+
 export interface MemoryStoreOptions {
   now?: () => number
 }
@@ -279,7 +284,7 @@ function checkText(text: string, max: number, label: string): void {
   }
 }
 
-export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore {
+export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore & MemoryStorePrune {
   const now = options.now ?? ((): number => Date.now())
   const iso = (): string => new Date(now()).toISOString()
 
@@ -780,6 +785,33 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore {
       const record: Block = { blockerId: visitorId, blockedId: targetVisitorId, createdAt: iso() }
       blocks.set(key, record)
       return { ...record }
+    },
+
+    prune(input: { signalIds?: string[]; visitorIds?: string[] }): void {
+      const signalIds = new Set(input.signalIds ?? [])
+      const visitorIds = new Set(input.visitorIds ?? [])
+      for (const id of signalIds) signals.delete(id)
+      for (const [id, response] of responses) {
+        if (signalIds.has(response.signalId)) responses.delete(id)
+      }
+      const roomIds = new Set<string>()
+      for (const [id, room] of rooms) {
+        if (signalIds.has(room.signalId)) {
+          roomIds.add(id)
+          rooms.delete(id)
+        }
+      }
+      for (const [id, message] of messages) {
+        if (roomIds.has(message.roomId)) messages.delete(id)
+      }
+      for (const id of visitorIds) visitors.delete(id)
+      for (const [key, record] of blocks) {
+        if (visitorIds.has(record.blockerId) || visitorIds.has(record.blockedId)) blocks.delete(key)
+      }
+      for (const [id, report] of reports) {
+        const targets = report.targetType === 'signal' ? signalIds : visitorIds
+        if (targets.has(report.targetId)) reports.delete(id)
+      }
     },
 
     seed(input: SeedInput): SeedResult {

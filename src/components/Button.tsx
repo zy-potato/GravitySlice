@@ -1,12 +1,14 @@
 import type { ButtonHTMLAttributes } from 'react'
 import { clsx as cx } from 'clsx'
 
-type ButtonVariant = 'primary' | 'secondary' | 'text' | 'danger'
+type ButtonVariant = 'primary' | 'secondary' | 'text' | 'plain' | 'danger'
 
 const variantClass: Record<ButtonVariant, string> = {
   primary: 'bg-accent text-on-accent',
   secondary: 'bg-subtle text-text',
   text: 'text-text-secondary bg-transparent',
+  /** 无底色、主文字色：条内的主要操作 */
+  plain: 'text-text bg-transparent',
   danger: 'bg-danger text-on-danger',
 }
 

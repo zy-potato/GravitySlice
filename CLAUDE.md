@@ -25,6 +25,12 @@ React 19 + Vite + TypeScript strict + pnpm｜Tailwind v4（CSS-first，令牌在
 - 本地验证：tests 里写一个模仿站点数据库链式查询（select/eq/order/range/insert/update）的假数据库，直接调用 routes.mjs，跑和内存实现同一组契约测试。Qoder 部署前，站点代码必须已在本地全部测通。
 - 部署手册：docs/DEPLOY-QODER.md，写清在 Qoder 里粘贴的指令、建表、填密钥、发布、开公开访问、冒烟的每一步。
 
+## 为以后上线 App 留好路
+- src/data、src/lib、src/demo 写成与平台无关的 TypeScript：不引用 React、DOM、window。浏览器专属能力（定位、本机存储）只放在单独的适配文件里（如 src/lib/geolocation.ts、src/app/storage.ts），以后做 React Native/Expo App 时只替换这些适配文件。
+- 设计令牌以 docs/DESIGN.md 为准，数值写成平台无关的形式（色值、字号、间距、圆角、动效时长），方便以后搬到 App。
+- M4 做成可“添加到主屏幕”的 PWA（manifest、各尺寸图标、主题色），这是上线 App 之前的第一步。
+- 品牌图标候选在 design/brand/icon/，由用户选定后，前端在 M4 生成 favicon 与 PWA 图标。
+
 ## 常用命令
 - 验收四道：`pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`
 - 本地预览：`pnpm dev`（5173 端口）
@@ -35,7 +41,7 @@ React 19 + Vite + TypeScript strict + pnpm｜Tailwind v4（CSS-first，令牌在
 | 角色（agent） | 负责 | 可写目录 |
 | --- | --- | --- |
 | 负责人（主会话） | 拆任务、契约、协调、验收、提交 | docs/**（DESIGN.md、submission/ 除外）、根目录配置、index.html |
-| frontend-engineer | 页面、组件、样式、动效 | src/app/**、src/components/**、src/styles/**、public/**、docs/DESIGN.md |
+| frontend-engineer | 页面、组件、样式、动效、品牌素材落地（图标、PWA） | src/app/**、src/components/**、src/styles/**、public/**、design/**、docs/DESIGN.md |
 | backend-engineer | 数据层、距离与定位工具、演示模式、站点函数 | src/data/**、src/lib/**、src/demo/**、sites/** |
 | qa-engineer | 单测、E2E、本地性能、冒烟、测试报告 | tests/**、reports/** |
 | design-reviewer | 观感、交互、可访问性、动效审查 | reviews/design-*.md |
@@ -50,7 +56,14 @@ React 19 + Vite + TypeScript strict + pnpm｜Tailwind v4（CSS-first，令牌在
 | M2 发起与身份 | backend（sites/ 站点函数与建表 + src/data 站点模式 + 本地假数据库）+ frontend（访客进入、发起抽屉、两种模式切换） | qa → code-reviewer（重点）+ design-reviewer | local 模式完整可用；site 模式在本地假数据库下两个访客互相看到信号，并通过同一组契约测试 |
 | M3 回应与接头 | backend（回应流转、演示伙伴）+ frontend（回应、接头房间） | qa → design-reviewer + code-reviewer | 新访客 60 秒走完完整流程 |
 | M4 打磨与发布 | frontend/backend 修问题 + launch-manager（部署手册、清单与材料） | 两位审查员终审；用户在 Qoder 部署后 qa 冒烟 | 审查清零；部署手册演练无误；用户按手册在 Qoder 一次部署成功并开公开访问 |
-推进任一里程碑用 `/run-milestone M2` 这样的命令启动。
+M2–M4 已拆成小里程碑（M2-1 … M4-4），清单在 docs/STATUS.md「后续小里程碑切分」。一次会话只做一个：`/run-milestone M2-1`。额度中断或新开会话：`/continue`，按 docs/HANDOFF.md 接着做。
+
+## 省额度规则
+- 一次会话只做一个小里程碑，做完收尾并开新会话；不要在一个会话里连做多个。
+- 默认子智能体方式；只有 2 个以上开发任务能并行时才用团队方式。
+- 成员模型：frontend、design-reviewer、code-reviewer 跟随主会话模型；backend、qa、launch-manager 用 Sonnet。
+- 只读需要的文档章节；成员细节写进 reports/、reviews/，回复负责人只给交接五项。
+- 每次会话结束前必须更新 docs/HANDOFF.md 并 commit，额度快用完时优先做这一步。
 
 ## 红线
 - 坐标写入前吸附到约 200m 网格，查询原点吸附约 100m；界面只显示距离档位，任何数据视图不含坐标字段。

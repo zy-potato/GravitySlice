@@ -1,0 +1,155 @@
+/**
+ * prune 契约测试（docs/DATA.md §7.4，内存实现专属）。
+ *
+ * store 不暴露内部表，连带删除用「同 id 重建后观察行为」间接验证：
+ * - Response / MeetRoom：重建同 id 信号后 listResponses 为空、getMeetRoom 为 null；
+ * - MeetMessage：旧房间 id 已不可读；
+ * - Report：重建同 id 信号后再凑举报人，旧举报若残留会提前触发 3 人下架；
+ * - Block：重建同 id 访客后双方互相可见。
+ */
+import { describe, expect, it } from 'vitest'
+
+import { DataError, createMemoryStore, type EmitSignalInput } from '@/data/store'
+
+const T0 = Date.UTC(2026, 10, 7, 4, 0, 0)
+const ORIGIN = { lat: 31.2304, lng: 121.4737 }
+
+function setup() {
+  const store = createMemoryStore({ now: () => T0 })
+  for (const id of ['owner', 'r1', 'r2', 'r3', 'viewer']) store.ensureVisitor({ id, name: `访客${id}` })
+  const input: EmitSignalInput = {
+    slice: 'coffee',
+    lat: ORIGIN.lat,
+    lng: ORIGIN.lng,
+    placeLabel: '楼下咖啡店',
+    note: '来一杯',
+    need: 2,
+    ttlMinutes: 60,
+  }
+  const signal = store.emitSignal('owner', input)
+  return { store, signal, input }
+}
+
+/** 用 seed 以同一 id 重建信号（seed 允许显式 id） */
+function reseed(store: ReturnType<typeof createMemoryStore>, id: string, visitorId = 'owner') {
+  store.seed({
+    signals: [
+      {
+        id,
+        visitorId,
+        slice: 'coffee',
+        lat: ORIGIN.lat,
+        lng: ORIGIN.lng,
+        placeLabel: '楼下咖啡店',
+        note: '重建',
+        need: 2,
+        ttlMinutes: 60,
+      },
+    ],
+  })
+}
+
+describe('§7.4 prune', () => {
+  it('删除信号连带删除其 Response / MeetRoom / MeetMessage / Report', () => {
+    const { store, signal } = setup()
+    const resp = store.respond('r1', signal.id)
+    store.respond('r2', signal.id)
+    const room = store.accept('owner', resp.id)
+    store.sendMeetMessage('r1', room.id, '我到了')
+    store.report('r2', { targetType: 'signal', targetId: signal.id, reason: 'x' })
+    store.report('r3', { targetType: 'signal', targetId: signal.id, reason: 'x' })
+
+    store.prune({ signalIds: [signal.id] })
+
+    expect(store.getSignal('viewer', signal.id)).toBeNull()
+    expect(store.getSignal('owner', signal.id)).toBeNull()
+    expect(store.listMySignals('owner')).toEqual([])
+    expect(() => store.listMeetMessages('r1', room.id)).toThrow(DataError)
+
+    // 同 id 重建：旧回应、旧房间、旧举报都不应残留
+    reseed(store, signal.id)
+    expect(store.listResponses('owner', signal.id)).toEqual([])
+    expect(store.getMeetRoom('owner', signal.id)).toBeNull()
+    expect(store.getMeetRoom('r1', signal.id)).toBeNull()
+    expect(store.getSignal('viewer', signal.id)?.responseCount).toBe(0)
+    // 旧的 r2、r3 举报若残留，这一次 r1 举报会凑满 3 人触发 removed
+    store.report('r1', { targetType: 'signal', targetId: signal.id, reason: 'x' })
+    expect(store.getSignal('owner', signal.id)?.status).toBe('active')
+  })
+
+  it('删除访客连带删除其 Block 与指向它的 Report；其信号不受影响', () => {
+    const { store, signal } = setup()
+    store.block('viewer', 'owner')
+    const oldReport = store.report('r1', { targetType: 'visitor', targetId: 'owner', reason: 'x' })
+    expect(store.getNearbySignals('viewer', { slice: 'coffee', origin: ORIGIN, radiusMeters: 500 })).toEqual([])
+
+    store.prune({ visitorIds: ['owner'] })
+    expect(store.getVisitor('owner')).toBeNull()
+    expect(() => store.report('r1', { targetType: 'visitor', targetId: 'owner', reason: 'x' })).toThrow(DataError)
+
+    // 同 id 重建访客：拉黑已解除、旧举报已删除（重复举报得到新记录）
+    store.ensureVisitor({ id: 'owner', name: '新的发起人' })
+    const ids = store
+      .getNearbySignals('viewer', { slice: 'coffee', origin: ORIGIN, radiusMeters: 500 })
+      .map((s) => s.id)
+    expect(ids).toEqual([signal.id])
+    const newReport = store.report('r1', { targetType: 'visitor', targetId: 'owner', reason: 'x' })
+    expect(newReport.id).not.toBe(oldReport.id)
+  })
+
+  it('只删指定 id：其他信号、访客、拉黑、举报保持不变', () => {
+    const { store, signal } = setup()
+    store.ensureVisitor({ id: 'other', name: '其他人' })
+    const other = store.emitSignal('other', {
+      slice: 'coffee',
+      lat: ORIGIN.lat + 0.002,
+      lng: ORIGIN.lng,
+      placeLabel: '书店',
+      note: '',
+      need: 1,
+      ttlMinutes: 30,
+    })
+    store.block('r1', 'r2')
+    const keep = store.report('r3', { targetType: 'signal', targetId: other.id, reason: 'x' })
+
+    store.prune({ signalIds: [signal.id] })
+
+    expect(store.getSignal('viewer', other.id)).not.toBeNull()
+    expect(store.getVisitor('owner')).not.toBeNull()
+    expect(store.block('r1', 'r2').blockerId).toBe('r1')
+    expect(store.report('r3', { targetType: 'signal', targetId: other.id, reason: 'x' }).id).toBe(keep.id)
+  })
+
+  it('不存在的 id 静默忽略；重复调用幂等；空参数是空操作', () => {
+    const { store, signal } = setup()
+    expect(() => store.prune({ signalIds: ['nope'], visitorIds: ['nobody'] })).not.toThrow()
+    expect(() => store.prune({})).not.toThrow()
+    expect(store.getSignal('viewer', signal.id)).not.toBeNull()
+
+    store.prune({ signalIds: [signal.id], visitorIds: ['r3'] })
+    const afterOnce = {
+      signal: store.getSignal('viewer', signal.id),
+      r3: store.getVisitor('r3'),
+      owner: store.getVisitor('owner'),
+      nearby: store.getNearbySignals('viewer', { slice: 'coffee', origin: ORIGIN, radiusMeters: 5000 }),
+    }
+    store.prune({ signalIds: [signal.id], visitorIds: ['r3'] })
+    expect({
+      signal: store.getSignal('viewer', signal.id),
+      r3: store.getVisitor('r3'),
+      owner: store.getVisitor('owner'),
+      nearby: store.getNearbySignals('viewer', { slice: 'coffee', origin: ORIGIN, radiusMeters: 5000 }),
+    }).toEqual(afterOnce)
+    expect(afterOnce.signal).toBeNull()
+    expect(afterOnce.r3).toBeNull()
+    expect(afterOnce.owner).not.toBeNull()
+  })
+
+  it('删除后发起人可重新发信号（一人一信号不受已删除信号影响）', () => {
+    const { store, signal, input } = setup()
+    store.prune({ signalIds: [signal.id] })
+    const next = store.emitSignal('owner', input)
+    expect(next.status).toBe('active')
+    expect(store.listMySignals('owner').map((s) => s.id)).toEqual([next.id])
+  })
+})

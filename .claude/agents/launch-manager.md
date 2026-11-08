@@ -1,7 +1,7 @@
 ---
 name: launch-manager
 description: 引力切片的比赛交付负责人。负责发布前检查清单、作品介绍、演示视频分镜与旁白、提交用截图、README；M4 阶段或任何与比赛提交材料相关的任务交给它。不负责实际发布（发布由用户在 Qoder 里操作）。
-model: inherit
+model: sonnet
 skills:
   - writing-guidelines
 color: yellow

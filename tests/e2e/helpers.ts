@@ -1,0 +1,184 @@
+/**
+ * M1 广场 E2E 公共工具：零 console error 自动断言、定位模拟、隐私检查、截图落盘。
+ * 只访问本地 dev server（playwright.config.ts webServer），不触达任何线上站点。
+ */
+import path from 'node:path'
+
+import { test as base, expect, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
+
+import { snapToGrid } from '@/lib/grid'
+import { PLACES } from '@/lib/location'
+import { e2eArchiveDir } from '../report-output'
+
+/** 非网格的「精确」定位坐标：任何时刻都不应出现在 DOM / URL / 存储里 */
+export const PRECISE = { latitude: 31.23456, longitude: 121.47891 } as const
+
+/** §9.5 允许的全部 localStorage 键 */
+export const ALLOWED_KEYS = [
+  'gs.visitorId',
+  'gs.origin',
+  'gs.radius',
+  'gs.slice',
+  'gs.demoHidden',
+  'gs.demoBannerClosed',
+] as const
+
+/** 每个用例自动收集 console error / pageerror，结束时断言为空 */
+export const test = base.extend<{ consoleErrors: string[] }>({
+  consoleErrors: [
+    async ({ page }, use) => {
+      const errors: string[] = []
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') errors.push(`[console] ${msg.text()}`)
+      })
+      page.on('pageerror', (err) => errors.push(`[pageerror] ${String(err)}`))
+      await use(errors)
+      expect(errors, `发现 console 错误:\n${errors.join('\n')}`).toEqual([])
+    },
+    { auto: true },
+  ],
+})
+
+export { expect }
+
+export const rows = (page: Page) => page.locator('#plaza-panel li')
+export const demoRows = (page: Page) => rows(page).filter({ hasText: '演示' })
+export const locationButton = (page: Page) => page.getByRole('button', { name: /^当前位置：/ })
+/** 定位内联提示条（pending「浏览器在问…」/ waiting / denied / unavailable 四种文案） */
+export const notice = (page: Page) => page.getByRole('status').filter({ hasText: /浏览器在问|定位|先看/ })
+
+/** sonner 轻提示 */
+export const toasts = (page: Page) => page.locator('[data-sonner-toast]')
+
+/** 授予定位权限并设定坐标 */
+export async function grantGeolocation(context: BrowserContext, coords = PRECISE): Promise<void> {
+  await context.grantPermissions(['geolocation'])
+  await context.setGeolocation({ ...coords, accuracy: 30 })
+}
+
+/**
+ * 模拟「权限弹窗挂着很久」：包装 getCurrentPosition，把浏览器结果延迟 delayMs 才交给页面。
+ * mode=denied 时直接在 delayMs 后回调 PERMISSION_DENIED（模拟用户最终点了拒绝）。
+ */
+export async function delayGeolocation(
+  context: BrowserContext,
+  delayMs: number,
+  mode: 'granted' | 'denied',
+): Promise<void> {
+  await context.addInitScript(
+    ({ delay, denied }) => {
+      const proto = Geolocation.prototype
+      const original = proto.getCurrentPosition
+      proto.getCurrentPosition = function (success, error, options) {
+        if (denied) {
+          setTimeout(() => {
+            error?.({ code: 1, message: 'User denied Geolocation', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 })
+          }, delay)
+          return
+        }
+        original.call(
+          this,
+          (pos) => setTimeout(() => success(pos), delay),
+          (err) => setTimeout(() => error?.(err), delay),
+          options,
+        )
+      }
+    },
+    { delay: delayMs, denied: mode === 'denied' },
+  )
+}
+
+/** 打开首屏并点「进入」，返回点击时刻（ms） */
+export async function enter(page: Page): Promise<number> {
+  await page.goto('/')
+  const button = page.getByRole('button', { name: '进入' })
+  await expect(button).toBeVisible()
+  const clickedAt = Date.now()
+  await button.click()
+  return clickedAt
+}
+
+export async function readLocalStorage(page: Page): Promise<Record<string, string>> {
+  return page.evaluate(() => {
+    const out: Record<string, string> = {}
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i)
+      if (key !== null) out[key] = localStorage.getItem(key) ?? ''
+    }
+    return out
+  })
+}
+
+/** 当前列表的 [正文, 地标] 对（正文 = note || placeLabel） */
+export async function rowTexts(page: Page): Promise<{ message: string; landmark: string }[]> {
+  return rows(page).evaluateAll((items) =>
+    items.map((li) => {
+      const article = li.querySelector('article')
+      const message = article?.querySelector(':scope > div:first-child > p')?.textContent ?? ''
+      const landmark = article?.querySelector(':scope > div:nth-child(2) > p > span:first-child')?.textContent ?? ''
+      return { message: message.trim(), landmark: landmark.trim() }
+    }),
+  )
+}
+
+/**
+ * 隐私检查（§9.2 / §9.5）：
+ * 1) localStorage 只有 §9.5 的键；sessionStorage 为空；无 cookie；
+ * 2) gs.origin 是已知 placeId，或带 snapped:true 的 200m 网格不动点；
+ * 3) DOM（含属性）与 URL 不出现精确坐标数字串，也不出现网格坐标；
+ * 4) 可见文本里没有「像经纬度」的高精度数字。
+ */
+export async function assertPrivacy(page: Page, precise: { latitude: number; longitude: number } = PRECISE) {
+  const ls = await readLocalStorage(page)
+  for (const key of Object.keys(ls)) expect(ALLOWED_KEYS as readonly string[], `多余的 localStorage 键 ${key}`).toContain(key)
+  expect(await page.evaluate(() => sessionStorage.length)).toBe(0)
+  expect(await page.context().cookies()).toEqual([])
+
+  const forbidden = [String(precise.latitude), String(precise.longitude)]
+  const originRaw = ls['gs.origin']
+  if (originRaw !== undefined) {
+    const origin = JSON.parse(originRaw) as Record<string, unknown>
+    if ('placeId' in origin) {
+      expect(Object.keys(origin)).toEqual(['placeId'])
+      expect(PLACES.map((p) => p.id)).toContain(origin.placeId)
+    } else {
+      expect(Object.keys(origin).sort()).toEqual(['lat', 'lng', 'snapped'])
+      expect(origin.snapped).toBe(true)
+      const lat = origin.lat as number
+      const lng = origin.lng as number
+      const fixed = snapToGrid(lat, lng, 200)
+      expect(Math.abs(fixed.lat - lat)).toBeLessThan(1e-9)
+      expect(Math.abs(fixed.lng - lng)).toBeLessThan(1e-9)
+      // 网格值也不应出现在界面上
+      forbidden.push(String(lat), String(lng), lat.toFixed(5), lng.toFixed(5))
+    }
+  }
+  for (const value of Object.values(ls)) {
+    expect(value).not.toContain(String(precise.latitude))
+    expect(value).not.toContain(String(precise.longitude))
+  }
+
+  const html = await page.content()
+  const url = page.url()
+  for (const needle of forbidden) {
+    expect(html, `DOM 出现坐标 ${needle}`).not.toContain(needle)
+    expect(url, `URL 出现坐标 ${needle}`).not.toContain(needle)
+  }
+  const text = await page.evaluate(() => document.body.innerText)
+  expect(text, '可见文本出现疑似经纬度').not.toMatch(/\b(?:[1-9]\d?|1[0-7]\d)\.\d{4,}\b/)
+}
+
+/** 截图：设 GS_REPORT_DATE 时归档到 reports/e2e-<日期>/<名>-<project>.png，否则写 test-results/ */
+export async function shot(page: Page, testInfo: TestInfo, name: string, fullPage = false): Promise<string> {
+  const file = `${name}-${testInfo.project.name}.png`
+  const dir = e2eArchiveDir()
+  const target = dir ? path.join(dir, file) : testInfo.outputPath(file)
+  await page.screenshot({ path: target, fullPage })
+  return target
+}
+
+/** 记录计时：控制台输出（便于汇总进报告）+ 用例注解 */
+export function recordTiming(testInfo: TestInfo, label: string, ms: number): void {
+  testInfo.annotations.push({ type: 'timing', description: `${label}=${ms}ms` })
+  console.log(`[timing][${testInfo.project.name}] ${label} = ${ms} ms`)
+}

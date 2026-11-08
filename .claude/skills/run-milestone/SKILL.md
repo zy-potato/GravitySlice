@@ -1,34 +1,39 @@
 ---
 name: run-milestone
-description: 负责人用来推进一个里程碑（M1–M4）的完整流程：读状态、拆任务、组队、并行开发、测试、双审查、验收、提交、汇报。
-argument-hint: "[M1|M2|M3|M4]"
+description: 负责人推进一个小里程碑（如 M2-1、M3-2）的完整流程：读交接、拆任务、派成员、测试、审查、验收、提交、写交接。
+argument-hint: "[M2-1|M2-2|…|M4-4]"
 disable-model-invocation: true
 ---
-# 推进里程碑 $ARGUMENTS
+# 推进小里程碑 $ARGUMENTS
 
-你是负责人。严格按下面的顺序推进 $ARGUMENTS，每一步完成再进入下一步。
+你是负责人。本次会话只做 $ARGUMENTS，做完就收尾，不顺手开始下一个。
+
+## 0. 省额度规则（全程遵守）
+- 默认用子智能体方式；只有同时有 2 个以上开发任务能并行时才用团队方式。
+- 只读需要的：先读 docs/HANDOFF.md 和 docs/STATUS.md 里 $ARGUMENTS 那一行与“M2 前置”等相关段落；其他文档按需搜索对应章节，不整份通读，不把长文件内容贴进对话。
+- 派活提示写短：任务、要读的文档章节号、可写目录、验收命令、交接格式。不复述规范全文，成员会自己读 CLAUDE.md。
+- 成员把细节写进文件（reports/、reviews/），回给你的只要交接格式那五项。
+- 测试与复审只针对本轮改动：qa 只跑受影响的用例再跑一次全量，审查员复审时只看上一轮问题和本轮 git diff。
+- 返工最多两轮；第二轮还不过，停下来向用户说明，不硬磨。
 
 ## 1. 对齐
-- 读 CLAUDE.md、docs/STATUS.md（$ARGUMENTS 的范围、验收标准、任务表）、docs/DATA.md、docs/DECISIONS.md、上一轮 reports/ 与 reviews/ 的遗留项。
-- 如果上一个里程碑在 STATUS.md 里还不是“完成”，先停下来告诉用户还差什么。
-- 用三五行向用户复述：本轮目标、验收标准、不做什么、需要用户先决定的事。需要用户决定的事没定之前不派活。
+- 上一个小里程碑在 STATUS.md 里不是“完成”就停下来告诉用户。
+- 三五行向用户复述：目标、验收标准、不做什么、需要用户先定的事。用户确认后再派活。
 
 ## 2. 契约与任务
-- 先补齐 docs/DATA.md 中本轮要用的接口与数据结构，再在 STATUS.md 写任务表：编号、负责人、目录、产出、验收命令。
-- 每个任务只属于一个角色的目录（见 CLAUDE.md 目录归属）。跨目录的拆成两个任务并标明先后。
+- 本轮要用的接口与数据结构先在 docs/DATA.md 定好，再在 STATUS.md 的 $ARGUMENTS 下写任务表（编号、负责人、目录、产出、验收命令）。每个任务只属于一个角色的目录。
 
-## 3. 组队与开发
-- 按 CLAUDE.md 的「各里程碑阵容」选成员，只拉本轮需要的人。
-- 用智能体团队时：用对应 agent 类型创建队友，名字用 frontend、backend、qa、design、code、launch；用子智能体时：按任务调用对应 agent。
-- 派活提示里写清：任务编号、要读的文档章节、只能改的目录、验收命令、交接格式。成员看不到你的对话历史。
-- 前端与后端并行；前端在后端交付前用内存实现开发。你等成员交付，不替成员写代码。
+## 3. 开发
+- 只派表里列的成员。前端在后端交付前用内存实现开发。你等成员交付，不替成员写代码。
 
 ## 4. 验证
-- 开发完成后派 qa-engineer：补本轮 E2E 与单测，跑四道验收，写 reports/test-日期.md。
-- 然后并行派 design-reviewer 与 code-reviewer（没有界面改动时可不派 design-reviewer），各写一份 reviews/。
-- 任一份结论是“需修改/否决”：把问题按目录分给对应成员修，修完回到本步重新测试和复审。
+- qa-engineer 跑测试、写或追加 reports/test-日期.md。
+- 有界面改动派 design-reviewer，有数据/站点/隐私改动派 code-reviewer，报告写 reviews/。
+- 需修改：按目录退回对应成员，修完只复测、复审相关项。
 
-## 5. 验收与收尾
-- 你亲自运行 `pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`，并对照验收标准在本地预览里走一遍主流程。
-- 全部通过后：更新 STATUS.md（任务与里程碑状态）、DECISIONS.md（本轮决策），然后 `git add -A && git commit -m "$ARGUMENTS 完成：<一句话>"`。不 push。
-- 按汇报格式向用户汇报：本轮完成了什么（如何打开本地预览）｜验收结果｜截图与报告位置｜已确认 vs 待用户决定｜下一个里程碑的建议。
+## 5. 收尾（每次会话都必须做，额度快用完时优先做这一步）
+- 亲自跑 `pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`。
+- 更新 STATUS.md（任务与小里程碑状态）、DECISIONS.md（本轮决策）。
+- 重写 docs/HANDOFF.md：当前位置、已完成、未完成与卡点、下一步按顺序、未决事项。没做完也要写清楚停在哪。
+- `git add -A && git commit -m "$ARGUMENTS：<一句话>"`（没做完写“$ARGUMENTS 进行中：<停在哪>”）。不 push。
+- 向用户汇报：完成了什么（如何打开本地预览）｜验收结果｜待用户决定｜下一个小里程碑。

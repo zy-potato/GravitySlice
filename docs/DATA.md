@@ -2,7 +2,7 @@
 
 > 后端维护。`src/data/` 的实现必须符合本文档；代码与本文档不一致时，以本文档为准，改契约需负责人确认。
 > 界面代码不直接访问存储，只调用 `src/data` 导出的函数。内存实现与站点数据库实现必须通过同一组契约测试（tests/**，测试工程师负责）。
-> 更新日期：2026-11-06
+> 更新日期：2026-11-07
 
 ## 0. 总红线
 
@@ -350,6 +350,9 @@ export interface MemoryStorePrune {
 
 - 移除指定信号（连带其 `Response`/`MeetRoom`/`MeetMessage`/指向它的 `Report`）与指定访客（连带其 `Block`、指向它的 `Report`）。
 - 不存在的 id 静默忽略，重复调用结果一致（幂等）。
+- 2026-11-07 已在 `src/data/store.ts` 落地（此前仅有文档），`createMemoryStore` 返回类型为 `DataStore & MemoryStorePrune`。
+- **M3 前待定**：按本节字面，prune 访客不连带删除「该访客作为回应者」的 `Response`/`MeetRoom`。演示伙伴回应真实信号后若清理演示数据，会留下 responder 不存在的回应（显示「未知访客」且计入 `responseCount`）。M3 契约需补：prune 访客时连带删除其 Response、MeetRoom 及消息，以及该访客自己提交的 Report（code 审查 L-7）。
+- 界面不得调用 `seed`/`prune`：由 eslint `no-restricted-syntax` 规则在 `src/app/**`、`src/components/**` 强制（code 审查 L-3）。
 - 只供 `src/demo`（隐藏演示数据、切换原点重生成）与 `tests/**` 使用；**界面代码不得调用**，界面只依赖 `DataStore` 接口。
 - `src/data/index.ts` 的单例 `store` 类型即 `DataStore & MemoryStorePrune`；`src/demo` 通过可选 `store` 参数接收，缺省用单例。
 
@@ -379,15 +382,22 @@ export interface Place {
   lng: number
 }
 
-export const DEFAULT_PLACE: Place        // 上海人民广场 31.2304,121.4737（brief 指定默认城市坐标）
+export const DEFAULT_PLACE: Place        // 上海人民广场 31.2304,121.4737（brief 指定默认城市坐标），id 'sh-peoples-square'
 export const PLACES: readonly Place[]    // 手动可选地标，含 DEFAULT_PLACE；首项即默认
+export function findPlace(id: string): Place | undefined   // 2026-11-07 补充：按 gs.origin.placeId 找回地标
 
 export type LocationResult =
   | { status: 'granted'; lat: number; lng: number; accuracyMeters: number }
   | { status: 'denied' }                                  // PERMISSION_DENIED
-  | { status: 'unavailable'; message: string }            // 不支持 / 超时 / POSITION_UNAVAILABLE；message 可直接展示
+  | { status: 'unavailable'; message: string; timedOut?: true }  // 不支持 / 超时 / POSITION_UNAVAILABLE；message 可直接展示；超时兜底触发时带 timedOut
 
-export function requestLocation(options?: { timeoutMs?: number }): Promise<LocationResult>
+export type LateLocationResult = Extract<LocationResult, { status: 'granted' } | { status: 'denied' }>
+
+export function requestLocation(options?: {
+  timeoutMs?: number                                   // 缺省 4000
+  onLateResult?: (result: LateLocationResult) => void  // 2026-11-07 补充，见下方「迟到结果」
+  lateWindowMs?: number                                // 缺省 30000，从调用时刻起算
+}): Promise<LocationResult>
 ```
 
 规则：
@@ -395,6 +405,7 @@ export function requestLocation(options?: { timeoutMs?: number }): Promise<Locat
 - `requestLocation` **不抛异常**、不 reject，界面不需要 try/catch：拒绝 → `denied`，其余失败 → `unavailable`。
 - `timeoutMs` 缺省 **4000**：M1 验收要求「打开到看到信号 ≤10 秒」，定位最多占 4 秒，其余留给演示生成与渲染。超时按 `unavailable` 处理，不无限等待。
 - 返回的 `lat/lng` 是浏览器精确坐标，调用方必须立刻按 §9.2 吸附，之后不得再使用精确值。
+- **迟到结果（2026-11-07 补充）**：外层兜底到 `timeoutMs` 时照常 resolve `{ status: 'unavailable', timedOut: true, … }`，但**不放弃**浏览器的那次请求：若在 `lateWindowMs` 内浏览器才给出 granted（典型场景：评委看权限弹窗超过 4 秒才点「允许」）或 denied，就调用一次 `onLateResult`；未传 `onLateResult`、超出窗口或非 granted/denied 的迟到结果一律忽略。`onLateResult` 至多调用一次，且只在 promise 已因超时 resolve 之后才可能调用。界面拿到迟到的 granted 同样立即按 §9.2 吸附；若用户在此期间已手动选了地标，则丢弃。
 - `PLACES` 的坐标是公开地标中心点，不含任何个人位置信息；数量 6 个（覆盖上海/北京/深圳/广州，评委在各地拒绝定位后也能看到演示数据）。
 
 ### 9.2 坐标吸附红线（M1 起生效，对应 PRODUCT §7.1）
@@ -410,8 +421,11 @@ export interface DemoOptions {
   origin: { lat: number; lng: number }   // 已按 §9.2 吸附的访客原点
   count?: number                         // 缺省 30
   seed?: number                          // 缺省由 origin 派生：同一原点每次生成同一批演示信号
-  store?: DataStore                      // 缺省 `@/data` 单例；测试可注入独立内存 store
+  store?: DemoStore                      // 缺省 `@/data` 单例；测试可注入独立内存 store
 }
+
+/** 2026-11-07 补充：清理需要 prune，故 store 参数是内存实现专属类型 */
+export type DemoStore = DataStore & MemoryStorePrune
 
 export interface DemoResult {
   visitorIds: string[]
@@ -420,8 +434,14 @@ export interface DemoResult {
 }
 
 export function generateDemoSignals(options: DemoOptions): DemoResult
-export function clearDemoSignals(store?: DataStore): void
+export function clearDemoSignals(store?: DemoStore): void
 ```
+
+2026-11-07 实现登记（M1 #3）：
+- **时钟来源**：DemoOptions 不加 `now`。生成器先 seed 演示访客，以返回的 `visitor.createdAt`（由 store 注入时钟生成）作为「当前时间」推算 `createdAt`/`expiresAt`，因此与契约测试的假时钟一致。
+- **确定性**：mulberry32 PRNG，seed 由 `origin` 经 FNV-1a 派生；演示 id 形如 `demo-v-<seed36>-<i>` / `demo-s-<seed36>-<i>`；另导出 `seedFromOrigin`。
+- **清理范围**：模块按 store 记录自己生成过的 id，`clearDemoSignals` 只 prune 这些。
+- **剩余时间不续期**：剩余时间在生成时刻确定（6–88 分钟，每切片第 0 条 >30 分钟），之后自然倒计时、到期消失；前端只在原点变化或页面重新加载时重新生成，**不在轮询时重新生成**（重新生成会让倒计时回跳，显得假）。
 
 分布契约（可被测试逐条断言，`count=30` 时）：
 
@@ -451,7 +471,7 @@ export function clearDemoSignals(store?: DataStore): void
 3. 演示注入：`gs.demoHidden !== true` 时 `generateDemoSignals({ origin })`。
 4. 查询：`getNearbySignals(visitorId, { slice, origin, radiusMeters })` → 渲染列表（距离档位、倒计时、演示标签）。
 5. 刷新：每 **15 秒**重复第 4 步（`document.hidden` 时跳过）；切片/半径变更立即重复第 4 步；原点变更（重新定位、换地标）回到第 3 步。
-6. 错误：`DataError` → sonner 展示 `reason` + 列表区内联错误状态（可重试）；定位失败 → 内联提示，不用弹窗打断。
+6. 错误：`DataError` → 列表区内联错误状态（展示 `reason`，可重试）；仅当列表已有数据、后台轮询失败时（用户可能看不到列表区）保留旧列表并用 sonner 展示 `reason`，同一错误不在同屏出现两遍（2026-11-07 设计审查 D-3）。定位失败 → 内联提示，不用弹窗打断。
 
 ### 9.5 本地持久化键（前端维护，只用 localStorage）
 
