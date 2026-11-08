@@ -24,6 +24,7 @@ color: green
 - 隐私用例：遍历界面数据与 DOM，不出现坐标字段或高精度经纬度。
 - M2 起：站点实现的契约测试用 tests 里的假数据库直接调用 sites/functions/routes.mjs，与内存实现跑同一组用例；E2E 分别覆盖 VITE_DATA_MODE=local 和 site（site 模式连本地假后端）。
 - 不对线上站点做压测；性能测试只在本地。发布后只做一次无痕窗口冒烟。
+- 性能报告只写当天日期的新文件：`GS_REPORT_DATE=<今天> pnpm test` 生成 reports/perf-<今天>.md；不改、不覆盖任何旧日期的 perf 报告，不设 GS_REPORT_OVERWRITE。当天文件已存在时在测试报告里引用它即可。
 
 # 报告（reports/test-日期.md）
 通过/失败总表｜失败用例与复现｜性能数据｜截图路径｜结论：可以交付 / 不可以交付。按 CLAUDE.md 的交接格式回复负责人。

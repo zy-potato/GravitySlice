@@ -1,14 +1,14 @@
 # STATUS.md — 里程碑与任务状态
 
 > 由负责人维护。成员说「完成」不算完成：负责人亲自跑验收命令通过后才算。
-> 更新日期：2026-11-07
+> 更新日期：2026-11-08
 
 ## 里程碑
 
 | 里程碑 | 内容 | 验收标准 | 状态 |
 | --- | --- | --- | --- |
 | M0 验证与规范 | 最小站点验证 4 个问题；文档体系；DESIGN.md 与 /design 展示页；DATA.md；100 虚拟用户测试数据 | 用户选定强调色；验证结论写入 DECISIONS.md；审查通过 | **完成**（强调色=用户选定 A 信号橙；验证结论已入 DECISIONS.md；审查复核=可合并；四道验收 typecheck/lint/test 43·43/e2e 2·2 全绿） |
-| M1 广场与演示模式 | 首屏、定位与默认城市、切片栏、附近列表、演示信号、空状态 | 新访客 10 秒内看到附近信号（无痕窗口打开本地预览） | **进行中**（2026-11-06 启动；范围不含发起/回应/接头房间，不发布站点） |
+| M1 广场与演示模式 | 首屏、定位与默认城市、切片栏、附近列表、演示信号、空状态 | 新访客 10 秒内看到附近信号（无痕窗口打开本地预览） | **完成**（2026-11-08：design 复核=可合并、code 审查=可合并；四道验收 typecheck/lint/test 119·119/e2e 62·62 全绿；未发布站点） |
 | M2 发起与身份 | 访客一键进入、发起抽屉、一人一信号；sites/ 站点函数与建表；src/data 站点模式；local/site 两种模式切换 | local 模式完整可用；site 模式在本地假数据库下两个访客能互相看到对方的信号，站点实现通过同一组契约测试 | 未开始 |
 | M3 回应与接头 | 回应、同意/婉拒、接头房间、演示伙伴 | 新访客 60 秒走完完整流程 | 未开始 |
 | M4 打磨与发布 | 审查问题清零、docs/DEPLOY-QODER.md 部署手册、用户在 Qoder 按手册部署并开公开访问、冒烟测试、录 1–2 分钟演示视频 | 无痕窗口打开站点链接可完整体验；用户确认后提交 | 未开始 |
@@ -36,12 +36,12 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | DATA.md 补齐 M1 接口 + STATUS 拆分 | 负责人 | docs/DATA.md、docs/STATUS.md | §9.1–9.5 契约、M1 任务表 | 负责人自审 | 完成 |
 | 2 | index.html Geist `preload`（M0 遗留低优先级） | 负责人 | index.html | 字体预加载 | typecheck/lint | 完成（index.html 已含 `/fonts/Geist-Variable.woff2` preload，与 @font-face 路径一致） |
-| 3 | 定位工具 + 演示信号生成 | 后端 | src/lib/location.ts、src/lib/geolocation.ts、src/demo/** | `PLACES`/`DEFAULT_PLACE`/`requestLocation`/`generateDemoSignals`/`clearDemoSignals` | 符合 §9.1–9.3（分布契约可断言）；typecheck/lint 绿 | 已交付（2026-11-07，含 #3b 定位迟到结果；待 qa 与审查；契约补充已登记 DATA.md §9.1、§9.3、§7.4） |
-| 4 | 首屏 + 广场页 + 定位流程 + 各状态 | 前端 | src/app/**、src/components/**、src/styles/** | `/` 首屏与广场、半径切换、演示提示条、空/错误状态、地标选择 | 数据只经 `src/data`；符合 §9.2/§9.4/§9.5；截图自查 + typecheck/lint | 已交付（2026-11-07，含 #4b 迟到授权自动切换；待 qa 与审查） |
-| 5 | M0 遗留前端低优先级项（textarea label、SliceBar 键盘语义、SignalCard 倒计时随 prop 更新） | 前端 | src/components/** | 三处修复 | 审查复核 | 已交付（2026-11-07，待审查复核） |
-| 6 | M1 E2E + 演示数据单测 | 测试 | tests/**、reports/** | 有定位/拒绝定位都看到演示信号、切片隔离、10 秒计时、手机+桌面两尺寸；§9.3 分布契约单测 | `pnpm test && pnpm test:e2e` 全绿 + 报告 | 完成（2026-11-07：单测 99/99、E2E 30/30；报告 reports/test-2026-11-07.md；F-1/F-2/F-3 已派 frontend 修） |
-| 7 | 审查广场页截图、演示标识、定位失败体验 | 审查员 | reviews/** | review 报告 | 结论：可合并/需修改/否决 | 进行中（code 审查已派；design 审查待 F-1~F-3 修完） |
-| 8 | 负责人亲自跑四道验收 + 汇报 | 负责人 | — | 验收结果、预览地址、截图 | typecheck/lint/test/e2e 全过 | 待办 |
+| 3 | 定位工具 + 演示信号生成 | 后端 | src/lib/location.ts、src/lib/geolocation.ts、src/demo/** | `PLACES`/`DEFAULT_PLACE`/`requestLocation`/`generateDemoSignals`/`clearDemoSignals` | 符合 §9.1–9.3（分布契约可断言）；typecheck/lint 绿 | 完成（含 #3b 定位迟到结果；契约补充已登记 DATA.md §9.1、§9.3、§7.4） |
+| 4 | 首屏 + 广场页 + 定位流程 + 各状态 | 前端 | src/app/**、src/components/**、src/styles/** | `/` 首屏与广场、半径切换、演示提示条、空/错误状态、地标选择 | 数据只经 `src/data`；符合 §9.2/§9.4/§9.5；截图自查 + typecheck/lint | 完成（含 #4b 迟到授权自动切换；design 审查 A-1/A-2/D-1/D-2/C-1/B-1/B-2/A-3 已修并复核通过） |
+| 5 | M0 遗留前端低优先级项（textarea label、SliceBar 键盘语义、SignalCard 倒计时随 prop 更新） | 前端 | src/components/** | 三处修复 | 审查复核 | 完成 |
+| 6 | M1 E2E + 演示数据单测 | 测试 | tests/**、reports/** | 有定位/拒绝定位都看到演示信号、切片隔离、10 秒计时、手机+桌面两尺寸；§9.3 分布契约单测 | `pnpm test && pnpm test:e2e` 全绿 + 报告 | 完成（2026-11-07：单测 99/99、E2E 30/30；报告 reports/test-2026-11-07.md；2026-11-08 回归：单测 119/119、E2E 62/62，F-1 已修；F-2/F-3 → M4-1） |
+| 7 | 审查广场页截图、演示标识、定位失败体验 | 审查员 | reviews/** | review 报告 | 结论：可合并/需修改/否决 | 完成（code 可合并 reviews/code-2026-11-07-m1.md；design 复核可合并 reviews/design-2026-11-07-m1.md 末节） |
+| 8 | 负责人亲自跑四道验收 + 汇报 | 负责人 | — | 验收结果、预览地址、截图 | typecheck/lint/test/e2e 全过 | 完成（2026-11-08） |
 
 ## 后续小里程碑切分（2026-11-08 用户确认：每个小里程碑控制在一次会话内完成）
 
@@ -49,7 +49,7 @@
 
 | 小里程碑 | 范围 | 成员 | 验收标准 | 状态 |
 | --- | --- | --- | --- | --- |
-| M2-1 契约与访客身份 | 负责人定稿 DATA.md 的 M2 部分（访客身份、发信号、站点接口清单、防三角定位频控方案——解决“M2 前置”第 1 条）；访客一键进入与本机身份（代号、头像） | backend、frontend | 契约定稿；新访客点“进入”获得代号头像并在刷新后保留；四道验收绿 | 未开始 |
+| M2-1 契约与访客身份 | 负责人定稿 DATA.md 的 M2 部分（访客身份、发信号、站点接口清单、防三角定位频控方案——解决“M2 前置”第 1 条）；访客一键进入与本机身份（代号、头像）；顺手修 M1 design 复核 N-1（pending 提示延迟约 800ms 再显示）、N-2（「附近」不断行） | backend、frontend | 契约定稿；新访客点“进入”获得代号头像并在刷新后保留；四道验收绿 | 未开始 |
 | M2-2 发起信号（local 模式） | 发起抽屉三步走通、一人一信号、敏感词提示、发出后出现在广场 | frontend、backend（如需补数据层）、qa | 发起到上墙 ≤3 步；E2E 覆盖一人一信号与敏感词；design 审查可合并 | 未开始 |
 | M2-3 站点后端 | sites/ 下 routes.mjs、index.ts 薄壳、migrations/*.sql；本地假数据库；站点实现跑通同一组契约测试；落实“M2 前置”第 2 条 | backend、qa | 契约测试对内存与站点两种实现全绿；code 审查可合并 | 未开始 |
 | M2-4 site 模式与双访客 | src/data 站点模式适配器（fetch /api）、VITE_DATA_MODE 切换、加载与错误状态；本地起假后端 | backend、frontend、qa | site 模式下两个浏览器互相看到信号；local 模式不受影响；code + design 审查可合并 → **M2 完成** | 未开始 |
@@ -57,7 +57,7 @@
 | M3-2 接头房间 | 房间页、快捷短语与短消息、结束后只读、只对双方可见 | frontend、backend、qa | E2E 覆盖房间全流程与只读 | 未开始 |
 | M3-3 演示伙伴与 60 秒全流程 | 演示伙伴自动同意与回复、访客发起后被回应、提示动效 | backend、frontend、qa | 新访客 60 秒走完完整流程（计时 E2E）；design 审查可合并 | 未开始 |
 | M3-4 站点补齐回应与接头 | sites/ 增加回应、接头路由与表；site 模式接入 | backend、qa | 两种实现契约测试全绿；code 审查可合并 → **M3 完成** | 未开始 |
-| M4-1 打磨与品牌 | 清掉所有审查遗留项（含 F-2、F-3、/design 不进生产包）；图标落地为 favicon 与 PWA（manifest、各尺寸图标；已定方案 A，成品直接用 design/brand/icon/final/） | frontend、design-reviewer | 审查遗留清零；可添加到主屏幕 | 未开始 |
+| M4-1 打磨与品牌 | 清掉所有审查遗留项（含 F-2、F-3、M1 design 复核 N-3 不可用条按钮挤压、原报告延后的 A-4~A-7/B-3/B-4/D-3/D-4、index.css 无用的 sheet/overlay 动画令牌、/design 不进生产包）；图标落地为 favicon 与 PWA（manifest、各尺寸图标；已定方案 A，成品直接用 design/brand/icon/final/） | frontend、design-reviewer | 审查遗留清零；可添加到主屏幕 | 未开始 |
 | M4-2 部署准备 | docs/DEPLOY-QODER.md 与发布检查清单；两种模式 pnpm build；负责人按手册在本地演练 | launch-manager、backend | 手册可照做；演练无误 | 未开始 |
 | M4-3 比赛材料 | 作品介绍、演示视频分镜与旁白、提交截图、README | launch-manager | 材料齐全，评委 30 秒看懂 | 未开始 |
 | M4-4 部署与冒烟 | 用户在 Qoder 按手册部署并开公开访问；qa 无痕冒烟；两位审查员终审 | qa、design-reviewer、code-reviewer | 无痕窗口打开站点链接可完整体验 → **M4 完成** | 未开始 |

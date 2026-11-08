@@ -1,0 +1,676 @@
+[
+  [
+    "A1.contrast.webkit.light",
+    {
+      "radioInactive(on subtle)": 4.8,
+      "radioActive(on pill/surface)": 15.77,
+      "countRow": 5.35,
+      "rowMeta": 5.74,
+      "sliceTabInactive": 5.36,
+      "bannerText": 5.74,
+      "textSecondary": "#666666"
+    }
+  ],
+  [
+    "A2.pill.webkit.light",
+    {
+      "rows": 4,
+      "dTop": 2,
+      "dBottom": 2,
+      "dLeft": 0,
+      "dW": 0,
+      "btnH": 44,
+      "pillH": 40
+    }
+  ],
+  [
+    "A2.targets<44.webkit.light",
+    []
+  ],
+  [
+    "A2.afterArrow.webkit.light",
+    {
+      "rows": 5,
+      "dTop": 2,
+      "dBottom": 2,
+      "dLeft": 0,
+      "dW": 0,
+      "btnH": 44,
+      "pillH": 40
+    }
+  ],
+  [
+    "A1.contrast.webkit.dark",
+    {
+      "radioInactive(on subtle)": 6.03,
+      "radioActive(on pill/surface)": 15.18,
+      "countRow": 7.17,
+      "rowMeta": 6.58,
+      "sliceTabInactive": 7.17,
+      "bannerText": 6.58,
+      "textSecondary": "#9c9c9c"
+    }
+  ],
+  [
+    "A2.pill.webkit.dark",
+    {
+      "rows": 4,
+      "dTop": 2,
+      "dBottom": 2,
+      "dLeft": 0,
+      "dW": 0,
+      "btnH": 44,
+      "pillH": 40
+    }
+  ],
+  [
+    "A2.targets<44.webkit.dark",
+    []
+  ],
+  [
+    "A2.afterArrow.webkit.dark",
+    {
+      "rows": 5,
+      "dTop": 2,
+      "dBottom": 2,
+      "dLeft": 0,
+      "dW": 0,
+      "btnH": 44,
+      "pillH": 40
+    }
+  ],
+  [
+    "A1.contrast.chromium.light",
+    {
+      "radioInactive(on subtle)": 4.8,
+      "radioActive(on pill/surface)": 15.77,
+      "countRow": 5.35,
+      "rowMeta": 5.74,
+      "sliceTabInactive": 5.36,
+      "bannerText": 5.74,
+      "textSecondary": "#666666"
+    }
+  ],
+  [
+    "A2.pill.chromium.light",
+    {
+      "rows": 4,
+      "dTop": 2,
+      "dBottom": 2,
+      "dLeft": 0,
+      "dW": 0,
+      "btnH": 44,
+      "pillH": 40
+    }
+  ],
+  [
+    "A2.targets<44.chromium.light",
+    []
+  ],
+  [
+    "A2.afterArrow.chromium.light",
+    {
+      "rows": 5,
+      "dTop": 2,
+      "dBottom": 2,
+      "dLeft": 0,
+      "dW": 0,
+      "btnH": 44,
+      "pillH": 40
+    }
+  ],
+  [
+    "A1.contrast.chromium.dark",
+    {
+      "radioInactive(on subtle)": 6.03,
+      "radioActive(on pill/surface)": 15.18,
+      "countRow": 7.17,
+      "rowMeta": 6.58,
+      "sliceTabInactive": 7.17,
+      "bannerText": 6.58,
+      "textSecondary": "#9c9c9c"
+    }
+  ],
+  [
+    "A2.pill.chromium.dark",
+    {
+      "rows": 4,
+      "dTop": 2,
+      "dBottom": 2,
+      "dLeft": 0,
+      "dW": 0,
+      "btnH": 44,
+      "pillH": 40
+    }
+  ],
+  [
+    "A2.targets<44.chromium.dark",
+    []
+  ],
+  [
+    "A2.afterArrow.chromium.dark",
+    {
+      "rows": 5,
+      "dTop": 2,
+      "dBottom": 2,
+      "dLeft": 0,
+      "dW": 0,
+      "btnH": 44,
+      "pillH": 40
+    }
+  ],
+  [
+    "F1.denied.webkit",
+    {
+      "n": 24,
+      "misaligned": 0,
+      "firstBad": []
+    }
+  ],
+  [
+    "D1.denied.webkit",
+    {
+      "barText": "没拿到定位权限，先看「上海 · 人民广场」附近。 /  / 换个地方",
+      "barH": 66,
+      "placeOneLine": true,
+      "firstRowTop": 361,
+      "overflowX": 0
+    }
+  ],
+  [
+    "F1.denied.webkit.after5km",
+    {
+      "rows": 5,
+      "dTop": 2,
+      "dBottom": 2,
+      "dLeft": 0,
+      "dW": 0,
+      "btnH": 44,
+      "pillH": 40
+    }
+  ],
+  [
+    "F1.unavailable.webkit",
+    {
+      "n": 23,
+      "misaligned": 0,
+      "firstBad": []
+    }
+  ],
+  [
+    "D1.unavailable.webkit",
+    {
+      "barText": "定位失败，先看「上海 · 人民广场」附近。 /  / 重试 / 换个地方",
+      "barH": 86,
+      "placeOneLine": true,
+      "firstRowTop": 381,
+      "overflowX": 0
+    }
+  ],
+  [
+    "F1.unavailable.webkit.after5km",
+    {
+      "rows": 5,
+      "dTop": 2,
+      "dBottom": 2,
+      "dLeft": 0,
+      "dW": 0,
+      "btnH": 44,
+      "pillH": 40
+    }
+  ],
+  [
+    "F1.late.webkit",
+    {
+      "n": 129,
+      "misaligned": 0,
+      "firstBad": []
+    }
+  ],
+  [
+    "D1.late-after.webkit",
+    {
+      "barText": null,
+      "barH": null,
+      "placeOneLine": null,
+      "firstRowTop": 283,
+      "overflowX": 0
+    }
+  ],
+  [
+    "D1.late-after.webkit.label",
+    "当前位置附近"
+  ],
+  [
+    "F1.denied.chromium",
+    {
+      "n": 23,
+      "misaligned": 0,
+      "firstBad": []
+    }
+  ],
+  [
+    "D1.denied.chromium",
+    {
+      "barText": "没拿到定位权限，先看「上海 · 人民广场」附近。 /  / 换个地方",
+      "barH": 66,
+      "placeOneLine": false,
+      "firstRowTop": 361,
+      "overflowX": 0
+    }
+  ],
+  [
+    "F1.denied.chromium.after5km",
+    {
+      "rows": 5,
+      "dTop": 2,
+      "dBottom": 2,
+      "dLeft": 0,
+      "dW": 0,
+      "btnH": 44,
+      "pillH": 40
+    }
+  ],
+  [
+    "F1.unavailable.chromium",
+    {
+      "n": 23,
+      "misaligned": 0,
+      "firstBad": []
+    }
+  ],
+  [
+    "D1.unavailable.chromium",
+    {
+      "barText": "定位失败，先看「上海 · 人民广场」附近。 /  / 重试 / 换个地方",
+      "barH": 86,
+      "placeOneLine": false,
+      "firstRowTop": 381,
+      "overflowX": 0
+    }
+  ],
+  [
+    "F1.unavailable.chromium.after5km",
+    {
+      "rows": 5,
+      "dTop": 2,
+      "dBottom": 2,
+      "dLeft": 0,
+      "dW": 0,
+      "btnH": 44,
+      "pillH": 40
+    }
+  ],
+  [
+    "F1.late.chromium",
+    {
+      "n": 128,
+      "misaligned": 0,
+      "firstBad": []
+    }
+  ],
+  [
+    "D1.late-after.chromium",
+    {
+      "barText": null,
+      "barH": null,
+      "placeOneLine": null,
+      "firstRowTop": 283,
+      "overflowX": 0
+    }
+  ],
+  [
+    "D1.late-after.chromium.label",
+    "当前位置附近"
+  ],
+  [
+    "D2.timeline.webkit.375.light(ms,text,barH,firstRowTop)",
+    [
+      [
+        284,
+        "浏览器在问能不能用你的位置。不理它也行，几秒后先看「上海 · 人民广场」附近。 /  / 换个地方",
+        86,
+        null
+      ],
+      [
+        4315,
+        "还在等定位授权，先看「上海 · 人民广场」附近，授权后自动切换。 /  / 换个地方",
+        86,
+        381
+      ]
+    ]
+  ],
+  [
+    "D2.label.webkit.375",
+    "上海 · 人民广场"
+  ],
+  [
+    "D2.timeline.webkit.375.dark(ms,text,barH,firstRowTop)",
+    [
+      [
+        280,
+        "浏览器在问能不能用你的位置。不理它也行，几秒后先看「上海 · 人民广场」附近。 /  / 换个地方",
+        86,
+        null
+      ],
+      [
+        4310,
+        "还在等定位授权，先看「上海 · 人民广场」附近，授权后自动切换。 /  / 换个地方",
+        86,
+        381
+      ]
+    ]
+  ],
+  [
+    "D2.label.webkit.375",
+    "上海 · 人民广场"
+  ],
+  [
+    "D2.timeline.webkit.1280.light(ms,text,barH,firstRowTop)",
+    [
+      [
+        294,
+        "浏览器在问能不能用你的位置。不理它也行，几秒后先看「上海 · 人民广场」附近。 /  / 换个地方",
+        66,
+        null
+      ],
+      [
+        4324,
+        "还在等定位授权，先看「上海 · 人民广场」附近，授权后自动切换。 /  / 换个地方",
+        66,
+        361
+      ]
+    ]
+  ],
+  [
+    "D2.label.webkit.1280",
+    "上海 · 人民广场"
+  ],
+  [
+    "D2.timeline.chromium.375.light(ms,text,barH,firstRowTop)",
+    [
+      [
+        332,
+        "浏览器在问能不能用你的位置。不理它也行，几秒后先看「上海 · 人民广场」附近。 /  / 换个地方",
+        86,
+        null
+      ],
+      [
+        4344,
+        "还在等定位授权，先看「上海 · 人民广场」附近，授权后自动切换。 /  / 换个地方",
+        86,
+        381
+      ]
+    ]
+  ],
+  [
+    "D2.label.chromium.375",
+    "上海 · 人民广场"
+  ],
+  [
+    "D2.timeline.chromium.1280.light(ms,text,barH,firstRowTop)",
+    [
+      [
+        313,
+        "浏览器在问能不能用你的位置。不理它也行，几秒后先看「上海 · 人民广场」附近。 /  / 换个地方",
+        66,
+        null
+      ],
+      [
+        4340,
+        "还在等定位授权，先看「上海 · 人民广场」附近，授权后自动切换。 /  / 换个地方",
+        66,
+        361
+      ]
+    ]
+  ],
+  [
+    "D2.label.chromium.1280",
+    "上海 · 人民广场"
+  ],
+  [
+    "D2.grantedFlash.webkit",
+    {
+      "mutationsWithBar": 1,
+      "first": [
+        404,
+        "浏览器在问能不能用你的位"
+      ],
+      "last": [
+        404,
+        "浏览器在问能不能用你的位"
+      ]
+    }
+  ],
+  [
+    "D2.grantedFlash.webkit.barNow",
+    {
+      "barText": null,
+      "barH": null,
+      "placeOneLine": null,
+      "firstRowTop": 283,
+      "overflowX": 0
+    }
+  ],
+  [
+    "D2.grantedFlash.chromium",
+    {
+      "mutationsWithBar": 1,
+      "first": [
+        403,
+        "浏览器在问能不能用你的位"
+      ],
+      "last": [
+        403,
+        "浏览器在问能不能用你的位"
+      ]
+    }
+  ],
+  [
+    "D2.grantedFlash.chromium.barNow",
+    {
+      "barText": null,
+      "barH": null,
+      "placeOneLine": null,
+      "firstRowTop": 283,
+      "overflowX": 0
+    }
+  ],
+  [
+    "C1.open.webkit",
+    {
+      "state": "open",
+      "drawer": [
+        "slideFromBottom",
+        "0.28s",
+        "cubic-bezier(0.32, 0.72, 0, 1)"
+      ],
+      "overlay": [
+        "fadeIn",
+        "0.2s"
+      ],
+      "classes": "no animate-*"
+    }
+  ],
+  [
+    "C1.open.settledAfterMs.webkit",
+    253
+  ],
+  [
+    "C1.close.webkit",
+    {
+      "state": "closed",
+      "drawer": [
+        "slideToBottom",
+        "0.22s",
+        "cubic-bezier(0.32, 0.72, 0, 1)"
+      ],
+      "overlay": [
+        "fadeOut",
+        "0.16s"
+      ],
+      "classes": "no animate-*"
+    }
+  ],
+  [
+    "C1.close.unmountedAfterMs.webkit",
+    225
+  ],
+  [
+    "C1.focusAfterClose.webkit",
+    "BODY"
+  ],
+  [
+    "C1.open.chromium",
+    {
+      "state": "open",
+      "drawer": [
+        "slideFromBottom",
+        "0.28s",
+        "cubic-bezier(0.32, 0.72, 0, 1)"
+      ],
+      "overlay": [
+        "fadeIn",
+        "0.2s"
+      ],
+      "classes": "no animate-*"
+    }
+  ],
+  [
+    "C1.open.settledAfterMs.chromium",
+    263
+  ],
+  [
+    "C1.close.chromium",
+    {
+      "state": "closed",
+      "drawer": [
+        "slideToBottom",
+        "0.22s",
+        "cubic-bezier(0.32, 0.72, 0, 1)"
+      ],
+      "overlay": [
+        "fadeOut",
+        "0.16s"
+      ],
+      "classes": "no animate-*"
+    }
+  ],
+  [
+    "C1.close.unmountedAfterMs.chromium",
+    213
+  ],
+  [
+    "C1.focusAfterClose.chromium",
+    "当前位置：上海 · 人民广场，点按更换"
+  ],
+  [
+    "B1.focusAfterEnter.webkit",
+    "H1 \"引力切片\" outline=none"
+  ],
+  [
+    "B1.nextTab.webkit",
+    "下楼放风"
+  ],
+  [
+    "B1.focusAfterEnter.chromium",
+    "H1 \"引力切片\" outline=none"
+  ],
+  [
+    "B1.nextTab.chromium",
+    "当前位置：当前位置附近，点按更换"
+  ],
+  [
+    "B1.returningVisitor.focus",
+    "BODY"
+  ],
+  [
+    "B2.supportsAltText.webkit",
+    true
+  ],
+  [
+    "B2.pseudoContent.webkit",
+    "\"·\" / \"\""
+  ],
+  [
+    "B2.ariaSnapshot.row.webkit",
+    "- listitem:\n  - article:\n    - paragraph: 花坛那边有只猫，一起去看看\n    - text: 还剩 53 分钟\n    - paragraph: 公司楼下花坛边 ， 约 500m ， 还缺 1 人\n    - text: 演示"
+  ],
+  [
+    "B2.ariaSnapshot.banner.webkit",
+    "- note \"演示模式说明\":\n  - paragraph: 演示模式 ： 附近标着「演示」的信号是为你生成的示例，只在这台设备上，可在页面底部隐藏。\n  - button \"关闭演示模式提示\""
+  ],
+  [
+    "B2.supportsAltText.chromium",
+    true
+  ],
+  [
+    "B2.pseudoContent.chromium",
+    "\"·\" / \"\""
+  ],
+  [
+    "B2.ariaSnapshot.row.chromium",
+    "- listitem:\n  - article:\n    - paragraph: 花坛那边有只猫，一起去看看\n    - text: 还剩 53 分钟\n    - paragraph: 公司楼下花坛边 ， 约 500m ， 还缺 1 人\n    - text: 演示"
+  ],
+  [
+    "B2.ariaSnapshot.banner.chromium",
+    "- note \"演示模式说明\":\n  - paragraph: 演示模式 ： 附近标着「演示」的信号是为你生成的示例，只在这台设备上，可在页面底部隐藏。\n  - button \"关闭演示模式提示\""
+  ],
+  [
+    "B2.cdpAX.chromium",
+    [
+      "演示模式说明",
+      " · 4 条",
+      "演示模式",
+      "：",
+      "，",
+      "，",
+      "还缺 ",
+      "，",
+      "，",
+      "还缺 ",
+      "，",
+      "，",
+      "还缺 ",
+      "，",
+      "，",
+      "还缺 "
+    ]
+  ],
+  [
+    "A3.rows.webkit",
+    [
+      "人民广场地铁站十四号口旁边那家便利店门口 /  / 还剩 25 分钟 /  / 100m 内 / ， / 还缺 2 人",
+      "下班之后想找个人一起去楼下那家新开的咖啡店坐一坐聊聊天 /  / 还剩 4:00 /  / 人民广场地铁站十四号口旁边那家便利店门口 / ， / 100m 内 / ， / 还缺 2 人",
+      "透口气 /  / 还剩 40 分钟 /  / 东门 / ， / 100m 内 / ， / 还缺 2 人 /  / 演示",
+      "买瓶水顺便散个步 /  / 还剩 1 小时 14 分 /  / 公司楼下花坛边 / ， / 约 500m / ， / 还缺 1 人 /  / 演示"
+    ]
+  ],
+  [
+    "A3.emptyNoteRow.webkit.landmarkCount",
+    [
+      1,
+      1,
+      0,
+      0
+    ]
+  ],
+  [
+    "A3.rows.chromium",
+    [
+      "人民广场地铁站十四号口旁边那家便利店门口 /  / 还剩 25 分钟 /  / 100m 内 / ， / 还缺 2 人",
+      "下班之后想找个人一起去楼下那家新开的咖啡店坐一坐聊聊天 /  / 还剩 4:00 /  / 人民广场地铁站十四号口旁边那家便利店门口 / ， / 100m 内 / ， / 还缺 2 人",
+      "透口气 /  / 还剩 40 分钟 /  / 东门 / ， / 100m 内 / ， / 还缺 2 人 /  / 演示",
+      "买瓶水顺便散个步 /  / 还剩 1 小时 14 分 /  / 公司楼下花坛边 / ， / 约 500m / ， / 还缺 1 人 /  / 演示"
+    ]
+  ],
+  [
+    "A3.emptyNoteRow.chromium.landmarkCount",
+    [
+      1,
+      1,
+      0,
+      0
+    ]
+  ]
+]

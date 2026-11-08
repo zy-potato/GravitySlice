@@ -270,3 +270,17 @@ test('触控目标普查（非阻断，结果写入用例注解）', async ({ pa
   testInfo.annotations.push({ type: 'touch-targets', description: JSON.stringify(small) })
   console.log(`[touch][${testInfo.project.name}] <44px: ${JSON.stringify(small)}`)
 })
+
+test('可访问树：信号卡元信息行与演示提示条的 ariaSnapshot 不含装饰分隔符「·」', async ({ page }) => {
+  await enter(page)
+  await expect(demoRows(page).first()).toBeVisible({ timeout: 10_000 })
+  const banner = page.getByRole('note', { name: '演示模式说明' })
+  await expect(banner).toBeVisible()
+  expect(await banner.ariaSnapshot()).not.toContain('·')
+  const count = await rows(page).count()
+  expect(count).toBeGreaterThan(0)
+  for (let i = 0; i < count; i += 1) {
+    const snap = await rows(page).nth(i).ariaSnapshot()
+    expect(snap, `第 ${i + 1} 行可访问树含「·」:\n${snap}`).not.toContain('·')
+  }
+})
