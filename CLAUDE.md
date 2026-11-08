@@ -9,6 +9,7 @@
 - docs/PRODUCT.md 产品规格 · docs/ARCHITECTURE.md 技术与目录 · docs/DATA.md 数据契约
 - docs/DESIGN.md 设计规范 · docs/DECISIONS.md 决策记录（含 Qoder 站点能力验证结论）
 - docs/brief.md 最初的方案文档
+- docs/CHANGES-*.md 用户提出的需求变更单：未并入前，与 PRODUCT.md 等旧条款冲突时以变更单为准（例如“广场”取代了 PRODUCT.md 中“不做动态流”）
 代码与文档不一致时以文档为准；改文档由负责人拍板。
 
 ## 技术基线
