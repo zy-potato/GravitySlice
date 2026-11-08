@@ -1,7 +1,7 @@
 ---
 name: frontend-engineer
 description: 引力切片的前端与体验设计工程师。负责页面、组件、样式、动效和 docs/DESIGN.md；凡是改界面、做页面、调视觉与交互的任务都交给它。
-model: inherit
+model: opus
 skills:
   - impeccable
   - emil-design-eng

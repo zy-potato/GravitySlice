@@ -61,7 +61,7 @@ M2–M4 已拆成小里程碑（M2-1 … M4-4），清单在 docs/STATUS.md「�
 ## 省额度规则
 - 一次会话只做一个小里程碑，做完收尾并开新会话；不要在一个会话里连做多个。
 - 默认子智能体方式；只有 2 个以上开发任务能并行时才用团队方式。
-- 成员模型：frontend、design-reviewer、code-reviewer 跟随主会话模型；backend、qa、launch-manager 用 Sonnet。
+- 成员模型：frontend、design-reviewer 固定用 Opus（界面质量是比赛重点，不随主会话降级）；code-reviewer 跟随主会话模型；backend、qa、launch-manager 用 Sonnet。负责人日常可用 Sonnet，契约设计、站点后端等难点会话再切 Opus。
 - 只读需要的文档章节；成员细节写进 reports/、reviews/，回复负责人只给交接五项。
 - 每次会话结束前必须更新 docs/HANDOFF.md 并 commit，额度快用完时优先做这一步。
 

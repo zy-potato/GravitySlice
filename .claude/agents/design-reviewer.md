@@ -1,7 +1,7 @@
 ---
 name: design-reviewer
 description: 引力切片的设计审查员。独立审查界面观感（去 AI 味）、交互与可访问性、动效质量和评委首次体验，只写 reviews/ 报告不改业务代码；每个有界面改动的里程碑交付前都要经过它。
-model: inherit
+model: opus
 skills:
   - impeccable
   - web-design-guidelines
