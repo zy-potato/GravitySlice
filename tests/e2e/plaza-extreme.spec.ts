@@ -109,9 +109,9 @@ test('120 条最坏情况信号：列表不撑破、无横向滚动、倒计时�
 
   const layout = await page.evaluate(() => {
     const doc = document.documentElement
-    const panel = document.querySelector('#plaza-panel')!.getBoundingClientRect()
+    const panel = document.querySelector('#nearby-panel')!.getBoundingClientRect()
     const problems: string[] = []
-    document.querySelectorAll('#plaza-panel li').forEach((li, i) => {
+    document.querySelectorAll('#nearby-panel li').forEach((li, i) => {
       const box = li.getBoundingClientRect()
       if (box.left < panel.left - 0.5 || box.right > panel.right + 0.5) problems.push(`row ${i} 超出面板`)
       li.querySelectorAll('article *').forEach((el) => {

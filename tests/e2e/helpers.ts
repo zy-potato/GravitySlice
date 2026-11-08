@@ -41,7 +41,12 @@ export const test = base.extend<{ consoleErrors: string[] }>({
 
 export { expect }
 
-export const rows = (page: Page) => page.locator('#plaza-panel li')
+export const rows = (page: Page) => page.locator('#nearby-panel li')
+/** 视口 ≥1024 时无演示提示条，说明移到右栏 complementary「位置与玩法」 */
+export const wide = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1024
+export const railDemo = (page: Page) =>
+  page.getByRole('complementary', { name: '位置与玩法' }).getByRole('region', { name: '演示模式' })
+
 export const demoRows = (page: Page) => rows(page).filter({ hasText: '演示' })
 export const locationButton = (page: Page) => page.getByRole('button', { name: /^当前位置：/ })
 /** 定位内联提示条（pending「浏览器在问…」/ waiting / denied / unavailable 四种文案） */

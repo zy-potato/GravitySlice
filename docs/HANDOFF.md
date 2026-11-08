@@ -3,22 +3,27 @@
 > 新会话只需读：本文件 + docs/STATUS.md 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
 ## 当前位置（2026-11-08 更新）
-- 小里程碑：**M1.5-1 导航、桌面布局与图标**（未开始）。用 `/run-milestone M1.5-1` 启动。
-- 用户 2026-11-08 验收 M1 后提出 5 条需求，见 docs/CHANGES-2026-11-08.md；已在 STATUS.md 插入 M1.5-1、M1.5-2、M3.5-1、M3.5-2，并调整 M2-2、M3-2、M4-1。原 M2-1 顺延到 M1.5-2 之后。
-- M1 已完成并提交：design 复核「可合并」、code 审查「可合并」，四道验收全绿（单测 119/119、E2E 62/62）。
+- 小里程碑：**M1.5-2 同城与自选位置**（未开始）。用 `/run-milestone M1.5-2` 启动。
+- M1.5-1 导航、桌面布局与图标 **已完成并提交**：design 复核「可合并」，四道验收全绿（单测 119/119、E2E 88/88）。
+
+## 已完成（M1.5-1）
+- 路由 `/` 附近、`/plaza` 广场（占位）、`/messages` 消息（占位）、`/me` 我的（占位）；未知路径立即回 `/`；首屏无导航。
+- 外壳 src/app/shell/（AppRoot 持有原点/半径/选位置抽屉，ShellContext 共享；AppShell 三种宽度；RightRail 右栏）；`src/app/plaza` 已改名 `src/app/nearby`。
+- 「发起」M2-2 前打开说明抽屉（ComposeInfoDrawer）；M2-2 要把它替换为真正的发起抽屉。
+- 抽屉实底并与中栏对齐（src/components/sheet.ts，改外壳列宽须同步）；焦点进抽屉、关闭还焦点（useReturnFocus）。
+- 图标：public/favicon.svg（随深浅色）、public/apple-touch-icon.png（四角不透明），BrandMark/BrandLockup 组件。
+- `--site-badge-reserve` 令牌（默认 0）：发布后若 Qoder AI 标识压住底部导航，只改这一个值——M4 写进部署手册。
 
 ## 下一步（按顺序）
-0. 先做 M1.5-1、M1.5-2（见 STATUS.md 与 CHANGES-2026-11-08.md），再回到下面的 M2-1 步骤。
-1. 负责人：定稿 DATA.md 的 M2 部分（访客身份、发信号、站点接口清单、防三角定位频控方案——解决 STATUS.md「M2 前置」第 1 条）。涉及数据结构与隐私，定稿前先问用户。
-2. backend + frontend：访客一键进入与本机身份（代号、头像），刷新后保留。
-3. frontend 顺手修 M1 design 复核遗留：N-1（pending 提示延迟约 800ms 再显示，避免已授权用户看到错误文案闪一下）、N-2（等待文案「附近」不断行）。改法见 reviews/design-2026-11-07-m1.md 末节「复核结论（2026-11-08）」。
-4. qa → 审查 → 负责人四道验收 → commit → 更新本文件为 M2-2。
+1. M1.5-2：先由负责人更新 DATA.md（半径「同城」50km、新档位 2-5km/5-10km/10km+、src/lib/places/ 约 8 城地点表、最近使用存储键、同城演示数据），再派 backend → frontend（位置抽屉四块；右栏位置卡与附近页共用 ShellContext）→ qa → code-reviewer + design-reviewer。见 CHANGES-2026-11-08.md 变更 1、2。
+2. 然后 M2-1（契约与访客身份，含 N-1/N-2 小修），步骤见 STATUS.md。
 
 ## 约定提醒
 - 性能报告只写当天日期的新文件（`GS_REPORT_DATE=<今天>`），不改旧报告（已写入 qa-engineer.md 与 DECISIONS.md）。
 - 5173 端口可能被别的会话的 dev server 占用；审查员可用 5174。
 
 ## 未决事项
-- 图标已定方案 A（见 DECISIONS.md），成品在 design/brand/icon/final/，M1.5-1 接入 favicon 与品牌标识，M4-1 做 PWA。
+- 图标已接入（M1.5-1）；PWA manifest 与各尺寸图标在 M4-1。
 - 用户已决定（见 CHANGES-2026-11-08.md 末节）：广场做完整版（图文 + 视频，对齐小红书/Instagram/X，比赛版不接正式审核）；地图选点赛后再做；时间充足。广场已拆为 M3.5-1~M3.5-4。
-- 低优先级遗留（N-3、F-2、F-3、A-4~A-7、B-3、B-4、D-3、D-4 theme-color）已排进 M4-1。
+- 低优先级遗留（M1：N-3、F-2、F-3、A-4~A-7、B-3、B-4、D-3、D-4 theme-color；M1.5-1：R-1、A-6~A-8、C-1）已排进 M4-1。
+- 本机 5173 端口可能有残留 dev server（成员会话起的），需要时可关掉。

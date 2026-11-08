@@ -1,13 +1,26 @@
-import { Route, BrowserRouter, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { DesignPage } from '@/app/design/DesignPage'
-import { HomeRoute } from '@/app/home/HomeRoute'
+import { NearbyPage } from '@/app/nearby/NearbyPage'
+import { MePlaceholder, MessagesPlaceholder, PlazaPlaceholder } from '@/app/placeholder/PlaceholderPage'
+import { AppRoot } from '@/app/shell/AppRoot'
 
+/**
+ * 路由（PRODUCT §7）：`/` 附近、`/plaza` 广场、`/messages` 消息、`/me` 我的；`/design` 内部规范页不走外壳。
+ * 新访客打开四个页面中的任何一页都先看到首屏，进入后停在原本要去的那一页；未知路径不论有没有访客都立即回到 `/`。
+ */
 export function App() {
   return (
     <BrowserRouter>
       <Routes>
         <Route path="/design" element={<DesignPage />} />
-        <Route path="*" element={<HomeRoute />} />
+        {/* 通配跳转放在外壳之外：新访客打开未知路径也立即 replace 回 /，再由首屏判断（K-1） */}
+        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route element={<AppRoot />}>
+          <Route index element={<NearbyPage />} />
+          <Route path="plaza" element={<PlazaPlaceholder />} />
+          <Route path="messages" element={<MessagesPlaceholder />} />
+          <Route path="me" element={<MePlaceholder />} />
+        </Route>
       </Routes>
     </BrowserRouter>
   )

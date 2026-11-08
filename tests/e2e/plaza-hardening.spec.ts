@@ -21,6 +21,8 @@ import {
   shot,
   test,
   toasts,
+  wide,
+  railDemo,
 } from './helpers'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -183,7 +185,7 @@ test('键盘：聚焦「进入」按 Enter，进入广场后焦点落在 h1', as
   await page.goto('/')
   await page.getByRole('button', { name: '进入' }).focus()
   await page.keyboard.press('Enter')
-  const h1 = page.getByRole('heading', { level: 1, name: '引力切片' })
+  const h1 = page.getByRole('heading', { level: 1, name: '附近' })
   await expect(h1).toBeFocused()
   await expect(demoRows(page).first()).toBeVisible({ timeout: 10_000 })
   // 焦点落在标题后 Tab 继续进入页面控件（记录落点，供报告核对）
@@ -193,10 +195,9 @@ test('键盘：聚焦「进入」按 Enter，进入广场后焦点落在 h1', as
     return el ? `${el.tagName.toLowerCase()} ${el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 20) ?? ''}` : 'none'
   })
   console.log(`[keyboard][${test.info().project.name}] Tab after h1 -> ${next}`)
-  // chromium：下一个是位置按钮；WebKit 默认 Tab 只走表单控件与显式 tabindex 的元素（Safari 系统偏好），
+  // chromium 1280：位置按钮已挪到右栏，下一个是切片 tab「下楼放风」；WebKit 默认 Tab 只走表单控件与显式 tabindex 的元素（Safari 系统偏好），
   // 会跳过普通 button，落到 tabIndex=0 的当前切片 tab。两者都是标题之后的第一个页面控件。
-  if (test.info().project.name === 'desktop') await expect(locationButton(page)).toBeFocused()
-  else await expect(page.getByRole('tab', { name: '下楼放风' })).toBeFocused()
+  await expect(page.getByRole('tab', { name: '下楼放风' })).toBeFocused()
 })
 
 test.describe('半径控件', () => {
@@ -247,8 +248,10 @@ test.describe('半径控件', () => {
     }
     assertStable(await collect(500), '进入后')
     await expect(notice(page)).toBeVisible()
-    await page.getByRole('button', { name: '关闭演示模式提示' }).click()
-    assertStable(await collect(400), '关闭提示条后')
+    if (!wide(page)) {
+      await page.getByRole('button', { name: '关闭演示模式提示' }).click()
+      assertStable(await collect(400), '关闭提示条后')
+    }
     // 切换半径时选中块滑到新选项（动画结束后对齐）
     await page.getByRole('radio', { name: '5km' }).click()
     await page.waitForTimeout(500)
@@ -274,9 +277,13 @@ test('触控目标普查（非阻断，结果写入用例注解）', async ({ pa
 test('可访问树：信号卡元信息行与演示提示条的 ariaSnapshot 不含装饰分隔符「·」', async ({ page }) => {
   await enter(page)
   await expect(demoRows(page).first()).toBeVisible({ timeout: 10_000 })
-  const banner = page.getByRole('note', { name: '演示模式说明' })
-  await expect(banner).toBeVisible()
-  expect(await banner.ariaSnapshot()).not.toContain('·')
+  if (wide(page)) {
+    expect(await railDemo(page).ariaSnapshot()).not.toContain('·')
+  } else {
+    const banner = page.getByRole('note', { name: '演示模式说明' })
+    await expect(banner).toBeVisible()
+    expect(await banner.ariaSnapshot()).not.toContain('·')
+  }
   const count = await rows(page).count()
   expect(count).toBeGreaterThan(0)
   for (let i = 0; i < count; i += 1) {

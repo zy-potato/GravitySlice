@@ -16,6 +16,8 @@ import {
   rows,
   shot,
   test,
+  wide,
+  railDemo,
 } from './helpers'
 
 const tab = (page: Page, name: string) => page.getByRole('tab', { name })
@@ -56,7 +58,7 @@ test('切片隔离：切换 tab 后列表只含该切片（6 个切片逐一验�
   await selectRadius(page, '5km')
   for (const slice of SLICES) {
     await selectTab(page, slice.name)
-    await expect(page.locator('#plaza-panel')).toHaveAttribute('aria-labelledby', `slice-tab-${slice.key}`)
+    await expect(page.locator('#nearby-panel')).toHaveAttribute('aria-labelledby', `slice-tab-${slice.key}`)
     await expectOnlySlice(page, slice.key)
     await expect(rows(page)).toHaveCount(5)
   }
@@ -140,7 +142,12 @@ test('隐藏演示 → 空状态 → 恢复；隐藏状态刷新后保持', asyn
   await assertPrivacy(page)
 })
 
-test('演示提示条关闭后刷新仍关闭', async ({ page }) => {
+test('演示提示条关闭后刷新仍关闭（≥1024 无提示条，右栏有演示说明）', async ({ page }) => {
+  if (wide(page)) {
+    await expect(page.getByRole('note', { name: '演示模式说明' })).toHaveCount(0)
+    await expect(railDemo(page)).toContainText('演示')
+    return
+  }
   const banner = page.getByRole('note', { name: '演示模式说明' })
   await expect(banner).toBeVisible()
   await expect(banner).toContainText('演示模式')

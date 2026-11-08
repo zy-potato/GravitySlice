@@ -67,7 +67,7 @@ export function SliceBar({ value, onChange, panelId, className }: SliceBarProps)
             tabIndex={active ? 0 : -1}
             onClick={() => select(slice.key)}
             className={cx(
-              'relative flex h-11 min-w-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] px-3',
+              'relative flex h-11 min-w-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] px-3 lg:px-2 xl:px-3',
               'text-sm whitespace-nowrap transition-colors duration-micro',
               'focus-ring',
               active ? 'font-medium text-text' : 'text-text-secondary',
@@ -84,7 +84,7 @@ export function SliceBar({ value, onChange, panelId, className }: SliceBarProps)
                 layoutId="slice-indicator"
                 layoutDependency={value}
                 transition={spring}
-                className="absolute inset-x-3 -bottom-[5px] h-[2px] rounded-full bg-accent"
+                className="absolute inset-x-3 -bottom-[5px] h-[2px] rounded-full bg-accent lg:inset-x-2 xl:inset-x-3"
               />
             ) : null}
           </button>

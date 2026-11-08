@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { requestLocation, type LateLocationResult } from '@/lib/geolocation'
 import { snapToGrid } from '@/lib/grid'
@@ -49,7 +49,7 @@ export function restoreOrigin(): Origin | null {
 
 /**
  * 定位流程（DATA §9.4 第 2 步）：granted 立即吸附；denied/unavailable 给出原因，
- * 并回落到记忆值或默认地标，绝不阻塞广场。
+ * 并回落到记忆值或默认地标，绝不阻塞附近页。
  */
 export function useOrigin(initial: () => Origin | null) {
   const [origin, setOrigin] = useState<Origin | null>(initial)
@@ -110,5 +110,6 @@ export function useOrigin(initial: () => Origin | null) {
     setNotice(null)
   }, [])
 
-  return { origin, locating, notice, locate, choosePlace }
+  // 引用稳定：外壳把它放进 context，只有这五项变化时消费方才重渲染
+  return useMemo(() => ({ origin, locating, notice, locate, choosePlace }), [origin, locating, notice, locate, choosePlace])
 }

@@ -1,6 +1,6 @@
 import { DataError, store, type NearbySignal, type RadiusMeters, type SliceKey } from '@/data'
 import { clearDemoSignals, generateDemoSignals } from '@/demo'
-import type { GridPoint } from '@/app/plaza/useOrigin'
+import type { GridPoint } from '@/app/nearby/useOrigin'
 
 export type FeedState =
   | { status: 'loading' }
@@ -37,7 +37,7 @@ function sameParams(a: FeedParams, b: FeedParams) {
 }
 
 /**
- * 广场数据源（DATA §9.4 第 3–5 步），React 之外的小型外部 store：
+ * 附近页数据源（DATA §9.4 第 3–5 步），React 之外的小型外部 store：
  * 原点或「隐藏演示」变化时重建 / 清理演示信号；参数变化立即重查；每 15 秒轮询一次，页面隐藏时跳过、回到前台补查。
  * 参数未变的重复 update 不触发查询（StrictMode 双调用、无关重渲染都会合流成一次）。
  * 当前数据层是同步内存实现，查询不会交叠；M2 切站点实现时在 refresh 里补请求序号。

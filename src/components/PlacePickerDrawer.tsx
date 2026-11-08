@@ -1,7 +1,8 @@
 import { Check, LocateFixed } from 'lucide-react'
 import { Drawer } from 'vaul'
-import { clsx as cx } from 'clsx'
 import type { Place } from '@/lib/location'
+import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
+import { useReturnFocus } from '@/components/useReturnFocus'
 
 export interface PlacePickerDrawerProps {
   open: boolean
@@ -27,16 +28,15 @@ export function PlacePickerDrawer({
   onPick,
   onLocate,
 }: PlacePickerDrawerProps) {
+  const returnFocus = useReturnFocus(open)
   return (
-    <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false}>
+    <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
-          className={cx(
-            'fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[85dvh] w-full max-w-[480px] flex-col outline-none',
-            // 进出场动画由 vaul 提供，时长在 index.css 按 DESIGN §6 改写（280ms / 220ms）
-            'rounded-t-sheet border-t border-line bg-glass backdrop-blur-xl',
-          )}
+          onCloseAutoFocus={returnFocus}
+          // 进出场动画由 vaul 提供，时长在 index.css 按 DESIGN §6 改写（280ms / 220ms）；实底、对齐中栏见 sheet.ts
+          className={`${SHEET_POSITION} ${SHEET_SURFACE}`}
         >
           <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
 

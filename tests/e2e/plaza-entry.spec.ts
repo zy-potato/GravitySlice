@@ -18,6 +18,8 @@ import {
   rows,
   shot,
   test,
+  wide,
+  railDemo,
 } from './helpers'
 
 const TEN_SECONDS = 10_000
@@ -42,7 +44,12 @@ test.describe('新访客 10 秒看到附近信号', () => {
     // 定位成功：显示「当前位置附近」、无定位提示条、演示提示条在
     await expect(locationButton(page)).toHaveAccessibleName(/当前位置附近/)
     await expect(notice(page)).toHaveCount(0)
-    await expect(page.getByRole('note', { name: '演示模式说明' })).toBeVisible()
+    if (wide(page)) {
+      await expect(page.getByRole('note', { name: '演示模式说明' })).toHaveCount(0)
+      await expect(railDemo(page)).toContainText('演示')
+    } else {
+      await expect(page.getByRole('note', { name: '演示模式说明' })).toBeVisible()
+    }
     // 每行有距离档位与倒计时
     const first = rows(page).first()
     await expect(first).toContainText(/100m 内|约 200m|约 500m|约 1km|1–2km|2km 外/)

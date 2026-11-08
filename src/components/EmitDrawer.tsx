@@ -60,7 +60,7 @@ export function EmitDrawer({ trigger }: { trigger: ReactNode }) {
           className={cx(
             'fixed inset-x-0 bottom-0 mx-auto flex max-h-[85dvh] w-full max-w-[480px] flex-col outline-none',
             // 进出场动画由 vaul 提供，时长在 index.css 按 DESIGN §6 改写（280ms / 220ms）
-            'rounded-t-sheet border-t border-line bg-glass backdrop-blur-xl',
+            'rounded-t-sheet border-t border-line bg-bg',
           )}
         >
           <div className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />

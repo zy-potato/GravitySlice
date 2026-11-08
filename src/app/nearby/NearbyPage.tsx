@@ -1,18 +1,18 @@
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { ChevronDown, CloudOff, MapPin, Radar } from 'lucide-react'
 import { toast } from 'sonner'
 import type { NearbySignal, RadiusMeters, SliceKey } from '@/data'
-import { DEFAULT_PLACE, PLACES } from '@/lib/location'
+import { DEFAULT_PLACE } from '@/lib/location'
 import { storage } from '@/app/storage'
-import { createNearbyFeed, type FeedState } from '@/app/plaza/nearbyFeed'
-import type { useOrigin } from '@/app/plaza/useOrigin'
+import { createNearbyFeed, type FeedState } from '@/app/nearby/nearbyFeed'
+import { locationLabelOf, useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
 import { DemoBanner } from '@/components/DemoBanner'
 import { EmptyState } from '@/components/EmptyState'
 import { formatDistanceBand, formatRadius } from '@/components/format'
 import { LocateNoticeBar } from '@/components/LocateNoticeBar'
-import { PlacePickerDrawer } from '@/components/PlacePickerDrawer'
+import { PageHeader } from '@/components/PageHeader'
 import { RadiusSwitch } from '@/components/RadiusSwitch'
 import { SignalCard } from '@/components/SignalCard'
 import { SignalListSkeleton } from '@/components/SignalListSkeleton'
@@ -21,35 +21,25 @@ import { sliceMeta, sliceTabId } from '@/components/slices'
 import { SwitchRow } from '@/components/SwitchRow'
 import { useNow } from '@/components/useNow'
 
-const PANEL_ID = 'plaza-panel'
+const PANEL_ID = 'nearby-panel'
 
-export interface PlazaPageProps {
-  visitorId: string
-  location: ReturnType<typeof useOrigin>
-  /** 刚从首屏点「进入」：原按钮已卸载、焦点掉到 body，挂载后把焦点接到标题上，读屏会念出新页面 */
-  focusTitleOnMount?: boolean
-}
-
-export function PlazaPage({ visitorId, location, focusTitleOnMount }: PlazaPageProps) {
-  const { origin, locating, notice, locate, choosePlace } = location
+/**
+ * 附近（`/`，原「引力广场」）：切片栏 + 半径 + 附近信号列表。
+ * 原点与半径来自外壳（ShellContext），与电脑右栏的位置卡共用同一份；选位置抽屉也由外壳持有。
+ * 电脑宽度下右栏已有位置卡和演示说明，这里的位置按钮与顶部演示提示条只在 <1024 显示。
+ */
+export function NearbyPage() {
+  const { visitorId, location, radius, setRadius, openPlacePicker } = useShell()
+  const { origin, locating, notice, locate } = location
   const [slice, setSlice] = useState<SliceKey>(storage.getSlice)
-  const [radius, setRadius] = useState<RadiusMeters>(storage.getRadius)
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
   const [bannerClosed, setBannerClosed] = useState(storage.getDemoBannerClosed)
-  const [pickerOpen, setPickerOpen] = useState(false)
 
   const [feed] = useState(() => createNearbyFeed((reason) => toast.error(reason, { id: 'nearby-error' })))
   const feedState = useSyncExternalStore(feed.subscribe, feed.getSnapshot)
   const originLat = origin?.point.lat
   const originLng = origin?.point.lng
 
-  const titleRef = useRef<HTMLHeadingElement>(null)
-
-  useEffect(() => {
-    if (focusTitleOnMount && document.activeElement === document.body) {
-      titleRef.current?.focus({ preventScroll: true })
-    }
-  }, [focusTitleOnMount])
   useEffect(() => feed.start(), [feed])
   useEffect(() => {
     const point = originLat === undefined || originLng === undefined ? null : { lat: originLat, lng: originLng }
@@ -59,11 +49,6 @@ export function PlazaPage({ visitorId, location, focusTitleOnMount }: PlazaPageP
   function changeSlice(next: SliceKey) {
     setSlice(next)
     storage.setSlice(next)
-  }
-
-  function changeRadius(next: RadiusMeters) {
-    setRadius(next)
-    storage.setRadius(next)
   }
 
   function changeDemoShown(shown: boolean) {
@@ -76,48 +61,50 @@ export function PlazaPage({ visitorId, location, focusTitleOnMount }: PlazaPageP
     storage.setDemoBannerClosed(true)
   }
 
-  const locationLabel = locating ? '正在定位…' : (origin?.label ?? '正在定位…')
+  const locationLabel = locationLabelOf(location)
 
   return (
-    <main className="mx-auto min-h-dvh w-full max-w-[480px] pb-[calc(env(safe-area-inset-bottom)+80px)]">
-      <header className="flex items-center justify-between gap-3 px-4 pt-4 pb-2">
-        <h1 ref={titleRef} tabIndex={-1} className="shrink-0 text-lg font-semibold outline-none">
-          引力切片
-        </h1>
+    <div>
+      <PageHeader title="附近">
         <button
           type="button"
-          onClick={() => setPickerOpen(true)}
+          onClick={openPlacePicker}
           aria-label={`当前位置：${locationLabel}，点按更换`}
-          className="focus-ring -mr-2 flex h-11 min-w-0 cursor-pointer items-center gap-1 rounded-card px-2 text-sm text-text-secondary transition-[transform] duration-press ease-soft active:scale-[0.97]"
+          className="focus-ring -mr-2 flex h-11 min-w-0 cursor-pointer items-center gap-1 rounded-card px-2 text-sm text-text-secondary transition-[transform] duration-press ease-soft active:scale-[0.97] lg:hidden"
         >
           <MapPin size={18} strokeWidth={1.5} className="shrink-0" aria-hidden />
           <span className="truncate">{locationLabel}</span>
           <ChevronDown size={18} strokeWidth={1.5} className="shrink-0" aria-hidden />
         </button>
-      </header>
+      </PageHeader>
 
       <SliceBar
         value={slice}
         onChange={changeSlice}
         panelId={PANEL_ID}
-        className="sticky top-0 z-30 border-b border-line px-2"
+        className="sticky top-0 z-20 border-b border-line px-2"
       />
 
-      <div className="space-y-3 px-4 pt-4">
-        {bannerClosed ? null : <DemoBanner onClose={closeBanner} />}
+      {/* 电脑宽度下演示提示条隐藏（右栏有演示说明），容器去掉顶部留白，免得切片栏下空出一截 */}
+      <div className="flex flex-col gap-3 px-4 pt-4 lg:pt-0">
+        {bannerClosed ? null : (
+          <div className="lg:hidden">
+            <DemoBanner onClose={closeBanner} />
+          </div>
+        )}
         {locating && !origin ? (
-          <LocateNoticeBar
-            kind="pending"
-            fallbackLabel={DEFAULT_PLACE.name}
-            onPickPlace={() => setPickerOpen(true)}
-          />
+          <div className="lg:mt-4">
+            <LocateNoticeBar kind="pending" fallbackLabel={DEFAULT_PLACE.name} onPickPlace={openPlacePicker} />
+          </div>
         ) : notice && origin ? (
-          <LocateNoticeBar
-            kind={notice.kind}
-            fallbackLabel={origin.label}
-            onPickPlace={() => setPickerOpen(true)}
-            onRetry={notice.kind === 'unavailable' ? () => void locate() : undefined}
-          />
+          <div className="lg:mt-4">
+            <LocateNoticeBar
+              kind={notice.kind}
+              fallbackLabel={origin.label}
+              onPickPlace={openPlacePicker}
+              onRetry={notice.kind === 'unavailable' ? () => void locate() : undefined}
+            />
+          </div>
         ) : null}
       </div>
 
@@ -126,7 +113,7 @@ export function PlazaPage({ visitorId, location, focusTitleOnMount }: PlazaPageP
         slice={slice}
         radius={radius}
         demoHidden={demoHidden}
-        onRadiusChange={changeRadius}
+        onRadiusChange={setRadius}
         onRetry={feed.refresh}
         onShowDemo={() => changeDemoShown(true)}
       />
@@ -135,27 +122,11 @@ export function PlazaPage({ visitorId, location, focusTitleOnMount }: PlazaPageP
         <div className="overflow-hidden rounded-card bg-surface">
           <SwitchRow label="显示演示信号" checked={!demoHidden} onChange={changeDemoShown} />
         </div>
-        <p className="mt-2 px-4 text-xs text-text-secondary text-pretty">
+        <p className="mt-2 px-4 text-xs text-text-secondary text-pretty lg:hidden">
           演示信号只在这台设备上生成，别人看不到。
         </p>
       </section>
-
-      <PlacePickerDrawer
-        open={pickerOpen}
-        onOpenChange={setPickerOpen}
-        places={PLACES}
-        currentPlaceId={origin && !locating ? origin.placeId : null}
-        locating={locating}
-        onPick={(place) => {
-          choosePlace(place)
-          setPickerOpen(false)
-        }}
-        onLocate={() => {
-          setPickerOpen(false)
-          void locate()
-        }}
-      />
-    </main>
+    </div>
   )
 }
 
@@ -259,7 +230,7 @@ function FeedBody({ state, slice, radius, demoHidden, onRetry, onWiden, onShowDe
           <EmptyState
             icon={Radar}
             title={`附近还没有真实的「${sliceName}」信号`}
-            description="演示信号已隐藏。打开它，看看信号在广场上是什么样子。"
+            description="演示信号已隐藏。打开它，看看附近的信号是什么样子。"
             action={
               <Button variant="secondary" className="px-6" onClick={onShowDemo}>
                 显示演示信号
