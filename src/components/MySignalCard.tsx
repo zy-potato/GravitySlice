@@ -1,0 +1,146 @@
+import { useEffect, useRef, useState } from 'react'
+import { clsx as cx } from 'clsx'
+import type { SliceKey } from '@/data'
+import { Button } from '@/components/Button'
+import { Countdown } from '@/components/SignalCard'
+import { SliceIcon } from '@/components/SliceIcon'
+import { sliceMeta } from '@/components/slices'
+
+export interface MySignalCardProps {
+  slice: SliceKey
+  /** 一句话；为空时主句用地标 */
+  note: string
+  placeLabel: string
+  need: number
+  expiresAt: string
+  responseCount: number
+  /** card：附近页置顶的独立卡片；row：放进「我的」页分组列表 */
+  variant?: 'card' | 'row'
+  /** 附近页已按切片分 tab，置顶卡片不再重复切片名 */
+  showSlice?: boolean
+  /** 是否显示「我发起的」标签；「我的」页的分组标题已经是「我发起的」，行内不再重复 */
+  showBadge?: boolean
+  /** 结束这条信号；返回是否成功（轻提示由调用方负责） */
+  onEnd: () => Promise<boolean>
+}
+
+/** 「我发起的」小标签：与「演示」同规格的中性描边胶囊 */
+export function MineBadge({ className }: { className?: string }) {
+  return (
+    <span
+      className={cx(
+        'inline-flex h-5 shrink-0 items-center rounded-full border border-line-strong px-2 text-xs leading-none text-text-secondary',
+        className,
+      )}
+    >
+      我发起的
+    </span>
+  )
+}
+
+/**
+ * 我发起的、进行中的信号（DATA §11.3）：标「我发起的」，不显示距离档位（距离是看的人与信号之间的，对自己没有意义），
+ * 底部「结束」要再确认一次（结束后不能恢复），确认按钮用危险色。
+ */
+export function MySignalCard({
+  slice,
+  note,
+  placeLabel,
+  need,
+  expiresAt,
+  responseCount,
+  variant = 'card',
+  showSlice = true,
+  showBadge = true,
+  onEnd,
+}: MySignalCardProps) {
+  const meta = sliceMeta(slice)
+  const [confirming, setConfirming] = useState(false)
+  const [ending, setEnding] = useState(false)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const endRef = useRef<HTMLButtonElement>(null)
+  const focusNext = useRef<'cancel' | 'end' | null>(null)
+
+  useEffect(() => {
+    const target = focusNext.current
+    if (!target) return
+    focusNext.current = null
+    ;(target === 'cancel' ? cancelRef : endRef).current?.focus()
+  }, [confirming])
+
+  async function confirmEnd() {
+    if (ending) return
+    setEnding(true)
+    const ok = await onEnd()
+    // 成功后这张卡片会被移除；失败时回到初始状态
+    if (!ok) {
+      setEnding(false)
+      setConfirming(false)
+    }
+  }
+
+  return (
+    <article className={cx('px-4 py-3', variant === 'card' && 'rounded-card bg-surface py-4')}>
+      <div className="mb-1 flex items-center gap-1.5">
+        {showSlice ? (
+          <>
+            <SliceIcon slice={slice} size={16} />
+            <span className="text-xs text-text-secondary">{meta.name}</span>
+          </>
+        ) : null}
+        {showBadge ? <MineBadge className={showSlice ? 'ml-1' : undefined} /> : null}
+        <span className="flex-1" />
+        <Countdown expiresAt={expiresAt} />
+      </div>
+
+      <p className="text-base [overflow-wrap:anywhere]">{note || placeLabel}</p>
+
+      <p className="-ml-4 mt-1 flex flex-wrap text-xs text-text-secondary tnum [clip-path:inset(0_0_0_16px)]">
+        {note ? (
+          <>
+            <span className="meta-item">{placeLabel}</span>
+            <span className="sr-only">，</span>
+          </>
+        ) : null}
+        <span className="meta-item whitespace-nowrap">还缺 {need} 人</span>
+      </p>
+
+      <div className="mt-3 flex min-h-11 items-center justify-between gap-3 border-t border-line pt-3">
+        <p className="min-w-0 text-xs text-text-secondary text-pretty" aria-live="polite">
+          {confirming ? '结束后附近的人就看不到了' : responseCount > 0 ? `${responseCount} 人想加入` : '等附近的人回应'}
+        </p>
+        {confirming ? (
+          <div className="flex shrink-0 gap-2">
+            <Button
+              ref={cancelRef}
+              variant="text"
+              disabled={ending}
+              onClick={() => {
+                focusNext.current = 'end'
+                setConfirming(false)
+              }}
+            >
+              先不
+            </Button>
+            <Button variant="danger" disabled={ending} onClick={() => void confirmEnd()}>
+              {ending ? '正在结束…' : '确定结束'}
+            </Button>
+          </div>
+        ) : (
+          <Button
+            ref={endRef}
+            variant="secondary"
+            className="px-5"
+            aria-label={`结束这条「${meta.name}」信号`}
+            onClick={() => {
+              focusNext.current = 'cancel'
+              setConfirming(true)
+            }}
+          >
+            结束
+          </Button>
+        )}
+      </div>
+    </article>
+  )
+}

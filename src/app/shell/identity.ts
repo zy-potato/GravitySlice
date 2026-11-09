@@ -1,4 +1,4 @@
-import { data } from '@/data'
+import { DataError, data } from '@/data'
 import { newId, newVisitorKey } from '@/lib/id'
 import { storage, type StoredProfile } from '@/app/storage'
 
@@ -40,15 +40,20 @@ function saveProfile(name: string, avatarSeed: string, ageConfirmedAt: string) {
 /**
  * 回访者幂等重建：local 模式刷新后内存清空，用缓存的代号与头像种子重建，刷新前后不变。
  * 服务端（站点模式）返回的代号 / 头像与缓存不同时以服务端为准，覆盖缓存（§11.2 第 4 步）。
+ * 缓存的代号被数据层拒绝（以「代号」开头的原因）时，不带代号再建一次。
  */
 export async function restoreVisitor({ id, profile }: ReturningVisitor): Promise<Me> {
   ensureVisitorKey()
-  const visitor = await data.ensureVisitor({
-    id,
-    name: profile.name,
-    avatarSeed: profile.avatarSeed,
-    ageConfirmedAt: profile.ageConfirmedAt,
-  })
+  const base = { id, avatarSeed: profile.avatarSeed, ageConfirmedAt: profile.ageConfirmedAt }
+  let visitor
+  try {
+    visitor = await data.ensureVisitor({ ...base, name: profile.name })
+  } catch (error) {
+    // 缓存的代号不再通过校验（词表扩充、本机数据被改）：不带代号重建一次，换一个随机代号，
+    // 否则「重试」会一直失败（code C-2）。新代号随后按下面的比较写回 gs.profile
+    if (!(error instanceof DataError && error.reason.startsWith('代号'))) throw error
+    visitor = await data.ensureVisitor(base)
+  }
   if (visitor.name !== profile.name || visitor.avatarSeed !== profile.avatarSeed) {
     saveProfile(visitor.name, visitor.avatarSeed, visitor.ageConfirmedAt ?? profile.ageConfirmedAt)
   }
@@ -72,5 +77,16 @@ export async function enterAsNewVisitor(): Promise<Me> {
   const ageConfirmedAt = new Date().toISOString()
   const visitor = await data.ensureVisitor({ id, ageConfirmedAt })
   saveProfile(visitor.name, visitor.avatarSeed, visitor.ageConfirmedAt ?? ageConfirmedAt)
+  return { id: visitor.id, name: visitor.name, avatarSeed: visitor.avatarSeed }
+}
+
+/**
+ * 改代号（DATA §11.2 第 6 步）：数据层按 §5 校验（1–20 字、敏感词），成功后覆盖 gs.profile.name。
+ * 失败 reject DataError，原因由调用方内联展示。
+ */
+export async function renameVisitor(id: string, name: string): Promise<Me> {
+  const visitor = await data.updateVisitorName(id, name)
+  const profile = storage.getProfile()
+  if (profile) saveProfile(visitor.name, profile.avatarSeed, profile.ageConfirmedAt)
   return { id: visitor.id, name: visitor.name, avatarSeed: visitor.avatarSeed }
 }

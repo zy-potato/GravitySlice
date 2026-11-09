@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { Check, LocateFixed, Search, SearchX, X } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
@@ -59,26 +59,13 @@ export function PlacePickerDrawer({
 }: PlacePickerDrawerProps) {
   const returnFocus = useReturnFocus(open)
   const locateRef = useRef<HTMLButtonElement>(null)
-  const [query, setQuery] = useState('')
-  const [cityId, setCityId] = useState(currentCityId ?? DEFAULT_PLACE.cityId)
-
-  // 每次打开都从干净状态开始：清空搜索，城市回到当前原点所在城市（渲染期调整，不用 effect）
+  // 每次打开都从干净状态开始（清空搜索、城市回到当前原点所在城市）：打开时换一个 key 让主体重挂（渲染期调整，不用 effect）
+  const [session, setSession] = useState(0)
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
-    if (open) {
-      setQuery('')
-      setCityId(currentCityId ?? DEFAULT_PLACE.cityId)
-    }
+    if (open) setSession((n) => n + 1)
   }
-
-  const trimmed = query.trim()
-  const results = trimmed ? searchPlaces(trimmed) : []
-  // 当前选中的内置地点总排在「最近使用」第一位（只用于展示，不写 gs.recentPlaces）：首访没有记录时也能一眼看到现在看的是哪里
-  const recentIds =
-    currentPlaceId !== null && !recentPlaceIds.includes(currentPlaceId)
-      ? [currentPlaceId, ...recentPlaceIds].slice(0, RECENT_SHOWN_MAX)
-      : recentPlaceIds
 
   function handleOpenAutoFocus(event: Event) {
     // 触屏上不自动聚焦搜索框，免得一打开就弹出键盘挡住列表；改把焦点放在第一行。桌面直接聚焦搜索框
@@ -107,6 +94,63 @@ export function PlacePickerDrawer({
             </Drawer.Description>
           </header>
 
+          <PlacePickerBody
+            key={session}
+            currentPlaceId={currentPlaceId}
+            currentCityId={currentCityId}
+            recentPlaceIds={recentPlaceIds}
+            locating={locating}
+            onPick={onPick}
+            onLocate={onLocate}
+            locateRef={locateRef}
+          />
+        </Drawer.Content>
+      </Drawer.Portal>
+    </Drawer.Root>
+  )
+}
+
+export interface PlacePickerBodyProps {
+  currentPlaceId: string | null
+  currentCityId: string | null
+  recentPlaceIds: readonly string[]
+  locating: boolean
+  onPick: (place: Place) => void
+  onLocate: () => void
+  /** 触屏打开时由外层把焦点放到「用我现在的位置」（不弹键盘） */
+  locateRef?: Ref<HTMLButtonElement>
+  /** 「用我现在的位置」是否为当前选中（缺省：没有选中内置地点且不在定位中） */
+  locateSelected?: boolean
+}
+
+/**
+ * 选位置的主体（搜索框 + 定位｜最近使用｜按城市推荐）：选位置抽屉与发起抽屉的「发出位置」共用。
+ * 每次挂载都从干净状态开始（抽屉关闭后内容会卸载），城市默认展开当前原点所在城市。
+ * 外层负责给出固定高度的 flex 列容器；搜索框不随列表滚动。
+ */
+export function PlacePickerBody({
+  currentPlaceId,
+  currentCityId,
+  recentPlaceIds,
+  locating,
+  onPick,
+  onLocate,
+  locateRef,
+  locateSelected = !locating && currentPlaceId === null,
+}: PlacePickerBodyProps) {
+  const [query, setQuery] = useState('')
+  const [cityId, setCityId] = useState(currentCityId ?? DEFAULT_PLACE.cityId)
+
+  const trimmed = query.trim()
+  const results = trimmed ? searchPlaces(trimmed) : []
+  // 当前选中的内置地点总排在「最近使用」第一位（只用于展示，不写 gs.recentPlaces）：首访没有记录时也能一眼看到现在看的是哪里
+  const recentIds =
+    currentPlaceId !== null && !recentPlaceIds.includes(currentPlaceId)
+      ? [currentPlaceId, ...recentPlaceIds].slice(0, RECENT_SHOWN_MAX)
+      : recentPlaceIds
+
+  return (
+    <>
           <SearchField
             value={query}
             onChange={setQuery}
@@ -131,7 +175,7 @@ export function PlacePickerDrawer({
                     <button
                       ref={locateRef}
                       type="button"
-                      aria-current={!locating && currentPlaceId === null ? 'true' : undefined}
+                      aria-current={locateSelected ? 'true' : undefined}
                       className={rowClass}
                       onClick={onLocate}
                       disabled={locating}
@@ -139,7 +183,7 @@ export function PlacePickerDrawer({
                       <LocateFixed size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
                       <span className="flex-1">用我现在的位置</span>
                       {locating ? <span className="text-xs text-text-secondary">定位中…</span> : null}
-                      {!locating && currentPlaceId === null ? <SelectedMark /> : null}
+                      {locateSelected ? <SelectedMark /> : null}
                     </button>
                   </div>
                 </Block>
@@ -162,9 +206,7 @@ export function PlacePickerDrawer({
               </div>
             )}
           </div>
-        </Drawer.Content>
-      </Drawer.Portal>
-    </Drawer.Root>
+    </>
   )
 }
 

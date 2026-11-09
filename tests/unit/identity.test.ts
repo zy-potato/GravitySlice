@@ -10,18 +10,36 @@ import { isAvatarSeed, isVisitorId, isVisitorKey, newAvatarSeed, newId, newVisit
 describe('createLocalApi', () => {
   const T0 = Date.UTC(2026, 10, 9, 4, 0, 0)
 
-  it('对象上没有 seed / prune，其余 16 个方法都在', () => {
+  it('对象上没有 seed / prune，其余 17 个方法都在', () => {
     const api = createLocalApi(createMemoryStore({ now: () => T0 })) as unknown as Record<string, unknown>
     expect('seed' in api).toBe(false)
     expect('prune' in api).toBe(false)
     expect(Object.keys(api).sort()).toEqual(
       [
-        'ensureVisitor', 'getVisitor', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'getSignal',
+        'ensureVisitor', 'getVisitor', 'updateVisitorName', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'getSignal',
         'listMySignals', 'respond', 'listResponses', 'accept', 'decline', 'getMeetRoom',
         'listMeetMessages', 'sendMeetMessage', 'report', 'block',
       ].sort(),
     )
     for (const fn of Object.values(api)) expect(typeof fn).toBe('function')
+  })
+
+  it('C-4：异步 updateVisitorName 成功时 resolve 新 Visitor，失败时 reject DataError 且 reason 与契约一致', async () => {
+    const api = createLocalApi(createMemoryStore({ now: () => T0 }))
+    await api.ensureVisitor({ id: 'u1', name: '原名' })
+    const updated = await api.updateVisitorName('u1', ' 新名 ')
+    expect(updated.name).toBe('新名')
+    expect((await api.getVisitor('u1'))?.name).toBe('新名')
+    const reasonOf = async (name: string): Promise<string> => {
+      const err = await api.updateVisitorName('u1', name).then(() => null, (e: unknown) => e)
+      expect(err).toBeInstanceOf(DataError)
+      return (err as DataError).reason
+    }
+    expect(await reasonOf('')).toBe('代号不能为空')
+    expect(await reasonOf('字'.repeat(21))).toBe('代号不能超过 20 字')
+    expect(await reasonOf('来赌博吗')).toBe('代号包含敏感词「赌博」，请修改后重试')
+    await expect(api.updateVisitorName('ghost', '名字')).rejects.toBeInstanceOf(DataError)
+    expect((await api.getVisitor('u1'))?.name).toBe('新名')
   })
 
   it('每个方法返回 Promise，结果与同步 store 一致', async () => {
@@ -40,7 +58,7 @@ describe('createLocalApi', () => {
     const store = createMemoryStore({ now: () => T0 })
     const api = createLocalApi(store)
     const names = [
-      'ensureVisitor', 'getVisitor', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'getSignal',
+      'ensureVisitor', 'getVisitor', 'updateVisitorName', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'getSignal',
       'listMySignals', 'respond', 'listResponses', 'accept', 'decline', 'getMeetRoom',
       'listMeetMessages', 'sendMeetMessage', 'report', 'block',
     ] as const

@@ -10,6 +10,7 @@ export function createLocalApi(store: DataStore): DataApi {
   return {
     ensureVisitor: async (...a) => store.ensureVisitor(...a),
     getVisitor: async (...a) => store.getVisitor(...a),
+    updateVisitorName: async (...a) => store.updateVisitorName(...a),
     getNearbySignals: async (...a) => store.getNearbySignals(...a),
     emitSignal: async (...a) => store.emitSignal(...a),
     collapseSignal: async (...a) => store.collapseSignal(...a),

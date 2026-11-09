@@ -6,13 +6,15 @@ import type { NearbySignal, RadiusMeters, SliceKey } from '@/data'
 import { DEFAULT_PLACE } from '@/lib/location'
 import { placeDisplayName } from '@/lib/places'
 import { storage } from '@/app/storage'
+import { isLive, signalsOf } from '@/app/shell/useMySignals'
 import { createNearbyFeed, type FeedState } from '@/app/nearby/nearbyFeed'
-import { locationLabelOf, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
+import { PINNED_TITLE_ID, locationLabelOf, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
 import { DemoBanner } from '@/components/DemoBanner'
 import { EmptyState } from '@/components/EmptyState'
 import { CITY_RADIUS, formatDistanceBand, formatRadius } from '@/components/format'
 import { LocateNoticeBar } from '@/components/LocateNoticeBar'
+import { MySignalCard } from '@/components/MySignalCard'
 import { PageHeader } from '@/components/PageHeader'
 import { RadiusSwitch } from '@/components/RadiusSwitch'
 import { SignalCard } from '@/components/SignalCard'
@@ -31,9 +33,8 @@ const PENDING_HINT_DELAY_MS = 800
  * 电脑宽度下右栏已有位置卡和演示说明，这里的位置按钮与顶部演示提示条只在 <1024 显示。
  */
 export function NearbyPage() {
-  const { visitorId, location, radius, setRadius, openPlacePicker } = useShell()
+  const { visitorId, location, radius, setRadius, slice, setSlice, openPlacePicker } = useShell()
   const { origin, locating, notice, locate } = location
-  const [slice, setSlice] = useState<SliceKey>(storage.getSlice)
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
   const [bannerClosed, setBannerClosed] = useState(storage.getDemoBannerClosed)
 
@@ -59,11 +60,6 @@ export function NearbyPage() {
     const point = originLat === undefined || originLng === undefined ? null : { lat: originLat, lng: originLng }
     feed.update({ visitorId, origin: point, slice, radius, demoHidden })
   }, [feed, visitorId, originLat, originLng, slice, radius, demoHidden])
-
-  function changeSlice(next: SliceKey) {
-    setSlice(next)
-    storage.setSlice(next)
-  }
 
   function changeDemoShown(shown: boolean) {
     setDemoHidden(!shown)
@@ -94,7 +90,7 @@ export function NearbyPage() {
 
       <SliceBar
         value={slice}
-        onChange={changeSlice}
+        onChange={setSlice}
         panelId={PANEL_ID}
         className="sticky top-0 z-20 border-b border-line px-2"
       />
@@ -124,6 +120,8 @@ export function NearbyPage() {
         ) : null}
       </div>
 
+      <MyPinnedSignal slice={slice} />
+
       <LiveFeed
         state={feedState}
         slice={slice}
@@ -144,6 +142,47 @@ export function NearbyPage() {
         </p>
       </section>
     </div>
+  )
+}
+
+/**
+ * 我在当前切片上进行中的信号（DATA §11.3）：自己的信号不在 getNearbySignals 里，用 listMySignals 取，
+ * 置顶在列表之上（不进 #nearby-panel，计数只算别人的）。每切片至多 1 条；倒计时归零即隐藏。
+ */
+function MyPinnedSignal({ slice }: { slice: SliceKey }) {
+  const { mySignals, endSignal } = useShell()
+  const now = useNow()
+  const reduceMotion = useReducedMotion()
+  const mine = signalsOf(mySignals).find((signal) => signal.slice === slice && isLive(signal, now))
+
+  return (
+    <AnimatePresence initial={false}>
+      {mine ? (
+        <motion.section
+          key={mine.id}
+          aria-labelledby={PINNED_TITLE_ID}
+          initial={{ opacity: 0, scale: reduceMotion ? 1 : 0.96 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, transition: { duration: 0.16 } }}
+          transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+          className="px-4 pt-6"
+        >
+          <h2 id={PINNED_TITLE_ID} tabIndex={-1} className="sr-only">
+            我发起的「{sliceMeta(slice).name}」信号
+          </h2>
+          <MySignalCard
+            slice={mine.slice}
+            note={mine.note}
+            placeLabel={mine.placeLabel}
+            need={mine.need}
+            expiresAt={mine.expiresAt}
+            responseCount={mine.responseCount}
+            showSlice={false}
+            onEnd={() => endSignal(mine.id)}
+          />
+        </motion.section>
+      ) : null}
+    </AnimatePresence>
   )
 }
 
@@ -224,6 +263,7 @@ interface FeedBodyProps {
 }
 
 function FeedBody({ state, slice, radius, demoHidden, onRetry, onWiden, onShowDemo }: FeedBodyProps) {
+  const { openCompose } = useShell()
   if (state.status === 'loading') return <SignalListSkeleton />
 
   if (state.status === 'error') {
@@ -266,13 +306,22 @@ function FeedBody({ state, slice, radius, demoHidden, onRetry, onWiden, onShowDe
         <EmptyState
           icon={Radar}
           title={radius === CITY_RADIUS ? `同城还没人发「${sliceName}」` : `${formatRadius(radius)} 内还没人发「${sliceName}」`}
-          description={radius < CITY_RADIUS ? '换个话题看看，或者把范围放大一些。' : '换个话题看看，或者晚点再来。'}
+          description={
+            radius < CITY_RADIUS
+              ? '把范围放大一些，或者自己发一条，附近想做同一件事的人就能看到。'
+              : '自己发一条，同城想做同一件事的人就能看到。'
+          }
           action={
-            radius < CITY_RADIUS ? (
-              <Button variant="secondary" className="px-6" onClick={onWiden}>
-                {radius < 5000 ? '扩大到 5km' : '扩大到同城'}
+            <div className="flex flex-col items-center gap-2">
+              {radius < CITY_RADIUS ? (
+                <Button variant="secondary" className="px-6" onClick={onWiden}>
+                  {radius < 5000 ? '扩大到 5km' : '扩大到同城'}
+                </Button>
+              ) : null}
+              <Button variant={radius < CITY_RADIUS ? 'text' : 'secondary'} className="px-6" onClick={openCompose}>
+                发起一个
               </Button>
-            ) : undefined
+            </div>
           }
         />
       </div>

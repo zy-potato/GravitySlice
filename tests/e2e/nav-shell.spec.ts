@@ -53,26 +53,31 @@ test('直接打开 /plaza /messages /me 也能渲染并高亮对应项', async (
   }
 })
 
-test('点「发起」打开说明抽屉：标题与两个按钮', async ({ page }, testInfo) => {
+test('点「发起」打开三步发起抽屉：话题列表与取消', async ({ page }, testInfo) => {
   await enter(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await page.getByRole('button', { name: '发起', exact: true }).click()
   const drawer = page.getByRole('dialog')
-  await expect(drawer.getByText('发起信号，马上开放')).toBeVisible()
-  await expect(drawer.getByRole('button', { name: '去看附近的信号' })).toBeVisible()
-  await expect(drawer.getByRole('button', { name: '知道了' })).toBeVisible()
+  await expect(drawer.getByRole('list', { name: '话题' }).getByRole('button')).toHaveCount(6)
+  await expect(drawer.getByRole('button', { name: '下一步' })).toBeVisible()
+  await expect(drawer.getByRole('button', { name: '取消' })).toBeVisible()
   await shot(page, testInfo, 'compose-drawer')
-  await drawer.getByRole('button', { name: '知道了' }).click()
+  await drawer.getByRole('button', { name: '取消' }).click()
   await expect(drawer).toHaveCount(0)
 })
 
-test('在「广场」点发起 →「去看附近的信号」回到附近', async ({ page }) => {
+test('在「广场」点发起也打开发起抽屉；发出后回到附近页显示置顶卡片', async ({ page }) => {
   await enter(page)
   await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '广场', exact: true }).click()
   await page.getByRole('button', { name: '发起', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: '去看附近的信号' }).click()
-  await expect(page).toHaveURL(/\/$/)
-  await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+  const drawer = page.getByRole('dialog')
+  await drawer.getByRole('list', { name: '话题' }).getByRole('button', { name: /^咖啡/ }).click()
+  await drawer.getByRole('textbox', { name: /^说一句/ }).fill('广场发起')
+  await drawer.getByRole('textbox', { name: /^约在哪/ }).fill('楼下')
+  await drawer.getByRole('button', { name: '下一步' }).click()
+  await drawer.getByRole('button', { name: '发出信号' }).click()
+  await expect(drawer).toHaveCount(0)
+  await expect(page.getByText('广场发起').first()).toBeVisible()
 })
 
 test('首屏（新访客）没有导航', async ({ page }) => {

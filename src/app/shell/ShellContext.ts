@@ -1,7 +1,8 @@
 import { createContext, useContext } from 'react'
-import type { RadiusMeters } from '@/data'
+import type { RadiusMeters, SignalView, SliceKey } from '@/data'
 import type { useOrigin } from '@/app/nearby/useOrigin'
 import type { Me } from '@/app/shell/identity'
+import type { MySignalsState } from '@/app/shell/useMySignals'
 import { CITY_RADIUS, formatRadius } from '@/components/format'
 
 /**
@@ -15,9 +16,24 @@ export interface ShellValue {
   location: ReturnType<typeof useOrigin>
   radius: RadiusMeters
   setRadius: (radius: RadiusMeters) => void
+  /** 附近页当前切片（gs.slice）：放在外壳层，发出信号后切到该切片；也是发起抽屉第 ① 步的缺省值 */
+  slice: SliceKey
+  setSlice: (slice: SliceKey) => void
   openPlacePicker: () => void
   openCompose: () => void
+  /** 我发起的全部信号（createdAt 降序），见 useMySignals */
+  mySignals: MySignalsState
+  refreshMySignals: () => void
+  /** 刚发出的信号先放进列表（置顶卡片立刻出现），再后台刷新 */
+  addMySignal: (signal: SignalView) => void
+  /** 结束一条我的信号：成功 / 失败都会轻提示，返回是否成功 */
+  endSignal: (signalId: string) => Promise<boolean>
+  /** 改代号：成功后外壳里的 me 与 gs.profile 同步更新；失败 reject DataError（原因内联展示） */
+  renameMe: (name: string) => Promise<void>
 }
+
+/** 附近页置顶「我发起的」卡片的标题 id：发出成功、抽屉关闭后焦点交给它 */
+export const PINNED_TITLE_ID = 'my-pinned-title'
 
 export const ShellContext = createContext<ShellValue | null>(null)
 

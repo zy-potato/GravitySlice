@@ -16,7 +16,7 @@ const ORIGIN = { lat: 31.2304, lng: 121.4737 }
 
 function setup() {
   const store = createMemoryStore({ now: () => T0 })
-  for (const id of ['owner', 'r1', 'r2', 'r3', 'viewer']) store.ensureVisitor({ id, name: `访客${id}` })
+  for (const id of ['owner', 'r1', 'r2', 'r3', 'viewer']) store.ensureVisitor({ id, name: `访客${id}`, ageConfirmedAt: new Date(T0).toISOString() })
   const input: EmitSignalInput = {
     slice: 'coffee',
     lat: ORIGIN.lat,
@@ -88,7 +88,7 @@ describe('§7.4 prune', () => {
     expect(() => store.report('r1', { targetType: 'visitor', targetId: 'owner', reason: 'x' })).toThrow(DataError)
 
     // 同 id 重建访客：拉黑已解除、旧举报已删除（重复举报得到新记录）
-    store.ensureVisitor({ id: 'owner', name: '新的发起人' })
+    store.ensureVisitor({ id: 'owner', name: '新的发起人', ageConfirmedAt: new Date(T0).toISOString() })
     const ids = store
       .getNearbySignals('viewer', { slice: 'coffee', origin: ORIGIN, radiusMeters: 500 })
       .map((s) => s.id)
@@ -99,7 +99,7 @@ describe('§7.4 prune', () => {
 
   it('只删指定 id：其他信号、访客、拉黑、举报保持不变', () => {
     const { store, signal } = setup()
-    store.ensureVisitor({ id: 'other', name: '其他人' })
+    store.ensureVisitor({ id: 'other', name: '其他人', ageConfirmedAt: new Date(T0).toISOString() })
     const other = store.emitSignal('other', {
       slice: 'coffee',
       lat: ORIGIN.lat + 0.002,

@@ -335,9 +335,9 @@ describe('§9.3 行为契约', () => {
   it('clearDemoSignals 只删演示数据：真实访客、真实信号、拉黑、举报原样保留', () => {
     const h = harness()
     const { store } = h
-    store.ensureVisitor({ id: 'real-a', name: '真实甲' })
-    store.ensureVisitor({ id: 'real-b', name: '真实乙' })
-    store.ensureVisitor({ id: 'real-c', name: '真实丙' })
+    store.ensureVisitor({ id: 'real-a', name: '真实甲', ageConfirmedAt: new Date(T0).toISOString() })
+    store.ensureVisitor({ id: 'real-b', name: '真实乙', ageConfirmedAt: new Date(T0).toISOString() })
+    store.ensureVisitor({ id: 'real-c', name: '真实丙', ageConfirmedAt: new Date(T0).toISOString() })
     const realSignal = store.emitSignal('real-a', {
       slice: 'coffee',
       lat: origin.lat + 0.001,

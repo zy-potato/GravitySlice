@@ -29,7 +29,7 @@ export interface SignalCardProps {
 const URGENT_SECONDS = 5 * 60
 
 
-function Countdown({ expiresAt }: { expiresAt: string }) {
+export function Countdown({ expiresAt }: { expiresAt: string }) {
   const now = useNow()
   const seconds = Math.max(0, Math.floor((Date.parse(expiresAt) - now) / 1000))
   if (seconds === 0) {

@@ -41,6 +41,8 @@ export const TTL_MINUTES: readonly TtlMinutes[] = [15, 30, 60, 120]
 export type RadiusMeters = 500 | 2000 | 5000 | 50000   // 50000 = 「同城」（M1.5-2 新增，见 §10）
 export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000, 50000]
 
+export const MAX_ACTIVE_SIGNALS = 3   // 同一访客同时进行中的信号上限（M2-2 起，另加每切片 1 条，见 §11.3）
+
 export type SignalStatus = 'active' | 'collapsed' | 'expired' | 'removed'
 export type ResponseStatus = 'pending' | 'accepted' | 'declined'
 export type ReportTargetType = 'signal' | 'visitor'
@@ -120,7 +122,7 @@ export interface Block {
 
 | 实体 | 约束 |
 | --- | --- |
-| Signal | 同一 visitor 至多 1 条 `status='active'`（发新信号时同一同步操作内收拢旧信号） |
+| Signal | 同一 visitor 同时 `status='active'` 至多 `MAX_ACTIVE_SIGNALS`（3）条，且每个切片至多 1 条（2026-11-09 用户决定，取代「一人一信号」）；发新信号**不**结束旧信号，旧信号只由本人手动结束或到期结束 |
 | Response | `(signalId, responderId)` 唯一 |
 | MeetRoom | `(signalId, responderId)` 唯一 |
 | Report | `(reporterId, targetType, targetId)` 唯一（重复举报幂等） |
@@ -231,7 +233,7 @@ export interface ReportInput {
 | `getVisitor` | 任意调用；不存在返回 `null` | — | — |
 | `updateVisitorName` | M2-2 新增。仅本人；按 §5 校验（1–20 字、敏感词）；站点实现每访客每天最多 5 次 | 同名重复调用结果一致 | `代号不能为空`、`代号不能超过 20 字`、`代号包含敏感词「××」，请修改后重试`、`今天改代号的次数用完了` |
 | `getNearbySignals` | 原点吸附 100m → 包围盒粗筛 → Haversine 精算；只返回 `active` 且未过期（读取时把到期信号状态落为 `expired`）；排除本人发起的、双向拉黑的、`removed` 的；排序见 §3；返回值含 `distanceBand`、`placeLabel`，绝不含坐标 | 纯读（附带惰性过期副作用） | `未知的话题`、`定位坐标无效…`、`无效的搜索半径`、`访客不存在` |
-| `emitSignal` | 校验全部通过后，先把本人旧 `active` 信号置 `collapsed`（同一同步操作内），再吸附 200m 网格入库；返回不含坐标的 `SignalView` | — | `请填写一个模糊地标`、`地标不能超过 30 字`、`一句话包含敏感词「××」，请修改后重试`、`还缺的人数需要是 1–9 的整数`、`有效期只能是 15/30/60/120 分钟` |
+| `emitSignal` | 访客须已确认年满 18 岁；字段校验全部通过后检查本人进行中信号（先惰性落过期）：同切片已有 `active` → 抛错；`active` 已达 3 条 → 抛错；**不**自动结束旧信号。通过后吸附 200m 网格入库；返回不含坐标的 `SignalView`。检查与写入在同一同步操作内（站点实现同一事务） | — | `请先确认年满 18 岁`、`你已有一条进行中的「篮球」信号，结束它后再发`（切片名按 `SLICES`）、`最多同时进行 3 条信号，先结束一条再发`、`请填写一个模糊地标`、`地标不能超过 30 字`、`一句话包含敏感词「××」，请修改后重试`、`还缺的人数需要是 1–9 的整数`、`有效期只能是 15/30/60/120 分钟` |
 | `collapseSignal` | 仅本人；仅 `active` 可结束 | — | `只能结束自己发起的信号`、`该信号已经结束` |
 | `getSignal` | 补充接口：详情抽屉用。非本人时，`removed` 或双向拉黑一律返回 `null` | — | — |
 | `listMySignals` | 补充接口：「我的」页用；返回本人全部信号（含历史），`createdAt` 降序 | — | — |
@@ -338,7 +340,7 @@ export interface SeedResult {
 规则：
 
 - **seed 绕过敏感词校验，但保留全部结构校验**（切片、坐标范围、need 1–9、ttl 档位、长度、访客存在性）。
-- seed 不执行「一人一信号」收拢，可注入任意状态组合，由调用方（tests/fixtures、src/demo 生成器）自行保证场景合理。
+- seed 不执行进行中条数限制（§11.3），可注入任意状态组合，由调用方（tests/fixtures、src/demo 生成器）自行保证场景合理。
 - **站点数据库实现不得提供 seed**：演示数据只在本机内存生成，不写进公共数据（PRODUCT §6.5）。契约测试中 seed 相关用例标记为内存实现专属。
 
 ### 7.4 prune（内存实现专属，M1 新增）
@@ -600,7 +602,10 @@ export const data: DataApi                                   // src/data/index.t
 
 - `EmitSignalInput` 不变。前端传入的 `lat/lng` 用当前原点（已是 §9.2 的 100m 网格值）；**站点适配器发请求前先吸附到 200m 网格**，精确坐标不出本机；服务端收到后再吸附一次（不信任前端）。
 - 新增规则（两套实现都做，M2-2 由后端补数据层、qa 补契约测试）：`emitSignal`、`respond` 要求访客 `ageConfirmedAt` 非空，否则 `DataError('请先确认年满 18 岁')`。seed 不受影响。
-- 一人一信号、敏感词、长度校验按 §2.1、§5 不变。
+- **多信号（2026-11-09 用户决定，取代「一人一信号」）**：同一访客可同时有多条进行中信号，每个切片至多 1 条、总共至多 `MAX_ACTIVE_SIGNALS = 3` 条（从 `src/data` 导出）；发新信号不结束旧信号，旧信号只由本人 `collapseSignal` 或到期结束。错误文案见 §2.1。站点实现（M2-3）在同一事务内计数后写入。
+- **发出位置可自选**：`lat/lng` 是访客在发起抽屉里选的「发出位置」，缺省为当前附近页原点（§9.2 的 100m 网格值）；可改为「当前定位」或 §10.2 内置地点表里的任一地点（地图任意选点赛后）。发出位置与访客实际所在地无关，契约不校验两者距离；隐私规则不变（入库吸附 200m）。
+- 自己的信号不进 `getNearbySignals`（§2.1 不变）；界面用 `listMySignals` 取本人 `active` 信号，置顶在附近页当前切片之上并标「我发起的」，电脑右栏「我的当前信号」列出全部进行中信号。
+- 敏感词、长度校验按 §2.1、§5 不变。
 
 ### 11.4 站点 HTTP 接口清单（M2-3 实现；M3 部分先占签名）
 

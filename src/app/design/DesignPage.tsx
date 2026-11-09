@@ -6,6 +6,7 @@ import { AppToaster } from '@/components/AppToaster'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
 import { EmitDrawer } from '@/components/EmitDrawer'
+import { placeToEmitPlace } from '@/components/emit-place'
 import { EmptyState } from '@/components/EmptyState'
 import { GroupList, GroupListItem } from '@/components/GroupList'
 import { SignalCard } from '@/components/SignalCard'
@@ -14,6 +15,7 @@ import { SliceIcon } from '@/components/SliceIcon'
 import { SLICES, type SliceKey, type SliceMeta } from '@/components/slices'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { AVATAR_COMBINATIONS } from '@/components/avatar'
+import { DEFAULT_PLACE } from '@/lib/location'
 
 /** 头像色板用的固定种子：结果确定，便于截图对比 */
 const AVATAR_SAMPLE_SEEDS = Array.from({ length: 24 }, (_, i) => `sample${String(i).padStart(2, '0')}`)
@@ -310,9 +312,9 @@ export function DesignPage() {
 
         <h3 className="mt-8 mb-2 text-sm font-medium">底部抽屉（vaul）</h3>
         <p className="mb-3 text-xs text-text-secondary">
-          圆角 20 · 毛玻璃背板（第二处）· 内含 3 步发起表单
+          圆角 20 · 实底 · 3 步发起表单（演示：「咖啡」已有进行中信号，发出不会真的发）
         </p>
-        <EmitDrawer trigger={<Button className="px-6">发起信号（打开抽屉）</Button>} />
+        <EmitDrawerDemo />
 
         <h3 className="mt-8 mb-2 text-sm font-medium">轻提示（sonner）</h3>
         <p className="mb-3 text-xs text-text-secondary">顶部居中 · 胶囊形</p>
@@ -357,5 +359,32 @@ export function DesignPage() {
 
       <AppToaster theme={theme} />
     </main>
+  )
+}
+
+/** /design 展示用：与正式发起抽屉同一组件，只是不接数据层 */
+function EmitDrawerDemo() {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button className="px-6" onClick={() => setOpen(true)}>
+        发起信号（打开抽屉）
+      </Button>
+      <EmitDrawer
+        open={open}
+        onOpenChange={setOpen}
+        defaultSlice="fresh-air"
+        defaultPlace={placeToEmitPlace(DEFAULT_PLACE)}
+        activeSlices={['coffee']}
+        maxActive={3}
+        recentPlaceIds={[]}
+        onLocate={async () => ({ error: '展示页不请求定位，从下面选一个地点吧' })}
+        onSubmit={async () => {
+          setOpen(false)
+          toast('示例：信号不会真的发出')
+          return null
+        }}
+      />
+    </>
   )
 }

@@ -42,3 +42,13 @@ export const CITY_RADIUS = 50000 satisfies RadiusMeters
 export function formatRadiusOption(meters: number): string {
   return meters === CITY_RADIUS ? '同城' : formatRadius(meters)
 }
+
+/** 「我的」页记录时间：今天「14:20」，今年「11月8日 14:20」，更早「2025年11月8日」。按本机时区 */
+export function formatRecordTime(iso: string, now: number = Date.now()): string {
+  const date = new Date(iso)
+  const today = new Date(now)
+  const hhmm = `${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}`
+  if (date.toDateString() === today.toDateString()) return `今天 ${hhmm}`
+  if (date.getFullYear() === today.getFullYear()) return `${date.getMonth() + 1}月${date.getDate()}日 ${hhmm}`
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
+}

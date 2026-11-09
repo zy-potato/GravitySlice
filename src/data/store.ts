@@ -187,6 +187,9 @@ export interface ReportInput {
   reason: string
 }
 
+/** 同一访客同时进行中的信号上限（另加每切片 1 条） */
+export const MAX_ACTIVE_SIGNALS = 3
+
 export type SeedVisitorInput = EnsureVisitorInput
 
 export interface SeedSignalInput {
@@ -217,6 +220,7 @@ export interface SeedResult {
 export interface DataStore {
   ensureVisitor(input?: EnsureVisitorInput): Visitor
   getVisitor(visitorId: string): Visitor | null
+  updateVisitorName(visitorId: string, name: string): Visitor
 
   getNearbySignals(viewerId: string, query: NearbyQuery): NearbySignal[]
   emitSignal(visitorId: string, input: EmitSignalInput): SignalView
@@ -427,7 +431,18 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     return `${pick(NAME_ADJECTIVES)}的${pick(NAME_ANIMALS)}${Math.floor(1000 + Math.random() * 9000)}`
   }
 
-  function ensureVisitorImpl(input: EnsureVisitorInput): Visitor {
+  function checkVisitorName(raw: string): string {
+    const name = raw.trim()
+    if (!name) throw new DataError('代号不能为空')
+    checkText(name, 20, '代号')
+    return name
+  }
+
+  function requireAdult(visitor: Visitor): void {
+    if (!visitor.ageConfirmedAt) throw new DataError('请先确认年满 18 岁')
+  }
+
+  function ensureVisitorImpl(input: EnsureVisitorInput, fromSeed = false): Visitor {
     if (input.id) {
       const existing = visitors.get(input.id)
       if (existing) {
@@ -437,13 +452,18 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
         return { ...existing }
       }
     }
-    return { ...createVisitor(input) }
+    return { ...createVisitor(input, fromSeed) }
   }
 
-  function createVisitor(input: EnsureVisitorInput): Visitor {
+  function createVisitor(input: EnsureVisitorInput, fromSeed: boolean): Visitor {
     const id = input.id ?? newId()
-    const name = input.name?.trim() || generateName()
-    if ([...name].length > 20) throw new DataError('代号不能超过 20 字')
+    const given = input.name?.trim()
+    let name: string
+    if (!given) name = generateName()
+    else if (fromSeed) {
+      checkLength(given, 20, '代号')
+      name = given
+    } else name = checkVisitorName(given)
     const visitor: Visitor = {
       id,
       name,
@@ -509,6 +529,12 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       return visitor ? { ...visitor } : null
     },
 
+    updateVisitorName(visitorId: string, name: string): Visitor {
+      const visitor = requireVisitor(visitorId)
+      visitor.name = checkVisitorName(name)
+      return { ...visitor }
+    },
+
     getNearbySignals(viewerId: string, query: NearbyQuery): NearbySignal[] {
       expireOverdue()
       requireVisitor(viewerId)
@@ -541,7 +567,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
 
     emitSignal(visitorId: string, input: EmitSignalInput): SignalView {
       expireOverdue()
-      requireVisitor(visitorId)
+      requireAdult(requireVisitor(visitorId))
       const placeLabel = input.placeLabel.trim()
       if (!placeLabel) throw new DataError('请填写一个模糊地标')
       checkText(placeLabel, 30, '地标')
@@ -560,12 +586,18 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
         isDemo: input.isDemo ?? false,
         createdAt: new Date(createdAtMs).toISOString(),
       })
-      // 一人一信号：全部校验通过后才收拢旧 active 信号，与新建在同一同步操作内完成
+      // 同切片至多 1 条、总数至多 MAX_ACTIVE_SIGNALS；不结束旧信号
+      let activeCount = 0
       for (const old of signals.values()) {
-        if (old.visitorId === visitorId && old.status === 'active') {
-          old.status = 'collapsed'
-          old.endedAt = new Date(createdAtMs).toISOString()
+        if (old.visitorId !== visitorId || old.status !== 'active') continue
+        if (old.slice === signal.slice) {
+          const name = SLICES.find((def) => def.key === signal.slice)?.name ?? ''
+          throw new DataError(`你已有一条进行中的「${name}」信号，结束它后再发`)
         }
+        activeCount += 1
+      }
+      if (activeCount >= MAX_ACTIVE_SIGNALS) {
+        throw new DataError(`最多同时进行 ${MAX_ACTIVE_SIGNALS} 条信号，先结束一条再发`)
       }
       signals.set(signal.id, signal)
       return toView(signal)
@@ -605,7 +637,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
 
     respond(visitorId: string, signalId: string): Response {
       expireOverdue()
-      requireVisitor(visitorId)
+      requireAdult(requireVisitor(visitorId))
       const signal = requireSignal(signalId)
       if (signal.visitorId === visitorId) throw new DataError('不能回应自己发起的信号')
       if (isBlocked(visitorId, signal.visitorId)) throw new DataError('双方存在拉黑关系，无法回应')
@@ -818,7 +850,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       expireOverdue()
       const createdVisitors: Visitor[] = []
       for (const seedVisitor of input.visitors ?? []) {
-        createdVisitors.push(ensureVisitorImpl(seedVisitor))
+        createdVisitors.push(ensureVisitorImpl(seedVisitor, true))
       }
       const createdSignals: SignalView[] = []
       for (const seedSignal of input.signals ?? []) {

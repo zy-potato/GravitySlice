@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CloudOff } from 'lucide-react'
 import { toast } from 'sonner'
-import { DataError, type RadiusMeters } from '@/data'
+import { DataError, type RadiusMeters, type SliceKey } from '@/data'
 import { DEFAULT_PLACE } from '@/lib/location'
 import { pushRecentPlace } from '@/lib/places'
 import { RECENT_PLACES_MAX, storage } from '@/app/storage'
 import { Welcome } from '@/app/home/Welcome'
 import { originFromPlace, restoreOrigin, useOrigin } from '@/app/nearby/useOrigin'
 import { AppShell } from '@/app/shell/AppShell'
-import { ComposeInfoDrawer } from '@/app/shell/ComposeInfoDrawer'
-import { enterAsNewVisitor, readReturningVisitor, restoreVisitor, type Me } from '@/app/shell/identity'
+import { ComposeDrawer } from '@/app/shell/ComposeDrawer'
+import { enterAsNewVisitor, readReturningVisitor, renameVisitor, restoreVisitor, type Me } from '@/app/shell/identity'
 import { ShellContext, type ShellValue } from '@/app/shell/ShellContext'
+import { useMySignals } from '@/app/shell/useMySignals'
 import { AppToaster } from '@/components/AppToaster'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
@@ -30,7 +31,7 @@ function reasonOf(error: unknown, fallback: string): string {
 
 /**
  * 应用根：新访客只看到首屏（不显示导航）；进入后才挂外壳（DATA §11.2）。
- * 定位原点、半径、选位置抽屉与发起说明抽屉都放在这一层，所有页面与右栏共用。
+ * 定位原点、半径、当前切片、我的信号、选位置抽屉与发起抽屉都放在这一层，所有页面与右栏共用。
  */
 export function AppRoot() {
   const [returning] = useState(readReturningVisitor)
@@ -42,6 +43,9 @@ export function AppRoot() {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [recentPlaceIds, setRecentPlaceIds] = useState(storage.getRecentPlaces)
   const [composeOpen, setComposeOpen] = useState(false)
+  /** 打开发起抽屉的时刻：抽屉按它判断哪些信号还在进行中，不订阅秒级时钟（code D-1） */
+  const [composeOpenedAt, setComposeOpenedAt] = useState(0)
+  const [slice, setSliceState] = useState<SliceKey>(storage.getSlice)
 
   // 回访者重建身份；卸载或重试时丢弃过期结果（StrictMode 下第一次的结果被忽略，ensureVisitor 本身幂等）
   useEffect(() => {
@@ -64,13 +68,70 @@ export function AppRoot() {
     setRadiusState(next)
     storage.setRadius(next)
   }, [])
+  const setSlice = useCallback((next: SliceKey) => {
+    setSliceState(next)
+    storage.setSlice(next)
+  }, [])
   const openPlacePicker = useCallback(() => setPickerOpen(true), [])
-  const openCompose = useCallback(() => setComposeOpen(true), [])
 
   const me = phase.kind === 'entered' ? phase.me : null
+  const visitorId = me?.id ?? null
+  const { state: mySignals, refresh: refreshMySignalsAsync, added: addMySignal, end: endMySignal } = useMySignals(visitorId)
+  const refreshMySignals = useCallback(() => void refreshMySignalsAsync(), [refreshMySignalsAsync])
+
+  // 打开发起抽屉时顺手刷新一次，第 ① 步标出的「进行中」以数据层为准（到期的已落为 expired）
+  // 收起还挂着的轻提示：手机上它浮在底部，会盖住抽屉里的提示与按钮
+  const openCompose = useCallback(() => {
+    toast.dismiss()
+    setComposeOpenedAt(Date.now())
+    setComposeOpen(true)
+    refreshMySignals()
+  }, [refreshMySignals])
+
+  const endSignal = useCallback(
+    async (signalId: string) => {
+      try {
+        await endMySignal(signalId)
+        toast.success('这条信号已结束', { id: 'signal-ended' })
+        return true
+      } catch (error) {
+        toast.error(reasonOf(error, '没结束成功，请稍后重试'), { id: 'signal-ended' })
+        return false
+      }
+    },
+    [endMySignal],
+  )
+
+  const renameMe = useCallback(
+    async (name: string) => {
+      if (!visitorId) return
+      const renamed = await renameVisitor(visitorId, name)
+      setPhase((prev) => (prev.kind === 'entered' ? { ...prev, me: renamed } : prev))
+    },
+    [visitorId],
+  )
+
   const shell = useMemo<ShellValue | null>(
-    () => (me ? { visitorId: me.id, me, location, radius, setRadius, openPlacePicker, openCompose } : null),
-    [me, location, radius, setRadius, openPlacePicker, openCompose],
+    () =>
+      me
+        ? {
+            visitorId: me.id,
+            me,
+            location,
+            radius,
+            setRadius,
+            slice,
+            setSlice,
+            openPlacePicker,
+            openCompose,
+            mySignals,
+            refreshMySignals,
+            addMySignal,
+            endSignal,
+            renameMe,
+          }
+        : null,
+    [me, location, radius, setRadius, slice, setSlice, openPlacePicker, openCompose, mySignals, refreshMySignals, addMySignal, endSignal, renameMe],
   )
 
   async function handleEnter() {
@@ -119,7 +180,12 @@ export function AppRoot() {
               void locate()
             }}
           />
-          <ComposeInfoDrawer open={composeOpen} onOpenChange={setComposeOpen} />
+          <ComposeDrawer
+            open={composeOpen}
+            openedAt={composeOpenedAt}
+            onOpenChange={setComposeOpen}
+            recentPlaceIds={recentPlaceIds}
+          />
         </ShellContext>
       ) : phase.kind === 'welcome' ? (
         <Welcome onEnter={() => void handleEnter()} entering={entering} />

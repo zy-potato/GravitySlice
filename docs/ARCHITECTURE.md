@@ -43,7 +43,7 @@ reviews/**         审查员：审查结论（其他人只读）
 - `src/data` 对外接口以 docs/DATA.md 为准：getNearbySignals / emitSignal / collapseSignal / respond / accept / decline / listMeetMessages / sendMeetMessage / report / block 等。
 - 两套实现：内存版（前端开发、测试、演示数据）与站点数据库版（联调后切换）；**两者必须通过同一组契约测试**。
 - 过期判断以数据层时间为准，前端倒计时只用于展示；每次读取都过滤已过期信号。
-- 一人一信号：发新信号前把本人旧信号置为 collapsed，同一事务/原子操作完成。
+- 多信号上限（2026-11-09 取代一人一信号）：同一访客同时进行中至多 3 条、每切片 1 条；发新信号不结束旧信号；计数与写入在同一事务/原子操作完成（DATA §11.3）。
 - 回应幂等：同一 (signal_id, responder_id) 只能一条。
 
 ## 4. 位置隐私（红线）
@@ -62,4 +62,4 @@ reviews/**         审查员：审查结论（其他人只读）
 
 ## 6. 赛后正式版（预留，不在本轮范围）
 
-Next.js（App Router）全栈单仓 + PostgreSQL 16/PostGIS + Redis + Drizzle + Better Auth（emailOTP/phoneNumber）+ 阿里云短信认证 + 高德定位（gcoord 统一 GCJ-02）+ Docker Compose 部署香港服务器 + Caddy HTTPS。附近查询用 `ST_DWithin` + GiST 索引；`UNIQUE (user_id) WHERE status='active'` 保证一人一信号。迁移时只替换 `src/data` 站点实现为真实后端 API。
+Next.js（App Router）全栈单仓 + PostgreSQL 16/PostGIS + Redis + Drizzle + Better Auth（emailOTP/phoneNumber）+ 阿里云短信认证 + 高德定位（gcoord 统一 GCJ-02）+ Docker Compose 部署香港服务器 + Caddy HTTPS。附近查询用 `ST_DWithin` + GiST 索引；`UNIQUE (user_id, slice) WHERE status='active'` 保证每切片一条（总数 3 条在事务内计数）。迁移时只替换 `src/data` 站点实现为真实后端 API。

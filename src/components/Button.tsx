@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react'
+import type { ComponentProps } from 'react'
 import { clsx as cx } from 'clsx'
 
 type ButtonVariant = 'primary' | 'secondary' | 'text' | 'plain' | 'danger'
@@ -12,7 +12,8 @@ const variantClass: Record<ButtonVariant, string> = {
   danger: 'bg-danger text-on-danger',
 }
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+/** React 19：ref 是普通 prop，随 rest 透传到 <button> */
+export interface ButtonProps extends ComponentProps<'button'> {
   variant?: ButtonVariant
 }
 

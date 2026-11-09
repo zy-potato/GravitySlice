@@ -1,0 +1,125 @@
+import { useRef } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
+import { DataError, MAX_ACTIVE_SIGNALS, data, type SliceKey } from '@/data'
+import { requestLocation } from '@/lib/geolocation'
+import { snapToGrid } from '@/lib/grid'
+import { DEFAULT_PLACE } from '@/lib/location'
+import { nearestCity } from '@/lib/places'
+import { PINNED_TITLE_ID, useShell } from '@/app/shell/ShellContext'
+import { isLive, signalsOf } from '@/app/shell/useMySignals'
+import { EmitDrawer, type EmitDraft, type EmitFailure, type EmitField } from '@/components/EmitDrawer'
+import { placeToEmitPlace, type EmitPlace } from '@/components/emit-place'
+import { SLICES } from '@/components/slices'
+
+const GRID_METERS = 200
+
+/** 数据层拒绝原因（DATA §2.1 emitSignal）→ 抽屉里回到哪一步、聚焦哪个字段 */
+function fieldOfReason(reason: string): EmitField {
+  if (reason.includes('进行中') || reason.includes('最多同时')) return 'slice'
+  if (reason.startsWith('一句话')) return 'note'
+  if (reason.includes('地标')) return 'placeLabel'
+  if (reason.includes('人数')) return 'need'
+  if (reason.includes('有效期')) return 'ttl'
+  return 'form'
+}
+
+/**
+ * 「发起」抽屉的数据接线（DATA §11.3）：表单在 src/components/EmitDrawer。
+ * 发出成功 → 关抽屉、附近页切到该切片（不在附近页就跳回去）、刷新「我的信号」，置顶卡片随即出现。
+ */
+export function ComposeDrawer({
+  open,
+  openedAt,
+  onOpenChange,
+  recentPlaceIds,
+}: {
+  open: boolean
+  /** 打开抽屉的时刻（外壳在点「发起」时记下）：抽屉开着的一两分钟里按它判断进行中，不订阅秒级时钟 */
+  openedAt: number
+  onOpenChange: (open: boolean) => void
+  recentPlaceIds: readonly string[]
+}) {
+  const { visitorId, location, slice, setSlice, mySignals, addMySignal, endSignal } = useShell()
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  /** 发出成功后关抽屉，焦点交给附近页置顶卡片（而不是掉到 body） */
+  const focusPinned = useRef(false)
+
+  const live = signalsOf(mySignals).filter((signal) => isLive(signal, openedAt))
+  const activeSlices = live.map((signal) => signal.slice)
+  // 缺省切片已有进行中信号时换成第一个空闲切片，免得一打开就被拦；满 3 条时才在第 ① 步直接说明上限（design D-1）
+  const defaultSlice = activeSlices.includes(slice)
+    ? (SLICES.find((item) => !activeSlices.includes(item.key))?.key ?? slice)
+    : slice
+
+  const { origin } = location
+  const defaultPlace: EmitPlace = origin
+    ? { point: origin.point, label: origin.label, placeId: origin.placeId, cityId: origin.city?.id ?? null }
+    : placeToEmitPlace(DEFAULT_PLACE)
+
+  async function locate(): Promise<EmitPlace | { error: string }> {
+    const result = await requestLocation()
+    if (result.status === 'denied') return { error: '没拿到定位权限，从下面选一个地点吧' }
+    if (result.status === 'unavailable') return { error: result.message }
+    // 精确坐标只在这里停留一瞬，立即吸附到 200m 网格（DATA §9.2）
+    const point = snapToGrid(result.lat, result.lng, GRID_METERS)
+    const city = nearestCity(point.lat, point.lng)
+    return { point, label: '我现在的位置附近', placeId: null, cityId: city?.id ?? null }
+  }
+
+  async function submit(draft: EmitDraft): Promise<EmitFailure | null> {
+    const point = snapToGrid(draft.place.point.lat, draft.place.point.lng, GRID_METERS)
+    try {
+      const signal = await data.emitSignal(visitorId, {
+        slice: draft.slice,
+        lat: point.lat,
+        lng: point.lng,
+        placeLabel: draft.placeLabel,
+        note: draft.note,
+        need: draft.need,
+        ttlMinutes: draft.ttlMinutes,
+      })
+      addMySignal(signal)
+      focusPinned.current = true
+      onOpenChange(false)
+      setSlice(signal.slice)
+      if (pathname !== '/') navigate('/')
+      else window.scrollTo({ top: 0 })
+      toast.success('信号发出去了，附近的人能看到', { id: 'signal-emitted' })
+      return null
+    } catch (error) {
+      if (!(error instanceof DataError)) return { field: 'form', reason: '没发出去，请稍后重试' }
+      return { field: fieldOfReason(error.reason), reason: error.reason }
+    }
+  }
+
+  async function endSlice(key: SliceKey) {
+    const target = live.find((signal) => signal.slice === key)
+    return target ? endSignal(target.id) : true
+  }
+
+  return (
+    <EmitDrawer
+      open={open}
+      onOpenChange={onOpenChange}
+      defaultSlice={defaultSlice}
+      defaultPlace={defaultPlace}
+      activeSlices={activeSlices}
+      maxActive={MAX_ACTIVE_SIGNALS}
+      recentPlaceIds={recentPlaceIds}
+      onLocate={locate}
+      onSubmit={submit}
+      onEndSlice={endSlice}
+      closeFocusTarget={() => {
+        if (!focusPinned.current) return null
+        focusPinned.current = false
+        return document.getElementById(PINNED_TITLE_ID)
+      }}
+      onManageSignals={() => {
+        onOpenChange(false)
+        navigate('/me')
+      }}
+    />
+  )
+}

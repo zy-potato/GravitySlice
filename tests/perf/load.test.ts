@@ -141,7 +141,7 @@ describe('混合负载压测（100 虚拟用户，20k 交错操作）', () => {
     // 角色划分（互不干扰，避免"预期内"的 DataError 噪音）：
     // - 信号持有者 vu-011..020（信号 vs-011..020，active，永不 emit 覆盖）
     // - 回应者 vu-031..100（与持有者无拉黑关系；拉黑对只涉及 vu-001..010）
-    // - emit 操作者 vu-021..030（只收拢自己的信号，不影响 respond 池）
+    // - emit 操作者 vu-021..030（只结束自己的信号，不影响 respond 池）
     // - 查询者：全部 100 人 + observer
     const ownerIdx = Array.from({ length: 10 }, (_, i) => i + 11)
     const responderIdx = Array.from({ length: 60 }, (_, i) => i + 41)
@@ -195,9 +195,12 @@ describe('混合负载压测（100 虚拟用户，20k 交错操作）', () => {
             radiusMeters: radii[Math.floor(rng() * radii.length)] ?? 2000,
           })
         } else if (roll < 0.85) {
-          // 15% 发信号（同一批人反复发，触发一人一信号收拢路径）
+          // 15% 发信号（同一批人反复发：先手动结束自己进行中的信号，再发新的，避开每切片 1 条与共 3 条上限）
           mix.emit = (mix.emit ?? 0) + 1
           const emitter = vuId(emitterIdx[Math.floor(rng() * emitterIdx.length)] ?? 21)
+          for (const mine of store.listMySignals(emitter)) {
+            if (mine.status === 'active') store.collapseSignal(emitter, mine.id)
+          }
           store.emitSignal(emitter, {
             slice: sliceKeys[Math.floor(rng() * sliceKeys.length)] ?? 'coffee',
             lat: BASE_POINT.lat + (rng() - 0.5) * 0.02,
