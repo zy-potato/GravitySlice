@@ -16,6 +16,8 @@ export const PRECISE = { latitude: 31.23456, longitude: 121.47891 } as const
 /** §9.5 允许的全部 localStorage 键 */
 export const ALLOWED_KEYS = [
   'gs.visitorId',
+  'gs.visitorKey',
+  'gs.profile',
   'gs.origin',
   'gs.radius',
   'gs.slice',
@@ -94,11 +96,21 @@ export async function delayGeolocation(
   )
 }
 
+/** 勾选首屏「我已年满 18 岁」（DATA §11.2 第 1 步） */
+export const ageCheckbox = (page: Page) => page.getByRole('checkbox', { name: '我已年满 18 岁' })
+
+/** 勾选年满 18 岁后点「进入」（页面须已在首屏） */
+export async function confirmAndEnter(page: Page): Promise<void> {
+  await ageCheckbox(page).check()
+  await page.getByRole('button', { name: '进入' }).click()
+}
+
 /** 打开首屏并点「进入」，返回点击时刻（ms） */
 export async function enter(page: Page): Promise<number> {
   await page.goto('/')
   const button = page.getByRole('button', { name: '进入' })
   await expect(button).toBeVisible()
+  await ageCheckbox(page).check()
   const clickedAt = Date.now()
   await button.click()
   return clickedAt

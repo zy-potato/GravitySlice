@@ -24,6 +24,7 @@ import {
   wide,
   railDemo,
   pickPlace,
+  ageCheckbox,
 } from './helpers'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -88,6 +89,7 @@ test.describe('pending 提示（权限弹窗挂着、还没有原点）', () => 
 
 test('D-3：?simulate=error 只显示内联错误，不弹 toast；重试仍不弹', async ({ page }, testInfo) => {
   await page.goto('/?simulate=error')
+  await ageCheckbox(page).check()
   await page.getByRole('button', { name: '进入' }).click()
   await expect(errorState(page)).toBeVisible({ timeout: 10_000 })
   await expect(page.getByRole('button', { name: '重试' })).toBeVisible()
@@ -122,6 +124,11 @@ test.describe('L-1 gs.origin 篡改容错', () => {
         localStorage.setItem('gs.origin', value)
       }, bad)
       await page.reload()
+      // M2-1：第一轮没有合法 gs.profile，先过首屏（勾选年满 18 岁）；之后已是回访者，直接进入
+      if (await ageCheckbox(page).isVisible()) {
+        await ageCheckbox(page).check()
+        await page.getByRole('button', { name: '进入' }).click()
+      }
       await expect(demoRows(page).first(), bad).toBeVisible({ timeout: 10_000 })
       await expect(locationButton(page), bad).toHaveAccessibleName(new RegExp(DEFAULT_PLACE.name))
       await expect(errorState(page), bad).toHaveCount(0)
@@ -152,8 +159,9 @@ test.describe('L-2 gs.visitorId 篡改容错', () => {
       }, badId)
       await page.reload()
 
-      // 存过值 → 按回访者直接进广场
-      await expect(page.getByRole('button', { name: '进入' })).toHaveCount(0)
+      // M2-1：只有 gs.visitorId、没有 gs.profile 不算回访者 → 出首屏，勾选后进入；非法 id 被换成新 UUID
+      await ageCheckbox(page).check()
+      await page.getByRole('button', { name: '进入' }).click()
       await expect(demoRows(page).first()).toBeVisible({ timeout: 10_000 })
       const id = (await readLocalStorage(page))['gs.visitorId']!
       expect(id).toMatch(UUID)
@@ -184,6 +192,7 @@ test.describe('L-2 gs.visitorId 篡改容错', () => {
 
 test('键盘：聚焦「进入」按 Enter，进入广场后焦点落在 h1', async ({ page }) => {
   await page.goto('/')
+  await ageCheckbox(page).check()
   await page.getByRole('button', { name: '进入' }).focus()
   await page.keyboard.press('Enter')
   const h1 = page.getByRole('heading', { level: 1, name: '附近' })
@@ -218,6 +227,7 @@ test.describe('半径控件', () => {
   test('F-1 回归：上方内容插入或移除时，选中块不脱离选中项', async ({ page }) => {
     // 拒绝定位进入：定位提示条插入会让半径控件整体下移
     await page.goto('/')
+    await ageCheckbox(page).check()
     await page.getByRole('button', { name: '进入' }).click()
     const sample = () =>
       page.evaluate(() => {

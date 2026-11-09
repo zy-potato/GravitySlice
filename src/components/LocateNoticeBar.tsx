@@ -20,12 +20,11 @@ export interface LocateNoticeBarProps {
  */
 export function LocateNoticeBar({ kind, fallbackLabel, onPickPlace, onRetry }: LocateNoticeBarProps) {
   // 「当前位置附近」「上次定位附近」这类标签自带「附近」，不再叠一个
-  const where = fallbackLabel.endsWith('附近') ? (
-    fallbackLabel
-  ) : (
-    <>
-      <span className="whitespace-nowrap">「{fallbackLabel}」</span>附近
-    </>
+  // N-2：「附近」与地标名并进同一个不断行的块，窄屏下不会只把「附近」甩到下一行
+  const where = (
+    <span className="whitespace-nowrap">
+      {fallbackLabel.endsWith('附近') ? fallbackLabel : `「${fallbackLabel}」附近`}
+    </span>
   )
   const text =
     kind === 'pending' ? (

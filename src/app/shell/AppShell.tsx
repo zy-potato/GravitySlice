@@ -1,23 +1,42 @@
 import { useEffect, useRef } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
-import { CircleUser, Images, MessageCircle, Plus, Radar, type LucideIcon } from 'lucide-react'
+import { Images, MessageCircle, Plus, Radar, type LucideIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { useShell } from '@/app/shell/ShellContext'
 import { RightRail } from '@/app/shell/RightRail'
 import { BrandLockup, BrandMark } from '@/components/BrandMark'
+import { VisitorAvatar } from '@/components/VisitorAvatar'
 
 interface NavItem {
   to: string
   label: string
-  icon: LucideIcon
+  /** null =「我的」：图标位放本人头像（DESIGN §5.3），三种宽度一致 */
+  icon: LucideIcon | null
 }
 
 const NAV: readonly NavItem[] = [
   { to: '/', label: '附近', icon: Radar },
   { to: '/plaza', label: '广场', icon: Images },
   { to: '/messages', label: '消息', icon: MessageCircle },
-  { to: '/me', label: '我的', icon: CircleUser },
+  { to: '/me', label: '我的', icon: null },
 ]
+
+/** 导航图标位：普通项为 20px lucide 图标；「我的」为 20px 头像，选中时外圈 1.5px 主文字色描边（box-shadow，不占布局） */
+function NavIcon({ icon: Icon, active }: { icon: LucideIcon | null; active: boolean }) {
+  const { me } = useShell()
+  if (Icon) return <Icon size={20} strokeWidth={1.5} aria-hidden />
+  return (
+    <span
+      aria-hidden
+      className={cx(
+        'flex size-5 rounded-full transition-[box-shadow] duration-micro',
+        active ? 'shadow-[0_0_0_1.5px_var(--text)]' : 'shadow-[0_0_0_1.5px_transparent]',
+      )}
+    >
+      <VisitorAvatar seed={me.avatarSeed} size={20} />
+    </span>
+  )
+}
 
 const press = 'transition-[transform,background-color,color] duration-press ease-soft active:scale-[0.97]'
 
@@ -99,7 +118,7 @@ function MobileTabBar() {
         className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve))]"
       >
         <ul className="flex h-(--tabbar-h)">
-          {NAV.map(({ to, label, icon: Icon }) => (
+          {NAV.map(({ to, label, icon }) => (
             <li key={to} className="flex-1">
               <NavLink
                 to={to}
@@ -112,8 +131,12 @@ function MobileTabBar() {
                   )
                 }
               >
-                <Icon size={20} strokeWidth={1.5} aria-hidden />
-                {label}
+                {({ isActive }) => (
+                  <>
+                    <NavIcon icon={icon} active={isActive} />
+                    {label}
+                  </>
+                )}
               </NavLink>
             </li>
           ))}
@@ -138,7 +161,7 @@ function TabletRail() {
       </Link>
       <nav aria-label="主导航" className="mt-6">
         <ul className="flex flex-col gap-1">
-          {NAV.map(({ to, label, icon: Icon }) => (
+          {NAV.map(({ to, label, icon }) => (
             <li key={to}>
               <NavLink
                 to={to}
@@ -151,8 +174,12 @@ function TabletRail() {
                   )
                 }
               >
-                <Icon size={20} strokeWidth={1.5} aria-hidden />
-                {label}
+                {({ isActive }) => (
+                  <>
+                    <NavIcon icon={icon} active={isActive} />
+                    {label}
+                  </>
+                )}
               </NavLink>
             </li>
           ))}
@@ -174,11 +201,14 @@ function TabletRail() {
   )
 }
 
-/** 电脑：左栏 品牌标识 + 四项导航 + 发起；整栏吸顶，底部留空给站点标识 */
+/**
+ * 电脑：左栏 品牌标识 + 四项导航 + 发起；整栏吸顶，最下面是本人身份条。
+ * 身份条底边留 24px +「站点标识预留」，标识若落在左下角，只调 --site-badge-reserve 即可让开。
+ */
 function DesktopRail() {
-  const { openCompose } = useShell()
+  const { openCompose, me } = useShell()
   return (
-    <div className="sticky top-0 hidden h-dvh flex-col pt-6 lg:flex">
+    <div className="sticky top-0 hidden h-dvh flex-col pt-6 pb-[calc(var(--site-badge-reserve)+24px)] lg:flex">
       <Link
         to="/"
         aria-label="引力切片，回到附近"
@@ -188,7 +218,7 @@ function DesktopRail() {
       </Link>
       <nav aria-label="主导航" className="mt-6">
         <ul className="flex flex-col gap-1">
-          {NAV.map(({ to, label, icon: Icon }) => (
+          {NAV.map(({ to, label, icon }) => (
             <li key={to}>
               <NavLink
                 to={to}
@@ -203,8 +233,12 @@ function DesktopRail() {
                   )
                 }
               >
-                <Icon size={20} strokeWidth={1.5} aria-hidden />
-                {label}
+                {({ isActive }) => (
+                  <>
+                    <NavIcon icon={icon} active={isActive} />
+                    {label}
+                  </>
+                )}
               </NavLink>
             </li>
           ))}
@@ -220,6 +254,20 @@ function DesktopRail() {
       >
         <ComposeLabel />
       </button>
+      <Link
+        to="/me"
+        aria-label={`我的代号：${me.name}，打开「我的」`}
+        className={cx(
+          'focus-ring mt-auto flex min-h-14 items-center gap-3 rounded-card px-3 py-2 hover:bg-subtle',
+          press,
+        )}
+      >
+        <VisitorAvatar seed={me.avatarSeed} size={32} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">{me.name}</span>
+          <span className="block text-xs text-text-secondary">我的代号</span>
+        </span>
+      </Link>
     </div>
   )
 }

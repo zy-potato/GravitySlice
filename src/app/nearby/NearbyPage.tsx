@@ -23,6 +23,7 @@ import { SwitchRow } from '@/components/SwitchRow'
 import { useNow } from '@/components/useNow'
 
 const PANEL_ID = 'nearby-panel'
+const PENDING_HINT_DELAY_MS = 800
 
 /**
  * 附近（`/`，原「引力广场」）：切片栏 + 半径 + 附近信号列表。
@@ -40,6 +41,18 @@ export function NearbyPage() {
   const feedState = useSyncExternalStore(feed.subscribe, feed.getSnapshot)
   const originLat = origin?.point.lat
   const originLng = origin?.point.lng
+
+  // N-1：已授权的设备定位也要几百毫秒，那时并没有权限弹窗；等约 800ms 还没拿到原点才显示「浏览器在问…」
+  const awaitingFirstFix = locating && !origin
+  const [pendingHint, setPendingHint] = useState(false)
+  useEffect(() => {
+    if (!awaitingFirstFix) return
+    const timer = setTimeout(() => setPendingHint(true), PENDING_HINT_DELAY_MS)
+    return () => {
+      clearTimeout(timer)
+      setPendingHint(false)
+    }
+  }, [awaitingFirstFix])
 
   useEffect(() => feed.start(), [feed])
   useEffect(() => {
@@ -93,10 +106,12 @@ export function NearbyPage() {
             <DemoBanner onClose={closeBanner} />
           </div>
         )}
-        {locating && !origin ? (
-          <div className="lg:mt-4">
-            <LocateNoticeBar kind="pending" fallbackLabel={placeDisplayName(DEFAULT_PLACE)} onPickPlace={openPlacePicker} />
-          </div>
+        {awaitingFirstFix ? (
+          pendingHint ? (
+            <div className="lg:mt-4">
+              <LocateNoticeBar kind="pending" fallbackLabel={placeDisplayName(DEFAULT_PLACE)} onPickPlace={openPlacePicker} />
+            </div>
+          ) : null
         ) : notice && origin ? (
           <div className="lg:mt-4">
             <LocateNoticeBar
@@ -116,7 +131,7 @@ export function NearbyPage() {
         scope={scopeLabelOf(radius, location)}
         demoHidden={demoHidden}
         onRadiusChange={setRadius}
-        onRetry={feed.refresh}
+        onRetry={feed.retry}
         onShowDemo={() => changeDemoShown(true)}
       />
 

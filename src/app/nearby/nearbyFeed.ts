@@ -1,4 +1,4 @@
-import { DataError, store, type NearbySignal, type RadiusMeters, type SliceKey } from '@/data'
+import { DataError, data, type NearbySignal, type RadiusMeters, type SliceKey } from '@/data'
 import { clearDemoSignals, generateDemoSignals } from '@/demo'
 import type { GridPoint } from '@/app/nearby/useOrigin'
 
@@ -40,7 +40,8 @@ function sameParams(a: FeedParams, b: FeedParams) {
  * 附近页数据源（DATA §9.4 第 3–5 步），React 之外的小型外部 store：
  * 原点或「隐藏演示」变化时重建 / 清理演示信号；参数变化立即重查；每 15 秒轮询一次，页面隐藏时跳过、回到前台补查。
  * 参数未变的重复 update 不触发查询（StrictMode 双调用、无关重渲染都会合流成一次）。
- * 当前数据层是同步内存实现，查询不会交叠；M2 切站点实现时在 refresh 里补请求序号。
+ * 查询是异步的（DATA §11.1）：每次发起都领一个序号，只有最新一次的结果会落到界面；停止轮询（卸载）后
+ * 迟到的结果一律丢弃。换查询时先保留旧列表、结果到了再整体替换（local 模式几乎同步，不闪骨架）。
  */
 /** onError 只在「后台刷新失败、保留旧列表」时调用，供界面弹轻提示 */
 export function createNearbyFeed(onError: (reason: string) => void) {
@@ -49,6 +50,10 @@ export function createNearbyFeed(onError: (reason: string) => void) {
   let state: FeedState = { status: 'loading' }
   let params: FeedParams | null = null
   let demoKey: string | null = null
+  /** 请求序号：只认最新一次 */
+  let seq = 0
+  /** 轮询是否在跑（页面是否挂着）；停掉后迟到的结果丢弃。StrictMode 的 停→启 之间在途的请求仍有效 */
+  let active = false
 
   function emit(next: FeedState) {
     state = next
@@ -67,21 +72,24 @@ export function createNearbyFeed(onError: (reason: string) => void) {
     return `${p.slice}|${p.radius}|${p.origin.lat},${p.origin.lng}|${p.demoHidden}`
   }
 
-  function refresh() {
+  async function refresh() {
     const current = params
     if (!current?.origin || simulate === 'loading') return
     const origin = current.origin
     const queryKey = queryKeyOf({ ...current, origin })
+    const ticket = ++seq
     try {
       if (simulate === 'error') throw new DataError('网络开小差了，请稍后重试')
       syncDemo(origin, current.demoHidden)
-      const signals = store.getNearbySignals(current.visitorId, {
+      const signals = await data.getNearbySignals(current.visitorId, {
         slice: current.slice,
         origin,
         radiusMeters: current.radius,
       })
+      if (ticket !== seq || !active) return
       emit({ status: 'ready', signals, queryKey })
     } catch (error) {
+      if (ticket !== seq || !active) return
       const reason = error instanceof DataError ? error.reason : FALLBACK_REASON
       // DATA §9.4 第 6 步：同一查询已有列表、只是后台刷新失败 → 保留旧列表，用轻提示告知；
       // 其余情况（首次加载、换了查询、重试）→ 列表区内联错误，不再弹提示，同一句话不在同屏出现两遍
@@ -106,21 +114,30 @@ export function createNearbyFeed(onError: (reason: string) => void) {
     update(next: FeedParams) {
       const changed = params === null || !sameParams(params, next)
       params = next
-      if (changed) refresh()
+      if (changed) void refresh()
     },
-    refresh,
+    refresh() {
+      void refresh()
+    },
+    /** 错误态点「重试」：先回到骨架，让用户看到重试确实在进行 */
+    retry() {
+      if (state.status === 'error') emit({ status: 'loading' })
+      void refresh()
+    },
     /** 开始轮询，返回停止函数 */
     start() {
+      active = true
       const timer = setInterval(() => {
-        if (!document.hidden) refresh()
+        if (!document.hidden) void refresh()
       }, POLL_MS)
       const onVisible = () => {
-        if (!document.hidden) refresh()
+        if (!document.hidden) void refresh()
       }
       document.addEventListener('visibilitychange', onVisible)
       return () => {
         clearInterval(timer)
         document.removeEventListener('visibilitychange', onVisible)
+        active = false
       }
     },
   }

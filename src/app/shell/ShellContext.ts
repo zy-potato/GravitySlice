@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { RadiusMeters } from '@/data'
 import type { useOrigin } from '@/app/nearby/useOrigin'
+import type { Me } from '@/app/shell/identity'
 import { CITY_RADIUS, formatRadius } from '@/components/format'
 
 /**
@@ -9,6 +10,8 @@ import { CITY_RADIUS, formatRadius } from '@/components/format'
  */
 export interface ShellValue {
   visitorId: string
+  /** 本人的代号与头像种子（「我的」身份卡、电脑左栏身份条、导航「我的」图标） */
+  me: Me
   location: ReturnType<typeof useOrigin>
   radius: RadiusMeters
   setRadius: (radius: RadiusMeters) => void

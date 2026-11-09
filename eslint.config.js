@@ -50,6 +50,23 @@ export default tseslint.config(
           message: '界面不得调用 store.seed / store.prune（DATA.md §7.3、§7.4），演示数据只经 @/demo',
         },
       ],
+      // DATA.md §11.1：界面只用异步 data，同步 store 只给 src/demo 与 tests
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@/data',
+              importNames: ['store', 'createMemoryStore'],
+              message: '界面只能用 data（DATA.md §11.1），store 只给 src/demo 与 tests',
+            },
+          ],
+          patterns: [
+            { group: ['@/data/*'], message: '界面只从 @/data 导入（DATA.md §11.1）' },
+            { regex: '^\\.{1,2}/(.*/)?data(/.*)?$', message: '界面只从 @/data 导入（DATA.md §11.1）' },
+          ],
+        },
+      ],
     },
   },
 )

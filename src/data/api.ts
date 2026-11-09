@@ -1,0 +1,28 @@
+import type { DataStore } from './store'
+
+type Async<F> = F extends (...args: infer A) => infer R ? (...args: A) => Promise<R> : never
+
+/** DataStore 去掉 seed 后，每个方法改为返回 Promise；错误以 DataError reject */
+export type DataApi = { [K in Exclude<keyof DataStore, 'seed'>]: Async<DataStore[K]> }
+
+/** local 模式：逐个方法 async 透传（同步抛错 → reject 原样 DataError）；不暴露 seed/prune */
+export function createLocalApi(store: DataStore): DataApi {
+  return {
+    ensureVisitor: async (...a) => store.ensureVisitor(...a),
+    getVisitor: async (...a) => store.getVisitor(...a),
+    getNearbySignals: async (...a) => store.getNearbySignals(...a),
+    emitSignal: async (...a) => store.emitSignal(...a),
+    collapseSignal: async (...a) => store.collapseSignal(...a),
+    getSignal: async (...a) => store.getSignal(...a),
+    listMySignals: async (...a) => store.listMySignals(...a),
+    respond: async (...a) => store.respond(...a),
+    listResponses: async (...a) => store.listResponses(...a),
+    accept: async (...a) => store.accept(...a),
+    decline: async (...a) => store.decline(...a),
+    getMeetRoom: async (...a) => store.getMeetRoom(...a),
+    listMeetMessages: async (...a) => store.listMeetMessages(...a),
+    sendMeetMessage: async (...a) => store.sendMeetMessage(...a),
+    report: async (...a) => store.report(...a),
+    block: async (...a) => store.block(...a),
+  }
+}

@@ -1,4 +1,5 @@
 import { RADIUS_OPTIONS, SLICES, type RadiusMeters, type SliceKey } from '@/data'
+import { isAvatarSeed, isVisitorId, isVisitorKey } from '@/lib/id'
 import { findPlace } from '@/lib/location'
 
 /**
@@ -7,8 +8,20 @@ import { findPlace } from '@/lib/location'
  */
 export type StoredOrigin = { placeId: string } | { lat: number; lng: number; snapped: true }
 
+/** 本人资料缓存（DATA §11.2、§11.6）：只存本人，不存他人任何数据 */
+export interface StoredProfile {
+  name: string
+  avatarSeed: string
+  ageConfirmedAt: string
+}
+
+/** 代号上限与数据层一致：按码位计 20 字 */
+const NAME_MAX = 20
+
 const KEYS = {
   visitorId: 'gs.visitorId',
+  visitorKey: 'gs.visitorKey',
+  profile: 'gs.profile',
   origin: 'gs.origin',
   radius: 'gs.radius',
   recentPlaces: 'gs.recentPlaces',
@@ -35,7 +48,7 @@ function read(key: string): unknown {
   }
 }
 
-/** 字符串原样存（gs.visitorId、gs.slice），其余 JSON 序列化 */
+/** 字符串原样存（gs.visitorId、gs.visitorKey、gs.slice），其余 JSON 序列化 */
 function write(key: string, value: unknown) {
   try {
     window.localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value))
@@ -56,26 +69,45 @@ function remove(key: string) {
   }
 }
 
-/** 本机访客 id 只接受 crypto.randomUUID() 的格式（src/lib/id.ts）；演示访客的 demo- 前缀等一律视为无效 */
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-export function isValidVisitorId(value: string): boolean {
-  return UUID_PATTERN.test(value)
+function parseProfile(value: unknown): StoredProfile | null {
+  if (typeof value !== 'object' || value === null) return null
+  const v = value as Record<string, unknown>
+  const { name, avatarSeed, ageConfirmedAt } = v
+  if (typeof name !== 'string') return null
+  const trimmed = name.trim()
+  if (!trimmed || [...trimmed].length > NAME_MAX) return null
+  if (!isAvatarSeed(avatarSeed)) return null
+  if (typeof ageConfirmedAt !== 'string' || Number.isNaN(Date.parse(ageConfirmedAt))) return null
+  return { name: trimmed, avatarSeed, ageConfirmedAt }
 }
 
 export const RECENT_PLACES_MAX = 5
 
 export const storage = {
-  /** 只返回格式合法的 id；hasVisitorId 区分「从没来过」与「存着无效值」 */
+  /** 访客 id：只接受小写 UUID v4（src/lib/id.ts isVisitorId）；演示访客的 demo- 前缀、手改的值一律视为没有 */
   getVisitorId(): string | null {
     const value = readRaw(KEYS.visitorId)
-    return value && isValidVisitorId(value) ? value : null
-  },
-  hasVisitorId(): boolean {
-    return Boolean(readRaw(KEYS.visitorId))
+    return isVisitorId(value) ? value : null
   },
   setVisitorId(id: string) {
     write(KEYS.visitorId, id)
+  },
+
+  /** 访客密钥（私密，只在本机与请求头里出现）：格式不合法视为没有，由调用方补生成 */
+  getVisitorKey(): string | null {
+    const value = readRaw(KEYS.visitorKey)
+    return isVisitorKey(value) ? value : null
+  },
+  setVisitorKey(key: string) {
+    write(KEYS.visitorKey, key)
+  },
+
+  /** 本人资料缓存：形状、代号长度、头像种子、确认时间任一不合法都视为没有（§11.6） */
+  getProfile(): StoredProfile | null {
+    return parseProfile(read(KEYS.profile))
+  },
+  setProfile(profile: StoredProfile) {
+    write(KEYS.profile, profile)
   },
 
   getOrigin(): StoredOrigin | null {

@@ -1,12 +1,31 @@
-import { CircleUser, Images, MessageCircle, type LucideIcon } from 'lucide-react'
+import { Images, MessageCircle, type LucideIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
 import { PageHeader } from '@/components/PageHeader'
 
-interface Upcoming {
+export interface Upcoming {
   title: string
   detail: string
+}
+
+/** 「以后这里会有」分组列表：占位页与「我的」页共用 */
+export function UpcomingSection({ items }: { items: readonly Upcoming[] }) {
+  return (
+    <section aria-labelledby="upcoming" className="mt-8">
+      <h2 id="upcoming" className="mb-2 px-4 text-xs text-text-secondary">
+        以后这里会有
+      </h2>
+      <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
+        {items.map((item) => (
+          <li key={item.title} className="px-4 py-3">
+            <p className="text-sm font-medium">{item.title}</p>
+            <p className="text-xs text-text-secondary text-pretty">{item.detail}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
 }
 
 interface PlaceholderProps {
@@ -41,19 +60,7 @@ function Placeholder({ title, icon, heading, description, upcoming }: Placeholde
           />
         </div>
 
-        <section aria-labelledby="upcoming" className="mt-8">
-          <h2 id="upcoming" className="mb-2 px-4 text-xs text-text-secondary">
-            以后这里会有
-          </h2>
-          <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
-            {upcoming.map((item) => (
-              <li key={item.title} className="px-4 py-3">
-                <p className="text-sm font-medium">{item.title}</p>
-                <p className="text-xs text-text-secondary text-pretty">{item.detail}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <UpcomingSection items={upcoming} />
       </div>
     </div>
   )
@@ -87,22 +94,6 @@ export function MessagesPlaceholder() {
         { title: '只有你们两个人看得到', detail: '用快捷短语和 40 字以内的短消息约地方' },
         { title: '用完就收起', detail: '信号结束 2 小时后，房间变成只读' },
         { title: '不做长期私聊', detail: '见完面就散，不用加好友' },
-      ]}
-    />
-  )
-}
-
-export function MePlaceholder() {
-  return (
-    <Placeholder
-      title="我的"
-      icon={CircleUser}
-      heading="你的代号和记录"
-      description="进入时已经给你分了一个随机代号和头像，不用注册。以后在这里改代号，看看自己发起过、参与过的信号。"
-      upcoming={[
-        { title: '代号和头像', detail: '随机生成，可以改，不用真名' },
-        { title: '我发起的、我参与的', detail: '最近的信号和碰头记录' },
-        { title: '不做关注和粉丝', detail: '这里只放你自己的记录' },
       ]}
     />
   )

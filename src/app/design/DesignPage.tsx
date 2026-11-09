@@ -12,6 +12,11 @@ import { SignalCard } from '@/components/SignalCard'
 import { SliceBar } from '@/components/SliceBar'
 import { SliceIcon } from '@/components/SliceIcon'
 import { SLICES, type SliceKey, type SliceMeta } from '@/components/slices'
+import { VisitorAvatar } from '@/components/VisitorAvatar'
+import { AVATAR_COMBINATIONS } from '@/components/avatar'
+
+/** 头像色板用的固定种子：结果确定，便于截图对比 */
+const AVATAR_SAMPLE_SEEDS = Array.from({ length: 24 }, (_, i) => `sample${String(i).padStart(2, '0')}`)
 
 const COFFEE_SLICE: SliceMeta = SLICES.find((s) => s.key === 'coffee') ?? {
   key: 'coffee',
@@ -197,6 +202,30 @@ export function DesignPage() {
               倒计时 / 距离一律 tabular-nums，数字跳动不抖行宽
             </p>
           </div>
+        </div>
+      </Section>
+
+      <Section
+        title="访客头像"
+        note="按 avatarSeed 确定性绘制：6 色调 × 6 构图 × 每构图各自的旋转表；不画人脸、不用 emoji。尺寸 20 / 32 / 56"
+      >
+        <div className="rounded-card bg-surface px-4 py-4">
+          <div className="flex flex-wrap gap-3">
+            {AVATAR_SAMPLE_SEEDS.map((seed) => (
+              <VisitorAvatar key={seed} seed={seed} size={32} />
+            ))}
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            {AVATAR_SAMPLE_SEEDS.slice(0, 8).map((seed) => (
+              <VisitorAvatar key={seed} seed={seed} size={20} />
+            ))}
+            {AVATAR_SAMPLE_SEEDS.slice(0, 3).map((seed) => (
+              <VisitorAvatar key={seed} seed={seed} size={56} />
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-text-secondary tnum">
+            组合数 {AVATAR_COMBINATIONS}
+          </p>
         </div>
       </Section>
 

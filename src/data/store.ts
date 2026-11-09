@@ -1,7 +1,7 @@
 import { bandOrder, boundingBox, distanceBand, inBoundingBox, type DistanceBand } from '@/lib/distance'
 import { snapToGrid } from '@/lib/grid'
 import { haversineMeters } from '@/lib/haversine'
-import { newId } from '@/lib/id'
+import { newAvatarSeed, newId } from '@/lib/id'
 import { containsSensitive } from '@/lib/sensitive'
 
 export type SliceKey = 'fresh-air' | 'coffee' | 'meal' | 'basketball' | 'badminton' | 'gaming'
@@ -447,7 +447,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     const visitor: Visitor = {
       id,
       name,
-      avatarSeed: input.avatarSeed ?? newId(),
+      avatarSeed: input.avatarSeed ?? newAvatarSeed(),
       ageConfirmedAt: input.ageConfirmedAt ?? null,
       createdAt: iso(),
     }

@@ -2,7 +2,7 @@
 
 > 后端维护。`src/data/` 的实现必须符合本文档；代码与本文档不一致时，以本文档为准，改契约需负责人确认。
 > 界面代码不直接访问存储，只调用 `src/data` 导出的函数。内存实现与站点数据库实现必须通过同一组契约测试（tests/**，测试工程师负责）。
-> 更新日期：2026-11-09（M1.5-2：§10）
+> 更新日期：2026-11-09（M2-1：§11；修订 §3 频控、§8 第 7 条）
 
 ## 0. 总红线
 
@@ -169,6 +169,7 @@ export interface ResponseView extends Response {
 export interface DataStore {
   ensureVisitor(input?: EnsureVisitorInput): Visitor
   getVisitor(visitorId: string): Visitor | null
+  updateVisitorName(visitorId: string, name: string): Visitor   // M2-2 新增，见 §11.2
 
   getNearbySignals(viewerId: string, query: NearbyQuery): NearbySignal[]
   emitSignal(visitorId: string, input: EmitSignalInput): SignalView
@@ -228,6 +229,7 @@ export interface ReportInput {
 | --- | --- | --- | --- |
 | `ensureVisitor` | 无参调用即「访客一键进入」：自动生成代号与头像种子 | 同 id 重复调用返回已有记录 | `代号不能超过 20 字` |
 | `getVisitor` | 任意调用；不存在返回 `null` | — | — |
+| `updateVisitorName` | M2-2 新增。仅本人；按 §5 校验（1–20 字、敏感词）；站点实现每访客每天最多 5 次 | 同名重复调用结果一致 | `代号不能为空`、`代号不能超过 20 字`、`代号包含敏感词「××」，请修改后重试`、`今天改代号的次数用完了` |
 | `getNearbySignals` | 原点吸附 100m → 包围盒粗筛 → Haversine 精算；只返回 `active` 且未过期（读取时把到期信号状态落为 `expired`）；排除本人发起的、双向拉黑的、`removed` 的；排序见 §3；返回值含 `distanceBand`、`placeLabel`，绝不含坐标 | 纯读（附带惰性过期副作用） | `未知的话题`、`定位坐标无效…`、`无效的搜索半径`、`访客不存在` |
 | `emitSignal` | 校验全部通过后，先把本人旧 `active` 信号置 `collapsed`（同一同步操作内），再吸附 200m 网格入库；返回不含坐标的 `SignalView` | — | `请填写一个模糊地标`、`地标不能超过 30 字`、`一句话包含敏感词「××」，请修改后重试`、`还缺的人数需要是 1–9 的整数`、`有效期只能是 15/30/60/120 分钟` |
 | `collapseSignal` | 仅本人；仅 `active` 可结束 | — | `只能结束自己发起的信号`、`该信号已经结束` |
@@ -252,7 +254,7 @@ export interface ReportInput {
   2. 真实信号在 `isDemo` 之前（同档位内）；
   3. `createdAt` 降序（新的在前）。
 - 半径只接受 500 / 2000 / 5000 / 50000（同城）米四档。
-- 防三角定位：原点吸附 100m + 固定三档半径已消除大部分风险；界面侧按 15 秒轮询、不提供更频繁的原点变更入口。数据层不再单独频控（内存版无法跨会话频控，站点实现如需频控在验证后补充）。
+- 防三角定位：原点吸附 100m + 固定半径档位 + 界面 15 秒轮询；站点实现另按 §11.5 频控（访客 id + IP 哈希，10 分钟内不同原点格 ≤8，内置地点由服务端判定不计入）。内存实现不频控（local 模式只有本机演示数据）。2026-11-09 定稿，取代此前「数据层不频控」。
 
 ## 4. 过期与只读规则
 
@@ -267,7 +269,7 @@ export interface ReportInput {
 | `placeLabel` | 去首尾空白后 1–30 字，过敏感词 |
 | `note` | 去首尾空白后 0–40 字，过敏感词（可为空） |
 | `MeetMessage.text` | 去首尾空白后 1–40 字，过敏感词 |
-| `Visitor.name` | ≤20 字（自动生成或调用方传入） |
+| `Visitor.name` | 去首尾空白后 1–20 字，过敏感词（公开内容，会出现在信号视图里；站点叠加平台审核）。M2-2 起两套实现都做（code 审查 M2-1 B-2） |
 | `Report.reason` | 不设长度上限、不过敏感词（非公开内容，仅供人工复核） |
 
 字数按 Unicode 码点计（`[...text].length`），一个汉字或一个 emoji 均计 1 字。敏感词表在 `src/lib/sensitive.ts`（本地兜底小词表）；站点实现必须叠加平台侧内容审核。
@@ -280,7 +282,7 @@ export class DataError extends Error {
 }
 ```
 
-所有业务失败抛 `DataError`；`message` 与 `reason` 相同。界面层捕获后用 sonner 轻提示展示 `reason`，不需要再做文案映射。参数/程序性错误（如 `snapToGrid` 收到非法数值）仍可能抛原生 `RangeError`，属 bug 不属业务流。
+所有业务失败抛 `DataError`；`message` 与 `reason` 相同。M2-4 起（backend 随站点适配器一并加）`DataError` 增加可选只读字段 `code?: string`（站点适配器填 §11.4 的错误 code，如 `unauthorized`、`rate_limited`；内存实现可不填），界面只在需要区分处理时读它（如 §11.2 的 401 恢复），展示仍用 `reason`。界面层捕获后用 sonner 轻提示展示 `reason`，不需要再做文案映射。参数/程序性错误（如 `snapToGrid` 收到非法数值）仍可能抛原生 `RangeError`，属 bug 不属业务流。
 
 ## 7. 内存实现说明（src/data/store.ts + index.ts）
 
@@ -366,7 +368,7 @@ export interface MemoryStorePrune {
 4. **服务端校验与过期清理**：校验（长度/类型/敏感词）在 Edge Function 内做，敏感词叠加平台内容审核；过期清理继续用「读取时惰性落状态」（函数查询时先 `UPDATE … WHERE status='active' AND expires_at<=now()` 再查），不依赖站点定时任务（平台未提供业务级 cron）。
 5. **写入频率与防滥用**：平台不提供业务级限流（小样本 20 连写未触发限流，仅有平台级 `sites_rate_limited`/配额）；防刷靠函数内业务约束——幂等键、单访客单信号、3 个不同上报者才 `removed`。举报自动 removed 的落库一致性：在函数内统计 distinct reporter 数达阈值后 `UPDATE status='removed'`，与内存实现 report 路径一致。
 6. **密钥**：如需第三方密钥（地图/AI），走 `prepare_site.secretNames` 声明名字、值只在站点设置手填、函数 `Deno.env.get` 读且绝不回传；未填值发布会被 `sites_secret_not_ready` 门禁挡下（§0 红线：代码里不存密钥）。
-7. **切换方式**：`src/data/index.ts` 把默认导出从内存 store 换成站点实现（同源 `/functions/v1/app` 调用），函数签名与本文档不变，前端零改动；契约测试两套实现共用，seed 相关用例标记为内存实现专属（站点实现不得提供 seed）。
+7. **切换方式**（2026-11-09 修订，见 §11.1）：界面统一调异步 `data: DataApi`；`VITE_DATA_MODE=site` 时 `data` 换成站点适配器（同源 `/api/...`，§11.4），前端零改动；契约测试两套实现共用，seed 相关用例标记为内存实现专属（站点实现不得提供 seed）。
 
 ## 9. M1 接口契约：定位、附近查询与演示模式
 
@@ -540,7 +542,7 @@ export function pushRecentPlace(recent: readonly string[], placeId: string, max?
 ### 10.3 同城标签（前端按此计算，不入库）
 - 原点来自内置地点 → `同城 · <该地点城市名>`。
 - 原点来自浏览器定位 → `nearestCity(吸附后坐标)`，有则 `同城 · <城市名>`，否则 `同城 · 50km 内`。
-- 换原点的频控：从列表选地点是固定坐标，不计入；只有浏览器定位（及将来的地图选点）计入（当前无频控实现，维持 §3 说明）。
+- 换原点的频控：从列表选地点是固定坐标，不计入；只有浏览器定位（及将来的地图选点）计入；具体规则见 §11.5（服务端按网格值判定，不信任前端声明）。
 
 ### 10.4 演示数据补充（修订 §9.3）
 - `DemoOptions` 新增 `farCount?: number`（缺省 12，须为 6 的倍数，0 表示不生成远距离组）。
@@ -550,3 +552,112 @@ export function pushRecentPlace(recent: readonly string[], placeId: string, max?
 - 结果：同城视图每切片至少各有 1 条 `5-10km` 与 `10km+`。
 
 2026-11-09 实现登记（M1.5-2 #2）：远距离组使用独立随机流（`seed ^ 0x9e3779b9`），故 `farCount` 变化不影响近距离组的位置、文案与代号；`farCount` 非 6 的倍数抛 `RangeError`；`visitorIds/signalIds` 含远距离组（共 `count + farCount` 条），`DemoResult.count` 只计近距离组（等于 `options.count`，负责人 2026-11-09 按实现订正）。地点表在 `src/lib/places/data.ts`（8 城共 68 个地点，每城 8–10 个）。
+
+## 11. M2 接口契约：访客身份、发信号、站点接口与频控（2026-11-09，负责人）
+
+> 来源：STATUS「M2 前置」第 1、2 条；M1.5-2 code 审查 A-1、D-1。用户 2026-11-09 确认三项：本机访客密钥、按本节频控方案（含 IP 加盐哈希保留 1 小时）、「进入」前勾选年满 18 岁。
+> 分期：§11.1–11.2 与 §11.6 在 M2-1 落地；§11.3 的数据层校验在 M2-2；§11.4–11.5 在 M2-3（站点后端）；站点适配器在 M2-4。
+
+### 11.1 异步数据接口 `DataApi`（界面从 M2-1 起只用它）
+
+```ts
+type Async<F> = F extends (...args: infer A) => infer R ? (...args: A) => Promise<R> : never
+
+/** DataStore 去掉 seed 后，每个方法改为返回 Promise；参数、返回值形状、错误（reject DataError）与 §2 完全一致 */
+export type DataApi = { [K in Exclude<keyof DataStore, 'seed'>]: Async<DataStore[K]> }
+
+export function createLocalApi(store: DataStore): DataApi   // local 模式：逐个包一层 async
+export const data: DataApi                                   // src/data/index.ts 默认导出；local 模式 = createLocalApi(store)
+```
+
+- `src/app/**`、`src/components/**` 只能 `import { data } from '@/data'` 调数据；`store`（同步、带 seed/prune）只给 `src/demo` 与 `tests/**` 用（eslint 强制，负责人加规则）。
+- 站点模式（M2-4）：`createSiteApi(options)` 同样实现 `DataApi`，经 §11.4 的 HTTP 接口；附近列表 = 站点返回的真实信号 + 本机内存 store 里的演示信号，合并后按 §3 排序、截断到 `NEARBY_LIMIT`。演示数据不上传。
+- 凭证由调用方注入，`src/data` 不碰存储：`createSiteApi({ baseUrl, getKey: (visitorId) => string | null })`。
+
+### 11.2 访客身份与「进入」
+
+本机凭证（前端经 `src/app/storage.ts` 读写，见 §9.5 新增键）：
+
+| 项 | 格式 | 生成 |
+| --- | --- | --- |
+| 访客 id `gs.visitorId` | 小写 UUID v4 | `newId()`（src/lib/id.ts） |
+| 访客密钥 `gs.visitorKey` | 32 字节随机数的 base64url，43 字符 `[A-Za-z0-9_-]` | `newVisitorKey()`（src/lib/id.ts，新增，用 `globalThis.crypto.getRandomValues`） |
+| 本人资料缓存 `gs.profile` | `{ name: string; avatarSeed: string; ageConfirmedAt: string }` | 进入成功后写入；只存本人 |
+
+- 访客 id 是**公开**的（`VisitorPublic.id` 会出现在信号视图里）；密钥是**私密**的，只在本机和请求头里出现，服务端只存 `sha256(key)` 的十六进制，任何返回值、日志都不含密钥或其哈希。
+- `avatarSeed`：8 位 `[a-z0-9]`（`newAvatarSeed()`，src/lib/id.ts 新增）；内存实现 `ensureVisitor` 缺省也改用它。头像由前端按种子确定性绘制（几何图形，不画人脸），规则写入 DESIGN.md。
+- 校验函数（src/lib/id.ts 新增，平台无关，前后端共用同一规则）：`isVisitorId(v)`、`isVisitorKey(v)`、`isAvatarSeed(v)`。
+
+「进入」流程（前端）：
+1. 首屏：勾选框「我已年满 18 岁」（缺省不勾）+「进入」按钮。未勾选点「进入」→ 不进入，勾选框旁内联提示「年满 18 岁才能使用，请先勾选」并把焦点移到勾选框（按钮不置灰，键盘与读屏可达）。
+2. 勾选后点「进入」：取本机 id 与密钥（**两者都在且合法才复用**，否则都重新生成）→ **先写** `gs.visitorId`、`gs.visitorKey`（站点适配器的 `getKey` 要读到）→ `data.ensureVisitor({ id, ageConfirmedAt: <当前 ISO> })` → 成功后写 `gs.profile` → 进入附近页并请求定位（M1 行为不变）→ 让访客看到自己的代号与头像（见 STATUS M2-1 任务表）。
+3. 回访者判定：`gs.visitorId` 合法 **且** `gs.profile` 存在、`ageConfirmedAt` 非空 → 直接进入，调 `data.ensureVisitor({ id, name, avatarSeed, ageConfirmedAt })` 幂等重建（local 模式刷新后代号头像不变）；local 模式缺密钥则补生成。否则显示首屏。
+4. 站点模式下服务端是事实来源：`ensureVisitor` 返回的 `name/avatarSeed` 与缓存不同时，以服务端为准并覆盖 `gs.profile`。站点适配器注册与重建时**不发送 name**（服务端生成），只发合法的 `avatarSeed` 与 `ageConfirmed`。
+5. 401 恢复（站点模式，M2-4 落地）：任何调用 reject 的 `DataError.code === 'unauthorized'`（含回访时缺密钥或密钥对不上）→ 清掉 `gs.visitorId`、`gs.visitorKey`、`gs.profile`，回到首屏；再次进入用全新 id 与密钥，进入后轻提示「身份已失效，已为你换一个新代号」。
+6. 改代号（M2-2）：`data.updateVisitorName(id, name)` 成功后覆盖 `gs.profile.name`。
+
+### 11.3 发信号（M2-2 落地，签名不变）
+
+- `EmitSignalInput` 不变。前端传入的 `lat/lng` 用当前原点（已是 §9.2 的 100m 网格值）；**站点适配器发请求前先吸附到 200m 网格**，精确坐标不出本机；服务端收到后再吸附一次（不信任前端）。
+- 新增规则（两套实现都做，M2-2 由后端补数据层、qa 补契约测试）：`emitSignal`、`respond` 要求访客 `ageConfirmedAt` 非空，否则 `DataError('请先确认年满 18 岁')`。seed 不受影响。
+- 一人一信号、敏感词、长度校验按 §2.1、§5 不变。
+
+### 11.4 站点 HTTP 接口清单（M2-3 实现；M3 部分先占签名）
+
+通用约定：
+- 同源调用，路径前缀 `/api`（routes.mjs 按 sites-validation 的写法兼容 `/functions/v1/app` 前缀）；请求与响应都是 JSON，请求体上限 8KB。
+- 身份头：`X-GS-Visitor: <访客 id>`、`X-GS-Key: <访客密钥>`。除 `GET /api/health` 外所有接口都要带；服务端校验格式 + `sha256(key)` 与库中一致，否则 401。
+- 服务端：重新吸附坐标、用服务端时钟、不加任何 CORS 允许头。Origin：有 `Origin` 且与站点不同源 → 403；非 GET 请求缺 `Origin` → 403；GET 缺 `Origin` 放行（同源 GET 浏览器常不带；自定义 `X-GS-*` 头会触发跨域预检而失败）。
+- 操作者一律取通过校验的 `X-GS-Visitor`，忽略请求体或查询串里出现的任何 visitorId（M3 加接口时同样遵守）。
+- 入参校验：请求头用 `isVisitorId`/`isVisitorKey`，`avatarSeed` 用 `isAvatarSeed`，文本按 §5，不合格 400。
+- 未预期异常一律 500 `{ code: 'internal', reason: '服务开小差了，请稍后重试' }`，不回传 `error.message` 或堆栈；日志不记录请求体与坐标。
+- 错误响应：`{ "error": { "code": string, "reason": string } }`，客户端据 `reason` 抛 `DataError`。状态码：400 参数（`invalid_input`）、401 身份（`unauthorized`，reason「身份校验失败，请重新进入」）、403 权限、404 不存在、409 状态冲突、413 过大、429 频控（`rate_limited`）。
+- 视图形状与 §1.3 一致，绝不含坐标、密钥、密钥哈希、IP 哈希。
+
+| 方法 路径 | 对应 DataApi | 说明 |
+| --- | --- | --- |
+| GET `/api/health` | — | 冒烟用，免身份 |
+| POST `/api/visitors` | `ensureVisitor` | 体 `{ avatarSeed?, ageConfirmed?: boolean }`（name 一律服务端生成，体里的 name 忽略），id/密钥取自请求头；首次即注册（存密钥哈希），过 `visitor` 频控；已存在且密钥对 → 幂等返回（`ageConfirmed` 只能从无到有，时间取服务端时钟）；已存在但密钥不对 → 401 |
+| GET `/api/visitors/:id` | `getVisitor` | 只返回 `VisitorPublic` 字段，本人返回完整 `Visitor` |
+| PATCH `/api/visitors/me` | `updateVisitorName` | 体 `{ name }`；M2-2 契约、M2-3 实现 |
+| POST `/api/signals/nearby` | `getNearbySignals` | 体 `{ slice, lat, lng, radius }`；只读却用 POST，是为了不让原点坐标进 URL 与访问日志（code 审查 M2-1 A-3）；`lat/lng` 为 100m 网格值，服务端再吸附；过频控（§11.5）；最多 `NEARBY_LIMIT` 条 |
+| POST `/api/signals` | `emitSignal` | 体同 `EmitSignalInput`（`isDemo` 字段服务端忽略，一律 false）；过发信号频控 |
+| POST `/api/signals/:id/collapse` | `collapseSignal` | |
+| GET `/api/signals/:id` | `getSignal` | |
+| GET `/api/me/signals` | `listMySignals` | |
+| POST `/api/signals/:id/responses` | `respond` | M3 |
+| GET `/api/signals/:id/responses` | `listResponses` | M3 |
+| POST `/api/responses/:id/accept` · `/decline` | `accept` · `decline` | M3 |
+| GET `/api/signals/:id/room` | `getMeetRoom` | M3 |
+| GET · POST `/api/rooms/:id/messages` | `listMeetMessages` · `sendMeetMessage` | M3 |
+| POST `/api/reports` · `/api/blocks` | `report` · `block` | M3 |
+
+- `NEARBY_LIMIT = 100`（`src/data` 导出；两套实现都截断，M2-3 落地并加契约测试）。同城 50km 查询必须走 `lat_grid/lng_grid` 包围盒条件 + 索引（code 审查 D-1）。
+- 建表（M2-3，`sites/migrations/*.sql`，守 DECISIONS 的 DDL 限制）：`app.visitors`（含 `key_hash text`）、`app.signals`（`lat_grid/lng_grid` 存 200m 网格值，索引 `(slice, status, lat_grid)`）、`app.rate_events`、`app.settings`（§11.5）；M3 再加回应、房间、消息、举报、拉黑表。
+
+### 11.5 频控（站点实现专属；内存实现不频控——local 模式只有本机演示数据，无三角定位对象）
+
+2026-11-09 按 code 审查 M2-1 A-1、A-2、A-4 修订。
+
+- **盐**：第一次用到时随机生成 32 字节，写入 `app.settings(key text primary key, value text)` 的 `ip_salt` 一行（不随清理删除），各实例读取后进程内缓存；多个实例同时首次生成时，插入遇主键冲突就重新读取，以库里的值为准（M2-3 确认 DDL 支持 primary key）；不需要手填站点密钥。
+- **两把键**：`v:<访客 id>`；`ip:<hmac_sha256(盐, 可信 IP) 前 16 位十六进制>`。**可信 IP** = 平台网关写入、客户端无法覆盖的那个值；若来自 `X-Forwarded-For`，取**最右**一个（平台追加的），绝不取第一个。具体是哪个头在 M2-3 第一个站点函数里实测（`/api/health` 只在开发态返回「是否拿到可信 IP」的布尔值，不返回 IP），结论写入 DECISIONS。取不到可信 IP 时只算访客键；全站注册上限（见表）始终生效。
+- **只存哈希**：`app.rate_events(bucket text, key text, cell text, at timestamptz)`，`cell` = `hmac_sha256(盐, "<lat100>,<lng100>")` 前 16 位十六进制（只用来判断「是不是不同的格子」）。任何列都不存可还原成坐标或 IP 的值；不存原始 IP。行只保留 1 小时，写入时顺手删除过期行（M2-3 加 `(bucket, key, at)` 索引，code 审查 D-1）。
+- **内置地点**（M1.5-2 code 审查 A-1）：服务端用自己的 68 个地点表算出各地点的 100m 格子集合，**写入前**判定；查询格子在集合内即不计入、也不写 `rate_events`。不接受前端传来的 placeId 或任何「我是内置地点」的声明。地点表放 `sites/functions/places.mjs`，由 `src/lib/places/data.ts` 生成或手抄，契约测试断言两边坐标一致。内置地点可无限查询（固定点，信息量有上限，code 审查 A-5 记录在案）。
+
+| 桶 `bucket` | 规则 | 超限 reason |
+| --- | --- | --- |
+| `origin`（附近查询） | 最近 10 分钟内不同原点格（加上本次）：访客键 > 8 或 IP 键 > 40 → 429；同一格重复查询不增加 | `换位置太频繁了，稍后再试` |
+| `emit`（发信号） | 最近 1 小时：访客键 > 10 或 IP 键 > 30 → 429 | `发得太频繁了，稍后再试` |
+| `visitor`（注册新访客） | 最近 1 小时：IP 键新注册 > 20；全站（键 `all`）新注册 > 300 → 429 | `进入太频繁了，稍后再试` |
+
+- IP 键阈值比访客键宽，是因为运营商 NAT 与同一办公网会让很多真实用户共用出口 IP；IP 键只防批量换 id，不负责精确限速。
+- 频控判定逻辑写成纯函数（`sites/functions/limits.mjs`，参数为事件列表与当前时间），单测直接调。
+
+### 11.6 本机持久化键补充（修订 §9.5）
+
+| 键 | 值 | 说明 |
+| --- | --- | --- |
+| `gs.visitorKey` | string（§11.2 格式） | 访客密钥；格式不合法视为没有；local 模式回访时补生成，站点模式按 §11.2 第 5 步换新身份 |
+| `gs.profile` | `{ name, avatarSeed, ageConfirmedAt }` | 本人资料缓存；格式不合法视为没有 |
+
+§9.5「禁止存他人数据」不变；`gs.profile` 只存本人。

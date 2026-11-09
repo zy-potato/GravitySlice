@@ -1,10 +1,22 @@
+import { useId, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
+import { Check } from 'lucide-react'
+import { clsx as cx } from 'clsx'
 import { BrandLockup } from '@/components/BrandMark'
 import { Button } from '@/components/Button'
 import { HowToPlay } from '@/components/HowToPlay'
 
-export function Welcome({ onEnter }: { onEnter: () => void }) {
+/**
+ * 首屏（新访客）：品牌 + 一句话 + 怎么玩 +「我已年满 18 岁」+「进入」（DATA §11.2 第 1 步）。
+ * 未勾选点「进入」不进入：勾选框旁出现内联提示，焦点移到勾选框；按钮始终可点（不置灰），键盘与读屏都能走通。
+ */
+export function Welcome({ onEnter, entering }: { onEnter: () => void; entering: boolean }) {
   const reduceMotion = useReducedMotion()
+  const [confirmed, setConfirmed] = useState(false)
+  const [showHint, setShowHint] = useState(false)
+  const checkboxRef = useRef<HTMLInputElement>(null)
+  const hintId = useId()
+
   const enter = reduceMotion
     ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.15 } }
     : {
@@ -13,8 +25,18 @@ export function Welcome({ onEnter }: { onEnter: () => void }) {
         transition: { duration: 0.2, ease: [0.23, 1, 0.32, 1] as const },
       }
 
+  function handleEnter() {
+    if (entering) return
+    if (!confirmed) {
+      setShowHint(true)
+      checkboxRef.current?.focus()
+      return
+    }
+    onEnter()
+  }
+
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col px-4 pt-16 pb-[calc(env(safe-area-inset-bottom)+64px)] sm:justify-center sm:pt-12">
+    <main className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col px-4 pt-16 pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+64px)] sm:justify-center sm:pt-12">
       <motion.div {...enter} className="flex flex-1 flex-col sm:flex-none">
         <header>
           <BrandLockup size="lg" />
@@ -31,7 +53,51 @@ export function Welcome({ onEnter }: { onEnter: () => void }) {
         </section>
 
         <div className="mt-auto pt-10 sm:mt-10 sm:pt-0">
-          <Button className="w-full" onClick={onEnter}>
+          <div className="mb-3 flex flex-wrap items-center gap-x-3">
+            <label className="group relative -ml-1 inline-flex min-h-11 cursor-pointer items-center gap-3 rounded-card pr-3 pl-1 select-none">
+              {/* 原生勾选框铺满整行、透明：点哪里都是它，键盘、读屏与自动化测试都按原生控件处理 */}
+              <input
+                ref={checkboxRef}
+                type="checkbox"
+                checked={confirmed}
+                onChange={(event) => {
+                  setConfirmed(event.target.checked)
+                  if (event.target.checked) setShowHint(false)
+                }}
+                aria-invalid={showHint || undefined}
+                aria-describedby={showHint ? hintId : undefined}
+                className="peer absolute inset-0 m-0 size-full cursor-pointer appearance-none opacity-0"
+              />
+              <span
+                aria-hidden
+                className={cx(
+                  'flex size-[22px] shrink-0 items-center justify-center rounded-full border-[1.5px]',
+                  'transition-[background-color,border-color,transform] duration-micro ease-soft group-active:scale-[0.92]',
+                  'peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-bg',
+                  confirmed
+                    ? 'border-text bg-text text-bg'
+                    : showHint
+                      ? 'border-danger bg-surface text-transparent'
+                      : 'border-text-secondary bg-surface text-transparent group-hover:border-text',
+                )}
+              >
+                <Check size={14} strokeWidth={2.5} />
+              </span>
+              <span className="text-sm">我已年满 18 岁</span>
+            </label>
+            {showHint ? (
+              <motion.p
+                id={hintId}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                className="text-xs text-danger"
+              >
+                年满 18 岁才能使用，请先勾选
+              </motion.p>
+            ) : null}
+          </div>
+          <Button className="w-full" onClick={handleEnter} aria-busy={entering || undefined}>
             进入
           </Button>
           <p className="mt-3 text-center text-xs text-text-secondary text-pretty">

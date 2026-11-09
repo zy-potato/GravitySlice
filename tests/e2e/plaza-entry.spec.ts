@@ -21,6 +21,7 @@ import {
   wide,
   railDemo,
   pickPlace,
+  ageCheckbox,
 } from './helpers'
 
 const TEN_SECONDS = 10_000
@@ -32,6 +33,7 @@ test.describe('新访客 10 秒看到附近信号', () => {
     await page.goto('/')
     await expect(page.getByRole('button', { name: '进入' })).toBeVisible()
     const welcomeAt = Date.now()
+    await ageCheckbox(page).check()
     await page.getByRole('button', { name: '进入' }).click()
     const clickedAt = Date.now()
     await expect(demoRows(page).first()).toBeVisible({ timeout: TEN_SECONDS })

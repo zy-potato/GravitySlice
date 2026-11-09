@@ -2,7 +2,7 @@
  * M1.5-1 应用外壳：四路由导航（375/768/1280/1440）、发起说明抽屉、首屏无导航、未知路径回首页、图标资源。
  * 注：首屏之外的页面用「拒绝定位」进入，原点 = 默认地标。
  */
-import { enter, expect, locationButton, shot, test } from './helpers'
+import { enter, expect, locationButton, shot, test, ageCheckbox } from './helpers'
 
 const WIDTHS = [375, 768, 1280, 1440] as const
 const ROUTES = [
@@ -45,6 +45,7 @@ test('直接打开 /plaza /messages /me 也能渲染并高亮对应项', async (
     const enterButton = page.getByRole('button', { name: '进入' })
     if (await enterButton.isVisible().catch(() => false)) {
       await page.goto('/')
+      await ageCheckbox(page).check()
       await enterButton.click()
       await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: route.label, exact: true }).click()
     }
@@ -86,6 +87,7 @@ test('未知路径跳回 /：新访客立即回 /并显示首屏，回访者同�
   await expect(page).toHaveURL(/\/$/)
   await expect(page.getByRole('button', { name: '进入' })).toBeVisible()
   await expect(page.getByRole('navigation')).toHaveCount(0)
+  await ageCheckbox(page).check()
   await page.getByRole('button', { name: '进入' }).click()
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await page.goto('/also/missing')

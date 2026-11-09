@@ -1,7 +1,8 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { DesignPage } from '@/app/design/DesignPage'
 import { NearbyPage } from '@/app/nearby/NearbyPage'
-import { MePlaceholder, MessagesPlaceholder, PlazaPlaceholder } from '@/app/placeholder/PlaceholderPage'
+import { MePage } from '@/app/me/MePage'
+import { MessagesPlaceholder, PlazaPlaceholder } from '@/app/placeholder/PlaceholderPage'
 import { AppRoot } from '@/app/shell/AppRoot'
 
 /**
@@ -19,7 +20,7 @@ export function App() {
           <Route index element={<NearbyPage />} />
           <Route path="plaza" element={<PlazaPlaceholder />} />
           <Route path="messages" element={<MessagesPlaceholder />} />
-          <Route path="me" element={<MePlaceholder />} />
+          <Route path="me" element={<MePage />} />
         </Route>
       </Routes>
     </BrowserRouter>
