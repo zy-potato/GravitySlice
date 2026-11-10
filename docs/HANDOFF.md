@@ -14,6 +14,7 @@
 - `src/data` 导出 `NEARBY_LIMIT = 100`，内存实现已截断。
 
 ## 下一步（按顺序）
+0. **规则变更（2026-11-10，见 CLAUDE.md）**：成员模型按任务难度分配，任务表加「难度」列；Qoder 仍可用，每个小里程碑收尾给用户一份「Qoder 验证清单」。M2-3 欠一份清单（数据库 `update/delete/in/gte/lte/lt` 与 `update().select()`、`UNIQUE` 生效、带 `Origin` 的同源 POST、可信 IP 头），M2-4 开工对齐时先和用户确认由谁写、何时验。
 1. M2-4：`src/data` 站点适配器 `createSiteApi`（fetch `/api`，响应形状见 DATA §12.6）、`VITE_DATA_MODE` 切换、`DataError.code`、401 换新身份（§11.2 第 5 步）、「进入」被限流（自家 429 或平台限流）退回本机演示模式、发起抽屉 `fieldOfReason` 改按 code（M2-2 C-3）、加载与错误状态；qa 用 `createSiteHarness` 起本地假后端做双访客站点模式 E2E。
 2. M3 起各接口在 routes.mjs 里现为 501 占位，实现时沿用 `createStore` 集中数据库调用与白名单。
 
@@ -27,7 +28,7 @@
 - `*.qoder.site` 与 `.vitest/` 已加入 .gitignore，不入库。
 
 ## 未决事项
-- 部署时才能验证（已写入 STATUS 的 M4-2）：数据库 `update/delete/in/gte/lte/lt` 与 `update().select()`；`UNIQUE` 真实生效；浏览器同源 POST 通过 Origin 校验；可信 IP 头。
+- 需在 Qoder 上验证（已写入 STATUS 的 M4-2，现可提前）：数据库 `update/delete/in/gte/lte/lt` 与 `update().select()`；`UNIQUE` 真实生效；浏览器同源 POST 通过 Origin 校验；可信 IP 头。
 - 待用户决定：本机模式刷新后是否保留自己发的信号（只存 200m 网格值；改 M2-2 决定，建议 M4-1 做）。
 - M4-1 遗留新增：M2-3 code 低项与 qa 记录的低项（清单在 STATUS 的 M4-1 行）；E2E 偶发 1 例失败未抓到用例名（再出现用 `--reporter=list`）。
 - 沿用：iOS 真机键盘遮挡未验；「没能连上」错误页待站点模式实测；PWA 在 M4-1；地图任意选点赛后。
