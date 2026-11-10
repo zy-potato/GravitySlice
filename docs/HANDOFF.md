@@ -14,7 +14,7 @@
 - `src/data` 导出 `NEARBY_LIMIT = 100`，内存实现已截断。
 
 ## 下一步（按顺序）
-0. **规则变更（2026-11-10，见 CLAUDE.md）**：成员模型按任务难度分配，任务表加「难度」列；Qoder 仍可用，每个小里程碑收尾给用户一份「Qoder 验证清单」。M2-3 欠一份清单（数据库 `update/delete/in/gte/lte/lt` 与 `update().select()`、`UNIQUE` 生效、带 `Origin` 的同源 POST、可信 IP 头），M2-4 开工对齐时先和用户确认由谁写、何时验。
+0. **规则变更（2026-11-10，见 CLAUDE.md）**：成员模型按任务难度分配，任务表加「难度」列；Qoder 仍可用，每个小里程碑收尾给用户一份「Qoder 验证清单」。M2-3 欠一份清单（数据库 `update/delete/in/gte/lte/lt` 与 `update().select()`、`UNIQUE` 生效、带 `Origin` 的同源 POST、可信 IP 头），用户已定（2026-11-10）：**M2-4 完成后一起验**，清单由负责人在 M2-4 收尾时给出，覆盖 M2-3 这四项加 M2-4 的站点模式；用户已在 Qoder 里授权部署站点函数和建表，更新与验证由用户操作。
 1. M2-4：`src/data` 站点适配器 `createSiteApi`（fetch `/api`，响应形状见 DATA §12.6）、`VITE_DATA_MODE` 切换、`DataError.code`、401 换新身份（§11.2 第 5 步）、「进入」被限流（自家 429 或平台限流）退回本机演示模式、发起抽屉 `fieldOfReason` 改按 code（M2-2 C-3）、加载与错误状态；qa 用 `createSiteHarness` 起本地假后端做双访客站点模式 E2E。
 2. M3 起各接口在 routes.mjs 里现为 501 占位，实现时沿用 `createStore` 集中数据库调用与白名单。
 
