@@ -11,7 +11,7 @@
 | `plaza-entry.spec.ts` | 10 秒验收（允许定位 / 拒绝定位，记录实测耗时）、拒绝后抽屉换地标、回访；权限迟到 granted / 迟到 denied / 等待中手动选地标 | M1 |
 | `plaza-controls.spec.ts` | 切片隔离（6 切片逐一）、半径 500m/2km/5km、切片栏键盘、隐藏演示 → 空状态 → 恢复、提示条关闭持久化、偏好记忆 | M1 |
 | `plaza-privacy.spec.ts` | 注入非网格定位 31.23456,121.47891，流程每个节点检查 localStorage 只有 §9.5 键、gs.origin 为 placeId 或 200m 网格不动点、DOM/URL/请求无坐标、只请求本地 | M1 |
-| `plaza-extreme.spec.ts` | break-ui：dev server 下向页面内存 store 单例 seed 120 条最坏情况信号（30/40 字上限、无空格长串、RTL、emoji、9 人、2 秒/2 小时倒计时），断言无横向滚动、元素不溢出行 | M1 |
+| `plaza-extreme.spec.ts` | break-ui：dev server 下向页面内存 store 单例 seed 最坏情况信号（95 条未触顶看全部倒计时格式与到期移除；120 条触顶验证截断为 NEARBY_LIMIT）（30/40 字上限、无空格长串、RTL、emoji、9 人、2 秒/2 小时倒计时），断言无横向滚动、元素不溢出行 | M1 |
 
 定位模拟：授予权限 + `context.setGeolocation`；拒绝 = 不授予权限（chromium / webkit 实测均立即回 PERMISSION_DENIED）；
 权限迟到 = `addInitScript` 包装 `Geolocation.prototype.getCurrentPosition`，把结果延迟 6 秒交给页面。

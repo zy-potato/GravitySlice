@@ -8,6 +8,8 @@
  */
 import type { Page } from '@playwright/test'
 
+import { NEARBY_LIMIT } from '../../src/data/store'
+
 import { demoRows, enter, expect, recordTiming, rows, shot, test } from './helpers'
 
 const ORIGIN = { lat: 31.2304, lng: 121.4737 } // 拒绝定位 → 默认地标人民广场
@@ -84,17 +86,55 @@ async function injectWorstCase(page: Page, visitorCount: number): Promise<{ coun
   )
 }
 
-test('120 条最坏情况信号：列表不撑破、无横向滚动、倒计时与徽标留在行内', async ({ page }, testInfo) => {
+/** 列表面板布局检查：行不超出面板、行内元素不溢出、倒计时不换行、页面无横向滚动 */
+async function expectListLayoutIntact(page: Page) {
+  const layout = await page.evaluate(() => {
+    const doc = document.documentElement
+    const panel = document.querySelector('#nearby-panel')!.getBoundingClientRect()
+    const problems: string[] = []
+    document.querySelectorAll('#nearby-panel li').forEach((li, i) => {
+      const box = li.getBoundingClientRect()
+      if (box.left < panel.left - 0.5 || box.right > panel.right + 0.5) problems.push(`row ${i} 超出面板`)
+      li.querySelectorAll('article *').forEach((el) => {
+        const r = el.getBoundingClientRect()
+        if (r.width <= 1 || r.height <= 1) return
+        if (r.right > box.right + 0.5 || r.left < box.left - 0.5) {
+          problems.push(`row ${i} <${el.tagName.toLowerCase()}> "${(el.textContent ?? '').slice(0, 20)}" 溢出行`)
+        }
+      })
+      const countdown = [...li.querySelectorAll('span')].find((s) => /还剩|已到期/.test(s.textContent ?? ''))
+      if (countdown && countdown.getBoundingClientRect().height > 24) problems.push(`row ${i} 倒计时换行`)
+    })
+    return { scrollWidth: doc.scrollWidth, clientWidth: doc.clientWidth, problems: problems.slice(0, 20), problemCount: problems.length }
+  })
+  expect(layout.scrollWidth, '页面出现横向滚动').toBeLessThanOrEqual(layout.clientWidth)
+  expect(layout.problems, `布局问题 ${layout.problemCount} 处`).toEqual([])
+}
+
+test('超过上限（120 条注入 + 5 条演示）：列表截断为 NEARBY_LIMIT 条，布局不撑破', async ({ page }) => {
   await enter(page)
   await expect(demoRows(page).first()).toBeVisible({ timeout: 10_000 })
-
   const injected = await injectWorstCase(page, 120)
   expect(injected.count).toBe(120)
   await page.getByRole('radiogroup', { name: '搜索半径' }).getByRole('radio', { name: '5km' }).click()
   await page.getByRole('tab', { name: '咖啡' }).click()
-  // 120 条注入 + 5 条演示
-  await expect(rows(page)).toHaveCount(125)
-  await expect(page.getByText('5km 内 · 125 条')).toBeVisible()
+  await expect(rows(page)).toHaveCount(NEARBY_LIMIT)
+  await expect(page.getByText(`5km 内 · ${NEARBY_LIMIT} 条`)).toBeVisible()
+  await expectListLayoutIntact(page)
+  expect(await page.locator('body').innerText()).not.toMatch(/还剩 -/)
+})
+
+test('95 条最坏情况信号（未触顶）：列表不撑破、无横向滚动、倒计时与徽标留在行内', async ({ page }, testInfo) => {
+  await enter(page)
+  await expect(demoRows(page).first()).toBeVisible({ timeout: 10_000 })
+
+  // 95 条注入 + 5 条演示 = 100 条，恰好不超过 NEARBY_LIMIT，才能看到全部倒计时格式
+  const injected = await injectWorstCase(page, 95)
+  expect(injected.count).toBe(95)
+  await page.getByRole('radiogroup', { name: '搜索半径' }).getByRole('radio', { name: '5km' }).click()
+  await page.getByRole('tab', { name: '咖啡' }).click()
+  await expect(rows(page)).toHaveCount(100)
+  await expect(page.getByText('5km 内 · 100 条')).toBeVisible()
 
   // 倒计时格式（设计审查 A-4）：<10 分钟 m:ss；10–59 分钟「N 分钟」；≥1 小时「H 小时 M 分」或「H 小时」
   const countdowns = await rows(page).evaluateAll((items) =>
@@ -110,37 +150,10 @@ test('120 条最坏情况信号：列表不撑破、无横向滚动、倒计时�
   expect(countdowns, 'H 小时').toContain('还剩 1 小时')
   expect(await page.locator('body').innerText()).not.toMatch(/还剩 -/)
 
-  const layout = await page.evaluate(() => {
-    const doc = document.documentElement
-    const panel = document.querySelector('#nearby-panel')!.getBoundingClientRect()
-    const problems: string[] = []
-    document.querySelectorAll('#nearby-panel li').forEach((li, i) => {
-      const box = li.getBoundingClientRect()
-      if (box.left < panel.left - 0.5 || box.right > panel.right + 0.5) problems.push(`row ${i} 超出面板`)
-      li.querySelectorAll('article *').forEach((el) => {
-        const r = el.getBoundingClientRect()
-        // 跳过不可见元素与读屏专用的 sr-only（1×1 绝对定位，不参与排版）
-        if (r.width <= 1 || r.height <= 1) return
-        if (r.right > box.right + 0.5 || r.left < box.left - 0.5) {
-          problems.push(`row ${i} <${el.tagName.toLowerCase()}> "${(el.textContent ?? '').slice(0, 20)}" 溢出行`)
-        }
-      })
-      // 倒计时不换行（单行高度）
-      const countdown = [...li.querySelectorAll('span')].find((s) => /还剩|已到期/.test(s.textContent ?? ''))
-      if (countdown && countdown.getBoundingClientRect().height > 24) problems.push(`row ${i} 倒计时换行`)
-    })
-    return {
-      scrollWidth: doc.scrollWidth,
-      clientWidth: doc.clientWidth,
-      problems: problems.slice(0, 20),
-      problemCount: problems.length,
-    }
-  })
-  expect(layout.scrollWidth, '页面出现横向滚动').toBeLessThanOrEqual(layout.clientWidth)
-  expect(layout.problems, `布局问题 ${layout.problemCount} 处`).toEqual([])
+  await expectListLayoutIntact(page)
 
   // F-3：倒计时归零的行在展示层即时移除（≤2 秒），计数同步，不停留在「已到期」
-  const remaining = 125 - injected.expiring
+  const remaining = 100 - injected.expiring
   await expect
     .poll(() => rows(page).count(), { timeout: EXPIRING_MS + 5000, intervals: [50] })
     .toBe(remaining)

@@ -1,7 +1,7 @@
 # STATUS.md — 里程碑与任务状态
 
 > 由负责人维护。成员说「完成」不算完成：负责人亲自跑验收命令通过后才算。
-> 更新日期：2026-11-09（M2-2 完成）
+> 更新日期：2026-11-10（M2-3 完成）
 
 ## 里程碑
 
@@ -42,6 +42,18 @@
 | 6 | M1 E2E + 演示数据单测 | 测试 | tests/**、reports/** | 有定位/拒绝定位都看到演示信号、切片隔离、10 秒计时、手机+桌面两尺寸；§9.3 分布契约单测 | `pnpm test && pnpm test:e2e` 全绿 + 报告 | 完成（2026-11-07：单测 99/99、E2E 30/30；报告 reports/test-2026-11-07.md；2026-11-08 回归：单测 119/119、E2E 62/62，F-1 已修；F-2/F-3 → M4-1） |
 | 7 | 审查广场页截图、演示标识、定位失败体验 | 审查员 | reviews/** | review 报告 | 结论：可合并/需修改/否决 | 完成（code 可合并 reviews/code-2026-11-07-m1.md；design 复核可合并 reviews/design-2026-11-07-m1.md 末节） |
 | 8 | 负责人亲自跑四道验收 + 汇报 | 负责人 | — | 验收结果、预览地址、截图 | typecheck/lint/test/e2e 全过 | 完成（2026-11-08） |
+
+## M2-3 任务分解（站点后端）
+
+> 范围：DATA.md §11.4、§11.5、§12（落地细则）；DECISIONS「M0 站点能力验证结论」的 DDL 限制。
+> **不做**：前端站点适配器与模式切换（M2-4）、M3 接口实现（只占位 501）、界面改动、发布站点。
+
+| # | 任务 | 负责 | 目录 | 产出 | 验收 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 文档：DATA §12、本表、DECISIONS | 负责人 | docs/** | 落地细则、占位表方案、可信 IP 保守路径 | 负责人自审 | 完成 |
+| 2 | 站点后端：`sites/functions/{routes,limits,places,geo,text}.mjs`、`index.ts` 薄壳、`sites/migrations/001_init.sql`；`src/data` 导出 `NEARBY_LIMIT` 并在内存实现截断 | backend | sites/**、src/data/**、src/lib/** | 符合 DATA §11.4、§11.5、§12 | typecheck/lint 绿；现有 test 全绿 | 完成（返工 3 轮：A-1/A-2/B-1、R-1、R-2） |
+| 3 | 假数据库 `tests/support/fake-site-db.ts`（§12.2）+ 站点 `DataApi` 测试适配器（直接调 `application()`）；契约测试改成对两种实现参数化；站点专属用例（§12.5 末条）、并发交错用例（§12.4）、两边逻辑一致性断言（§12.1）、`limits.mjs` 单测 | qa | tests/**、reports/** | reports/test-2026-11-10.md | 四道全绿 | 完成（单测 411：契约套件两种实现共用 36 条、站点专属 55、一致性 25、假库 30） |
+| 4 | 审查（隐私、不信任前端、频控、并发上限、DDL 合规） | code-reviewer | reviews/** | reviews/code-2026-11-10-m2-3.md | 可合并 | 完成（首轮需修改 → 复核第 3 轮可合并） |
 
 ## M2-2 任务分解（发起信号与「我的」）
 
@@ -108,8 +120,8 @@
 | M1.5-2 同城与自选位置 | 并入变更 1、2（负责人先更新 DATA.md）：半径加「同城」（50km）、新增 2-5km/5-10km/10km+ 档位；位置抽屉四块（当前位置/最近使用/按城市推荐/搜索）；内置约 8 城地点表；同城演示数据；用户追加（2026-11-09）：切片色点换成自绘线条图标、品牌「引力切片」+ 英文副标 GravitySlice | backend、frontend、qa | 四档切换与同城列表正确；3 步内切到任意内置地点；最近使用刷新保留；隐私规则不变；切片图标与品牌副标 design 审查通过 | **完成**（2026-11-09：code 复核可合并、design 复核可合并；四道验收 typecheck/lint/test 212·212/e2e 118·118 全绿） |
 | M2-1 契约与访客身份 | 负责人定稿 DATA.md 的 M2 部分（访客身份、发信号、站点接口清单、防三角定位频控方案——解决“M2 前置”第 1 条）；访客一键进入与本机身份（代号、头像）；顺手修 M1 design 复核 N-1（pending 提示延迟约 800ms 再显示）、N-2（「附近」不断行）；频控方案须含 M1.5-2 code 审查 A-1：站点模式下「内置地点不计入频控」由服务端按 68 个地点的网格值判定，不信任前端声明 | backend、frontend | 契约定稿；新访客点“进入”获得代号头像并在刷新后保留；四道验收绿 | **完成**（2026-11-09：code 复核、design 复核均可合并；四道验收 typecheck/lint/test 234·234/e2e 142·142 全绿） |
 | M2-2 发起信号与「我的」 | 发起抽屉三步走通（发出位置可自选）、多信号上限（每切片 1 条、共 3 条，旧信号只手动或到期结束）、敏感词提示、发出后出现在「附近」；「我的」页基础版（代号、头像、改代号、我发起的信号） | frontend、backend、qa | 发起到上墙 ≤3 步；E2E 覆盖多信号上限与敏感词；design + code 审查可合并 | **完成**（2026-11-09：code 首轮可合并、design 首轮需修改→复核可合并，返工 1 轮；四道验收 typecheck/lint/test 257·257/e2e 177 过 1 跳过 全绿） |
-| M2-3 站点后端 | sites/ 下 routes.mjs、index.ts 薄壳、migrations/*.sql；本地假数据库；站点实现跑通同一组契约测试；落实“M2 前置”第 2 条；M1.5-2 code 审查 D-1：同城（50km）查询要有索引与条数上限；M2-2 code 审查 C-5：emit 在一个事务内落过期→锁访客行→计数→插入，加部分唯一索引 `(visitor_id, slice) WHERE status='active'`（先对照 DDL 限制），忽略前端 `isDemo`；`updateVisitorName` 每天 5 次 | backend、qa | 契约测试对内存与站点两种实现全绿；code 审查可合并 | 未开始 |
-| M2-4 site 模式与双访客 | src/data 站点模式适配器（fetch /api）、VITE_DATA_MODE 切换、加载与错误状态；本地起假后端；M2-2 code C-3：发起抽屉 `fieldOfReason` 改按 `DataError.code` 判断字段 | backend、frontend、qa | site 模式下两个浏览器互相看到信号；local 模式不受影响；code + design 审查可合并 → **M2 完成** | 未开始 |
+| M2-3 站点后端 | sites/ 下 routes.mjs、index.ts 薄壳、migrations/*.sql；本地假数据库；站点实现跑通同一组契约测试；落实“M2 前置”第 2 条；M1.5-2 code 审查 D-1：同城（50km）查询要有索引与条数上限；M2-2 code 审查 C-5：emit 在一个事务内落过期→锁访客行→计数→插入，加部分唯一索引 `(visitor_id, slice) WHERE status='active'`（先对照 DDL 限制），忽略前端 `isDemo`；`updateVisitorName` 每天 5 次 | backend、qa | 契约测试对内存与站点两种实现全绿；code 审查可合并 | **完成**（2026-11-10：code 首轮需修改→第 3 轮复核可合并，返工 3 轮（第 3 轮经用户批准）；四道验收 typecheck/lint/test 411·411/e2e 179 过 1 跳过 全绿；可信 IP 头、`update/delete/in/gte/lte/lt` 留待部署实测） |
+| M2-4 site 模式与双访客 | src/data 站点模式适配器（fetch /api）、VITE_DATA_MODE 切换、加载与错误状态；本地起假后端；M2-2 code C-3：发起抽屉 `fieldOfReason` 改按 `DataError.code` 判断字段；M2-3 code B-2（用户 2026-11-10 同意）：站点模式下「进入」被限流（自家 429 或平台 `sites_rate_limited`）时自动退回本机演示模式；qa 用 `createSiteHarness` 起本地假后端补站点模式 E2E | backend、frontend、qa | site 模式下两个浏览器互相看到信号；local 模式不受影响；code + design 审查可合并 → **M2 完成** | 未开始 |
 | M3-1 回应流转 | 想加入 → 发起人同意/婉拒，双方界面状态 | backend、frontend | 回应、同意、婉拒、重复回应都正确；四道验收绿 | 未开始 |
 | M3-2 接头房间与「消息」 | 房间页、快捷短语与短消息、结束后只读、只对双方可见；「消息」页列出我参与的接头房间 | frontend、backend、qa | E2E 覆盖房间全流程与只读 | 未开始 |
 | M3-3 演示伙伴与 60 秒全流程 | 演示伙伴自动同意与回复、访客发起后被回应、提示动效 | backend、frontend、qa | 新访客 60 秒走完完整流程（计时 E2E）；design 审查可合并 | 未开始 |
@@ -118,8 +130,8 @@
 | M3.5-2 视频帖 | 视频选择与限制（≤60 秒、≤50MB）、首帧封面、详情页播放器（静音自动播放、点开有声）、瀑布流中视频标识；演示视频素材（合计 ≤15MB，来源可商用并记录） | frontend、backend、qa | 发视频到播放全流程 E2E；移动端播放流畅；design 审查可合并 | 未开始 |
 | M3.5-3 广场互动 | 同感、评论与回复、收藏、分享链接、举报（3 人自动隐藏）、拉黑、转成信号、发帖频控、敏感词 | backend、frontend、qa | 互动全流程 E2E；code 审查与 design 审查可合并 | 未开始 |
 | M3.5-4 广场（站点） | 先验证 Qoder 站点存储能力（单文件上限、总量、视频播放、权限、额度影响）并写入 DECISIONS.md；再做 sites/ 帖子、评论、同感、收藏表与路由、媒体上传；site 模式接入 | backend、qa | 两种实现契约测试全绿；本地假后端下两个浏览器互相看到帖子与评论；code 审查可合并 | 未开始 |
-| M4-1 打磨与品牌 | 清掉所有审查遗留项（含 F-2、F-3、M1 design 复核 N-3 不可用条按钮挤压、原报告延后的 A-4~A-7/B-3/B-4/D-3/D-4、index.css 无用的 sheet/overlay 动画令牌、/design 不进生产包；M1.5-1 design 遗留 R-1 跨页「去看附近的信号」后 useReturnFocus 抢回焦点、A-6~A-8、C-1，见 reviews/design-2026-11-08-m1.5-1.md）；M2-1 design 复核 R-1（手机轻提示加 `--shadow-float`，见 reviews/design-2026-11-09-m2-1.md）；M2-2 遗留：design 复核 N-1（抽屉内结束时不弹轻提示）、code 复核 R-1（抽屉开着时到期信号仍拦切片）、R-2（草稿沿用旧发出位置，由 design 定取舍）、置顶卡片不显示发出城市（见 reviews/*-2026-11-09-m2-2.md）；M1.5-2 遗留：数据层导出 `CITY_RADIUS_METERS`，前端 `CITY_RADIUS` 改为引用它（backend→frontend）；PWA（manifest、各尺寸图标、主题色；favicon 与品牌标识已在 M1.5-1 接入，成品在 design/brand/icon/final/） | frontend、design-reviewer | 审查遗留清零；可添加到主屏幕 | 未开始 |
-| M4-2 部署准备 | docs/DEPLOY-QODER.md 与发布检查清单；两种模式 pnpm build；负责人按手册在本地演练 | launch-manager、backend | 手册可照做；演练无误 | 未开始 |
+| M4-1 打磨与品牌 | 清掉所有审查遗留项（含 F-2、F-3、M1 design 复核 N-3 不可用条按钮挤压、原报告延后的 A-4~A-7/B-3/B-4/D-3/D-4、index.css 无用的 sheet/overlay 动画令牌、/design 不进生产包；M1.5-1 design 遗留 R-1 跨页「去看附近的信号」后 useReturnFocus 抢回焦点、A-6~A-8、C-1，见 reviews/design-2026-11-08-m1.5-1.md）；M2-1 design 复核 R-1（手机轻提示加 `--shadow-float`，见 reviews/design-2026-11-09-m2-1.md）；M2-2 遗留：design 复核 N-1（抽屉内结束时不弹轻提示）、code 复核 R-1（抽屉开着时到期信号仍拦切片）、R-2（草稿沿用旧发出位置，由 design 定取舍）、置顶卡片不显示发出城市（见 reviews/*-2026-11-09-m2-2.md）；M2-3 遗留（见 reviews/code-2026-11-10-m2-3.md、reports/test-2026-11-10.md）：code 低项 B-5、B-6、C-2~C-5、D-1~D-3，`claim()` 复核读库抛错时 origin 行仍被撤销，启用可信 IP 后同出口 IP 可被并发打超 40 格连带锁 10 分钟，被拒的发信号不占 emit 额度，同城粗筛 1000 行上限，Playwright 产物目录按进程隔离（两个会话同时跑 E2E 会互相清空）；M1.5-2 遗留：数据层导出 `CITY_RADIUS_METERS`，前端 `CITY_RADIUS` 改为引用它（backend→frontend）；PWA（manifest、各尺寸图标、主题色；favicon 与品牌标识已在 M1.5-1 接入，成品在 design/brand/icon/final/） | frontend、design-reviewer | 审查遗留清零；可添加到主屏幕 | 未开始 |
+| M4-2 部署准备 | docs/DEPLOY-QODER.md 与发布检查清单（冒烟首查，来自 M2-3：数据库 `update/delete/in/gte/lte/lt` 与 `update().select()` 可用；同切片连发两条第二条 409 以确认 `UNIQUE` 生效；用带 `Origin` 头的请求看 `originOk`，被拒则填 `EXTRA_ALLOWED_HOSTS`；确认可信 IP 头后改 `TRUSTED_IP_HEADER`；排障看 `gs-db`/`gs-internal` 日志，DATA §12.6）；两种模式 pnpm build；负责人按手册在本地演练 | launch-manager、backend | 手册可照做；演练无误 | 未开始 |
 | M4-3 比赛材料 | 作品介绍、演示视频分镜与旁白、提交截图、README | launch-manager | 材料齐全，评委 30 秒看懂 | 未开始 |
 | M4-4 部署与冒烟 | 用户在 Qoder 按手册部署并开公开访问；qa 无痕冒烟；两位审查员终审 | qa、design-reviewer、code-reviewer | 无痕窗口打开站点链接可完整体验 → **M4 完成** | 未开始 |
 

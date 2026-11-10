@@ -14,3 +14,7 @@ sites-validation/
 
 # Claude Code 本机个人设置
 .claude/settings.local.json
+
+# 测试缓存与 Qoder 本机站点文件（可能含站点标识，不入库）
+.vitest/
+*.qoder.site

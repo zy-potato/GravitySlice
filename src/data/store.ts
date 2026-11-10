@@ -190,6 +190,9 @@ export interface ReportInput {
 /** 同一访客同时进行中的信号上限（另加每切片 1 条） */
 export const MAX_ACTIVE_SIGNALS = 3
 
+/** 附近列表最多返回多少条（两套实现都截断，DATA §11.4） */
+export const NEARBY_LIMIT = 100
+
 export type SeedVisitorInput = EnsureVisitorInput
 
 export interface SeedSignalInput {
@@ -562,7 +565,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
           Number(a.isDemo) - Number(b.isDemo) ||
           b.createdAt.localeCompare(a.createdAt),
       )
-      return result
+      return result.slice(0, NEARBY_LIMIT)
     },
 
     emitSignal(visitorId: string, input: EmitSignalInput): SignalView {

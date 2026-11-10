@@ -3,12 +3,17 @@
  * 覆盖简报功能清单 1–10 在数据层的对应断言。
  * 每个用例都新建独立 store（fixture 或手工），测试间无共享可变状态；
  * 所有数据仅注入本机内存 store，不触达任何线上站点。
+ *
+ * 结构（M2-3 起）：
+ * - 对 DataApi 参数化的通用套件在 tests/support/contract-suite.ts，内存实现与站点实现共用，
+ *   本文件用 memoryImpl 跑它（站点实现见 tests/unit/site.contract.test.ts，第二阶段接入）。
+ * - 本文件其余是「内存实现专属」：依赖 seed / fixture 或 M3 函数（respond/accept/decline/房间/
+ *   举报/拉黑），以及与实现无关的纯函数断言（吸附、距离档、包围盒）。
  */
 import { describe, expect, it } from 'vitest'
 
 import {
   DataError,
-  MAX_ACTIVE_SIGNALS,
   RADIUS_OPTIONS,
   SLICES,
   createMemoryStore,
@@ -26,8 +31,11 @@ import {
   selectSignal,
   type SeededStore,
 } from '../fixtures/virtual-users'
+import { defineContractSuite, memoryImpl } from '../support/contract-suite'
 
 const BASE = { lat: 31.2304, lng: 121.4737 }
+
+defineContractSuite(memoryImpl)
 
 /** 断言抛出 DataError 且 reason 为可直接展示的非空中文，返回 reason */
 function expectDataError(fn: () => unknown): string {
@@ -136,28 +144,6 @@ describe('2. 过期隔离', () => {
     expect(mine.map((s) => s.id)).toContain(id)
   })
 
-  it('时钟走过 expiresAt 后，active 信号被惰性落为 expired 并从附近消失', () => {
-    const { store, advance } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const viewer = makeVisitor(store, 'viewer')
-    const emitted = store.emitSignal(alice.id, {
-      slice: 'coffee',
-      lat: BASE.lat,
-      lng: BASE.lng,
-      placeLabel: '楼下咖啡机',
-      note: '求拼单',
-      need: 1,
-      ttlMinutes: 15,
-    })
-    expect(store.getNearbySignals(viewer.id, {
-      slice: 'coffee', origin: BASE, radiusMeters: 500,
-    })).toHaveLength(1)
-    advance(15 * 60 * 1000 + 1000)
-    expect(store.getNearbySignals(viewer.id, {
-      slice: 'coffee', origin: BASE, radiusMeters: 500,
-    })).toHaveLength(0)
-    expect(store.getSignal(viewer.id, emitted.id)?.status).toBe('expired')
-  })
 })
 
 describe('3. 排序：距离档 → 真实先于演示 → createdAt 降序', () => {
@@ -317,107 +303,7 @@ describe('4. 隐私红线：视图无坐标 + 200m 网格吸附', () => {
   })
 })
 
-describe('5. 多信号（每切片 1 条，共 MAX_ACTIVE_SIGNALS 条）', () => {
-  const sig = (slice: SliceKey, extra: Partial<Parameters<DataStore['emitSignal']>[1]> = {}) => ({
-    slice, lat: BASE.lat, lng: BASE.lng,
-    placeLabel: '楼下', note: '一起', need: 1, ttlMinutes: 30 as const, ...extra,
-  })
-
-  it('不同切片可同时 active，旧信号不被收拢', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const first = store.emitSignal(alice.id, sig('coffee'))
-    const second = store.emitSignal(alice.id, sig('meal', { lat: BASE.lat + 0.005 }))
-    expect(store.getSignal(alice.id, first.id)?.status).toBe('active')
-    expect(store.getSignal(alice.id, first.id)?.endedAt).toBeNull()
-    expect(store.getSignal(alice.id, second.id)?.status).toBe('active')
-    const mine = store.listMySignals(alice.id)
-    expect(mine.filter((s) => s.status === 'active').map((s) => s.id).sort()).toEqual([first.id, second.id].sort())
-    const viewer = makeVisitor(store, 'viewer')
-    const nearby = store.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: 2000 })
-    expect(nearby.map((s) => s.id)).toContain(first.id)
-  })
-
-  it('MAX_ACTIVE_SIGNALS 常量为 3', () => {
-    expect(MAX_ACTIVE_SIGNALS).toBe(3)
-  })
-
-  it('同切片第二条被拒，文案带切片名，且不影响第一条', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const first = store.emitSignal(alice.id, sig('basketball'))
-    const reason = expectDataError(() => store.emitSignal(alice.id, sig('basketball', { note: '再来' })))
-    expect(reason).toBe('你已有一条进行中的「篮球」信号，结束它后再发')
-    expect(store.getSignal(alice.id, first.id)?.status).toBe('active')
-    expect(store.listMySignals(alice.id)).toHaveLength(1)
-  })
-
-  it('第 4 条被拒（总数上限），前 3 条保持 active', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const ids = (['coffee', 'meal', 'gaming'] as SliceKey[]).map((k) => store.emitSignal(alice.id, sig(k)).id)
-    const reason = expectDataError(() => store.emitSignal(alice.id, sig('badminton')))
-    expect(reason).toBe('最多同时进行 3 条信号，先结束一条再发')
-    for (const id of ids) expect(store.getSignal(alice.id, id)?.status).toBe('active')
-    expect(store.listMySignals(alice.id)).toHaveLength(3)
-  })
-
-  it('上限按访客独立：别人不受影响', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const bob = makeVisitor(store, 'bob')
-    for (const k of ['coffee', 'meal', 'gaming'] as SliceKey[]) store.emitSignal(alice.id, sig(k))
-    expect(() => store.emitSignal(bob.id, sig('coffee'))).not.toThrow()
-  })
-
-  it('手动结束后可再发同切片；结束一条后总数腾出名额', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const a = store.emitSignal(alice.id, sig('coffee'))
-    store.emitSignal(alice.id, sig('meal'))
-    store.emitSignal(alice.id, sig('gaming'))
-    store.collapseSignal(alice.id, a.id)
-    expect(() => store.emitSignal(alice.id, sig('coffee'))).not.toThrow()
-    expectDataError(() => store.emitSignal(alice.id, sig('badminton')))
-  })
-
-  it('过期后可再发同切片，也腾出总数名额（惰性落过期）', () => {
-    const { store, advance } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const a = store.emitSignal(alice.id, sig('coffee', { ttlMinutes: 15 }))
-    store.emitSignal(alice.id, sig('meal', { ttlMinutes: 120 }))
-    store.emitSignal(alice.id, sig('gaming', { ttlMinutes: 120 }))
-    expectDataError(() => store.emitSignal(alice.id, sig('coffee')))
-    advance(16 * 60_000)
-    expect(() => store.emitSignal(alice.id, sig('coffee'))).not.toThrow()
-    expect(store.getSignal(alice.id, a.id)?.status).toBe('expired')
-  })
-
-  it('C-4：已有三条进行中，A 到期后再发不同切片的 D 应成功', () => {
-    const { store, advance } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const a = store.emitSignal(alice.id, sig('coffee', { ttlMinutes: 15 }))
-    const b = store.emitSignal(alice.id, sig('meal', { ttlMinutes: 120 }))
-    const c = store.emitSignal(alice.id, sig('gaming', { ttlMinutes: 120 }))
-    expect(expectDataError(() => store.emitSignal(alice.id, sig('badminton')))).toBe(
-      '最多同时进行 3 条信号，先结束一条再发',
-    )
-    advance(16 * 60_000)
-    const d = store.emitSignal(alice.id, sig('badminton'))
-    expect(d.status).toBe('active')
-    expect(store.getSignal(alice.id, a.id)?.status).toBe('expired')
-    for (const id of [b.id, c.id, d.id]) expect(store.getSignal(alice.id, id)?.status).toBe('active')
-  })
-
-  it('被拒的 emit 不产生副作用（校验失败与上限失败都不新增信号）', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    store.emitSignal(alice.id, sig('coffee'))
-    expectDataError(() => store.emitSignal(alice.id, sig('meal', { placeLabel: '' })))
-    expectDataError(() => store.emitSignal(alice.id, sig('coffee')))
-    expect(store.listMySignals(alice.id)).toHaveLength(1)
-  })
-
+describe('5. 多信号：seed 路径（内存专属）', () => {
   it('seed 不受每切片 1 条与共 3 条规则影响', () => {
     const store = createMemoryStore({ now: () => FIXED_NOW })
     const mk = (i: number, slice: SliceKey) => ({
@@ -433,35 +319,6 @@ describe('5. 多信号（每切片 1 条，共 MAX_ACTIVE_SIGNALS 条）', () =>
     expect(mine.every((s) => s.status === 'active')).toBe(true)
   })
 
-  it('emit 校验失败时旧信号保持 active', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const first = store.emitSignal(alice.id, {
-      slice: 'coffee', lat: BASE.lat, lng: BASE.lng,
-      placeLabel: '楼下咖啡机', note: '', need: 1, ttlMinutes: 30,
-    })
-    expectDataError(() =>
-      store.emitSignal(alice.id, {
-        slice: 'coffee', lat: BASE.lat, lng: BASE.lng,
-        placeLabel: '', note: '', need: 1, ttlMinutes: 30,
-      }),
-    )
-    expect(store.getSignal(alice.id, first.id)?.status).toBe('active')
-  })
-
-  it('collapseSignal 仅本人、仅 active 可结束', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const bob = makeVisitor(store, 'bob')
-    const s = store.emitSignal(alice.id, {
-      slice: 'gaming', lat: BASE.lat, lng: BASE.lng,
-      placeLabel: '宿舍楼下', note: '开黑', need: 3, ttlMinutes: 120,
-    })
-    expectDataError(() => store.collapseSignal(bob.id, s.id))
-    store.collapseSignal(alice.id, s.id)
-    expect(store.getSignal(alice.id, s.id)?.status).toBe('collapsed')
-    expectDataError(() => store.collapseSignal(alice.id, s.id))
-  })
 })
 
 describe('6. 回应生命周期与接头房间 2 小时只读', () => {
@@ -612,41 +469,6 @@ describe('7. 拉黑双向隐藏', () => {
 })
 
 describe('8. 敏感词', () => {
-  it('emitSignal 的 note/placeLabel 命中敏感词抛 DataError，reason 可读且含命中词', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const reason = expectDataError(() =>
-      store.emitSignal(alice.id, {
-        slice: 'gaming', lat: BASE.lat, lng: BASE.lng,
-        placeLabel: '网咖黑房区', note: '开黑上分，顺便赌博', need: 2, ttlMinutes: 60,
-      }),
-    )
-    expect(reason).toContain('敏感词')
-    expect(reason).toContain('赌博')
-    const reason2 = expectDataError(() =>
-      store.emitSignal(alice.id, {
-        slice: 'gaming', lat: BASE.lat, lng: BASE.lng,
-        placeLabel: '传销窝点楼下', note: '', need: 2, ttlMinutes: 60,
-      }),
-    )
-    expect(reason2).toContain('传销')
-    // containsSensitive 直接验证
-    expect(containsSensitive('一起来刷单')).toBe('刷单')
-    expect(containsSensitive('下楼买杯咖啡')).toBeNull()
-  })
-
-  it('被敏感词拒绝的 emit 不产生任何信号', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    expectDataError(() =>
-      store.emitSignal(alice.id, {
-        slice: 'coffee', lat: BASE.lat, lng: BASE.lng,
-        placeLabel: '咖啡机旁', note: '色情资源私聊', need: 1, ttlMinutes: 30,
-      }),
-    )
-    expect(store.listMySignals(alice.id)).toHaveLength(0)
-  })
-
   it('seed 绕过敏感词（fixture 路径），3 条敏感信号可注入且为 active', () => {
     const fx = createSeededStore()
     for (const id of fx.sensitiveIds) {
@@ -844,71 +666,6 @@ describe('10. 半径过滤', () => {
     }
   })
 
-  it('手工构造：半径外的信号被排除', () => {
-    const { store } = manualStore()
-    const viewer = makeVisitor(store, 'viewer')
-    makeVisitor(store, 'near-v')
-    makeVisitor(store, 'far-v')
-    store.seed({
-      signals: [
-        { id: 'near-s', visitorId: 'near-v', slice: 'coffee', lat: BASE.lat + 0.001, lng: BASE.lng, placeLabel: '近处', note: '', need: 1, ttlMinutes: 60 },
-        // ~2.2km 外
-        { id: 'far-s', visitorId: 'far-v', slice: 'coffee', lat: BASE.lat + 0.02, lng: BASE.lng, placeLabel: '远处', note: '', need: 1, ttlMinutes: 60 },
-      ],
-    })
-    const in500 = store.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: 500 })
-    expect(in500.map((s) => s.id)).not.toContain('far-s')
-    const in5000 = store.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: 5000 })
-    expect(in5000.map((s) => s.id)).toContain('far-s')
-  })
-
-  it('非法半径抛 DataError', () => {
-    const fx = createSeededStore()
-    const reason = expectDataError(() =>
-      fx.store.getNearbySignals(fx.observerId, {
-        slice: 'coffee',
-        origin: { lat: fx.baseLat, lng: fx.baseLng },
-        radiusMeters: 1000 as RadiusMeters,
-      }),
-    )
-    expect(reason).toBe('无效的搜索半径')
-  })
-
-  it('半径 50000（同城）被接受；RADIUS_OPTIONS 含四档；其他值仍报错', () => {
-    expect([...RADIUS_OPTIONS]).toEqual([500, 2000, 5000, 50000])
-    const fx = createSeededStore()
-    const origin = { lat: fx.baseLat, lng: fx.baseLng }
-    expect(() =>
-      fx.store.getNearbySignals(fx.observerId, { slice: 'coffee', origin, radiusMeters: 50000 }),
-    ).not.toThrow()
-    for (const bad of [0, -1, 1000, 49999, 50001, 100000, Number.NaN]) {
-      expectDataError(() =>
-        fx.store.getNearbySignals(fx.observerId, { slice: 'coffee', origin, radiusMeters: bad as RadiusMeters }),
-      )
-    }
-  })
-
-  it('同城半径能看到 5-10km 与 10km+ 的信号，5km 半径看不到', () => {
-    const { store } = manualStore()
-    store.ensureVisitor({ id: 'v-far', name: '远方' })
-    store.ensureVisitor({ id: 'v-obs', name: '观察者' })
-    const mk = (id: string, km: number) =>
-      store.seed({
-        signals: [{
-          id, visitorId: 'v-far', slice: 'coffee', lat: BASE.lat + km / 111.195, lng: BASE.lng,
-          placeLabel: '某处', note: '', need: 1, ttlMinutes: 60, isDemo: true,
-        }],
-      })
-    mk('km7', 7)
-    mk('km20', 20)
-    const q = (radiusMeters: RadiusMeters) =>
-      store.getNearbySignals('v-obs', { slice: 'coffee', origin: BASE, radiusMeters })
-    expect(q(5000)).toHaveLength(0)
-    const city = q(50000)
-    expect(city.map((s) => s.id)).toEqual(['km7', 'km20'])
-    expect(city.map((s) => s.distanceBand)).toEqual(['5-10km', '10km+'])
-    expect(JSON.stringify(city)).not.toMatch(/"(lat|lng|latGrid|lngGrid)"/)
-  })
 })
 
 describe('C-1 同城半径边缘：包围盒不能比 Haversine 圆窄', () => {
@@ -963,13 +720,6 @@ describe('18 岁确认（emitSignal / respond）', () => {
     placeLabel: '楼下', note: '', need: 1, ttlMinutes: 30 as const,
   }
 
-  it('未确认年满 18 岁：emitSignal 被拒', () => {
-    const { store } = manualStore()
-    const v = store.ensureVisitor({ id: 'minor', name: '未确认' })
-    expect(expectDataError(() => store.emitSignal(v.id, input))).toBe('请先确认年满 18 岁')
-    expect(store.listMySignals(v.id)).toHaveLength(0)
-  })
-
   it('未确认年满 18 岁：respond 被拒，且不产生回应', () => {
     const { store } = manualStore()
     const owner = makeVisitor(store, 'owner')
@@ -977,17 +727,6 @@ describe('18 岁确认（emitSignal / respond）', () => {
     const v = store.ensureVisitor({ id: 'minor', name: '未确认' })
     expect(expectDataError(() => store.respond(v.id, s.id))).toBe('请先确认年满 18 岁')
     expect(store.listResponses(owner.id, s.id)).toHaveLength(0)
-  })
-
-  it('确认后（ensureVisitor 带 ageConfirmedAt）即可发与回应', () => {
-    const { store } = manualStore()
-    const owner = makeVisitor(store, 'owner')
-    const s = store.emitSignal(owner.id, input)
-    store.ensureVisitor({ id: 'late', name: '后确认' })
-    const confirmed = store.ensureVisitor({ id: 'late', ageConfirmedAt: new Date(FIXED_NOW).toISOString() })
-    expect(confirmed.ageConfirmedAt).not.toBeNull()
-    expect(() => store.respond('late', s.id)).not.toThrow()
-    expect(() => store.emitSignal('late', input)).not.toThrow()
   })
 
   it('seed 的信号与访客不要求 18 岁确认', () => {
@@ -1000,74 +739,7 @@ describe('18 岁确认（emitSignal / respond）', () => {
   })
 })
 
-describe('updateVisitorName / 代号校验', () => {
-  const input = {
-    slice: 'coffee' as SliceKey, lat: BASE.lat, lng: BASE.lng,
-    placeLabel: '楼下', note: '', need: 1, ttlMinutes: 30 as const,
-  }
-
-  it('成功后 getVisitor 与信号视图里的名字同步更新，返回值是新 Visitor', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const viewer = makeVisitor(store, 'viewer')
-    const s = store.emitSignal(alice.id, input)
-    const updated = store.updateVisitorName(alice.id, '  新代号  ')
-    expect(updated.name).toBe('新代号')
-    expect(store.getVisitor(alice.id)?.name).toBe('新代号')
-    expect(store.getSignal(alice.id, s.id)?.initiator.name).toBe('新代号')
-    expect(store.getSignal(viewer.id, s.id)?.initiator.name).toBe('新代号')
-    const nearby = store.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: 2000 })
-    expect(nearby.find((x) => x.id === s.id)?.initiator.name).toBe('新代号')
-  })
-
-  it('只改本人：不影响他人；其余字段（头像、确认时间）不变', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const bob = makeVisitor(store, 'bob')
-    const before = store.getVisitor(alice.id)!
-    const after = store.updateVisitorName(alice.id, '改名')
-    expect(after.avatarSeed).toBe(before.avatarSeed)
-    expect(after.ageConfirmedAt).toBe(before.ageConfirmedAt)
-    expect(store.getVisitor(bob.id)?.name).toBe(`测试访客bob`)
-  })
-
-  it('不存在的访客被拒', () => {
-    const { store } = manualStore()
-    expectDataError(() => store.updateVisitorName('ghost', '改名'))
-  })
-
-  it('同名重复调用结果一致', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    expect(store.updateVisitorName(alice.id, '同名')).toEqual(store.updateVisitorName(alice.id, '同名'))
-  })
-
-  it('空与纯空白被拒，原名保留', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    expect(expectDataError(() => store.updateVisitorName(alice.id, ''))).toBe('代号不能为空')
-    expect(expectDataError(() => store.updateVisitorName(alice.id, '   '))).toBe('代号不能为空')
-    expect(store.getVisitor(alice.id)?.name).toBe('测试访客alice')
-  })
-
-  it('20 字码点通过，21 字码点被拒（emoji 与 CJK 扩展按码点计）', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const ok = '😀'.repeat(20)
-    expect(store.updateVisitorName(alice.id, ok).name).toBe(ok)
-    expect(expectDataError(() => store.updateVisitorName(alice.id, '😀'.repeat(21)))).toBe('代号不能超过 20 字')
-    expect(expectDataError(() => store.updateVisitorName(alice.id, '字'.repeat(21)))).toBe('代号不能超过 20 字')
-    expect(store.getVisitor(alice.id)?.name).toBe(ok)
-  })
-
-  it('敏感词被拒，文案含命中的词，原名保留', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    const reason = expectDataError(() => store.updateVisitorName(alice.id, '来赌博吗'))
-    expect(reason).toBe('代号包含敏感词「赌博」，请修改后重试')
-    expect(store.getVisitor(alice.id)?.name).toBe('测试访客alice')
-  })
-
+describe('updateVisitorName / 代号校验：ensureVisitor 传入代号（内存专属，站点代号由服务端生成）', () => {
   it('ensureVisitor 传入敏感词代号被拒，且不创建访客；超长也被拒', () => {
     const { store } = manualStore()
     expect(expectDataError(() => store.ensureVisitor({ id: 'bad', name: '赌博大王' }))).toBe(
@@ -1078,11 +750,4 @@ describe('updateVisitorName / 代号校验', () => {
     expect(store.getVisitor('long')).toBeNull()
   })
 
-  it('非中文代号可用（拉丁、日文、阿拉伯文）', () => {
-    const { store } = manualStore()
-    const alice = makeVisitor(store, 'alice')
-    for (const n of ['Alex the Great', 'さくら', 'مرحبا']) {
-      expect(store.updateVisitorName(alice.id, n).name).toBe(n)
-    }
-  })
 })

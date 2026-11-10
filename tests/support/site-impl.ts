@@ -1,0 +1,255 @@
+/**
+ * 站点实现的契约工厂与测试线束（docs/DATA.md §12.1、§12.5、§12.6）。
+ *
+ * createSiteHarness：把 sites/functions/routes.mjs 的 application 接到假数据库与可控时钟上，
+ *   提供原始请求入口 raw()（站点专属用例用）和一个走 HTTP 的 DataApi 适配器 api（契约套件用）。
+ * createSiteImpl：把线束包成 ContractImpl，与内存实现跑同一组 defineContractSuite。
+ *
+ * 适配器只是测试用的最小 DataApi（M2-4 的 src/data createSiteApi 落地后，可改为用它并注入 fetch → handler）。
+ * 约定：请求同源（https://gs.test，带 Origin）、路径前缀 /api、身份头 X-GS-Visitor / X-GS-Key；
+ * 失败体 {error:{code,reason}} 还原成 DataError(reason)。
+ */
+import type { DataApi } from '@/data/api'
+import {
+  DataError,
+  type EmitSignalInput,
+  type EnsureVisitorInput,
+  type NearbyQuery,
+  type Visitor,
+} from '@/data/store'
+import type { ContractCtx, ContractImpl } from './contract-suite'
+import { TestBackendError, createFakeSiteDb, type FakeSiteDb } from './fake-site-db'
+
+export const SITE_ORIGIN = 'https://gs.test'
+
+export interface SiteHandlerContext {
+  request: Request
+}
+export type SiteHandler = (ctx: SiteHandlerContext) => Promise<Response>
+
+export interface SiteApplicationDeps {
+  db: unknown
+  BackendError: new (code: string, status?: number) => Error
+  now: () => number
+  randomBytes?: (n: number) => Uint8Array
+  dev: boolean
+}
+export type SiteApplication = (deps: SiteApplicationDeps) => SiteHandler
+
+export interface Identity {
+  id: string
+  key: string
+}
+
+export interface RawOptions {
+  identity?: Identity | null
+  headers?: Record<string, string>
+  /** JSON 体；与 rawBody 二选一 */
+  body?: unknown
+  rawBody?: BodyInit
+  /** 缺省同源 Origin；传 null 表示不带 Origin */
+  origin?: string | null
+  /** 缺省 application/json（有体时） */
+  contentType?: string | null
+  base?: string
+}
+
+export interface SiteHarness {
+  fake: FakeSiteDb
+  handler: SiteHandler
+  now(): number
+  advance(ms: number): void
+  newIdentity(): Identity
+  raw(method: string, path: string, opts?: RawOptions): Promise<Response>
+  /** 注册并返回服务端 Visitor */
+  register(identity: Identity, opts?: { ageConfirmed?: boolean; avatarSeed?: string }): Promise<Visitor>
+  /** 注册一个新访客（已确认 18 岁，默认） */
+  newVisitor(ageConfirmed?: boolean): Promise<{ identity: Identity; visitor: Visitor }>
+  api: DataApi
+  identities: Map<string, Identity>
+}
+
+export interface HarnessOptions {
+  application: SiteApplication
+  fake?: FakeSiteDb
+  /** 缺省固定为 2026-11-06T12:00:00Z，与内存实现的 FIXED_NOW 一致 */
+  startMs?: number
+  dev?: boolean
+  /** 覆盖传给 application 的 db（测 db 抛异常用） */
+  db?: unknown
+  randomBytes?: (n: number) => Uint8Array
+}
+
+const START = Date.UTC(2026, 10, 6, 12, 0, 0)
+
+function b64url(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString('base64url')
+}
+
+export function createSiteHarness(options: HarnessOptions): SiteHarness {
+  const fake = options.fake ?? createFakeSiteDb()
+  let t = options.startMs ?? START
+  const handler = options.application({
+    db: options.db ?? fake.client,
+    BackendError: TestBackendError,
+    now: () => t,
+    randomBytes: options.randomBytes,
+    dev: options.dev ?? true,
+  })
+  const identities = new Map<string, Identity>()
+
+  const newIdentity = (): Identity => ({
+    id: crypto.randomUUID(),
+    key: b64url(crypto.getRandomValues(new Uint8Array(32))),
+  })
+
+  async function raw(method: string, path: string, opts: RawOptions = {}): Promise<Response> {
+    const headers = new Headers(opts.headers)
+    if (opts.identity) {
+      headers.set('x-gs-visitor', opts.identity.id)
+      headers.set('x-gs-key', opts.identity.key)
+    }
+    const origin = opts.origin === undefined ? SITE_ORIGIN : opts.origin
+    if (origin !== null) headers.set('origin', origin)
+    let body: BodyInit | undefined
+    if (opts.rawBody !== undefined) body = opts.rawBody
+    else if (opts.body !== undefined) body = JSON.stringify(opts.body)
+    if (body !== undefined && opts.contentType !== null && !headers.has('content-type')) {
+      headers.set('content-type', opts.contentType ?? 'application/json')
+    }
+    const init: RequestInit & { duplex?: 'half' } = { method, headers, body }
+    if (body instanceof ReadableStream) init.duplex = 'half'
+    const request = new Request(`${opts.base ?? SITE_ORIGIN}${path}`, init)
+    return handler({ request })
+  }
+
+  async function register(identity: Identity, opts: { ageConfirmed?: boolean; avatarSeed?: string } = {}): Promise<Visitor> {
+    identities.set(identity.id, identity)
+    const body: Record<string, unknown> = {}
+    if (opts.ageConfirmed !== undefined) body.ageConfirmed = opts.ageConfirmed
+    if (opts.avatarSeed !== undefined) body.avatarSeed = opts.avatarSeed
+    const res = await raw('POST', '/api/visitors', { identity, body })
+    return (await unwrap(res)) as Visitor
+  }
+
+  async function newVisitor(ageConfirmed = true) {
+    const identity = newIdentity()
+    const visitor = await register(identity, ageConfirmed ? { ageConfirmed: true } : {})
+    return { identity, visitor }
+  }
+
+  async function unwrap(res: Response): Promise<unknown> {
+    const text = await res.text()
+    const parsed = ((): unknown => {
+      try {
+        return text ? JSON.parse(text) : null
+      } catch {
+        return null
+      }
+    })()
+    if (!res.ok) {
+      const reason = (parsed as { error?: { reason?: string } } | null)?.error?.reason
+      throw new DataError(reason ?? `请求失败（${res.status}）`)
+    }
+    return parsed
+  }
+
+  const need = (id: string): Identity => {
+    const identity = identities.get(id)
+    if (!identity) throw new DataError('身份校验失败，请重新进入')
+    return identity
+  }
+
+  const api: DataApi = {
+    async ensureVisitor(input: EnsureVisitorInput = {}) {
+      const identity = input.id ? need(input.id) : newIdentity()
+      identities.set(identity.id, identity)
+      const body: Record<string, unknown> = {}
+      if (input.avatarSeed) body.avatarSeed = input.avatarSeed
+      if (input.ageConfirmedAt) body.ageConfirmed = true
+      return (await unwrap(await raw('POST', '/api/visitors', { identity, body }))) as Visitor
+    },
+    async getVisitor(visitorId) {
+      const asSelf = identities.get(visitorId)
+      const viewer = asSelf ?? identities.values().next().value
+      if (!viewer) throw new DataError('身份校验失败，请重新进入')
+      const res = await raw('GET', `/api/visitors/${visitorId}`, { identity: viewer })
+      if (res.status === 404) return null
+      return (await unwrap(res)) as Visitor
+    },
+    async updateVisitorName(visitorId, name) {
+      return (await unwrap(await raw('PATCH', '/api/visitors/me', { identity: need(visitorId), body: { name } }))) as Visitor
+    },
+    async getNearbySignals(viewerId, query: NearbyQuery) {
+      const body = { slice: query.slice, lat: query.origin.lat, lng: query.origin.lng, radius: query.radiusMeters }
+      const out = (await unwrap(await raw('POST', '/api/signals/nearby', { identity: need(viewerId), body }))) as { items: never[] }
+      return out.items
+    },
+    async emitSignal(visitorId, input: EmitSignalInput) {
+      const { isDemo: _ignored, ...body } = input
+      return (await unwrap(await raw('POST', '/api/signals', { identity: need(visitorId), body }))) as never
+    },
+    async collapseSignal(visitorId, signalId) {
+      await unwrap(await raw('POST', `/api/signals/${signalId}/collapse`, { identity: need(visitorId), body: {} }))
+    },
+    async getSignal(viewerId, signalId) {
+      const res = await raw('GET', `/api/signals/${signalId}`, { identity: need(viewerId) })
+      if (res.status === 404) return null
+      return (await unwrap(res)) as never
+    },
+    async listMySignals(visitorId) {
+      const out = (await unwrap(await raw('GET', '/api/me/signals', { identity: need(visitorId) }))) as { items: never[] }
+      return out.items
+    },
+    respond: notM3,
+    listResponses: notM3,
+    accept: notM3,
+    decline: notM3,
+    getMeetRoom: notM3,
+    listMeetMessages: notM3,
+    sendMeetMessage: notM3,
+    report: notM3,
+    block: notM3,
+  }
+
+  return {
+    fake, handler, now: () => t, advance: (ms) => { t += ms },
+    newIdentity, raw, register, newVisitor, api, identities,
+  }
+}
+
+async function notM3(): Promise<never> {
+  throw new DataError('这个功能还没开放')
+}
+
+export interface SiteImplOptions {
+  application: SiteApplication
+}
+
+/** 站点实现的契约工厂：访客 id 为 UUID、代号由服务端生成、时钟共用线束 */
+export function createSiteImpl(options: SiteImplOptions): ContractImpl {
+  return {
+    name: '站点实现（routes.mjs + 假数据库）',
+    kind: 'site',
+    create(): ContractCtx {
+      const h = createSiteHarness({ application: options.application })
+      const make = async (confirmed: boolean) => {
+        const identity = h.newIdentity()
+        h.identities.set(identity.id, identity)
+        return h.api.ensureVisitor({
+          id: identity.id,
+          ageConfirmedAt: confirmed ? new Date(h.now()).toISOString() : null,
+        })
+      }
+      return {
+        api: h.api,
+        store: null,
+        now: h.now,
+        advance: h.advance,
+        makeVisitor: () => make(true),
+        makeUnconfirmedVisitor: () => make(false),
+        unknownVisitorId: () => crypto.randomUUID(),
+      }
+    },
+  }
+}

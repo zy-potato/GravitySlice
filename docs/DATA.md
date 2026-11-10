@@ -231,9 +231,9 @@ export interface ReportInput {
 | --- | --- | --- | --- |
 | `ensureVisitor` | 无参调用即「访客一键进入」：自动生成代号与头像种子 | 同 id 重复调用返回已有记录 | `代号不能超过 20 字` |
 | `getVisitor` | 任意调用；不存在返回 `null` | — | — |
-| `updateVisitorName` | M2-2 新增。仅本人；按 §5 校验（1–20 字、敏感词）；站点实现每访客每天最多 5 次 | 同名重复调用结果一致 | `代号不能为空`、`代号不能超过 20 字`、`代号包含敏感词「××」，请修改后重试`、`今天改代号的次数用完了` |
+| `updateVisitorName` | M2-2 新增。仅本人；按 §5 校验（1–20 字、敏感词）；站点实现每访客每天最多 5 次 | 同名重复调用结果一致 | `代号不能为空`、`代号不能超过 20 字`、`代号包含敏感词「××」，请修改后重试`、`改得太频繁了，明天再试`（仅站点实现） |
 | `getNearbySignals` | 原点吸附 100m → 包围盒粗筛 → Haversine 精算；只返回 `active` 且未过期（读取时把到期信号状态落为 `expired`）；排除本人发起的、双向拉黑的、`removed` 的；排序见 §3；返回值含 `distanceBand`、`placeLabel`，绝不含坐标 | 纯读（附带惰性过期副作用） | `未知的话题`、`定位坐标无效…`、`无效的搜索半径`、`访客不存在` |
-| `emitSignal` | 访客须已确认年满 18 岁；字段校验全部通过后检查本人进行中信号（先惰性落过期）：同切片已有 `active` → 抛错；`active` 已达 3 条 → 抛错；**不**自动结束旧信号。通过后吸附 200m 网格入库；返回不含坐标的 `SignalView`。检查与写入在同一同步操作内（站点实现同一事务） | — | `请先确认年满 18 岁`、`你已有一条进行中的「篮球」信号，结束它后再发`（切片名按 `SLICES`）、`最多同时进行 3 条信号，先结束一条再发`、`请填写一个模糊地标`、`地标不能超过 30 字`、`一句话包含敏感词「××」，请修改后重试`、`还缺的人数需要是 1–9 的整数`、`有效期只能是 15/30/60/120 分钟` |
+| `emitSignal` | 访客须已确认年满 18 岁；字段校验全部通过后检查本人进行中信号（先惰性落过期）：同切片已有 `active` → 抛错；`active` 已达 3 条 → 抛错；**不**自动结束旧信号。通过后吸附 200m 网格入库；返回不含坐标的 `SignalView`。检查与写入在同一同步操作内（站点实现用占位表，§12.4） | — | `请先确认年满 18 岁`、`你已有一条进行中的「篮球」信号，结束它后再发`（切片名按 `SLICES`）、`最多同时进行 3 条信号，先结束一条再发`、`请填写一个模糊地标`、`地标不能超过 30 字`、`一句话包含敏感词「××」，请修改后重试`、`还缺的人数需要是 1–9 的整数`、`有效期只能是 15/30/60/120 分钟` |
 | `collapseSignal` | 仅本人；仅 `active` 可结束 | — | `只能结束自己发起的信号`、`该信号已经结束` |
 | `getSignal` | 补充接口：详情抽屉用。非本人时，`removed` 或双向拉黑一律返回 `null` | — | — |
 | `listMySignals` | 补充接口：「我的」页用；返回本人全部信号（含历史），`createdAt` 降序 | — | — |
@@ -367,7 +367,7 @@ export interface MemoryStorePrune {
 1. **表结构与字段映射**：站点库为 Postgres 风格关系库，业务表建在 `app.` schema，经受审 migration 建表。列类型仅 `boolean/integer/bigint/text/uuid/timestamptz/jsonb`——§1 字段映射：`id` 用 `uuid`；坐标 `latGrid/lngGrid` 用 `text` 或拆成两个 `integer` 网格键（绝不存原始经纬度，契合 §0 红线）；`slice/status/need/ttlMinutes` 用 `text`/`integer`；时间戳 `createdAt/expiresAt/endedAt` 用 `timestamptz`；`note/placeLabel/name` 用 `text`。唯一约束：DDL 支持 `PRIMARY KEY/UNIQUE`，`(signal_id, responder_id)` 幂等用 `UNIQUE` 落库；「一人一活跃信号」因不支持部分唯一索引（`WHERE` 谓词），改为在 Edge Function 内以「先收拢旧 active 再插新」的同步事务保证（与内存实现 emitSignal 一致）。
 2. **附近查询**：函数内 SDK 为 supabase 风格链式 `.select().eq().order().range(offset, offset+limit-1)`，`count:'exact'` 取总数（已验证筛选/排序/offset 分页/精确计数均可用）。半径过滤：因不支持 PostGIS `ST_DWithin`，沿用内存实现策略——原点吸附 100m 网格后用 `boundingBox` 粗筛（`latGrid/lngGrid` 范围条件）+ 函数内 `haversineMeters` 精筛 + `distanceBand` 分档；分页按 §3 排序键（距离档→真实优先→createdAt desc）。
 3. **未登录互见**：public 站点下匿名访客可互读互写（已验证：跨访客写入+列出成立）。关键约束——匿名写入必须带同源 `Origin` 头，否则网关 403 `sites_gateway_origin_forbidden`；浏览器 fetch 自动带。访客身份用前端生成的 visitorId（无登录），函数 `requireUser` 仅在有 Qoder 登录态时注入。private 模式会挡住匿名访客（401），故正式比赛站点须 public + 依赖 §0 隐私红线保护，访问范围变更属红线、发布前先问用户。
-4. **服务端校验与过期清理**：校验（长度/类型/敏感词）在 Edge Function 内做，敏感词叠加平台内容审核；过期清理继续用「读取时惰性落状态」（函数查询时先 `UPDATE … WHERE status='active' AND expires_at<=now()` 再查），不依赖站点定时任务（平台未提供业务级 cron）。
+4. **服务端校验与过期清理**：校验（长度/类型/敏感词）在 Edge Function 内做，敏感词只用内置词表（平台内容审核能力未验证，M2-3 不接；赛后再评估）；过期清理继续用「读取时惰性落状态」（函数查询时先 `UPDATE … WHERE status='active' AND expires_at<=now()` 再查），不依赖站点定时任务（平台未提供业务级 cron）。
 5. **写入频率与防滥用**：平台不提供业务级限流（小样本 20 连写未触发限流，仅有平台级 `sites_rate_limited`/配额）；防刷靠函数内业务约束——幂等键、单访客单信号、3 个不同上报者才 `removed`。举报自动 removed 的落库一致性：在函数内统计 distinct reporter 数达阈值后 `UPDATE status='removed'`，与内存实现 report 路径一致。
 6. **密钥**：如需第三方密钥（地图/AI），走 `prepare_site.secretNames` 声明名字、值只在站点设置手填、函数 `Deno.env.get` 读且绝不回传；未填值发布会被 `sites_secret_not_ready` 门禁挡下（§0 红线：代码里不存密钥）。
 7. **切换方式**（2026-11-09 修订，见 §11.1）：界面统一调异步 `data: DataApi`；`VITE_DATA_MODE=site` 时 `data` 换成站点适配器（同源 `/api/...`，§11.4），前端零改动；契约测试两套实现共用，seed 相关用例标记为内存实现专属（站点实现不得提供 seed）。
@@ -602,7 +602,7 @@ export const data: DataApi                                   // src/data/index.t
 
 - `EmitSignalInput` 不变。前端传入的 `lat/lng` 用当前原点（已是 §9.2 的 100m 网格值）；**站点适配器发请求前先吸附到 200m 网格**，精确坐标不出本机；服务端收到后再吸附一次（不信任前端）。
 - 新增规则（两套实现都做，M2-2 由后端补数据层、qa 补契约测试）：`emitSignal`、`respond` 要求访客 `ageConfirmedAt` 非空，否则 `DataError('请先确认年满 18 岁')`。seed 不受影响。
-- **多信号（2026-11-09 用户决定，取代「一人一信号」）**：同一访客可同时有多条进行中信号，每个切片至多 1 条、总共至多 `MAX_ACTIVE_SIGNALS = 3` 条（从 `src/data` 导出）；发新信号不结束旧信号，旧信号只由本人 `collapseSignal` 或到期结束。错误文案见 §2.1。站点实现（M2-3）在同一事务内计数后写入。
+- **多信号（2026-11-09 用户决定，取代「一人一信号」）**：同一访客可同时有多条进行中信号，每个切片至多 1 条、总共至多 `MAX_ACTIVE_SIGNALS = 3` 条（从 `src/data` 导出）；发新信号不结束旧信号，旧信号只由本人 `collapseSignal` 或到期结束。错误文案见 §2.1。站点实现（M2-3）用占位表的两个 `UNIQUE` 保证，见 §12.4。
 - **发出位置可自选**：`lat/lng` 是访客在发起抽屉里选的「发出位置」，缺省为当前附近页原点（§9.2 的 100m 网格值）；可改为「当前定位」或 §10.2 内置地点表里的任一地点（地图任意选点赛后）。发出位置与访客实际所在地无关，契约不校验两者距离；隐私规则不变（入库吸附 200m）。
 - 自己的信号不进 `getNearbySignals`（§2.1 不变）；界面用 `listMySignals` 取本人 `active` 信号，置顶在附近页当前切片之上并标「我发起的」，电脑右栏「我的当前信号」列出全部进行中信号。
 - 敏感词、长度校验按 §2.1、§5 不变。
@@ -651,7 +651,7 @@ export const data: DataApi                                   // src/data/index.t
 
 | 桶 `bucket` | 规则 | 超限 reason |
 | --- | --- | --- |
-| `origin`（附近查询） | 最近 10 分钟内不同原点格（加上本次）：访客键 > 8 或 IP 键 > 40 → 429；同一格重复查询不增加 | `换位置太频繁了，稍后再试` |
+| `origin`（附近查询） | 最近 10 分钟内不同原点格（加上本次）：访客键 > 8 或 IP 键 > 40 → 429；同一格重复查询不增加；并发写入导致该键窗口内不同格数超过上限时，窗口内全部非内置地点查询被拒（含已查过的格），窗口过去后恢复（§12.6） | `换位置太频繁了，稍后再试` |
 | `emit`（发信号） | 最近 1 小时：访客键 > 10 或 IP 键 > 30 → 429 | `发得太频繁了，稍后再试` |
 | `visitor`（注册新访客） | 最近 1 小时：IP 键新注册 > 20；全站（键 `all`）新注册 > 300 → 429 | `进入太频繁了，稍后再试` |
 
@@ -666,3 +666,65 @@ export const data: DataApi                                   // src/data/index.t
 | `gs.profile` | `{ name, avatarSeed, ageConfirmedAt }` | 本人资料缓存；格式不合法视为没有 |
 
 §9.5「禁止存他人数据」不变；`gs.profile` 只存本人。
+
+## 12. M2-3 站点后端落地细则（2026-11-10，负责人）
+
+对外契约（§2、§11.4、§11.5）不变；本节只定站点实现内部做法。
+
+### 12.1 目录与注入
+
+- `sites/functions/routes.mjs`：`export function application({ db, BackendError, now = () => Date.now(), randomBytes?, dev = false })`，返回 `async ctx => Response`（`ctx.request` 为标准 `Request`）。时钟、随机源都经参数注入，测试可控；`index.ts` 薄壳照 sites-validation 写法，不含业务逻辑。
+- `sites/functions/` 下全部为自包含的 `.mjs`（Deno 可直接跑，不 import `src/**`、不依赖 npm 包，只用 Web 标准 API：`crypto.subtle`、`Request/Response`）：`routes.mjs`、`limits.mjs`（频控纯函数）、`places.mjs`（68 个地点）、`geo.mjs`（吸附、包围盒、Haversine、档位）、`text.mjs`（长度、敏感词、代号生成）。凡与 `src/lib`、`src/data` 重复的逻辑，由契约测试断言两边结果一致（地点坐标、吸附值、档位、敏感词表、常量）。
+- `routes.mjs` 内所有数据库调用集中在文件顶部一组小函数里（一处改、处处生效），部署时若平台某个操作不支持，只改这一段。
+
+### 12.2 数据库操作白名单
+
+只用下列链式操作，假数据库（`tests/support/fake-site-db.ts`，qa 维护）也只实现这些，用到白名单以外的操作即抛错：
+
+`from(t)` · `select(cols, { count: 'exact' }?)` · `eq` · `in` · `gte` · `lte` · `lt` · `order(col, { ascending })` · `range(a, b)` · `limit(n)` · `insert(row | rows)` · `update(patch)` + 过滤 · `delete()` + 过滤。结果一律 `{ data, error, count? }`；`update/delete` 后可接 `.select()` 取受影响行。
+
+- M0 实测过的只有 `select/eq/order/range/limit/insert/count`。`update`、`delete`、`in/gte/lte/lt` 未实测，列入 docs/DEPLOY-QODER.md 的部署冒烟首查项（M4-2）。
+- 不依赖事务、行锁、部分唯一索引、特定错误码。`insert` 返回 `error` 时不看错误码：重新读一次，行已存在即视为唯一冲突，否则按 500 抛出。
+- 假数据库必须执行各表的主键与 `UNIQUE` 约束（冲突返回 `error`），并支持「在两次 await 之间插入另一访客的操作」以测并发。
+
+### 12.3 表（`sites/migrations/001_init.sql`，守 DECISIONS 的 DDL 限制）
+
+| 表 | 列 | 约束与索引 |
+| --- | --- | --- |
+| `app.visitors` | `id text` 主键、`key_hash text`、`name text`、`avatar_seed text`、`age_confirmed_at timestamptz`、`created_at timestamptz` | — |
+| `app.signals` | `id uuid` 主键、`visitor_id text`、`slice text`、`note text`、`place_label text`、`need integer`、`ttl_minutes integer`、`lat_grid integer`、`lng_grid integer`、`status text`、`created_at/expires_at/ended_at timestamptz` | 索引 `(slice, status, lat_grid)`、`(visitor_id, status)` |
+| `app.signal_slots` | `visitor_id text`、`slice text`、`slot_no integer`、`signal_id uuid`、`expires_at timestamptz` | `UNIQUE (visitor_id, slice)`、`UNIQUE (visitor_id, slot_no)` |
+| `app.rate_events` | `id uuid`（撤销计数时按它删，code 复核 R-1）、`bucket text`、`key text`、`cell text`、`at timestamptz` | 索引 `(bucket, key, at)` |
+| `app.settings` | `key text` 主键、`value text` | — |
+
+- `lat_grid/lng_grid` 存 200m 网格的整数格号（`round(度 / 格宽)`，格宽与 `src/lib` 吸附一致），不存经纬度小数；任何表不存原始坐标、原始 IP、访客密钥明文。
+- 列名与实体字段的对应由 `routes.mjs` 一处映射；输出视图严格按 §1.3。
+
+### 12.4 发信号上限：占位表（取代 STATUS 原写的「事务 + 锁行 + 部分唯一索引」）
+
+`emit` 顺序：校验与频控 → 释放本人已到期的占位（`delete … eq visitor_id, lte expires_at`，同时把对应信号落 `expired`）→ 依次尝试 `slot_no = 1..MAX_ACTIVE_SIGNALS` 插入占位行 `(visitor_id, slice, slot_no, signal_id, expires_at)` → 成功后插入信号。
+- 插入占位失败后重读：同 `(visitor_id, slice)` 已有行 → 409「这个切片已有进行中的信号」（reason 与内存实现一致）；否则是 `slot_no` 被占，试下一个；三个都占 → 409 上限（reason 与内存实现一致）。
+- 插入信号失败 → 删除刚占的位再抛 500。`collapse` 与惰性过期都要删除对应占位行；先改信号状态、后删占位（中途失败只会多占一会儿，到期后自动释放，不会超发）。
+- 并发保证只靠两个 `UNIQUE`，契约测试要有「同一访客两个 emit 交错」用例：同切片只成 1 条；不同切片并发 4 条最多成 3 条。
+
+### 12.5 其他落地点
+
+- **可信 IP**（用户 2026-11-10 同意）：额度用完无法实测。`routes.mjs` 顶部常量 `TRUSTED_IP_HEADER = null`（候选名写在注释里）；为 `null` 时只算访客键，全站注册上限 300/小时照常生效。`dev=true` 时 `/api/health` 多返回 `{ trustedIp: boolean }`。最终部署时按手册确认头名后改这一个常量。
+- **改代号每天 5 次**：`rate_events` 桶 `rename`，访客键，最近 24 小时 > 5 → 429「改得太频繁了，明天再试」。该桶的行保留 24 小时，其余桶 1 小时。
+- **附近查询**：先惰性落过期（`update status='expired' … eq status active, lte expires_at`，范围限当前切片）→ 包围盒 `gte/lte lat_grid`（经度在函数内精筛）+ `eq slice/status` → Haversine 精筛、排除本人、分档排序 → 截断 `NEARBY_LIMIT`。粗筛结果上限 1000 行，超出按 `created_at desc` 取前 1000。
+- **M3 接口**：路由占位，一律 501 `{ code: 'not_implemented' }`（同样先过身份校验）。
+- **契约测试范围**：站点实现跑 M2 已落地函数的用例（`ensureVisitor/getVisitor/updateVisitorName/emitSignal/collapseSignal/getSignal/listMySignals/getNearbySignals`）；依赖 `seed` 或 M3 函数的用例标记为内存实现专属。站点专属另测：身份 401、Origin 403、请求体 413、频控三桶 + rename、内置地点不计入、忽略 `isDemo` 与请求体里的 visitorId、响应不含坐标与哈希字段、500 不泄露异常信息。
+
+### 12.6 M2-3 实现登记（2026-11-10，后端）
+
+- 成功响应形状：`POST /api/visitors` 201（新建）/200（已存在）返回 `Visitor`；`GET /api/visitors/:id|me` 本人返回 `Visitor`、他人 `VisitorPublic`，不存在 404；`PATCH /api/visitors/me` 返回 `Visitor`；`POST /api/signals/nearby`、`GET /api/me/signals` 返回 `{ items: [...] }`；`POST /api/signals` 201 返回 `SignalView`；`POST /api/signals/:id/collapse` 200 `{ ok: true }`；`GET /api/signals/:id` 返回 `SignalView`，不存在或对非本人 `removed` 为 404（适配器映射为 `null`）。
+- 附近查询体用 `radius`（不是 `radiusMeters`）。状态码：身份失败 401、Origin 403、`请先确认年满 18 岁`/只能结束自己的信号 403、同切片已有/达上限/已结束 409、参数 400、体超 8KB 413、频控 429、M3 路由 501。
+- 改代号超限 reason 取 §12.5 的「改得太频繁了，明天再试」（取代 §2.1 示例里的「今天改代号的次数用完了」）；同名重复提交不计次数。
+- 代号服务端随机生成，不做唯一性检查（站点实现允许重名）。
+- 读取时按服务端时钟折算过期（视图不依赖库里的 status 已落 `expired`）；落库为尽力而为，失败被忽略。占位表的清理：emit 开头对本人占位做一次对账（对应信号已结束/到期则删占位；信号行不存在的占位只在占位到期后清，以免误删另一个正在进行的 emit）。
+- Origin 同源判定认 `request.url` 的 origin、`Host`、`X-Forwarded-Host`（网关后 `request.url` 可能是内部地址）；部署冒烟需确认浏览器同源请求通过。
+- `NEARBY_LIMIT = 100` 已在 `src/data/store.ts` 导出并截断。
+- **code 审查返工（2026-11-10）**：频控四个桶改为先写事件、重读、超限则删掉自己那行并 429（防并发绕过）；注册或发信号后续失败会撤销本次计数。`rate_events` 清理按桶进行（`delete eq bucket, lt at`；`rename` 桶留 24 小时，其余 1 小时）。Origin 只比主机名加端口、不比协议，另有顶部常量 `EXTRA_ALLOWED_HOSTS`（部署后同源请求被拒时填公网域名）；`dev=true` 时 `/api/health` 返回 `{ ok, trustedIp, originOk }`。
+- **排障日志**：数据库返回 error 时打 `gs-db <表.操作> <错误码>`；未预期异常打 `gs-internal <方法 /路由> <错误名> <错误码>`（路由里的 id 换成 `:id`）。日志不含请求体、坐标、访客 id、密钥。
+- **code 复核返工（2026-11-10，R-1）**：`rate_events` 加 `id uuid` 主键，每条事件生成 id，撤销计数只按 id 删自己那行。站点主机比较不分大小写。`originOk` 在请求不带 `Origin` 时为 `null`（部署排查要用带 `Origin` 头的请求）。
+- **code 复核返工（2026-11-10，R-2）**：`origin` 桶写入后复核超限时返回 429 但不撤销自己那行；预判最前面加「窗口内不同格数已超上限即拒，含已出现过的格」。顺序请求的第 9 个新格仍由预判直接拒、不写行，不受影响；只有刻意并发才会触发窗口内全拒。其余三个桶不变。

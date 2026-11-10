@@ -1,0 +1,505 @@
+/**
+ * 数据层契约套件（针对异步 DataApi，docs/DATA.md §11.1）。
+ *
+ * 对「实现工厂」参数化：内存实现（createLocalApi(createMemoryStore)）与站点实现
+ * （routes.mjs + 假数据库 + 站点适配器）跑同一组用例，见 docs/DATA.md §12.5。
+ *
+ * 套件内只放两种实现都能跑的用例：只通过 DataApi 造数据（ensureVisitor / emitSignal），
+ * 不用 seed，不碰 M3 函数（respond/accept/decline/房间/举报/拉黑）。
+ * 依赖 seed 或 M3 函数的用例留在 tests/unit/store.contract.test.ts 的「内存实现专属」区。
+ *
+ * 实现差异由工厂吸收：
+ * - 站点实现的访客 id 必须是 UUID、代号由服务端生成、确认时间取服务端时钟，
+ *   所以用例一律用 ctx.makeVisitor() 返回的 Visitor（拿 .id / .name），不写死 id 与代号。
+ * - 时间只经 ctx.now() / ctx.advance()，两种实现都由工厂注入可控时钟。
+ */
+import { describe, expect, it } from 'vitest'
+
+import type { DataApi } from '@/data/api'
+import { createLocalApi } from '@/data/api'
+import {
+  DataError,
+  MAX_ACTIVE_SIGNALS,
+  RADIUS_OPTIONS,
+  createMemoryStore,
+  type DataStore,
+  type EmitSignalInput,
+  type MemoryStorePrune,
+  type RadiusMeters,
+  type SliceKey,
+  type Visitor,
+} from '@/data/store'
+import { bandOrder } from '@/lib/distance'
+import { snapToGrid } from '@/lib/grid'
+import { FIXED_NOW } from '../fixtures/virtual-users'
+
+export const BASE = { lat: 31.2304, lng: 121.4737 }
+
+/** 一次测试用到的全部环境；每个用例新建一份，互不共享状态 */
+export interface ContractCtx {
+  api: DataApi
+  /** 仅内存实现：同步 store（seed 等）；站点实现为 null */
+  store: (DataStore & MemoryStorePrune) | null
+  /** 当前时钟（epoch ms） */
+  now(): number
+  /** 时钟前进 ms */
+  advance(ms: number): void
+  /** 新建一个已确认年满 18 岁的访客（label 仅用于区分，站点实现不一定用作 id） */
+  makeVisitor(label: string): Promise<Visitor>
+  /** 新建一个未确认年满 18 岁的访客 */
+  makeUnconfirmedVisitor(label: string): Promise<Visitor>
+  /** 一个合法但不存在的访客 id */
+  unknownVisitorId(): string
+}
+
+export interface ContractImpl {
+  name: string
+  kind: 'memory' | 'site'
+  create(): ContractCtx | Promise<ContractCtx>
+}
+
+/** 内存实现工厂：固定时钟 FIXED_NOW，访客 id 直接用 label，代号为「测试访客<label>」 */
+export const memoryImpl: ContractImpl = {
+  name: '内存实现',
+  kind: 'memory',
+  create() {
+    let t = FIXED_NOW
+    const store = createMemoryStore({ now: () => t })
+    const make = (label: string, confirmed: boolean) =>
+      createLocalApi(store).ensureVisitor({
+        id: label,
+        name: `测试访客${label}`,
+        ageConfirmedAt: confirmed ? new Date(t).toISOString() : null,
+      })
+    return {
+      api: createLocalApi(store),
+      store,
+      now: () => t,
+      advance: (ms) => {
+        t += ms
+      },
+      makeVisitor: (label) => make(label, true),
+      makeUnconfirmedVisitor: (label) => make(label, false),
+      unknownVisitorId: () => 'ghost',
+    }
+  },
+}
+
+/** 断言 promise 以 DataError reject，且 reason 为可直接展示的非空中文，返回 reason */
+export async function expectRejects(p: Promise<unknown>): Promise<string> {
+  let caught: unknown
+  try {
+    await p
+  } catch (e) {
+    caught = e
+  }
+  expect(caught, '预期 reject DataError').toBeInstanceOf(DataError)
+  const reason = (caught as DataError).reason
+  expect(reason.length).toBeGreaterThan(0)
+  expect(/[一-龥]/.test(reason), `reason 应含中文：${reason}`).toBe(true)
+  return reason
+}
+
+const MIN = 60_000
+
+const sig = (slice: SliceKey, extra: Partial<EmitSignalInput> = {}): EmitSignalInput => ({
+  slice, lat: BASE.lat, lng: BASE.lng,
+  placeLabel: '楼下', note: '一起', need: 1, ttlMinutes: 30, ...extra,
+})
+
+/** 红线字段：任何对外视图都不得出现 */
+const COORD_FIELDS = [
+  'lat', 'lng', 'latGrid', 'lngGrid', 'latitude', 'longitude', 'coordinate', 'coordinates', 'origin',
+] as const
+
+function expectNoCoordKeys(obj: object): void {
+  for (const key of Object.keys(obj)) {
+    expect(COORD_FIELDS as readonly string[]).not.toContain(key)
+  }
+}
+
+export function defineContractSuite(impl: ContractImpl): void {
+  const test = (title: string, fn: (ctx: ContractCtx) => Promise<void>) =>
+    it(title, async () => fn(await impl.create()))
+
+  describe(`${impl.name}：DataApi 契约`, () => {
+    describe('2. 过期隔离', () => {
+      test('时钟走过 expiresAt 后，active 信号被惰性落为 expired 并从附近消失', async ({ api, advance, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const viewer = await makeVisitor('viewer')
+        const emitted = await api.emitSignal(alice.id, sig('coffee', { placeLabel: '楼下咖啡机', note: '求拼单', ttlMinutes: 15 }))
+        expect(await api.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: 500 })).toHaveLength(1)
+        advance(15 * MIN + 1000)
+        expect(await api.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: 500 })).toHaveLength(0)
+        expect((await api.getSignal(viewer.id, emitted.id))?.status).toBe('expired')
+        // 过期后仍在本人「我的」里，状态 expired
+        const mine = await api.listMySignals(alice.id)
+        expect(mine.find((s) => s.id === emitted.id)?.status).toBe('expired')
+      })
+
+      test('未到期仍可见：差 1 秒到期时依旧 active', async ({ api, advance, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const viewer = await makeVisitor('viewer')
+        await api.emitSignal(alice.id, sig('coffee', { ttlMinutes: 15 }))
+        advance(15 * MIN - 1000)
+        expect(await api.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: 500 })).toHaveLength(1)
+      })
+    })
+
+    describe('3. 排序（发信号造数据）', () => {
+      test('同格两条真实信号按 createdAt 降序，远处的排在最后（即使最新）', async ({ api, advance, makeVisitor }) => {
+        const viewer = await makeVisitor('viewer')
+        const v1 = await makeVisitor('v1')
+        const v2 = await makeVisitor('v2')
+        const v3 = await makeVisitor('v3')
+        const older = await api.emitSignal(v1.id, sig('fresh-air', { ttlMinutes: 120 }))
+        advance(20 * MIN)
+        const newer = await api.emitSignal(v2.id, sig('fresh-air', { ttlMinutes: 120 }))
+        advance(5 * MIN)
+        // ~2.2km 外，createdAt 最新也必须排最后
+        const far = await api.emitSignal(v3.id, sig('fresh-air', { ttlMinutes: 120, lat: BASE.lat + 0.02 }))
+        const results = await api.getNearbySignals(viewer.id, { slice: 'fresh-air', origin: BASE, radiusMeters: 5000 })
+        expect(results.map((r) => r.id)).toEqual([newer.id, older.id, far.id])
+        const orders = results.map((r) => bandOrder[r.distanceBand])
+        expect(orders).toEqual([...orders].sort((x, y) => x - y))
+        expect(orders[2]).toBeGreaterThan(orders[0] ?? 0)
+      })
+
+      test('不同切片互不混入；自己的信号不进附近', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const viewer = await makeVisitor('viewer')
+        const c = await api.emitSignal(alice.id, sig('coffee'))
+        const m = await api.emitSignal(alice.id, sig('meal'))
+        const forViewer = await api.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: 500 })
+        expect(forViewer.map((s) => s.id)).toEqual([c.id])
+        expect((await api.getNearbySignals(viewer.id, { slice: 'meal', origin: BASE, radiusMeters: 500 })).map((s) => s.id)).toEqual([m.id])
+        expect(await api.getNearbySignals(alice.id, { slice: 'coffee', origin: BASE, radiusMeters: 500 })).toHaveLength(0)
+        expect(await expectRejects(api.getNearbySignals(viewer.id, {
+          slice: 'shopping' as SliceKey, origin: BASE, radiusMeters: 500,
+        }))).toBe('未知的话题')
+      })
+    })
+
+    describe('4. 隐私红线（发信号造数据）', () => {
+      test('emit / getSignal / listMySignals / getNearbySignals 返回值不含坐标字段', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const bob = await makeVisitor('bob')
+        const emitted = await api.emitSignal(alice.id, sig('meal', { placeLabel: '食堂二楼', note: '求饭搭子', need: 2 }))
+        expectNoCoordKeys(emitted)
+        expectNoCoordKeys(emitted.initiator)
+        const got = await api.getSignal(bob.id, emitted.id)
+        expect(got).not.toBeNull()
+        if (got) {
+          expectNoCoordKeys(got)
+          expectNoCoordKeys(got.initiator)
+        }
+        const mine = await api.listMySignals(alice.id)
+        expect(mine).toHaveLength(1)
+        for (const m of mine) expectNoCoordKeys(m)
+        const nearby = await api.getNearbySignals(bob.id, { slice: 'meal', origin: BASE, radiusMeters: 500 })
+        expect(nearby).toHaveLength(1)
+        for (const n of nearby) {
+          expectNoCoordKeys(n)
+          expectNoCoordKeys(n.initiator)
+        }
+        const json = JSON.stringify({ emitted, got, mine, nearby })
+        for (const field of ['latGrid', 'lngGrid', '"lat"', '"lng"']) expect(json).not.toContain(field)
+      })
+
+      test('同一 200m 格内的两点：对同一原点距离档一致；视图里没有可还原的位置', async ({ api, makeVisitor }) => {
+        const g1 = snapToGrid(BASE.lat, BASE.lng, 200)
+        const viewer = await makeVisitor('viewer')
+        const s1 = await makeVisitor('s1')
+        const s2 = await makeVisitor('s2')
+        // 网格交点 ±50m（小于半步长 ~100m）必然回到同一交点
+        await api.emitSignal(s1.id, sig('coffee', { lat: g1.lat + 50 / 111320, lng: g1.lng, placeLabel: '咖啡机旁', ttlMinutes: 60 }))
+        await api.emitSignal(s2.id, sig('coffee', { lat: g1.lat - 50 / 111320, lng: g1.lng, placeLabel: '便利店门口', ttlMinutes: 60 }))
+        const results = await api.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: 500 })
+        expect(results).toHaveLength(2)
+        expect(results[0]?.distanceBand).toBe(results[1]?.distanceBand)
+      })
+    })
+
+    describe('5. 多信号（每切片 1 条，共 MAX_ACTIVE_SIGNALS 条）', () => {
+      test('不同切片可同时 active，旧信号不被收拢', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const first = await api.emitSignal(alice.id, sig('coffee'))
+        const second = await api.emitSignal(alice.id, sig('meal', { lat: BASE.lat + 0.005 }))
+        expect((await api.getSignal(alice.id, first.id))?.status).toBe('active')
+        expect((await api.getSignal(alice.id, first.id))?.endedAt).toBeNull()
+        expect((await api.getSignal(alice.id, second.id))?.status).toBe('active')
+        const mine = await api.listMySignals(alice.id)
+        expect(mine.filter((s) => s.status === 'active').map((s) => s.id).sort()).toEqual([first.id, second.id].sort())
+        const viewer = await makeVisitor('viewer')
+        const nearby = await api.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: 2000 })
+        expect(nearby.map((s) => s.id)).toContain(first.id)
+      })
+
+      test('MAX_ACTIVE_SIGNALS 常量为 3', async () => {
+        expect(MAX_ACTIVE_SIGNALS).toBe(3)
+      })
+
+      test('同切片第二条被拒，文案带切片名，且不影响第一条', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const first = await api.emitSignal(alice.id, sig('basketball'))
+        const reason = await expectRejects(api.emitSignal(alice.id, sig('basketball', { note: '再来' })))
+        expect(reason).toBe('你已有一条进行中的「篮球」信号，结束它后再发')
+        expect((await api.getSignal(alice.id, first.id))?.status).toBe('active')
+        expect(await api.listMySignals(alice.id)).toHaveLength(1)
+      })
+
+      test('第 4 条被拒（总数上限），前 3 条保持 active', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const ids: string[] = []
+        for (const k of ['coffee', 'meal', 'gaming'] as SliceKey[]) ids.push((await api.emitSignal(alice.id, sig(k))).id)
+        const reason = await expectRejects(api.emitSignal(alice.id, sig('badminton')))
+        expect(reason).toBe('最多同时进行 3 条信号，先结束一条再发')
+        for (const id of ids) expect((await api.getSignal(alice.id, id))?.status).toBe('active')
+        expect(await api.listMySignals(alice.id)).toHaveLength(3)
+      })
+
+      test('上限按访客独立：别人不受影响', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const bob = await makeVisitor('bob')
+        for (const k of ['coffee', 'meal', 'gaming'] as SliceKey[]) await api.emitSignal(alice.id, sig(k))
+        await expect(api.emitSignal(bob.id, sig('coffee'))).resolves.toBeDefined()
+      })
+
+      test('手动结束后可再发同切片；结束一条后总数腾出名额', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const a = await api.emitSignal(alice.id, sig('coffee'))
+        await api.emitSignal(alice.id, sig('meal'))
+        await api.emitSignal(alice.id, sig('gaming'))
+        await api.collapseSignal(alice.id, a.id)
+        await expect(api.emitSignal(alice.id, sig('coffee'))).resolves.toBeDefined()
+        await expectRejects(api.emitSignal(alice.id, sig('badminton')))
+      })
+
+      test('过期后可再发同切片，也腾出总数名额（惰性落过期）', async ({ api, advance, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const a = await api.emitSignal(alice.id, sig('coffee', { ttlMinutes: 15 }))
+        await api.emitSignal(alice.id, sig('meal', { ttlMinutes: 120 }))
+        await api.emitSignal(alice.id, sig('gaming', { ttlMinutes: 120 }))
+        await expectRejects(api.emitSignal(alice.id, sig('coffee')))
+        advance(16 * MIN)
+        await expect(api.emitSignal(alice.id, sig('coffee'))).resolves.toBeDefined()
+        expect((await api.getSignal(alice.id, a.id))?.status).toBe('expired')
+      })
+
+      test('C-4：已有三条进行中，A 到期后再发不同切片的 D 应成功', async ({ api, advance, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const a = await api.emitSignal(alice.id, sig('coffee', { ttlMinutes: 15 }))
+        const b = await api.emitSignal(alice.id, sig('meal', { ttlMinutes: 120 }))
+        const c = await api.emitSignal(alice.id, sig('gaming', { ttlMinutes: 120 }))
+        expect(await expectRejects(api.emitSignal(alice.id, sig('badminton')))).toBe('最多同时进行 3 条信号，先结束一条再发')
+        advance(16 * MIN)
+        const d = await api.emitSignal(alice.id, sig('badminton'))
+        expect(d.status).toBe('active')
+        expect((await api.getSignal(alice.id, a.id))?.status).toBe('expired')
+        for (const id of [b.id, c.id, d.id]) expect((await api.getSignal(alice.id, id))?.status).toBe('active')
+      })
+
+      test('被拒的 emit 不产生副作用（校验失败与上限失败都不新增信号）', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        await api.emitSignal(alice.id, sig('coffee'))
+        await expectRejects(api.emitSignal(alice.id, sig('meal', { placeLabel: '' })))
+        await expectRejects(api.emitSignal(alice.id, sig('coffee')))
+        expect(await api.listMySignals(alice.id)).toHaveLength(1)
+        // 校验失败没有占用名额：meal 仍可正常发
+        await expect(api.emitSignal(alice.id, sig('meal'))).resolves.toBeDefined()
+      })
+
+      test('collapseSignal 仅本人、仅 active 可结束；结束后 endedAt 有值并从附近消失', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const bob = await makeVisitor('bob')
+        const s = await api.emitSignal(alice.id, sig('gaming', { placeLabel: '宿舍楼下', note: '开黑', need: 3, ttlMinutes: 120 }))
+        await expectRejects(api.collapseSignal(bob.id, s.id))
+        expect((await api.getSignal(alice.id, s.id))?.status).toBe('active')
+        await api.collapseSignal(alice.id, s.id)
+        const after = await api.getSignal(alice.id, s.id)
+        expect(after?.status).toBe('collapsed')
+        expect(after?.endedAt).not.toBeNull()
+        await expectRejects(api.collapseSignal(alice.id, s.id))
+        expect(await api.getNearbySignals(bob.id, { slice: 'gaming', origin: BASE, radiusMeters: 500 })).toHaveLength(0)
+      })
+
+      test('getSignal 对不存在的 id 返回 null', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        expect(await api.getSignal(alice.id, '00000000-0000-4000-8000-000000000000')).toBeNull()
+      })
+    })
+
+    describe('8. 敏感词与输入校验', () => {
+      test('emitSignal 的 note/placeLabel 命中敏感词被拒，reason 可读且含命中词', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const reason = await expectRejects(
+          api.emitSignal(alice.id, sig('gaming', { placeLabel: '网咖黑房区', note: '开黑上分，顺便赌博', need: 2, ttlMinutes: 60 })),
+        )
+        expect(reason).toContain('敏感词')
+        expect(reason).toContain('赌博')
+        const reason2 = await expectRejects(api.emitSignal(alice.id, sig('gaming', { placeLabel: '传销窝点楼下', note: '', need: 2 })))
+        expect(reason2).toContain('传销')
+      })
+
+      test('被敏感词拒绝的 emit 不产生任何信号', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        await expectRejects(api.emitSignal(alice.id, sig('coffee', { placeLabel: '咖啡机旁', note: '色情资源私聊' })))
+        expect(await api.listMySignals(alice.id)).toHaveLength(0)
+      })
+    })
+
+    describe('10. 半径过滤（发信号造数据）', () => {
+      test('半径外的信号被排除，半径内的保留', async ({ api, makeVisitor }) => {
+        const viewer = await makeVisitor('viewer')
+        const nearV = await makeVisitor('near-v')
+        const farV = await makeVisitor('far-v')
+        const near = await api.emitSignal(nearV.id, sig('coffee', { lat: BASE.lat + 0.001, placeLabel: '近处', ttlMinutes: 60 }))
+        const far = await api.emitSignal(farV.id, sig('coffee', { lat: BASE.lat + 0.02, placeLabel: '远处', ttlMinutes: 60 })) // ~2.2km
+        const q = async (radiusMeters: RadiusMeters) =>
+          (await api.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters })).map((s) => s.id)
+        expect(await q(500)).toEqual([near.id])
+        expect(await q(2000)).not.toContain(far.id)
+        expect(await q(5000)).toEqual([near.id, far.id])
+      })
+
+      test('非法半径被拒', async ({ api, makeVisitor }) => {
+        const viewer = await makeVisitor('viewer')
+        const reason = await expectRejects(
+          api.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: 1000 as RadiusMeters }),
+        )
+        expect(reason).toBe('无效的搜索半径')
+      })
+
+      test('半径 50000（同城）被接受；RADIUS_OPTIONS 含四档；其他值仍报错', async ({ api, makeVisitor }) => {
+        expect([...RADIUS_OPTIONS]).toEqual([500, 2000, 5000, 50000])
+        const viewer = await makeVisitor('viewer')
+        await expect(api.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: 50000 })).resolves.toEqual([])
+        for (const bad of [0, -1, 1000, 49999, 50001, 100000, Number.NaN]) {
+          await expectRejects(api.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: bad as RadiusMeters }))
+        }
+      })
+
+      test('同城半径能看到 5-10km 与 10km+ 的信号，5km 半径看不到', async ({ api, makeVisitor }) => {
+        const obs = await makeVisitor('obs')
+        const v7 = await makeVisitor('v7')
+        const v20 = await makeVisitor('v20')
+        const at = (km: number) => sig('coffee', { lat: BASE.lat + km / 111.195, placeLabel: '某处', ttlMinutes: 60 })
+        const s7 = await api.emitSignal(v7.id, at(7))
+        const s20 = await api.emitSignal(v20.id, at(20))
+        const q = (radiusMeters: RadiusMeters) => api.getNearbySignals(obs.id, { slice: 'coffee', origin: BASE, radiusMeters })
+        expect(await q(5000)).toHaveLength(0)
+        const city = await q(50000)
+        expect(city.map((s) => s.id)).toEqual([s7.id, s20.id])
+        expect(city.map((s) => s.distanceBand)).toEqual(['5-10km', '10km+'])
+        expect(JSON.stringify(city)).not.toMatch(/"(lat|lng|latGrid|lngGrid)"/)
+      })
+    })
+
+    describe('18 岁确认', () => {
+      test('未确认年满 18 岁：emitSignal 被拒且不产生信号', async ({ api, makeUnconfirmedVisitor }) => {
+        const v = await makeUnconfirmedVisitor('minor')
+        expect(v.ageConfirmedAt).toBeNull()
+        expect(await expectRejects(api.emitSignal(v.id, sig('coffee')))).toBe('请先确认年满 18 岁')
+        expect(await api.listMySignals(v.id)).toHaveLength(0)
+      })
+
+      test('确认后（ensureVisitor 带 ageConfirmedAt）即可发信号；确认时间不会被重复调用改写', async ({ api, now, advance, makeUnconfirmedVisitor }) => {
+        const v = await makeUnconfirmedVisitor('late')
+        const confirmed = await api.ensureVisitor({ id: v.id, ageConfirmedAt: new Date(now()).toISOString() })
+        expect(confirmed.ageConfirmedAt).not.toBeNull()
+        advance(MIN)
+        const again = await api.ensureVisitor({ id: v.id, ageConfirmedAt: new Date(now()).toISOString() })
+        expect(again.ageConfirmedAt).toBe(confirmed.ageConfirmedAt)
+        await expect(api.emitSignal(v.id, sig('coffee'))).resolves.toBeDefined()
+      })
+    })
+
+    describe('ensureVisitor / getVisitor', () => {
+      test('幂等：同 id 再次调用返回同一个访客（代号、头像、创建时间不变）', async ({ api, makeVisitor }) => {
+        const a = await makeVisitor('alice')
+        const b = await api.ensureVisitor({ id: a.id })
+        expect(b.id).toBe(a.id)
+        expect(b.name).toBe(a.name)
+        expect(b.avatarSeed).toBe(a.avatarSeed)
+        expect(b.createdAt).toBe(a.createdAt)
+      })
+
+      test('getVisitor 返回本人，未知 id 返回 null', async ({ api, makeVisitor, unknownVisitorId }) => {
+        const a = await makeVisitor('alice')
+        expect((await api.getVisitor(a.id))?.id).toBe(a.id)
+        expect(await api.getVisitor(unknownVisitorId())).toBeNull()
+      })
+
+      test('信号视图里的发起人只有公开字段（无确认时间等私有字段）', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const bob = await makeVisitor('bob')
+        const s = await api.emitSignal(alice.id, sig('coffee'))
+        const view = await api.getSignal(bob.id, s.id)
+        expect(Object.keys(view?.initiator ?? {}).sort()).toEqual(['avatarSeed', 'id', 'name'])
+      })
+    })
+
+    describe('updateVisitorName / 代号校验', () => {
+      test('成功后 getVisitor 与信号视图里的名字同步更新，返回值是新 Visitor', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const viewer = await makeVisitor('viewer')
+        const s = await api.emitSignal(alice.id, sig('coffee'))
+        const updated = await api.updateVisitorName(alice.id, '  新代号  ')
+        expect(updated.name).toBe('新代号')
+        expect((await api.getVisitor(alice.id))?.name).toBe('新代号')
+        expect((await api.getSignal(alice.id, s.id))?.initiator.name).toBe('新代号')
+        expect((await api.getSignal(viewer.id, s.id))?.initiator.name).toBe('新代号')
+        const nearby = await api.getNearbySignals(viewer.id, { slice: 'coffee', origin: BASE, radiusMeters: 2000 })
+        expect(nearby.find((x) => x.id === s.id)?.initiator.name).toBe('新代号')
+      })
+
+      test('只改本人：不影响他人；其余字段（头像、确认时间）不变', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const bob = await makeVisitor('bob')
+        const before = await api.getVisitor(alice.id)
+        const after = await api.updateVisitorName(alice.id, '改名')
+        expect(after.avatarSeed).toBe(before?.avatarSeed)
+        expect(after.ageConfirmedAt).toBe(before?.ageConfirmedAt)
+        expect((await api.getVisitor(bob.id))?.name).toBe(bob.name)
+      })
+
+      test('不存在的访客被拒', async ({ api, unknownVisitorId }) => {
+        await expectRejects(api.updateVisitorName(unknownVisitorId(), '改名'))
+      })
+
+      test('同名重复调用结果一致', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        expect(await api.updateVisitorName(alice.id, '同名')).toEqual(await api.updateVisitorName(alice.id, '同名'))
+      })
+
+      test('空与纯空白被拒，原名保留', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        expect(await expectRejects(api.updateVisitorName(alice.id, ''))).toBe('代号不能为空')
+        expect(await expectRejects(api.updateVisitorName(alice.id, '   '))).toBe('代号不能为空')
+        expect((await api.getVisitor(alice.id))?.name).toBe(alice.name)
+      })
+
+      test('20 字码点通过，21 字码点被拒（emoji 与 CJK 扩展按码点计）', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        const ok = '😀'.repeat(20)
+        expect((await api.updateVisitorName(alice.id, ok)).name).toBe(ok)
+        expect(await expectRejects(api.updateVisitorName(alice.id, '😀'.repeat(21)))).toBe('代号不能超过 20 字')
+        expect(await expectRejects(api.updateVisitorName(alice.id, '字'.repeat(21)))).toBe('代号不能超过 20 字')
+        expect((await api.getVisitor(alice.id))?.name).toBe(ok)
+      })
+
+      test('敏感词被拒，文案含命中的词，原名保留', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        expect(await expectRejects(api.updateVisitorName(alice.id, '来赌博吗'))).toBe('代号包含敏感词「赌博」，请修改后重试')
+        expect((await api.getVisitor(alice.id))?.name).toBe(alice.name)
+      })
+
+      test('非中文代号可用（拉丁、日文、阿拉伯文）', async ({ api, makeVisitor }) => {
+        const alice = await makeVisitor('alice')
+        for (const n of ['Alex the Great', 'さくら', 'مرحبا']) {
+          expect((await api.updateVisitorName(alice.id, n)).name).toBe(n)
+        }
+      })
+    })
+  })
+}

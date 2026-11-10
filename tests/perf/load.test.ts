@@ -13,7 +13,7 @@ import { performance } from 'node:perf_hooks'
 
 import { afterAll, describe, expect, it } from 'vitest'
 
-import { DataError, createMemoryStore, type RadiusMeters, type SliceKey } from '@/data/store'
+import { DataError, NEARBY_LIMIT, createMemoryStore, type RadiusMeters, type SliceKey } from '@/data/store'
 import {
   BASE_POINT,
   FIXED_NOW,
@@ -323,8 +323,8 @@ describe('规模测试：10k 信号 getNearbySignals', () => {
       medianUnder50ms: stats.p50Ms < 50,
     }
 
-    // 5km 半径应覆盖几乎全部 10k 信号（网格吸附最坏外推 ~212m，50–4800m 均在界内）
-    expect(resultSize).toBe(SIGNALS)
+    // 5km 半径覆盖全部 10k 信号（网格吸附最坏外推 ~212m，50–4800m 均在界内），结果截断到 NEARBY_LIMIT
+    expect(resultSize).toBe(Math.min(SIGNALS, NEARBY_LIMIT))
     expect(stats.p50Ms).toBeLessThan(50)
   })
 })
