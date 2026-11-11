@@ -50,6 +50,7 @@
 | 2026-11-11 | 401 只在本机存的 id 等于本页当前身份时才清身份，首屏阶段忽略；身份作废前发出的请求再回 401 不处理（身份代次） | code 审查 C-1：迟到的 401 与两个标签页会误清新身份 |
 | 2026-11-11 | 不符合约定形状的 401/404 按 `network` 处理，不当成身份失效（DATA §13.6） | 部署配置出错时不反复清身份 |
 | 2026-11-12 | Qoder 首轮验证（用户实测）：网关只把 `/functions/v1/app/*` 转给站点函数，`/api/*` 一律 404 → 前端 `baseUrl` 改为 `/functions/v1/app/api`；网关把 Host 改写成内部地址，同源请求被 Origin 校验 403 → `EXTRA_ALLOWED_HOSTS` 填 `gravity-slice-45dooydkvu2.qoder.zone`；可信 IP 头名没找到，`TRUSTED_IP_HEADER` 保持 `null`；`/health` 正常、函数日志可查 | 平台实测结论。站点域名变化时要同步改 `EXTRA_ALLOWED_HOSTS`；身份头是否被去掉、数据库操作与 `UNIQUE` 待重新部署后复验 |
+| 2026-11-12 | Qoder 第二轮验证（用户实测）：数据库 **不支持 `.in()`**（返回 error → 500），`visitorsByIds`/`signalsByIds` 改为去重后按 id 逐个 `eq` 读取（每批 10 个并行）；`update`、`update().select()`、`delete`、`gte`、`lte` 实测可用，`lt` 未单独确认；无头 Playwright 被网关 403 `BOT_DETECTED`（线上冒烟只能用真实浏览器）；函数的 `console.error` 输出在 Qoder 日志里查不到、请求记录有丢失（DATA §12.6 的排障日志线上不可依赖） | 平台实测结论。`.in()` 从白名单删除（DATA §12.2）；`UNIQUE` 是否生效待重新发布后复验 |
 | 2026-11-10 | M2-3 的平台验证（可信 IP 头、`update/delete` 等操作、`UNIQUE` 生效、同源 POST 过 Origin 校验）并到 M2-4 完成后一起做；用户已在 Qoder 里授权部署站点函数和建表，由用户操作 | 用户定。站点后端接上前端后一次更新能查完全部 |
 
 ## M0 站点能力验证结论（2026-11-06，已验证）

@@ -683,6 +683,7 @@ export const data: DataApi                                   // src/data/index.t
 
 `from(t)` · `select(cols, { count: 'exact' }?)` · `eq` · `in` · `gte` · `lte` · `lt` · `order(col, { ascending })` · `range(a, b)` · `limit(n)` · `insert(row | rows)` · `update(patch)` + 过滤 · `delete()` + 过滤。结果一律 `{ data, error, count? }`；`update/delete` 后可接 `.select()` 取受影响行。
 
+- **2026-11-12 Qoder 实测：`in` 不可用（返回 error），已从 routes.mjs 移除，站点代码不得再用**；`update`、`update().select()`、`delete`、`gte`、`lte` 可用；`lt` 未单独确认。假数据库仍实现 `in`，待 qa 改为调用即抛错（M3-1 顺手做）。
 - M0 实测过的只有 `select/eq/order/range/limit/insert/count`。`update`、`delete`、`in/gte/lte/lt` 未实测，列入 docs/DEPLOY-QODER.md 的部署冒烟首查项（M4-2）。
 - 不依赖事务、行锁、部分唯一索引、特定错误码。`insert` 返回 `error` 时不看错误码：重新读一次，行已存在即视为唯一冲突，否则按 500 抛出。
 - 假数据库必须执行各表的主键与 `UNIQUE` 约束（冲突返回 `error`），并支持「在两次 await 之间插入另一访客的操作」以测并发。

@@ -123,14 +123,24 @@ function createStore(db) {
     throw internal()
   }
 
+  /** 平台不支持 .in()（2026-11-12 Qoder 实测 500）：去重后按 id 逐个 eq 读取，每批 10 个并行 */
+  async function eachById(ids, query, op) {
+    const unique = [...new Set(ids)]
+    const rows = []
+    for (let i = 0; i < unique.length; i += 10) {
+      const results = await Promise.all(unique.slice(i, i + 10).map((id) => query(id)))
+      for (const result of results) rows.push(...ok(op, result))
+    }
+    return rows
+  }
+
   const store = {
     // visitors
     async visitorById(id) {
       return ok('visitors.select', await db.from('visitors').select('*').eq('id', id).limit(1))[0] ?? null
     },
     async visitorsByIds(ids) {
-      if (ids.length === 0) return []
-      return ok('visitors.select', await db.from('visitors').select('id,name,avatar_seed').in('id', ids).limit(ids.length))
+      return eachById(ids, (id) => db.from('visitors').select('id,name,avatar_seed').eq('id', id).limit(1), 'visitors.select')
     },
     insertVisitor(row) {
       return tryInsert('visitors', row, async () => (await store.visitorById(row.id)) !== null)
@@ -144,8 +154,7 @@ function createStore(db) {
       return ok('signals.select', await db.from('signals').select('*').eq('id', id).limit(1))[0] ?? null
     },
     async signalsByIds(ids) {
-      if (ids.length === 0) return []
-      return ok('signals.select', await db.from('signals').select('*').in('id', ids).limit(ids.length))
+      return eachById(ids, (id) => db.from('signals').select('*').eq('id', id).limit(1), 'signals.select')
     },
     async signalsOfVisitor(visitorId) {
       return ok('signals.select', await db.from('signals').select('*').eq('visitor_id', visitorId).order('created_at', { ascending: false }).range(0, 199))

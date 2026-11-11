@@ -13,6 +13,12 @@
 - 测试：本地假后端 `tests/support/fake-site-server.mjs`（127.0.0.1:5197），Playwright 新增 `site-mobile`/`site-desktop` 项目（站点前端 5198），`tests/e2e/site/`；单测 504，E2E 231 过 1 跳过。
 - 本地看站点模式：先 `node tests/support/fake-site-server.mjs`，再 `VITE_DATA_MODE=site GS_API_PROXY=http://127.0.0.1:5197 pnpm dev --port 5174`（启动方式以 playwright.config.ts 的 webServer 为准）。
 
+## Qoder 第二轮验证（2026-11-12）
+- 平台不支持 `.in()`，已改为逐个 `eq`（routes.mjs `eachById`），已提交。待用户重新发布后补验第 3、4 项，再把 `dev` 改回 `false`、站点恢复私有。
+- 线上排障日志（`gs-db`/`gs-internal`）在 Qoder 里查不到；需要时改为在 `dev: true` 下把错误码放进响应体（未做，先问用户）。
+- 无头浏览器被网关拦（`BOT_DETECTED`），M4 冒烟只能由用户用真实浏览器做。
+- qa 待办（M3-1 顺手）：假数据库去掉 `in`，调用即抛错；`lt` 是否可用未确认（只用于 `rate_events` 清理，失败会 500）。
+
 ## 下一步（按顺序）
 1. 收用户的 Qoder 复验结果：若进入仍退回本机演示且是 401，说明网关去掉了 `X-GS-*` 头，要改身份传递方式（先问用户）；数据库操作不支持时改 `routes.mjs` 的对应写法（backend，改完跑契约测试）。
 2. M3-1：M3 接口在 routes.mjs 里是 501 占位；`src/data/site.ts` 的 M3 方法是占位映射（DATA §13.6 末条：列表 `{ items }`、拉黑体 `{ targetVisitorId }`、演示信号的回应与房间按 id 路回本机），定 M3 契约时一并确认。
