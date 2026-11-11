@@ -811,3 +811,4 @@ export function configureData(api: DataApi): void  // 切换当前实现
 - M3 方法为占位（列表假定 `{ items }`、拉黑体 `{ targetVisitorId }`、演示信号的回应与房间按 id 路回本机），M3 定契约时再确认，只改 `src/data/site.ts`。
 - **code 审查 C-2（2026-11-11，负责人定，修订 §13.4 触发条件）**：「进入」时的部署类失败也退回本机演示——`ensureVisitor` 被 `forbidden`（Origin 被拒）；或因 `unauthorized` 换了全新身份后再次进入仍 `unauthorized`（平台去掉了身份头）。提示用「没能连上，先带你看演示」。进入之后的 401 仍按 §11.2 第 5 步。
 - **code 审查 C-1**：401 监听只在「storage 里的 id 等于本页当前身份 id」时才清身份；首屏阶段不处理迟到的 401。
+- **Qoder 实测（2026-11-12）**：前端 `baseUrl` 为 `/functions/v1/app/api`（网关不转发 `/api/*`；§11.4、§13.3 里写的 `/api` 指函数内的路由前缀）；`EXTRA_ALLOWED_HOSTS` 已填站点公网域名。本地 Vite 代理同时转发 `/api` 与 `/functions/v1/app`。

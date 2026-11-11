@@ -1,5 +1,7 @@
 # Qoder 验证清单（M2-3 + M2-4，2026-11-12）
 
+> 2026-11-12 首轮结果：函数路径前缀是 `/functions/v1/app/api`（`/api/*` 被网关 404）；同源请求被 Origin 校验 403，已把公网域名填入 `EXTRA_ALLOWED_HOSTS`；第 1、7 项已通过（`trustedIp: false`，可信 IP 头名没找到）。重新部署函数与前端后，再验第 2、3、4、5、6、8 项。网络面板里的接口路径都带 `/functions/v1/app` 前缀。
+
 由用户在 Qoder 里操作；每一步的结果告诉负责人，结论写入 DECISIONS.md。本清单只验证平台行为，不是正式发布：站点访问范围是否改为公开由你决定，验证完可以改回。
 
 ## 一、更新站点（给 Qoder 模型的指令可照抄）
@@ -13,12 +15,12 @@
 
 | # | 验证什么 | 怎么做 | 预期 | 不符合时 |
 | --- | --- | --- | --- | --- |
-| 1 | 函数能跑 | 浏览器打开 `<站点地址>/api/health` | 返回 JSON，含 `ok: true` | 把返回内容发给负责人 |
+| 1 | 函数能跑 | 浏览器打开 `<站点地址>/functions/v1/app/api/health` | 返回 JSON，含 `ok: true` | 把返回内容发给负责人 |
 | 2 | 身份头没被平台去掉、同源 POST 通过 Origin 校验 | 打开站点，勾选年满 18 岁，点「进入」 | 进入附近页，**不出现**「本机演示中，你发的信号别人看不到」 | 出现了：打开浏览器开发者工具的网络面板，把 `/api/visitors` 的状态码和响应体发给负责人（403 多半要填 `EXTRA_ALLOWED_HOSTS`；401 说明请求头被去掉） |
 | 3 | 两个访客互相看到信号 | 再开一个无痕窗口进入；窗口 A 选同一个位置发一条信号；窗口 B 切到同一切片 | B 在 15 秒内看到 A 的信号，卡片上没有「演示」标记 | 把两边网络面板里 `/api/signals/nearby` 的响应发给负责人 |
 | 4 | `UNIQUE` 约束生效 | 窗口 A 在同一切片再发一条 | 被拒，提示已有一条进行中的信号 | 第二条发出去了：约束没生效，告诉负责人 |
 | 5 | 数据库 `update`、`delete`、范围查询可用 | 窗口 A 结束刚才的信号；到「我的」页改一次代号；刷新页面 | 信号变为已结束、B 那边消失；代号刷新后不变；全程没有「服务开小差了」 | 在 Qoder 的函数日志里找 `gs-db` 或 `gs-internal` 开头的行，原样发给负责人 |
-| 6 | Origin 判定 | `dev: true` 时，在站点页面的开发者工具控制台执行 `fetch('/api/health',{method:'GET',headers:{'x-probe':'1'}}).then(r=>r.json()).then(console.log)` | 输出里 `originOk` 为 `true` 或 `null`（同源 GET 不带 Origin 时为 `null`，属正常） | `false`：把站点域名发给负责人 |
+| 6 | Origin 判定 | `dev: true` 时，在站点页面的开发者工具控制台执行 `fetch('/functions/v1/app/api/health',{method:'GET',headers:{'x-probe':'1'}}).then(r=>r.json()).then(console.log)` | 输出里 `originOk` 为 `true` 或 `null`（同源 GET 不带 Origin 时为 `null`，属正常） | `false`：把站点域名发给负责人 |
 | 7 | 可信 IP 头 | 同上一条的输出 | 看 `trustedIp`：现在预期是 `false`（还没配置头名） | 另请把 Qoder 文档或函数日志里能看到的客户端 IP 请求头名告诉负责人，没有就写「没找到」 |
 | 8 | 刷新后身份保留 | 窗口 A 刷新 | 直接进入，代号与头像不变，自己进行中的信号还在 | 回到了首屏或代号变了：告诉负责人 |
 

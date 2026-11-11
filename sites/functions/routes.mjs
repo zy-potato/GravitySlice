@@ -19,7 +19,7 @@ const TRUSTED_IP_HEADER = null
  * 额外允许的 Origin 主机（host[:port]）。Origin 只比主机名加端口、不比协议；
  * 部署后若同源请求仍被拒（网关把 Host 改写成内部地址），把公网域名填在这里即可。
  */
-const EXTRA_ALLOWED_HOSTS = []
+const EXTRA_ALLOWED_HOSTS = ['gravity-slice-45dooydkvu2.qoder.zone']
 
 export const NEARBY_LIMIT = 100
 export const MAX_ACTIVE_SIGNALS = 3

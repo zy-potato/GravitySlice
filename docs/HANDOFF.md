@@ -4,7 +4,7 @@
 
 ## 当前位置（2026-11-12 更新）
 - **M2-4 已完成并提交，M2 整体完成**。下一个小里程碑：M3-1（见 STATUS「后续小里程碑切分」），用 `/run-milestone M3-1` 启动。
-- 开工前先问用户 Qoder 验证结果（清单 docs/QODER-VERIFY-M2.md），把结论写入 DECISIONS.md，并按结果修正（见下）。
+- Qoder 首轮验证（2026-11-12）已据结果修正并提交：`baseUrl` 改 `/functions/v1/app/api`、`EXTRA_ALLOWED_HOSTS` 填公网域名；第 1、7 项通过。**待用户重新部署后复验第 2、3、4、5、6、8 项**（docs/QODER-VERIFY-M2.md），开工前先问结果。
 
 ## 已完成（M2-4）
 - 契约 DATA §13：`DataError.code/field`、`createSiteApi`（src/data/site.ts）、`configureData`/`localData`、前端装配 `src/app/dataMode.ts`（运行时模式 `local`/`site`/`fallback`）。
@@ -14,7 +14,7 @@
 - 本地看站点模式：先 `node tests/support/fake-site-server.mjs`，再 `VITE_DATA_MODE=site GS_API_PROXY=http://127.0.0.1:5197 pnpm dev --port 5174`（启动方式以 playwright.config.ts 的 webServer 为准）。
 
 ## 下一步（按顺序）
-1. 收用户的 Qoder 验证结果：可能要改 `EXTRA_ALLOWED_HOSTS`（Origin 403）、`TRUSTED_IP_HEADER`（拿到头名后）、数据库操作不支持时改 `routes.mjs` 的对应写法（backend，改完跑契约测试）。
+1. 收用户的 Qoder 复验结果：若进入仍退回本机演示且是 401，说明网关去掉了 `X-GS-*` 头，要改身份传递方式（先问用户）；数据库操作不支持时改 `routes.mjs` 的对应写法（backend，改完跑契约测试）。
 2. M3-1：M3 接口在 routes.mjs 里是 501 占位；`src/data/site.ts` 的 M3 方法是占位映射（DATA §13.6 末条：列表 `{ items }`、拉黑体 `{ targetVisitorId }`、演示信号的回应与房间按 id 路回本机），定 M3 契约时一并确认。
 
 ## 约定提醒

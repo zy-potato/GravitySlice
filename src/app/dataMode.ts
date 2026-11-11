@@ -50,7 +50,8 @@ if (SITE_BUILD) {
   configureData(
     watchUnauthorized(
       createSiteApi({
-        baseUrl: '/api',
+        // Qoder 网关只把 /functions/v1/app/* 转给站点函数，/api/* 一律 404（2026-11-12 实测）
+        baseUrl: '/functions/v1/app/api',
         // 密钥只按当前访客 id 取：id 对不上（换过身份）就当没有，适配器会以 unauthorized 拒绝
         getKey: (visitorId) => (storage.getVisitorId() === visitorId ? storage.getVisitorKey() : null),
         getVisitorId: () => storage.getVisitorId(),
