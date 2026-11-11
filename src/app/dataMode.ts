@@ -1,0 +1,128 @@
+import { useSyncExternalStore } from 'react'
+import { DataError, configureData, createSiteApi, localData, type DataApi } from '@/data'
+import { storage } from '@/app/storage'
+
+/**
+ * 数据模式装配（DATA §13.3、§13.4）：浏览器专属的适配文件，src/data 不读构建变量。
+ * - local：本机内存实现（缺省构建）
+ * - site：站点构建，走 /api
+ * - fallback：站点构建，但本次会话「进入」时连不上或被限流，已退回本机演示；只记在内存，刷新后重试站点
+ *
+ * 本模块在被引入时（首次渲染之前）完成装配。
+ */
+export type DataMode = 'local' | 'site' | 'fallback'
+
+/** 退回本机演示的原因：限流 / 连不上（含站点内部错误） */
+export type FallbackReason = 'busy' | 'offline'
+
+const SITE_BUILD = import.meta.env.VITE_DATA_MODE === 'site'
+
+let mode: DataMode = SITE_BUILD ? 'site' : 'local'
+const modeListeners = new Set<() => void>()
+const unauthorizedListeners = new Set<() => void>()
+/** 身份代次：外壳每次作废本页身份就加一，用来认出「作废之前发出、之后才回来」的请求 */
+let identityEpoch = 0
+
+export function isUnauthorized(error: unknown): boolean {
+  return error instanceof DataError && error.code === 'unauthorized'
+}
+
+/**
+ * 任何调用以 unauthorized 拒绝 → 通知外壳换新身份（§11.2 第 5 步）。集中在这里拦一次，各调用点不必各写一遍；
+ * 错误照常往上抛，调用方的错误态不受影响。
+ * 发出时的身份已被作废（代次变了）的请求不再通知：它迟到的 401 说的是旧身份，不能算到新身份头上（code C-1）。
+ */
+function watchUnauthorized(api: DataApi): DataApi {
+  const wrapped: Record<string, unknown> = {}
+  for (const [name, fn] of Object.entries(api) as [string, (...args: unknown[]) => Promise<unknown>][]) {
+    wrapped[name] = (...args: unknown[]) => {
+      const epoch = identityEpoch
+      return fn(...args).catch((error: unknown) => {
+        if (isUnauthorized(error) && epoch === identityEpoch) unauthorizedListeners.forEach((listener) => listener())
+        throw error
+      })
+    }
+  }
+  return wrapped as DataApi
+}
+
+if (SITE_BUILD) {
+  configureData(
+    watchUnauthorized(
+      createSiteApi({
+        baseUrl: '/api',
+        // 密钥只按当前访客 id 取：id 对不上（换过身份）就当没有，适配器会以 unauthorized 拒绝
+        getKey: (visitorId) => (storage.getVisitorId() === visitorId ? storage.getVisitorKey() : null),
+        getVisitorId: () => storage.getVisitorId(),
+        demo: localData,
+      }),
+    ),
+  )
+}
+
+function setMode(next: DataMode) {
+  if (mode === next) return
+  mode = next
+  modeListeners.forEach((listener) => listener())
+}
+
+export function getDataMode(): DataMode {
+  return mode
+}
+
+function subscribeMode(listener: () => void) {
+  modeListeners.add(listener)
+  return () => {
+    modeListeners.delete(listener)
+  }
+}
+
+/** 界面订阅运行时模式（fallback 期间显示常驻说明） */
+export function useDataMode(): DataMode {
+  return useSyncExternalStore(subscribeMode, getDataMode, getDataMode)
+}
+
+/** 外壳订阅「身份失效」；返回取消函数 */
+export function onUnauthorized(listener: () => void): () => void {
+  unauthorizedListeners.add(listener)
+  return () => {
+    unauthorizedListeners.delete(listener)
+  }
+}
+
+/** 外壳作废本页身份时调用：此前发出的请求再 401 不再通知 */
+export function retireIdentity() {
+  identityEpoch += 1
+}
+
+function fallbackReasonOf(error: unknown, freshIdentity: boolean): FallbackReason | null {
+  if (!(error instanceof DataError)) return null
+  if (error.code === 'rate_limited') return 'busy'
+  if (error.code === 'network' || error.code === 'internal') return 'offline'
+  // 部署类失败（DATA §13.6 C-2）：进入时 forbidden 只会是请求来源被拒；全新身份仍 unauthorized 是平台去掉了身份头
+  if (error.code === 'forbidden') return 'offline'
+  if (error.code === 'unauthorized' && freshIdentity) return 'offline'
+  return null
+}
+
+/**
+ * 「进入」（首次与回访自动进入）专用（DATA §13.4）：站点模式下失败且为限流 / 连不上 / 站点内部错误 / 请求来源被拒 →
+ * 切到本机实现、模式记 fallback，再用同一身份进入一次（attempt 自己从本机存储读 id，所以是同一个 id）。
+ * 之后不再发任何 /api 请求。unauthorized 原样抛出，由调用方换新身份再进；
+ * 只有 freshIdentity（这次用的已经是刚生成的全新身份）时，unauthorized 也退回本机，不再换第三个身份。
+ */
+export async function enterWithFallback<T>(
+  attempt: () => Promise<T>,
+  { freshIdentity = false }: { freshIdentity?: boolean } = {},
+): Promise<{ value: T; fellBack: FallbackReason | null }> {
+  try {
+    return { value: await attempt(), fellBack: null }
+  } catch (error) {
+    // 按构建判断而不是按当前模式：StrictMode 下两次并发的进入，后失败的那次也要退回本机（模式此时已是 fallback）
+    const reason = SITE_BUILD ? fallbackReasonOf(error, freshIdentity) : null
+    if (!reason) throw error
+    configureData(localData)
+    setMode('fallback')
+    return { value: await attempt(), fellBack: reason }
+  }
+}

@@ -148,12 +148,21 @@ export type ViewsContainNoCoordinates = AssertTrue<
     : false
 >
 
+/** emitSignal 拒绝时出错的字段，界面据此定位（DATA §13.1） */
+export type EmitField = 'slice' | 'note' | 'placeLabel' | 'need' | 'ttl' | 'place'
+
 export class DataError extends Error {
   readonly reason: string
-  constructor(reason: string) {
+  /** 错误类别（DATA §13.1），如 invalid_input、conflict、unauthorized、rate_limited、network */
+  readonly code?: string
+  /** 只有 emitSignal 的拒绝会带 */
+  readonly field?: EmitField
+  constructor(reason: string, code?: string, field?: EmitField) {
     super(reason)
     this.name = 'DataError'
     this.reason = reason
+    if (code !== undefined) this.code = code
+    if (field !== undefined) this.field = field
   }
 }
 
@@ -277,18 +286,48 @@ function pick(list: readonly string[]): string {
   return item ?? '散步的企鹅'
 }
 
+function lengthProblem(text: string, max: number, label: string): string | null {
+  return [...text].length > max ? `${label}不能超过 ${max} 字` : null
+}
+
+function textProblem(text: string, max: number, label: string): string | null {
+  const tooLong = lengthProblem(text, max, label)
+  if (tooLong) return tooLong
+  const hit = containsSensitive(text)
+  return hit ? `${label}包含敏感词「${hit}」，请修改后重试` : null
+}
+
 function checkLength(text: string, max: number, label: string): void {
-  if ([...text].length > max) {
-    throw new DataError(`${label}不能超过 ${max} 字`)
-  }
+  const problem = lengthProblem(text, max, label)
+  if (problem) throw new DataError(problem)
 }
 
 function checkText(text: string, max: number, label: string): void {
-  checkLength(text, max, label)
-  const hit = containsSensitive(text)
-  if (hit) {
-    throw new DataError(`${label}包含敏感词「${hit}」，请修改后重试`)
-  }
+  const problem = textProblem(text, max, label)
+  if (problem) throw new DataError(problem)
+}
+
+function sliceProblem(slice: SliceKey): string | null {
+  return SLICES.some((item) => item.key === slice) ? null : '未知的话题'
+}
+
+function needProblem(need: number): string | null {
+  return Number.isInteger(need) && need >= 1 && need <= 9 ? null : '还缺的人数需要是 1–9 的整数'
+}
+
+function ttlProblem(ttlMinutes: TtlMinutes): string | null {
+  return (TTL_MINUTES as readonly number[]).includes(ttlMinutes) ? null : '有效期只能是 15/30/60/120 分钟'
+}
+
+function latLngProblem(lat: number, lng: number): string | null {
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
+    ? null
+    : '定位坐标无效，请重新定位或手动选择地标'
+}
+
+/** emitSignal 的参数拒绝：code 与站点 400 对应，并带出错字段 */
+function checkEmitField(field: EmitField, problem: string | null): void {
+  if (problem) throw new DataError(problem, 'invalid_input', field)
 }
 
 export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore & MemoryStorePrune {
@@ -360,27 +399,23 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
   }
 
   function checkSlice(slice: SliceKey): void {
-    if (!SLICES.some((item) => item.key === slice)) {
-      throw new DataError('未知的话题')
-    }
+    const problem = sliceProblem(slice)
+    if (problem) throw new DataError(problem)
   }
 
   function checkNeed(need: number): void {
-    if (!Number.isInteger(need) || need < 1 || need > 9) {
-      throw new DataError('还缺的人数需要是 1–9 的整数')
-    }
+    const problem = needProblem(need)
+    if (problem) throw new DataError(problem)
   }
 
   function checkTtl(ttlMinutes: TtlMinutes): void {
-    if (!(TTL_MINUTES as readonly number[]).includes(ttlMinutes)) {
-      throw new DataError('有效期只能是 15/30/60/120 分钟')
-    }
+    const problem = ttlProblem(ttlMinutes)
+    if (problem) throw new DataError(problem)
   }
 
   function checkLatLng(lat: number, lng: number): void {
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-      throw new DataError('定位坐标无效，请重新定位或手动选择地标')
-    }
+    const problem = latLngProblem(lat, lng)
+    if (problem) throw new DataError(problem)
   }
 
   function requireSignal(signalId: string): Signal {
@@ -442,7 +477,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
   }
 
   function requireAdult(visitor: Visitor): void {
-    if (!visitor.ageConfirmedAt) throw new DataError('请先确认年满 18 岁')
+    if (!visitor.ageConfirmedAt) throw new DataError('请先确认年满 18 岁', 'forbidden')
   }
 
   function ensureVisitorImpl(input: EnsureVisitorInput, fromSeed = false): Visitor {
@@ -571,11 +606,15 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     emitSignal(visitorId: string, input: EmitSignalInput): SignalView {
       expireOverdue()
       requireAdult(requireVisitor(visitorId))
+      // 校验顺序与站点实现一致；每类拒绝带 code 与 field（DATA §13.1）
       const placeLabel = input.placeLabel.trim()
-      if (!placeLabel) throw new DataError('请填写一个模糊地标')
-      checkText(placeLabel, 30, '地标')
+      checkEmitField('placeLabel', placeLabel ? textProblem(placeLabel, 30, '地标') : '请填写一个模糊地标')
       const note = input.note.trim()
-      checkText(note, 40, '一句话')
+      checkEmitField('note', textProblem(note, 40, '一句话'))
+      checkEmitField('slice', sliceProblem(input.slice))
+      checkEmitField('place', latLngProblem(input.lat, input.lng))
+      checkEmitField('need', needProblem(input.need))
+      checkEmitField('ttl', ttlProblem(input.ttlMinutes))
       const createdAtMs = now()
       const signal = buildSignal({
         visitorId,
@@ -595,12 +634,12 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
         if (old.visitorId !== visitorId || old.status !== 'active') continue
         if (old.slice === signal.slice) {
           const name = SLICES.find((def) => def.key === signal.slice)?.name ?? ''
-          throw new DataError(`你已有一条进行中的「${name}」信号，结束它后再发`)
+          throw new DataError(`你已有一条进行中的「${name}」信号，结束它后再发`, 'conflict', 'slice')
         }
         activeCount += 1
       }
       if (activeCount >= MAX_ACTIVE_SIGNALS) {
-        throw new DataError(`最多同时进行 ${MAX_ACTIVE_SIGNALS} 条信号，先结束一条再发`)
+        throw new DataError(`最多同时进行 ${MAX_ACTIVE_SIGNALS} 条信号，先结束一条再发`, 'conflict', 'slice')
       }
       signals.set(signal.id, signal)
       return toView(signal)

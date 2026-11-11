@@ -177,9 +177,22 @@ function MySignalsSection() {
   const signals = signalsOf(mySignals)
   const liveCount = signals.filter((signal) => isLive(signal, now)).length
   const headingRef = useRef<HTMLHeadingElement>(null)
+  // 站点模式下重试要等一次请求：进行中显示骨架或「正在重试…」，并挡住重复点击
+  const [retrying, setRetrying] = useState(false)
+  async function retry() {
+    if (retrying) return
+    // 空列表时按钮会被骨架替换：先把焦点交给「我发起的」，不让它掉到 body
+    if (signals.length === 0) headingRef.current?.focus({ preventScroll: true })
+    setRetrying(true)
+    try {
+      await refreshMySignals()
+    } finally {
+      setRetrying(false)
+    }
+  }
 
   let body
-  if (mySignals.status === 'loading') {
+  if (mySignals.status === 'loading' || (retrying && signals.length === 0)) {
     body = <SignalListSkeleton />
   } else if (mySignals.status === 'error' && signals.length === 0) {
     body = (
@@ -189,7 +202,7 @@ function MySignalsSection() {
           title="记录没加载出来"
           description={mySignals.reason}
           action={
-            <Button variant="secondary" className="px-6" onClick={refreshMySignals}>
+            <Button variant="secondary" className="px-6" onClick={() => void retry()}>
               重试
             </Button>
           }
@@ -260,8 +273,8 @@ function MySignalsSection() {
           <p role="alert" className="min-w-0 text-xs text-text-secondary text-pretty">
             {mySignals.reason}
           </p>
-          <Button variant="text" onClick={refreshMySignals}>
-            重试
+          <Button variant="text" disabled={retrying} onClick={() => void retry()}>
+            {retrying ? '正在重试…' : '重试'}
           </Button>
         </div>
       ) : null}

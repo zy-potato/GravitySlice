@@ -7,11 +7,15 @@
  *
  * 适配器只是测试用的最小 DataApi（M2-4 的 src/data createSiteApi 落地后，可改为用它并注入 fetch → handler）。
  * 约定：请求同源（https://gs.test，带 Origin）、路径前缀 /api、身份头 X-GS-Visitor / X-GS-Key；
- * 失败体 {error:{code,reason}} 还原成 DataError(reason)。
+ * 失败体 {error:{code,reason,field?}} 还原成 DataError(reason, code, field)。
+ * createSiteApiImpl 另用真实的 src/data createSiteApi（注入 fetch → handler）跑同一组契约套件（M2-4）。
  */
-import type { DataApi } from '@/data/api'
+import { createLocalApi, type DataApi } from '@/data/api'
+import { createSiteApi } from '@/data/site'
 import {
   DataError,
+  createMemoryStore,
+  type EmitField,
   type EmitSignalInput,
   type EnsureVisitorInput,
   type NearbyQuery,
@@ -148,8 +152,8 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
       }
     })()
     if (!res.ok) {
-      const reason = (parsed as { error?: { reason?: string } } | null)?.error?.reason
-      throw new DataError(reason ?? `请求失败（${res.status}）`)
+      const err = (parsed as { error?: { code?: string; reason?: string; field?: EmitField } } | null)?.error
+      throw new DataError(err?.reason ?? `请求失败（${res.status}）`, err?.code, err?.field)
     }
     return parsed
   }
@@ -222,6 +226,17 @@ async function notM3(): Promise<never> {
   throw new DataError('这个功能还没开放')
 }
 
+/** 把 handler 包成 fetch：补同源 Origin（Node 不会自动带），其余原样转给 handler */
+export function handlerFetch(handler: SiteHandler, origin = SITE_ORIGIN): typeof fetch {
+  return async (input, init) => {
+    const headers = new Headers(init?.headers)
+    if (init?.method && init.method !== 'GET' && !headers.has('origin')) headers.set('origin', origin)
+    const url = String(input).startsWith('http') ? String(input) : `${origin}${String(input)}`
+    const request = new Request(url, { ...init, headers })
+    return handler({ request })
+  }
+}
+
 export interface SiteImplOptions {
   application: SiteApplication
 }
@@ -243,6 +258,42 @@ export function createSiteImpl(options: SiteImplOptions): ContractImpl {
       }
       return {
         api: h.api,
+        store: null,
+        now: h.now,
+        advance: h.advance,
+        makeVisitor: () => make(true),
+        makeUnconfirmedVisitor: () => make(false),
+        unknownVisitorId: () => crypto.randomUUID(),
+      }
+    },
+  }
+}
+
+/** 契约工厂：真实 createSiteApi（src/data/site.ts）经 fetch 注入接到 routes.mjs + 假数据库 */
+export function createSiteApiImpl(options: SiteImplOptions): ContractImpl {
+  return {
+    name: '站点适配器（createSiteApi + routes.mjs + 假数据库）',
+    kind: 'site',
+    create(): ContractCtx {
+      const h = createSiteHarness({ application: options.application })
+      let current: string | null = null
+      const api = createSiteApi({
+        getKey: (id) => h.identities.get(id)?.key ?? null,
+        getVisitorId: () => current,
+        demo: createLocalApi(createMemoryStore({ now: h.now })),
+        fetch: handlerFetch(h.handler),
+      })
+      const make = async (confirmed: boolean) => {
+        const identity = h.newIdentity()
+        h.identities.set(identity.id, identity)
+        current = identity.id
+        return api.ensureVisitor({
+          id: identity.id,
+          ageConfirmedAt: confirmed ? new Date(h.now()).toISOString() : null,
+        })
+      }
+      return {
+        api,
         store: null,
         now: h.now,
         advance: h.advance,

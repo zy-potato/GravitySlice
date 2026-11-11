@@ -35,6 +35,13 @@ export function useMySignals(visitorId: string | null) {
   const [state, setState] = useState<MySignalsState>({ status: 'loading' })
   const seq = useRef(0)
 
+  // 换了访客（身份失效后换新身份）：渲染期清掉上一位的列表，不让旧信号闪一下；旧请求的结果由序号丢弃
+  const [owner, setOwner] = useState(visitorId)
+  if (owner !== visitorId) {
+    setOwner(visitorId)
+    setState({ status: 'loading' })
+  }
+
   const apply = useCallback((ticket: number, result: Loaded) => {
     if (ticket !== seq.current) return
     setState((prev) => {

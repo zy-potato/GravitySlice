@@ -10,7 +10,16 @@ import { HowToPlay } from '@/components/HowToPlay'
  * 首屏（新访客）：品牌 + 一句话 + 怎么玩 +「我已年满 18 岁」+「进入」（DATA §11.2 第 1 步）。
  * 未勾选点「进入」不进入：勾选框旁出现内联提示，焦点移到勾选框；按钮始终可点（不置灰），键盘与读屏都能走通。
  */
-export function Welcome({ onEnter, entering }: { onEnter: () => void; entering: boolean }) {
+export function Welcome({
+  onEnter,
+  entering,
+  notice = null,
+}: {
+  onEnter: () => void
+  entering: boolean
+  /** 进入相关的说明（身份失效被送回首屏、进入失败的原因）：内联在勾选框上方，不用轻提示——手机上轻提示会盖住勾选框和按钮 */
+  notice?: string | null
+}) {
   const reduceMotion = useReducedMotion()
   const [confirmed, setConfirmed] = useState(false)
   const [showHint, setShowHint] = useState(false)
@@ -53,6 +62,15 @@ export function Welcome({ onEnter, entering }: { onEnter: () => void; entering: 
         </section>
 
         <div className="mt-auto pt-10 sm:mt-10 sm:pt-0">
+          {notice ? (
+            <p
+              role="alert"
+              data-testid="welcome-notice"
+              className="mb-4 rounded-card border border-line bg-surface px-4 py-3 text-xs text-text-secondary text-pretty"
+            >
+              {notice}
+            </p>
+          ) : null}
           <div className="mb-3 flex flex-wrap items-center gap-x-3">
             <label className="group relative -ml-1 inline-flex min-h-11 cursor-pointer items-center gap-3 rounded-card pr-3 pl-1 select-none">
               {/* 原生勾选框铺满整行、透明：点哪里都是它，键盘、读屏与自动化测试都按原生控件处理 */}
@@ -97,8 +115,9 @@ export function Welcome({ onEnter, entering }: { onEnter: () => void; entering: 
               </motion.p>
             ) : null}
           </div>
+          {/* 进行中不置灰（站点模式要等一次请求）：只换文字，重复点击由 entering 挡住 */}
           <Button className="w-full" onClick={handleEnter} aria-busy={entering || undefined}>
-            进入
+            {entering ? '正在进入…' : '进入'}
           </Button>
           <p className="mt-3 text-center text-xs text-text-secondary text-pretty">
             不用注册。进入后会问一次定位，不给也能看。

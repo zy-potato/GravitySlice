@@ -17,6 +17,8 @@ export interface FeedParams {
 }
 
 const POLL_MS = 15_000
+/** 换了查询、新结果迟迟不到（站点模式网络慢）时，过这么久把旧列表换成骨架，免得新切片下挂着上一个切片的信号 */
+const STALE_MS = 300
 const FALLBACK_REASON = '加载失败，请稍后重试'
 
 /** 仅开发环境：?simulate=error / ?simulate=loading 用于截图自查错误态与骨架，生产构建中恒为 null */
@@ -41,7 +43,8 @@ function sameParams(a: FeedParams, b: FeedParams) {
  * 原点或「隐藏演示」变化时重建 / 清理演示信号；参数变化立即重查；每 15 秒轮询一次，页面隐藏时跳过、回到前台补查。
  * 参数未变的重复 update 不触发查询（StrictMode 双调用、无关重渲染都会合流成一次）。
  * 查询是异步的（DATA §11.1）：每次发起都领一个序号，只有最新一次的结果会落到界面；停止轮询（卸载）后
- * 迟到的结果一律丢弃。换查询时先保留旧列表、结果到了再整体替换（local 模式几乎同步，不闪骨架）。
+ * 迟到的结果一律丢弃。换查询时先保留旧列表、结果到了再整体替换（local 模式几乎同步，不闪骨架）；
+ * 约 300ms 还没到（站点模式）就先换成骨架。同一查询的定时刷新失败不清空已有列表。
  */
 /** onError 只在「后台刷新失败、保留旧列表」时调用，供界面弹轻提示 */
 export function createNearbyFeed(onError: (reason: string) => void) {
@@ -78,6 +81,11 @@ export function createNearbyFeed(onError: (reason: string) => void) {
     const origin = current.origin
     const queryKey = queryKeyOf({ ...current, origin })
     const ticket = ++seq
+    if (state.status === 'ready' && state.queryKey !== queryKey) {
+      setTimeout(() => {
+        if (ticket === seq && active && state.status === 'ready' && state.queryKey !== queryKey) emit({ status: 'loading' })
+      }, STALE_MS)
+    }
     try {
       if (simulate === 'error') throw new DataError('网络开小差了，请稍后重试')
       syncDemo(origin, current.demoHidden)

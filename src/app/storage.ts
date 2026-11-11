@@ -110,6 +110,13 @@ export const storage = {
     write(KEYS.profile, profile)
   },
 
+  /** 身份失效（站点 401，DATA §11.2 第 5 步）：id、密钥、资料缓存一起清掉，下次进入用全新身份 */
+  clearIdentity() {
+    remove(KEYS.visitorId)
+    remove(KEYS.visitorKey)
+    remove(KEYS.profile)
+  },
+
   getOrigin(): StoredOrigin | null {
     const value = read(KEYS.origin)
     if (value === null) return null

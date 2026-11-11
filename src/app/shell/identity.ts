@@ -64,7 +64,7 @@ export async function restoreVisitor({ id, profile }: ReturningVisitor): Promise
  * 新访客点「进入」（已勾选年满 18 岁，DATA §11.2 第 2 步）：
  * 本机 id 与密钥**两者都在且合法**才复用，否则两者一起重新生成（不把旧 id 配上新密钥）；
  * 先写 gs.visitorId / gs.visitorKey（站点适配器的 getKey 要读到），再登记访客，成功后才写 gs.profile。
- * 401 恢复（第 5 步）在 M2-4 随站点适配器落地。
+ * 401 恢复（第 5 步）由外壳统一处理（AppRoot + src/app/dataMode.ts）。
  */
 export async function enterAsNewVisitor(): Promise<Me> {
   const storedId = storage.getVisitorId()

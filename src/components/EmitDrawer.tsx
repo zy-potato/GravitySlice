@@ -23,8 +23,8 @@ export interface EmitDraft {
   place: EmitPlace
 }
 
-/** 出错时回到哪一步、聚焦哪个字段；form = 无法归到具体字段，显示在第 ③ 步底部 */
-export type EmitField = 'slice' | 'note' | 'placeLabel' | 'need' | 'ttl' | 'form'
+/** 出错时回到哪一步、聚焦哪个字段；place = 发出位置；form = 无法归到具体字段，显示在第 ③ 步底部 */
+export type EmitField = 'slice' | 'note' | 'placeLabel' | 'place' | 'need' | 'ttl' | 'form'
 export interface EmitFailure {
   field: EmitField
   reason: string
@@ -51,6 +51,8 @@ export interface EmitDrawerProps {
   onManageSignals?: () => void
   /** 关闭时把焦点交给谁；返回 null 则还给打开前的元素（发出成功后调用方把焦点交给置顶卡片） */
   closeFocusTarget?: () => HTMLElement | null
+  /** 本机演示中（站点连不上已退回本机）：第 ③ 步说明发出的信号别人看不到 */
+  localOnly?: boolean
 }
 
 const NOTE_MAX = 40 // DATA §5
@@ -62,9 +64,9 @@ const TTL_LABEL: Record<TtlMinutes, string> = { 15: '15 分钟', 30: '30 分钟'
 
 type Step = 0 | 1 | 2
 type Errors = Partial<Record<EmitField, string>>
-type FocusTarget = 'title' | 'slice-hint' | 'note' | 'placeLabel' | 'need' | 'ttl' | 'form'
+type FocusTarget = 'title' | 'slice-hint' | 'note' | 'placeLabel' | 'place' | 'need' | 'ttl' | 'form'
 
-const STEP_OF: Record<EmitField, Step> = { slice: 0, note: 1, placeLabel: 1, need: 2, ttl: 2, form: 2 }
+const STEP_OF: Record<EmitField, Step> = { slice: 0, note: 1, placeLabel: 1, place: 1, need: 2, ttl: 2, form: 2 }
 
 /** 按码位计数，与数据层 [...text].length 口径一致（一个汉字或 emoji 都计 1 字） */
 function textLength(text: string) {
@@ -119,6 +121,7 @@ export function EmitDrawer({
   onEndSlice,
   onManageSignals,
   closeFocusTarget,
+  localOnly = false,
 }: EmitDrawerProps) {
   const returnFocus = useReturnFocus(open)
   const reduceMotion = useReducedMotion()
@@ -127,6 +130,7 @@ export function EmitDrawer({
     noteHint: useId(),
     place: useId(),
     placeHint: useId(),
+    placeError: useId(),
     sliceHint: useId(),
     formError: useId(),
     stepMeta: useId(),
@@ -178,6 +182,7 @@ export function EmitDrawer({
   const sliceHintRef = useRef<HTMLDivElement>(null)
   const noteRef = useRef<HTMLTextAreaElement>(null)
   const placeRef = useRef<HTMLInputElement>(null)
+  const placeButtonRef = useRef<HTMLButtonElement>(null)
   const needRef = useRef<HTMLDivElement>(null)
   const ttlRef = useRef<HTMLDivElement>(null)
   const formErrorRef = useRef<HTMLParagraphElement>(null)
@@ -191,6 +196,7 @@ export function EmitDrawer({
       'slice-hint': sliceHintRef,
       note: noteRef,
       placeLabel: placeRef,
+      place: placeButtonRef,
       need: needRef,
       ttl: ttlRef,
       form: formErrorRef,
@@ -289,6 +295,7 @@ export function EmitDrawer({
       return
     }
     setPlace(result)
+    setErrors((prev) => ({ ...prev, place: undefined }))
     setView('form')
     pendingFocus.current = 'title'
   }
@@ -356,6 +363,7 @@ export function EmitDrawer({
                 locateSelected={!locating && place.placeId === null}
                 onPick={(picked) => {
                   setPlace(placeToEmitPlace(picked))
+                  setErrors((prev) => ({ ...prev, place: undefined }))
                   goTo(1)
                 }}
                 onLocate={() => void locateHere()}
@@ -508,6 +516,7 @@ export function EmitDrawer({
                     <div>
                       <p className="mb-2 px-1 text-xs text-text-secondary">从哪里发出</p>
                       <button
+                        ref={placeButtonRef}
                         type="button"
                         onClick={() => {
                           setLocateError(null)
@@ -515,7 +524,11 @@ export function EmitDrawer({
                           pendingFocus.current = 'title'
                         }}
                         aria-label={`发出位置：${place.label}，点按更换`}
-                        className="focus-ring flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-card bg-surface px-4 py-3 text-left transition-[transform] duration-press ease-soft active:scale-[0.99]"
+                        aria-describedby={errors.place ? ids.placeError : undefined}
+                        className={cx(
+                          'focus-ring flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-card bg-surface px-4 py-3 text-left transition-[transform] duration-press ease-soft active:scale-[0.99]',
+                          errors.place && inputInvalid,
+                        )}
                       >
                         <MapPin size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
                         <span className="min-w-0 flex-1 truncate text-sm">{place.label}</span>
@@ -524,6 +537,7 @@ export function EmitDrawer({
                           <ChevronRight size={18} strokeWidth={1.5} aria-hidden />
                         </span>
                       </button>
+                      <FieldError id={ids.placeError} message={errors.place} />
                       <p className="mt-2 px-1 text-xs text-text-secondary text-pretty">
                         位置会先模糊到约 200 米，别人只看到距离和你填的地标。
                       </p>
@@ -547,6 +561,7 @@ export function EmitDrawer({
                     </div>
                     <p className="px-1 text-xs text-text-secondary text-pretty">
                       发在「{place.label}」附近。到点自动消失，也可以随时手动结束。
+                      {localOnly ? '现在是本机演示，这条信号别人看不到。' : null}
                     </p>
                   </div>
                 ) : null}

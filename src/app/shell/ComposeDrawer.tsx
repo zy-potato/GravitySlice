@@ -6,6 +6,7 @@ import { requestLocation } from '@/lib/geolocation'
 import { snapToGrid } from '@/lib/grid'
 import { DEFAULT_PLACE } from '@/lib/location'
 import { nearestCity } from '@/lib/places'
+import { useDataMode } from '@/app/dataMode'
 import { PINNED_TITLE_ID, useShell } from '@/app/shell/ShellContext'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
 import { EmitDrawer, type EmitDraft, type EmitFailure, type EmitField } from '@/components/EmitDrawer'
@@ -14,14 +15,9 @@ import { SLICES } from '@/components/slices'
 
 const GRID_METERS = 200
 
-/** 数据层拒绝原因（DATA §2.1 emitSignal）→ 抽屉里回到哪一步、聚焦哪个字段 */
-function fieldOfReason(reason: string): EmitField {
-  if (reason.includes('进行中') || reason.includes('最多同时')) return 'slice'
-  if (reason.startsWith('一句话')) return 'note'
-  if (reason.includes('地标')) return 'placeLabel'
-  if (reason.includes('人数')) return 'need'
-  if (reason.includes('有效期')) return 'ttl'
-  return 'form'
+/** 数据层拒绝 → 抽屉里回到哪一步、聚焦哪个字段：按 DataError.field（DATA §13.1），不匹配文案；无 field 归到第 ③ 步底部 */
+function fieldOf(error: DataError): EmitField {
+  return error.field ?? 'form'
 }
 
 /**
@@ -43,6 +39,7 @@ export function ComposeDrawer({
   const { visitorId, location, slice, setSlice, mySignals, addMySignal, endSignal } = useShell()
   const navigate = useNavigate()
   const { pathname } = useLocation()
+  const localOnly = useDataMode() === 'fallback'
   /** 发出成功后关抽屉，焦点交给附近页置顶卡片（而不是掉到 body） */
   const focusPinned = useRef(false)
 
@@ -90,7 +87,7 @@ export function ComposeDrawer({
       return null
     } catch (error) {
       if (!(error instanceof DataError)) return { field: 'form', reason: '没发出去，请稍后重试' }
-      return { field: fieldOfReason(error.reason), reason: error.reason }
+      return { field: fieldOf(error), reason: error.reason }
     }
   }
 
@@ -116,6 +113,7 @@ export function ComposeDrawer({
         focusPinned.current = false
         return document.getElementById(PINNED_TITLE_ID)
       }}
+      localOnly={localOnly}
       onManageSignals={() => {
         onOpenChange(false)
         navigate('/me')

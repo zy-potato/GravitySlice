@@ -728,3 +728,86 @@ export const data: DataApi                                   // src/data/index.t
 - **排障日志**：数据库返回 error 时打 `gs-db <表.操作> <错误码>`；未预期异常打 `gs-internal <方法 /路由> <错误名> <错误码>`（路由里的 id 换成 `:id`）。日志不含请求体、坐标、访客 id、密钥。
 - **code 复核返工（2026-11-10，R-1）**：`rate_events` 加 `id uuid` 主键，每条事件生成 id，撤销计数只按 id 删自己那行。站点主机比较不分大小写。`originOk` 在请求不带 `Origin` 时为 `null`（部署排查要用带 `Origin` 头的请求）。
 - **code 复核返工（2026-11-10，R-2）**：`origin` 桶写入后复核超限时返回 429 但不撤销自己那行；预判最前面加「窗口内不同格数已超上限即拒，含已出现过的格」。顺序请求的第 9 个新格仍由预判直接拒、不写行，不受影响；只有刻意并发才会触发窗口内全拒。其余三个桶不变。
+
+## 13. M2-4 接口契约：站点适配器与模式切换（2026-11-11，负责人）
+
+> 范围：§6 的 `code`、§11.1 的 `createSiteApi`、§11.2 第 5 步、DECISIONS 2026-11-10「进入被限流退回本机演示」。用户 2026-11-11 确认：退回本机演示时要告诉访客。
+
+### 13.1 `DataError` 扩展（backend；内存实现与站点实现都填）
+
+```ts
+export type EmitField = 'slice' | 'note' | 'placeLabel' | 'need' | 'ttl' | 'place'
+export class DataError extends Error {
+  readonly reason: string
+  readonly code?: string      // 见下表
+  readonly field?: EmitField  // 只有 emitSignal 的拒绝会带；界面据此定位字段，不再匹配中文文案（M2-2 code C-3）
+  constructor(reason: string, code?: string, field?: EmitField)
+}
+```
+
+| code | 来源 | 含义 |
+| --- | --- | --- |
+| `invalid_input` `forbidden` `not_found` `conflict` `payload_too_large` `not_implemented` `internal` | 站点响应原样 | §11.4、§12.6 |
+| `unauthorized` | 站点 401；或适配器发现 `getKey` 返回 null（不发请求直接 reject） | 触发 §11.2 第 5 步 |
+| `rate_limited` | 任何 429（自家频控，或平台 `sites_rate_limited`）；响应体不是约定形状时 reason 用「现在人有点多，稍后再试」 | |
+| `network` | fetch 抛错、超时（10 秒）、响应不是 JSON、非约定形状的 5xx/网关错误 | reason「没能连上，请稍后重试」 |
+
+- `field` 对应关系（两种实现一致，契约测试覆盖）：同切片已有进行中 / 达到总数上限 → `slice`；一句话（长度、敏感词）→ `note`；地标（空、长度、敏感词）→ `placeLabel`；人数 → `need`；有效期 → `ttl`；坐标无效 → `place`。其余不带 `field`。
+- 内存实现：emitSignal 的拒绝补 `code`（`invalid_input` 或 `conflict`，与站点状态码对应）与 `field`；其他方法的 `code` 可不填。
+- 站点响应增加可选字段：`{ "error": { "code", "reason", "field"? } }`，只有 `POST /api/signals` 会带 `field`。
+
+### 13.2 `createSiteApi`（backend，`src/data/site.ts`，平台无关：只用 `globalThis.fetch`/`AbortController`，不碰 window、存储、`import.meta`）
+
+```ts
+export interface SiteApiOptions {
+  baseUrl: string                                   // 缺省 '/api'
+  getKey: (visitorId: string) => string | null      // §11.1
+  getVisitorId: () => string | null                 // 给签名里没有访客 id 的方法取当前访客
+  demo: DataApi                                     // 本机演示数据来源（local api）
+  fetch?: typeof fetch                              // 测试注入
+  timeoutMs?: number                                // 缺省 10000
+}
+export function createSiteApi(options: SiteApiOptions): DataApi
+```
+
+- 路径、方法、请求体、成功响应形状按 §11.4 与 §12.6；`GET /api/signals/:id` 的 404 映射为 `null`。M3 的方法同样按 §11.4 发请求（现阶段服务端回 501 → `not_implemented`）。
+- 身份头只从 `getKey` 取，密钥不进 URL、请求体、错误信息、日志。请求不带 cookie（`credentials: 'omit'`）。
+- 坐标：发信号前本机吸附 200m、附近查询原点吸附 100m 后才进请求体（DECISIONS 2026-11-09），精确坐标不出本机；坐标只进 POST 体，不进 URL。
+- `ensureVisitor`：按 §11.2 第 4 步不发 name；成功后把服务端返回的资料同步进 `demo`（`demo.ensureVisitor`，用服务端的 name/avatarSeed，供演示信号查询与 M3 演示伙伴使用）；同步失败不影响结果。
+- `getNearbySignals`：站点结果 + `demo.getNearbySignals` 里 `isDemo` 的信号，按 §3 排序、截断 `NEARBY_LIMIT`；演示数据不上传。站点请求失败则整体 reject（界面走错误状态，不拿演示数据冒充成功）。
+- 按 id 的读写（`getSignal`、`collapseSignal` 等）：该 id 在 `demo` 里是演示信号 → 走 `demo`；否则走站点。`listMySignals` 只走站点。演示信号的回应路由 M3 再定。
+
+### 13.3 模式切换（backend 提供开关，frontend 装配）
+
+```ts
+// src/data/index.ts
+export const localData: DataApi                    // createLocalApi(store)
+export const data: DataApi                         // 稳定对象，转发给当前实现；缺省 localData
+export function configureData(api: DataApi): void  // 切换当前实现
+```
+
+- 装配放在前端适配文件（如 `src/app/dataMode.ts`），首次渲染前执行：`import.meta.env.VITE_DATA_MODE === 'site'` → `configureData(createSiteApi({ baseUrl: '/api', getKey/getVisitorId 读 src/app/storage.ts, demo: localData }))`；否则不动。`src/data` 不读构建变量。
+- 运行时模式（前端状态）：`local` | `site` | `fallback`（站点构建但本次会话已退回本机）。
+
+### 13.4 「进入」失败与退回本机演示（frontend）
+
+- 触发：站点模式下 `ensureVisitor`（首次进入或回访自动进入）reject 且 `code` 为 `rate_limited`、`network`、`internal` → `configureData(localData)`，运行时模式记为 `fallback`，再用同一 id 调一次 `ensureVisitor` 进入。`network`/`internal` 也退回是负责人决定：站点后端出问题时评委也要能走完演示。
+- 告知（用户 2026-11-11 定）：进入后轻提示一句（限流「现在人多，先带你看演示」；连不上「没能连上，先带你看演示」，文案前端可润色）；并且在 `fallback` 期间界面有一处常驻说明「本机演示中，你发的信号别人看不到」（位置与样式由前端定，写入 DESIGN.md）。
+- 只在内存里记：刷新页面后重新尝试站点模式。`fallback` 期间不再发任何 `/api` 请求。
+- `unauthorized` 不退回，走 §11.2 第 5 步（清身份 → 首屏 → 新身份 → 轻提示）。进入之后的其他调用失败不切模式：按各页已有的错误状态与轻提示展示 `reason`，可重试。
+- 加载状态：站点模式有网络延迟，「进入」、附近列表、发出、结束、改代号、我的信号都要有进行中状态并防重复提交；附近列表沿用现有定时刷新，静默刷新失败不清空已有列表。
+
+### 13.5 本地假后端（qa，仅测试）
+
+- `tests/support/` 下起一个 Node HTTP 服务，把请求转给 `createSiteHarness` 的 handler（假数据库、真实时钟），只监听 127.0.0.1。Vite 开发服务在环境变量 `GS_API_PROXY` 存在时把 `/api` 代理过去（负责人已在 vite.config.ts 加好，不改 Host/Origin）。
+- 站点模式 E2E 单独的 Playwright 项目与端口（站点前端 5198、假后端 5197），与现有 5199 的 local 项目并存；同一次 `pnpm test:e2e` 全跑。
+
+### 13.6 M2-4 实现登记（2026-11-11，后端交付后负责人确认）
+
+- 不符合约定形状的 401/404（如平台错误页）按 `network`，不当成身份失效；只有响应体 `code` 为 `not_found` 的 404 才映射为 `null`；平台 429 不论形状都按 `rate_limited`。
+- `SiteApiOptions.baseUrl` 可选，缺省 `/api`。
+- 内存实现「请先确认年满 18 岁」带 `code: 'forbidden'`（`emitSignal`、`respond`），不带 `field`；内存实现 emitSignal 的校验顺序与站点一致（地标、一句话、切片、坐标、人数、有效期）。
+- 本机演示数据里「访客不存在」不填 `code`（local 模式不会出现）。
+- M3 方法为占位（列表假定 `{ items }`、拉黑体 `{ targetVisitorId }`、演示信号的回应与房间按 id 路回本机），M3 定契约时再确认，只改 `src/data/site.ts`。
+- **code 审查 C-2（2026-11-11，负责人定，修订 §13.4 触发条件）**：「进入」时的部署类失败也退回本机演示——`ensureVisitor` 被 `forbidden`（Origin 被拒）；或因 `unauthorized` 换了全新身份后再次进入仍 `unauthorized`（平台去掉了身份头）。提示用「没能连上，先带你看演示」。进入之后的 401 仍按 §11.2 第 5 步。
+- **code 审查 C-1**：401 监听只在「storage 里的 id 等于本页当前身份 id」时才清身份；首屏阶段不处理迟到的 401。

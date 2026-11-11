@@ -23,7 +23,8 @@ export interface ShellValue {
   openCompose: () => void
   /** 我发起的全部信号（createdAt 降序），见 useMySignals */
   mySignals: MySignalsState
-  refreshMySignals: () => void
+  /** 重新拉取我的信号；完成（成功或失败都落到 mySignals）后 resolve，调用方可据此显示进行中 */
+  refreshMySignals: () => Promise<void>
   /** 刚发出的信号先放进列表（置顶卡片立刻出现），再后台刷新 */
   addMySignal: (signal: SignalView) => void
   /** 结束一条我的信号：成功 / 失败都会轻提示，返回是否成功 */

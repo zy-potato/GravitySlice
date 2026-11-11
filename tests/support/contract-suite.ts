@@ -501,5 +501,75 @@ export function defineContractSuite(impl: ContractImpl): void {
         }
       })
     })
+    describe('DataError.code / field（DATA §13.1，两种实现一致）', () => {
+      async function caught(p: Promise<unknown>): Promise<DataError> {
+        try {
+          await p
+        } catch (e) {
+          expect(e).toBeInstanceOf(DataError)
+          return e as DataError
+        }
+        throw new Error('预期 reject')
+      }
+
+      test('同切片已有进行中 → slice + conflict', async ({ api, makeVisitor }) => {
+        const v = await makeVisitor('a')
+        await api.emitSignal(v.id, sig('coffee'))
+        const e = await caught(api.emitSignal(v.id, sig('coffee')))
+        expect([e.code, e.field]).toEqual(['conflict', 'slice'])
+      })
+
+      test('总数达上限 → slice + conflict', async ({ api, makeVisitor }) => {
+        const v = await makeVisitor('a')
+        for (const k of ['coffee', 'meal', 'basketball'] as const) await api.emitSignal(v.id, sig(k))
+        const e = await caught(api.emitSignal(v.id, sig('badminton')))
+        expect([e.code, e.field]).toEqual(['conflict', 'slice'])
+      })
+
+      test('一句话（过长、敏感词）→ note + invalid_input', async ({ api, makeVisitor }) => {
+        const v = await makeVisitor('a')
+        for (const note of ['字'.repeat(41), '来赌博吗']) {
+          const e = await caught(api.emitSignal(v.id, sig('coffee', { note })))
+          expect([e.code, e.field]).toEqual(['invalid_input', 'note'])
+        }
+      })
+
+      test('地标（空、过长、敏感词）→ placeLabel + invalid_input', async ({ api, makeVisitor }) => {
+        const v = await makeVisitor('a')
+        for (const placeLabel of ['   ', '字'.repeat(31), '赌博地点']) {
+          const e = await caught(api.emitSignal(v.id, sig('coffee', { placeLabel })))
+          expect([e.code, e.field]).toEqual(['invalid_input', 'placeLabel'])
+        }
+      })
+
+      test('未知切片 → slice；人数 → need；有效期 → ttl；坐标无效 → place（均 invalid_input）', async ({ api, makeVisitor }) => {
+        const v = await makeVisitor('a')
+        const cases: [Partial<EmitSignalInput>, string][] = [
+          [{ slice: 'nope' as SliceKey }, 'slice'],
+          [{ need: 0 }, 'need'],
+          [{ need: 10 }, 'need'],
+          [{ ttlMinutes: 7 as never }, 'ttl'],
+          [{ lat: 91 }, 'place'],
+          [{ lng: -181 }, 'place'],
+        ]
+        for (const [extra, field] of cases) {
+          const e = await caught(api.emitSignal(v.id, sig('coffee', extra)))
+          expect([e.code, e.field], JSON.stringify(extra)).toEqual(['invalid_input', field])
+        }
+      })
+
+      test('未确认 18 岁 → forbidden，不带 field', async ({ api, makeUnconfirmedVisitor }) => {
+        const v = await makeUnconfirmedVisitor('m')
+        const e = await caught(api.emitSignal(v.id, sig('coffee')))
+        expect(e.code).toBe('forbidden')
+        expect(e.field).toBeUndefined()
+      })
+
+      test('emitSignal 以外的拒绝不带 field（改代号）', async ({ api, makeVisitor }) => {
+        const v = await makeVisitor('a')
+        const e = await caught(api.updateVisitorName(v.id, '  '))
+        expect(e.field).toBeUndefined()
+      })
+    })
   })
 }

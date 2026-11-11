@@ -41,17 +41,19 @@ const MSG = {
 }
 
 class Fail extends Error {
-  constructor(status, code, reason) {
+  /** field：只有 POST /api/signals 的拒绝会带（DATA §13.1），取值同 src/data 的 EmitField */
+  constructor(status, code, reason, field) {
     super(reason)
     this.status = status
     this.code = code
     this.reason = reason
+    this.field = field
   }
 }
-const bad = (reason) => new Fail(400, 'invalid_input', reason)
+const bad = (reason, field) => new Fail(400, 'invalid_input', reason, field)
 const forbidden = (reason) => new Fail(403, 'forbidden', reason)
 const notFound = (reason = '找不到这个内容') => new Fail(404, 'not_found', reason)
-const conflict = (reason) => new Fail(409, 'conflict', reason)
+const conflict = (reason, field) => new Fail(409, 'conflict', reason, field)
 const tooMany = (reason) => new Fail(429, 'rate_limited', reason)
 const unauthorized = () => new Fail(401, 'unauthorized', MSG.unauthorized)
 const internal = () => new Fail(500, 'internal', MSG.internal)
@@ -95,7 +97,9 @@ function json(body, status = 200) {
 }
 
 function errorResponse(fail) {
-  return json({ error: { code: fail.code, reason: fail.reason } }, fail.status)
+  const error = { code: fail.code, reason: fail.reason }
+  if (fail.field) error.field = fail.field
+  return json({ error }, fail.status)
 }
 
 // ---------------------------------------------------------------- 数据库操作（唯一接触 db 的地方）
@@ -343,11 +347,11 @@ const builtinCells = (() => {
   }
 })()
 
-function checkSlice(slice) {
-  if (typeof slice !== 'string' || !sliceName(slice)) throw bad('未知的话题')
+function checkSlice(slice, field) {
+  if (typeof slice !== 'string' || !sliceName(slice)) throw bad('未知的话题', field)
 }
-function checkLatLng(lat, lng) {
-  if (!validLatLng(lat, lng)) throw bad(MSG.badLocation)
+function checkLatLng(lat, lng, field) {
+  if (!validLatLng(lat, lng)) throw bad(MSG.badLocation, field)
 }
 
 // ---------------------------------------------------------------- 应用
@@ -619,18 +623,19 @@ export function application({ db, BackendError, now = () => Date.now(), randomBy
     if (!me.age_confirmed_at) throw forbidden('请先确认年满 18 岁')
     const body = await readJson(request)
 
+    // 校验顺序与 src/data 内存实现一致；每类拒绝带 field（DATA §13.1）
     const placeLabel = typeof body.placeLabel === 'string' ? body.placeLabel.trim() : ''
-    if (!placeLabel) throw bad('请填写一个模糊地标')
+    if (!placeLabel) throw bad('请填写一个模糊地标', 'placeLabel')
     const labelProblem = textProblem(placeLabel, 30, '地标')
-    if (labelProblem) throw bad(labelProblem)
+    if (labelProblem) throw bad(labelProblem, 'placeLabel')
     if (body.note !== undefined && typeof body.note !== 'string') throw bad('请求内容无效')
     const note = (body.note ?? '').trim()
     const noteProblem = textProblem(note, 40, '一句话')
-    if (noteProblem) throw bad(noteProblem)
-    checkSlice(body.slice)
-    checkLatLng(body.lat, body.lng)
-    if (!Number.isInteger(body.need) || body.need < 1 || body.need > 9) throw bad('还缺的人数需要是 1–9 的整数')
-    if (!TTL_MINUTES.includes(body.ttlMinutes)) throw bad('有效期只能是 15/30/60/120 分钟')
+    if (noteProblem) throw bad(noteProblem, 'note')
+    checkSlice(body.slice, 'slice')
+    checkLatLng(body.lat, body.lng, 'place')
+    if (!Number.isInteger(body.need) || body.need < 1 || body.need > 9) throw bad('还缺的人数需要是 1–9 的整数', 'need')
+    if (!TTL_MINUTES.includes(body.ttlMinutes)) throw bad('有效期只能是 15/30/60/120 分钟', 'ttl')
 
     const nowMs = now()
     const visitorKey = visitorKeyOf(me)
@@ -664,10 +669,10 @@ export function application({ db, BackendError, now = () => Date.now(), randomBy
       // 没占上：同切片已有占位 → 切片冲突；否则是该序号被占，试下一个
       const taken = await store.slotsOfVisitor(me.id)
       if (taken.some((s) => s.slice === body.slice)) {
-        throw conflict(`你已有一条进行中的「${sliceName(body.slice)}」信号，结束它后再发`)
+        throw conflict(`你已有一条进行中的「${sliceName(body.slice)}」信号，结束它后再发`, 'slice')
       }
     }
-    if (slotNo === 0) throw conflict(`最多同时进行 ${MAX_ACTIVE_SIGNALS} 条信号，先结束一条再发`)
+    if (slotNo === 0) throw conflict(`最多同时进行 ${MAX_ACTIVE_SIGNALS} 条信号，先结束一条再发`, 'slice')
 
     const grid = snapIndex(body.lat, body.lng, SIGNAL_GRID_METERS)
     const row = {

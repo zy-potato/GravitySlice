@@ -2,9 +2,11 @@ import { useEffect, useRef } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { Images, MessageCircle, Plus, Radar, type LucideIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
+import { useDataMode } from '@/app/dataMode'
 import { useShell } from '@/app/shell/ShellContext'
 import { RightRail } from '@/app/shell/RightRail'
 import { BrandLockup, BrandMark } from '@/components/BrandMark'
+import { LocalOnlyNote } from '@/components/LocalOnlyNote'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
 interface NavItem {
@@ -50,6 +52,7 @@ const press = 'transition-[transform,background-color,color] duration-press ease
  */
 export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) {
   const { pathname } = useLocation()
+  const localOnly = useDataMode() === 'fallback'
   const prevPath = useRef<string | null>(null)
 
   // 换页：回到顶部，焦点交给新页面的 h1（读屏会念出页面名）；刚从首屏进入时同样接住焦点。
@@ -72,13 +75,15 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
         跳到页面内容
       </a>
       <TabletRail />
-      <DesktopRail />
+      <DesktopRail localOnly={localOnly} />
       <main
         id="main-content"
         tabIndex={-1}
         className="min-w-0 pb-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+var(--site-badge-reserve)+80px)] outline-none md:pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+80px)] md:pl-20 lg:pl-0"
       >
         <div className="mx-auto w-full max-w-[600px]">
+          {/* 退回本机演示时的常驻说明：<1024 在内容列最上方，电脑在左栏「发起」下方（DESIGN §8） */}
+          {localOnly ? <LocalOnlyNote variant="strip" className="lg:hidden" /> : null}
           <Outlet />
         </div>
       </main>
@@ -205,7 +210,7 @@ function TabletRail() {
  * 电脑：左栏 品牌标识 + 四项导航 + 发起；整栏吸顶，最下面是本人身份条。
  * 身份条底边留 24px +「站点标识预留」，标识若落在左下角，只调 --site-badge-reserve 即可让开。
  */
-function DesktopRail() {
+function DesktopRail({ localOnly }: { localOnly: boolean }) {
   const { openCompose, me } = useShell()
   return (
     <div className="sticky top-0 hidden h-dvh flex-col pt-6 pb-[calc(var(--site-badge-reserve)+24px)] lg:flex">
@@ -254,6 +259,7 @@ function DesktopRail() {
       >
         <ComposeLabel />
       </button>
+      {localOnly ? <LocalOnlyNote variant="rail" className="mt-3" /> : null}
       <Link
         to="/me"
         aria-label={`我的代号：${me.name}，打开「我的」`}
