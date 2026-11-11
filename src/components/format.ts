@@ -43,6 +43,17 @@ export function formatRadiusOption(meters: number): string {
   return meters === CITY_RADIUS ? '同城' : formatRadius(meters)
 }
 
+/**
+ * 举手时间（发起人看「想加入的人」）：<1 分钟「刚刚」，<1 小时「N 分钟前」，否则「N 小时前」。
+ * 信号最长 2 小时，不会出现跨天。
+ */
+export function formatRaisedAgo(iso: string, now: number): string {
+  const minutes = Math.floor(Math.max(0, now - Date.parse(iso)) / 60_000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟前`
+  return `${Math.floor(minutes / 60)} 小时前`
+}
+
 /** 「我的」页记录时间：今天「14:20」，今年「11月8日 14:20」，更早「2025年11月8日」。按本机时区 */
 export function formatRecordTime(iso: string, now: number = Date.now()): string {
   const date = new Date(iso)

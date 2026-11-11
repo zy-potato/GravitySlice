@@ -2,10 +2,11 @@
  * 站点数据库的本地假实现（docs/DATA.md §12.2、§12.3）。
  *
  * 模仿 Qoder 站点注入的 supabase 风格链式客户端，只实现 §12.2 白名单：
- *   from(t) · select(cols, { count: 'exact' }?) · eq · in · gte · lte · lt ·
+ *   from(t) · select(cols, { count: 'exact' }?) · eq · gte · lte · lt ·
  *   order(col, { ascending }) · range(a, b) · limit(n) ·
  *   insert(row | rows) · update(patch) + 过滤 · delete() + 过滤
- * update/delete/insert 之后可接 .select() 取受影响行。白名单以外的任何方法或属性访问立即抛错，
+ * update/delete/insert 之后可接 .select() 取受影响行。
+ * 注意：`.in()` 已移出白名单（2026-11-12 Qoder 实测平台不支持，500）：访问即按白名单规则抛错，多值读取改为逐个 eq。白名单以外的任何方法或属性访问立即抛错，
  * 这样 routes.mjs 一旦用到平台没验证过的操作，本地测试就会红。
  *
  * 行为约定（与 PostgREST 对齐，路由代码不应依赖更多）：
@@ -165,7 +166,7 @@ interface QueryState {
 
 const ALLOWED_CLIENT = new Set(['from'])
 const ALLOWED_QUERY = new Set([
-  'select', 'eq', 'in', 'gte', 'lte', 'lt', 'order', 'range', 'limit', 'insert', 'update', 'delete', 'then',
+  'select', 'eq', 'gte', 'lte', 'lt', 'order', 'range', 'limit', 'insert', 'update', 'delete', 'then',
 ])
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -465,7 +466,6 @@ export function createFakeSiteDb(options: FakeSiteDbOptions = {}): FakeSiteDb {
       return this.self
     }
     eq(col: string, value: unknown): Query { return this.filter('eq', col, value) }
-    in(col: string, values: unknown[]): Query { return this.filter('in', col, values) }
     gte(col: string, value: unknown): Query { return this.filter('gte', col, value) }
     lte(col: string, value: unknown): Query { return this.filter('lte', col, value) }
     lt(col: string, value: unknown): Query { return this.filter('lt', col, value) }

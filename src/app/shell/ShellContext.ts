@@ -3,6 +3,7 @@ import type { RadiusMeters, SignalView, SliceKey } from '@/data'
 import type { useOrigin } from '@/app/nearby/useOrigin'
 import type { Me } from '@/app/shell/identity'
 import type { MySignalsState } from '@/app/shell/useMySignals'
+import type { ResponseAction, ResponsesEntry } from '@/app/shell/useResponses'
 import { CITY_RADIUS, formatRadius } from '@/components/format'
 
 /**
@@ -29,6 +30,12 @@ export interface ShellValue {
   addMySignal: (signal: SignalView) => void
   /** 结束一条我的信号：成功 / 失败都会轻提示，返回是否成功 */
   endSignal: (signalId: string) => Promise<boolean>
+  /** 我进行中的信号上「想加入的人」，按信号 id；没有条目时用 responsesFor 推导（DATA §14.5） */
+  responses: ReadonlyMap<string, ResponsesEntry>
+  /** 重新拉某条信号的「想加入的人」 */
+  retryResponses: (signalId: string) => void
+  /** 同意 / 婉拒一个回应：成功后就地更新，失败已轻提示；返回是否成功 */
+  actOnResponse: (kind: ResponseAction, signalId: string, responseId: string) => Promise<boolean>
   /** 改代号：成功后外壳里的 me 与 gs.profile 同步更新；失败 reject DataError（原因内联展示） */
   renameMe: (name: string) => Promise<void>
 }

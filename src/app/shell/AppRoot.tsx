@@ -13,6 +13,7 @@ import { ComposeDrawer } from '@/app/shell/ComposeDrawer'
 import { enterAsNewVisitor, readReturningVisitor, renameVisitor, restoreVisitor, type Me } from '@/app/shell/identity'
 import { ShellContext, type ShellValue } from '@/app/shell/ShellContext'
 import { useMySignals } from '@/app/shell/useMySignals'
+import { useResponses } from '@/app/shell/useResponses'
 import { AppToaster } from '@/components/AppToaster'
 import { BrandMark } from '@/components/BrandMark'
 import { Button } from '@/components/Button'
@@ -125,6 +126,7 @@ export function AppRoot() {
   const me = phase.kind === 'entered' ? phase.me : null
   const visitorId = me?.id ?? null
   const { state: mySignals, refresh: refreshMySignals, added: addMySignal, end: endMySignal } = useMySignals(visitorId)
+  const { responses, retryResponses, actOnResponse } = useResponses(visitorId, mySignals, refreshMySignals)
 
   // 打开发起抽屉时顺手刷新一次，第 ① 步标出的「进行中」以数据层为准（到期的已落为 expired）
   // 收起还挂着的轻提示：手机上它浮在底部，会盖住抽屉里的提示与按钮
@@ -175,10 +177,30 @@ export function AppRoot() {
             refreshMySignals,
             addMySignal,
             endSignal,
+            responses,
+            retryResponses,
+            actOnResponse,
             renameMe,
           }
         : null,
-    [me, location, radius, setRadius, slice, setSlice, openPlacePicker, openCompose, mySignals, refreshMySignals, addMySignal, endSignal, renameMe],
+    [
+      me,
+      location,
+      radius,
+      setRadius,
+      slice,
+      setSlice,
+      openPlacePicker,
+      openCompose,
+      mySignals,
+      refreshMySignals,
+      addMySignal,
+      endSignal,
+      responses,
+      retryResponses,
+      actOnResponse,
+      renameMe,
+    ],
   )
 
   async function handleEnter() {

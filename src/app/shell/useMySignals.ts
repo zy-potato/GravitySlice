@@ -16,6 +16,9 @@ export function signalsOf(state: MySignalsState): SignalView[] {
   return state.status === 'loading' ? [] : state.signals
 }
 
+/** 与附近页同一节奏（DATA §9.4）：发起人靠它看到新举手的人（DATA §14.5） */
+const POLL_MS = 15_000
+
 type Loaded = { ok: true; signals: SignalView[] } | { ok: false; reason: string }
 
 async function load(visitorId: string): Promise<Loaded> {
@@ -30,6 +33,7 @@ async function load(visitorId: string): Promise<Loaded> {
  * 本人发起的全部信号（DATA §2.1 listMySignals，createdAt 降序）：外壳持有一份，附近页置顶卡片、
  * 电脑右栏「我的当前信号」、发起抽屉（标出进行中的切片）与「我的」页共用。
  * 发出（added）、结束（end）先改本地列表再后台刷新；请求带序号，只认最新一次的结果。
+ * 每 15 秒轮询一次（M3-1：发起人要看到新举手的人）。
  */
 export function useMySignals(visitorId: string | null) {
   const [state, setState] = useState<MySignalsState>({ status: 'loading' })
@@ -63,6 +67,23 @@ export function useMySignals(visitorId: string | null) {
     const ticket = ++seq.current
     void load(visitorId).then((result) => apply(ticket, result))
   }, [visitorId, apply])
+
+  // 轮询：每 15 秒一次，页面隐藏时跳过、回到前台补一次。外壳只有这一个「我的信号」定时器，
+  // 「想加入的人」跟着它走（useResponses 按回应数变化重拉），不另起定时器
+  useEffect(() => {
+    if (!visitorId) return
+    const timer = setInterval(() => {
+      if (!document.hidden) void refresh()
+    }, POLL_MS)
+    const onVisible = () => {
+      if (!document.hidden) void refresh()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [visitorId, refresh])
 
   /** 写操作成功后先改本地列表，再后台刷新：刷新失败（站点模式断网）时界面也不会停在旧状态（code C-1） */
   const patch = useCallback((update: (signals: SignalView[]) => SignalView[]) => {

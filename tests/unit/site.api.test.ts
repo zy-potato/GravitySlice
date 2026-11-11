@@ -412,6 +412,65 @@ describe('按 id 路由（演示信号走本机，其余走站点）', () => {
   })
 })
 
+describe('M3-1 回应（DATA §14.1、§14.3）：适配器行为', () => {
+  const ORIGIN = { lat: 31.2304, lng: 121.4737 }
+  const NEAR = { slice: 'coffee' as const, origin: ORIGIN, radiusMeters: 500 as const }
+  const demoSignal = { id: 'demo-sig', visitorId: 'dv', slice: 'coffee' as const, lat: 31.2304, lng: 121.4737, placeLabel: '演示地标', note: '', need: 1, ttlMinutes: 120 as const, isDemo: true }
+
+  it('站点返回的真实信号（附近/详情/我的/发出）myResponse 一律为 null', async () => {
+    const { api, identity, h } = setup()
+    await api.ensureVisitor({ id: identity.id, ageConfirmedAt: new Date(h.now()).toISOString() })
+    const other = await h.newVisitor()
+    const theirs = await h.api.emitSignal(other.visitor.id, { slice: 'coffee', lat: ORIGIN.lat, lng: ORIGIN.lng, placeLabel: '真实咖啡机', note: '', need: 1, ttlMinutes: 60 })
+    const nearby = await api.getNearbySignals(identity.id, NEAR)
+    expect(nearby.find((x) => x.id === theirs.id)?.myResponse).toBeNull()
+    expect((await api.getSignal(identity.id, theirs.id))?.myResponse).toBeNull()
+    const mine = await api.emitSignal(identity.id, sig({ slice: 'meal' }))
+    expect(mine.myResponse).toBeNull()
+    for (const m of await api.listMySignals(identity.id)) expect(m.myResponse).toBeNull()
+  })
+
+  it('演示信号 respond：站点访客不在本机演示库也能成功（先 GET /visitors/:id 补访客），之后 myResponse 为 pending', async () => {
+    const { h, identity, seen, demo, demoStore } = setup()
+    // 只在服务端注册、已确认 18 岁；本机演示库里没有这位访客
+    await h.register(identity, { ageConfirmed: true })
+    expect(await demo.getVisitor(identity.id)).toBeNull()
+    demoStore.ensureVisitor({ id: 'dv', name: '演示人' })
+    demoStore.seed({ signals: [demoSignal] })
+    const api = createSiteApi({
+      getKey: (id) => (id === identity.id ? identity.key : null),
+      getVisitorId: () => identity.id,
+      demo,
+      fetch: async (input, init) => {
+        seen.push({ url: String(input), method: init?.method ?? 'GET', headers: {}, body: undefined, credentials: undefined })
+        return handlerFetch(h.handler)(input, init)
+      },
+    })
+    const view0 = await api.getSignal(identity.id, 'demo-sig')
+    expect(view0?.isDemo).toBe(true)
+    seen.length = 0
+    const resp = await api.respond(identity.id, 'demo-sig')
+    expect(resp.status).toBe('pending')
+    expect(seen.some((r) => r.method === 'GET' && r.url === `/api/visitors/${identity.id}`)).toBe(true)
+    expect(seen.every((r) => !r.url.includes('/responses'))).toBe(true) // 没有回应请求发往站点
+    expect((await demo.getVisitor(identity.id))?.id).toBe(identity.id)
+    expect((await api.getSignal(identity.id, 'demo-sig'))?.myResponse).toBe('pending')
+    const nearby = await api.getNearbySignals(identity.id, NEAR)
+    expect(nearby.find((x) => x.id === 'demo-sig')?.myResponse).toBe('pending')
+    expect(nearby.find((x) => x.id === 'demo-sig')?.isDemo).toBe(true)
+  })
+
+  it('回应真实信号 → not_implemented（M3-4 前），不改本机状态', async () => {
+    const { api, identity, h } = setup()
+    await api.ensureVisitor({ id: identity.id, ageConfirmedAt: new Date(h.now()).toISOString() })
+    const other = await h.newVisitor()
+    const theirs = await h.api.emitSignal(other.visitor.id, { slice: 'coffee', lat: ORIGIN.lat, lng: ORIGIN.lng, placeLabel: '真实咖啡机', note: '', need: 1, ttlMinutes: 60 })
+    const e = await caught(api.respond(identity.id, theirs.id))
+    expect(e.code).toBe('not_implemented')
+    expect((await api.getSignal(identity.id, theirs.id))?.myResponse).toBeNull()
+  })
+})
+
 describe('configureData 切换', () => {
   it('data 是稳定对象，转发给当前实现；缺省 localData', async () => {
     const before = data

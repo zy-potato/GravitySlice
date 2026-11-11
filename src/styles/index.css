@@ -203,6 +203,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 状态换字（想加入 → 等对方同意、待处理 → 已同意等）：新状态 200ms 淡入 + 从 0.96 放大，不从 scale(0) 起。
+   用 @starting-style，元素挂上即播、无需 JS；不支持的浏览器直接显示。减弱动效下由文末全局规则压到 0.01ms */
+@utility state-in {
+  transition:
+    opacity 200ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
 /* 键盘焦点环：所有可交互控件统一使用（替代 UA 默认蓝环）。
    2px 品牌焦点环 + 2px 页面底色偏移，保证环与相邻背景对比 ≥ 3:1。 */
 @utility focus-ring {

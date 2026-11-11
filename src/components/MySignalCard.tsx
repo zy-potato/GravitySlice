@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { clsx as cx } from 'clsx'
 import type { SliceKey } from '@/data'
 import { Button } from '@/components/Button'
@@ -14,6 +14,11 @@ export interface MySignalCardProps {
   need: number
   expiresAt: string
   responseCount: number
+  /**
+   * 底栏状态文案，按「想加入的人」列表写的摘要（如「已同意 1 人 · 1 人等你回复」）；null = 没有要显示的人。
+   * 不传（列表还没加载出来）时退回按回应数写的「n 人想加入」
+   */
+  statusText?: string | null
   /** card：附近页置顶的独立卡片；row：放进「我的」页分组列表 */
   variant?: 'card' | 'row'
   /** 附近页已按切片分 tab，置顶卡片不再重复切片名 */
@@ -22,6 +27,10 @@ export interface MySignalCardProps {
   showBadge?: boolean
   /** 结束这条信号；返回是否成功（轻提示由调用方负责） */
   onEnd: () => Promise<boolean>
+  /** 信号 id，写到 data-signal-id 上，方便测试定位 */
+  signalId?: string
+  /** 正文与底栏之间的内容：「想加入的人」（ResponderList） */
+  children?: ReactNode
 }
 
 /** 「我发起的」小标签：与「演示」同规格的中性描边胶囊 */
@@ -49,12 +58,17 @@ export function MySignalCard({
   need,
   expiresAt,
   responseCount,
+  statusText,
   variant = 'card',
   showSlice = true,
   showBadge = true,
   onEnd,
+  signalId,
+  children,
 }: MySignalCardProps) {
   const meta = sliceMeta(slice)
+  const status =
+    statusText === undefined ? (responseCount > 0 ? `${responseCount} 人想加入` : '等附近的人回应') : (statusText ?? '等附近的人回应')
   const [confirming, setConfirming] = useState(false)
   const [ending, setEnding] = useState(false)
   const cancelRef = useRef<HTMLButtonElement>(null)
@@ -80,7 +94,11 @@ export function MySignalCard({
   }
 
   return (
-    <article className={cx('px-4 py-3', variant === 'card' && 'rounded-card bg-surface py-4')}>
+    <article
+      data-signal-id={signalId}
+      data-testid="my-signal"
+      className={cx('px-4 py-3', variant === 'card' && 'rounded-card bg-surface py-4')}
+    >
       <div className="mb-1 flex items-center gap-1.5">
         {showSlice ? (
           <>
@@ -105,9 +123,11 @@ export function MySignalCard({
         <span className="meta-item whitespace-nowrap">还缺 {need} 人</span>
       </p>
 
+      {children}
+
       <div className="mt-3 flex min-h-11 items-center justify-between gap-3 border-t border-line pt-3">
-        <p className="min-w-0 text-xs text-text-secondary text-pretty" aria-live="polite">
-          {confirming ? '结束后附近的人就看不到了' : responseCount > 0 ? `${responseCount} 人想加入` : '等附近的人回应'}
+        <p className="min-w-0 text-xs text-text-secondary text-pretty tnum" aria-live="polite" data-testid="my-signal-status">
+          {confirming ? '结束后附近的人就看不到了' : status}
         </p>
         {confirming ? (
           <div className="flex shrink-0 gap-2">

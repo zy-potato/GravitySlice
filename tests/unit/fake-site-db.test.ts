@@ -42,12 +42,17 @@ describe('白名单', () => {
     expect(() => db.from('visitors').upsert).toThrow('白名单')
   })
 
+  it('.in() 已不在白名单：调用即抛错（Qoder 实测平台不支持）', () => {
+    expect(() => db.from('visitors').select('id').in('id', ['a'])).toThrow('白名单')
+    expect(() => db.from('visitors').update({ name: 'x' }).in('id', ['a'])).toThrow('白名单')
+    expect(() => db.from('visitors').delete().in('id', ['a'])).toThrow('白名单')
+  })
+
   it('白名单内的方法都可链式调用', async () => {
     const r = await db
       .from('app.signals')
       .select('id', { count: 'exact' })
       .eq('status', 'active')
-      .in('slice', ['coffee'])
       .gte('lat_grid', 0)
       .lte('lat_grid', 5)
       .lt('lng_grid', 5)
@@ -175,9 +180,9 @@ describe('过滤、排序、分页、计数', () => {
   })
   const ids = (r: { data: Row[] | null }) => (r.data ?? []).map((x) => String(x.id).slice(0, 1))
 
-  it('eq / in / gte / lte / lt，多个条件取交集', async () => {
+  it('eq / gte / lte / lt，多个条件取交集', async () => {
     expect(ids(await db.from('signals').select('id').eq('slice', 'coffee'))).toEqual(['1', '3'])
-    expect(ids(await db.from('signals').select('id').in('slice', ['meal', 'gaming']))).toEqual(['2'])
+    expect(ids(await db.from('signals').select('id').eq('slice', 'meal'))).toEqual(['2'])
     expect(ids(await db.from('signals').select('id').gte('lat_grid', 2))).toEqual(['2', '3'])
     expect(ids(await db.from('signals').select('id').lte('lat_grid', 2))).toEqual(['1', '2'])
     expect(ids(await db.from('signals').select('id').lt('lat_grid', 2))).toEqual(['1'])
@@ -228,9 +233,9 @@ describe('update / delete', () => {
   it('update 返回受影响行（接 .select()）；不接则 data 为 null', async () => {
     const withRows = await db.from('visitors').update({ name: '新' }).eq('id', 'a').select('id,name')
     expect(withRows).toEqual({ data: [{ id: 'a', name: '新' }], error: null, count: null })
-    const without = await db.from('visitors').update({ name: '又新' }).in('id', ['a', 'b'])
+    const without = await db.from('visitors').update({ name: '又新' }).eq('id', 'a')
     expect(without.data).toBeNull()
-    expect(fake.dump('visitors').map((x) => x.name)).toEqual(['又新', '又新', 'n-c'])
+    expect(fake.dump('visitors').map((x) => x.name)).toEqual(['又新', expect.any(String), 'n-c'])
   })
 
   it('更新没有匹配行：成功且受影响为空数组', async () => {
@@ -239,9 +244,9 @@ describe('update / delete', () => {
   })
 
   it('delete 返回被删行；只删匹配的', async () => {
-    const r = await db.from('visitors').delete().in('id', ['a', 'c']).select('id')
-    expect(r.data).toEqual([{ id: 'a' }, { id: 'c' }])
-    expect(fake.dump('visitors').map((x) => x.id)).toEqual(['b'])
+    const r = await db.from('visitors').delete().eq('id', 'a').select('id')
+    expect(r.data).toEqual([{ id: 'a' }])
+    expect(fake.dump('visitors').map((x) => x.id)).toEqual(['b', 'c'])
   })
 
   it('惰性过期写法：update status where status=active and expires_at<=now', async () => {

@@ -1,7 +1,10 @@
+import { useEffect, useRef } from 'react'
+import { Check } from 'lucide-react'
 import { clsx as cx } from 'clsx'
-import { Button } from '@/components/Button'
+import type { ResponseStatus } from '@/data'
 import { DemoBadge } from '@/components/DemoBadge'
 import { formatCountdown } from '@/components/format'
+import { InlineButton } from '@/components/InlineButton'
 import { SliceIcon } from '@/components/SliceIcon'
 import type { SliceMeta } from '@/components/slices'
 import { useNow } from '@/components/useNow'
@@ -22,12 +25,17 @@ export interface SignalCardProps {
   /** 是否显示切片名；广场已按切片分 tab，行内不再重复 */
   showSlice?: boolean
   className?: string
-  /** 不传则不渲染「想加入」按钮（M1 广场只看不回应） */
+  /** 信号 id，写到 data-signal-id 上，方便测试定位 */
+  signalId?: string
+  /** 我对这条信号的回应状态（DATA §14.1）；null 为还没举手 */
+  myResponse?: ResponseStatus | null
+  /** 「想加入」请求进行中：先按「等对方同意」显示，挡住重复点击 */
+  joining?: boolean
+  /** 点「想加入」/「再举手」；不传且没有回应状态时不渲染回应区 */
   onJoin?: () => void
 }
 
 const URGENT_SECONDS = 5 * 60
-
 
 export function Countdown({ expiresAt }: { expiresAt: string }) {
   const now = useNow()
@@ -58,10 +66,16 @@ export function SignalCard({
   variant = 'card',
   showSlice = true,
   className,
+  signalId,
+  myResponse = null,
+  joining = false,
   onJoin,
 }: SignalCardProps) {
+  const showResponse = onJoin !== undefined || myResponse !== null
+  const declinedNote = myResponse === 'declined' && !joining
   return (
     <article
+      data-signal-id={signalId}
       className={cx('px-4 py-3', variant === 'card' && 'rounded-card bg-surface py-4', className)}
     >
       {showSlice ? (
@@ -83,26 +97,112 @@ export function SignalCard({
         {/* 每项自带前导「·」（.meta-item，见 index.css，不进可访问树）；整行左移一个分隔宽度并用 clip-path 裁掉这 16px，
             换行后位于行首的分隔符不可见。sr-only 的逗号给读屏一个停顿，绝对定位不参与排版 */}
         <p className="-ml-4 flex min-w-0 flex-1 flex-wrap text-xs text-text-secondary tnum [clip-path:inset(0_0_0_16px)]">
-          {landmark ? (
-            <>
-              <span className="meta-item">{landmark}</span>
-              <span className="sr-only">，</span>
-            </>
-          ) : null}
-          <span className="meta-item whitespace-nowrap">{distance}</span>
+          {/* 平时四项各自折行，地标最多一行（放不下才截断）。婉拒态多出「这次没约上」：这时分成两组、每组一行以内
+              （地标 + 距离，地标让出位置；还缺 n 人 + 这次没约上），多出来的一项不会把窄屏的行再挤高一行（design 中-1）。
+              平时两组是 display: contents，不改变原来的折行 */}
+          <span className={declinedNote ? 'flex max-w-full min-w-0' : 'contents'}>
+            {landmark ? (
+              <>
+                <span className="meta-item max-w-full truncate">{landmark}</span>
+                <span className="sr-only">，</span>
+              </>
+            ) : null}
+            <span className="meta-item shrink-0 whitespace-nowrap">{distance}</span>
+          </span>
           <span className="sr-only">，</span>
-          <span className="meta-item whitespace-nowrap">还缺 {need} 人</span>
+          <span className={declinedNote ? 'flex max-w-full min-w-0 flex-wrap' : 'contents'}>
+            <span className="meta-item whitespace-nowrap">还缺 {need} 人</span>
+            {declinedNote ? (
+              <>
+                <span className="sr-only">，</span>
+                <span className="meta-item state-in whitespace-nowrap" data-testid="my-response" data-status="declined">
+                  这次没约上
+                </span>
+              </>
+            ) : null}
+          </span>
         </p>
         {demo && !showSlice ? <DemoBadge /> : null}
+        {showResponse ? (
+          <JoinSlot message={message} state={joining ? 'pending' : myResponse} busy={joining} onJoin={onJoin} />
+        ) : null}
       </div>
-
-      {onJoin ? (
-        <div className="mt-3 flex justify-end border-t border-line pt-3">
-          <Button className="px-5" onClick={onJoin}>
-            想加入
-          </Button>
-        </div>
-      ) : null}
     </article>
+  )
+}
+
+interface JoinSlotProps {
+  message: string
+  state: ResponseStatus | null
+  busy: boolean
+  onJoin: (() => void) | undefined
+}
+
+/**
+ * 回应区（DATA §14.5，回应方）：还没举手 →「想加入」；等待中 →「等对方同意」；同意 →「对方已同意」；
+ * 婉拒 →「再举手」（「这次没约上」写在元信息行末尾，不占这一格）。固定 32 高、88 宽，四种状态同宽，
+ * 切换时元信息不重新折行、行高不跳；新状态 200ms 淡入（state-in）。
+ * 焦点：键盘点了按钮、按钮被状态文字替换时，焦点交给状态文字（读屏随即念出「等对方同意」）；
+ * 请求失败退回按钮、或之后被婉拒时，焦点还给按钮。等待与同意共用同一个状态元素，轮询换字焦点不丢。
+ */
+function JoinSlot({ message, state, busy, onJoin }: JoinSlotProps) {
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const statusRef = useRef<HTMLSpanElement>(null)
+  /** 'status'：刚点了按钮，等状态元素出现后接焦点；'held'：焦点在状态元素上 */
+  const focusPlan = useRef<'status' | 'held' | null>(null)
+  const waiting = state === 'pending' || state === 'accepted'
+
+  useEffect(() => {
+    if (waiting && focusPlan.current === 'status') {
+      statusRef.current?.focus({ preventScroll: true })
+      focusPlan.current = 'held'
+    } else if (!waiting && focusPlan.current === 'held') {
+      focusPlan.current = null
+      const active = document.activeElement
+      if (!active || active === document.body) buttonRef.current?.focus({ preventScroll: true })
+    }
+  }, [waiting])
+
+  function handleClick() {
+    if (busy || !onJoin) return
+    if (document.activeElement === buttonRef.current) focusPlan.current = 'status'
+    onJoin()
+  }
+
+  return (
+    <div className="flex h-8 w-[5.5rem] shrink-0 items-center justify-end" data-testid="join-slot">
+      {waiting ? (
+        <span
+          key="status"
+          ref={statusRef}
+          tabIndex={-1}
+          data-testid="my-response"
+          data-status={state}
+          aria-busy={busy || undefined}
+          className={cx(
+            'state-in inline-flex items-center gap-1 text-xs whitespace-nowrap outline-none',
+            state === 'accepted' ? 'font-medium text-text' : 'text-text-secondary',
+          )}
+        >
+          {state === 'accepted' ? (
+            <>
+              <Check size={14} strokeWidth={2} aria-hidden />
+              对方已同意
+            </>
+          ) : (
+            '等对方同意'
+          )}
+        </span>
+      ) : onJoin ? (
+        <InlineButton
+          ref={buttonRef}
+          data-testid="join-button"
+          aria-label={`${state === 'declined' ? '再举手' : '想加入'}「${message}」`}
+          onClick={handleClick}
+        >
+          {state === 'declined' ? '再举手' : '想加入'}
+        </InlineButton>
+      ) : null}
+    </div>
   )
 }

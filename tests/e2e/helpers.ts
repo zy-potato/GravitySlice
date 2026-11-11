@@ -132,8 +132,9 @@ export async function rowTexts(page: Page): Promise<{ message: string; landmark:
   return rows(page).evaluateAll((items) =>
     items.map((li) => {
       const article = li.querySelector('article')
-      const message = article?.querySelector(':scope > div:first-child > p')?.textContent ?? ''
-      const landmark = article?.querySelector(':scope > div:nth-child(2) > p > span:first-child')?.textContent ?? ''
+      // 卡片结构（M3-1 设计返工后）：切片头 div → 主句 p（text-base）→ 元信息 p（第一项 .meta-item 是地标）
+      const message = article?.querySelector('p.text-base')?.textContent ?? ''
+      const landmark = article?.querySelector('.meta-item')?.textContent ?? ''
       return { message: message.trim(), landmark: landmark.trim() }
     }),
   )

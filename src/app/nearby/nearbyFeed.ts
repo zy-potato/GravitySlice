@@ -5,7 +5,8 @@ import type { GridPoint } from '@/app/nearby/useOrigin'
 export type FeedState =
   | { status: 'loading' }
   /** queryKey 标识这批结果对应的查询参数；界面据此区分「换了查询」与「同一查询的刷新」 */
-  | { status: 'ready'; signals: NearbySignal[]; queryKey: string }
+  /** ticket：这次查询的序号（发出时领取，单调递增）；界面据此判断「想加入」的本地状态是否已被更新的结果覆盖（DATA §14.5） */
+  | { status: 'ready'; signals: NearbySignal[]; queryKey: string; ticket: number }
   | { status: 'error'; reason: string }
 
 export interface FeedParams {
@@ -95,7 +96,7 @@ export function createNearbyFeed(onError: (reason: string) => void) {
         radiusMeters: current.radius,
       })
       if (ticket !== seq || !active) return
-      emit({ status: 'ready', signals, queryKey })
+      emit({ status: 'ready', signals, queryKey, ticket })
     } catch (error) {
       if (ticket !== seq || !active) return
       const reason = error instanceof DataError ? error.reason : FALLBACK_REASON
@@ -126,6 +127,10 @@ export function createNearbyFeed(onError: (reason: string) => void) {
     },
     refresh() {
       void refresh()
+    },
+    /** 已发出的最新查询序号：之后发出的查询序号都更大 */
+    currentTicket(): number {
+      return seq
     },
     /** 错误态点「重试」：先回到骨架，让用户看到重试确实在进行 */
     retry() {

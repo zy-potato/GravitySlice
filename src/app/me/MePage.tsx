@@ -5,6 +5,8 @@ import { toast } from 'sonner'
 import { DataError, MAX_ACTIVE_SIGNALS, type SignalView } from '@/data'
 import { UpcomingSection } from '@/app/placeholder/PlaceholderPage'
 import { useShell } from '@/app/shell/ShellContext'
+import { SignalResponders } from '@/app/shell/SignalResponders'
+import { responseSummary, responsesFor } from '@/app/shell/useResponses'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
@@ -31,7 +33,7 @@ export function MePage() {
         <MySignalsSection />
         <UpcomingSection
           items={[
-            { title: '我想加入过的、碰过头的', detail: '回应和碰头上线后会列在这里' },
+            { title: '我想加入过的、碰过头的', detail: '碰头上线后会列在这里' },
             { title: '只放你自己的记录', detail: '不做关注和粉丝，别人看不到这一页' },
           ]}
         />
@@ -172,7 +174,7 @@ const ENDED_LABEL: Record<SignalView['status'], string> = {
 
 /** 我发起的信号：进行中的用可结束的卡片，历史只读；加载、出错、空都有对应状态 */
 function MySignalsSection() {
-  const { mySignals, refreshMySignals, endSignal, openCompose } = useShell()
+  const { mySignals, refreshMySignals, endSignal, openCompose, responses } = useShell()
   const now = useNow()
   const signals = signalsOf(mySignals)
   const liveCount = signals.filter((signal) => isLive(signal, now)).length
@@ -239,13 +241,17 @@ function MySignalsSection() {
                 need={signal.need}
                 expiresAt={signal.expiresAt}
                 responseCount={signal.responseCount}
+                statusText={responseSummary(responsesFor(responses, signal), signal.responseCount)}
+                signalId={signal.id}
                 onEnd={async () => {
                   const ok = await endSignal(signal.id)
                   // 卡片换成只读行后，焦点交给分组标题，键盘用户不会掉回页面顶部
                   if (ok) requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }))
                   return ok
                 }}
-              />
+              >
+                <SignalResponders signal={signal} />
+              </MySignalCard>
             ) : (
               <PastSignalRow signal={signal} />
             )}

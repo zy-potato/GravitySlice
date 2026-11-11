@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Moon, Radar, Sun } from 'lucide-react'
 import { toast } from 'sonner'
+import { responseSummary } from '@/app/shell/useResponses'
 import { AppToaster } from '@/components/AppToaster'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
@@ -9,6 +10,8 @@ import { EmitDrawer } from '@/components/EmitDrawer'
 import { placeToEmitPlace } from '@/components/emit-place'
 import { EmptyState } from '@/components/EmptyState'
 import { GroupList, GroupListItem } from '@/components/GroupList'
+import { MySignalCard } from '@/components/MySignalCard'
+import { ResponderList } from '@/components/ResponderList'
 import { SignalCard } from '@/components/SignalCard'
 import { SliceBar } from '@/components/SliceBar'
 import { SliceIcon } from '@/components/SliceIcon'
@@ -16,6 +19,7 @@ import { SLICES, type SliceKey, type SliceMeta } from '@/components/slices'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { AVATAR_COMBINATIONS } from '@/components/avatar'
 import { DEFAULT_PLACE } from '@/lib/location'
+import type { ResponseStatus, ResponseView } from '@/data'
 
 /** 头像色板用的固定种子：结果确定，便于截图对比 */
 const AVATAR_SAMPLE_SEEDS = Array.from({ length: 24 }, (_, i) => `sample${String(i).padStart(2, '0')}`)
@@ -349,6 +353,8 @@ export function DesignPage() {
           demo
           onJoin={() => toast.success('已回应（演示）')}
         />
+
+        <RespondDemo expiresAt={sampleExpiresAt} />
       </Section>
 
       <footer className="mt-12 border-t border-line pt-4">
@@ -385,6 +391,120 @@ function EmitDrawerDemo() {
           return null
         }}
       />
+    </>
+  )
+}
+
+const SAMPLE_JOIN_ROWS: { message: string; landmark: string; distance: string; status: ResponseStatus | null }[] = [
+  { message: '下楼买杯咖啡，有人拼单吗', landmark: '3 号楼咖啡机旁', distance: '约 500m', status: null },
+  { message: '午后来杯冰美式', landmark: '园区南门', distance: '约 200m', status: 'pending' },
+  { message: '拼一单瑞幸，凑满减', landmark: '图书馆一楼', distance: '约 1km', status: 'accepted' },
+  { message: '有人一起去星巴克吗', landmark: '东门', distance: '1–2km', status: 'declined' },
+]
+
+function sampleResponses(): ResponseView[] {
+  const now = Date.now()
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
+  const make = (id: string, name: string, minutes: number, status: ResponseStatus): ResponseView => ({
+    id,
+    signalId: 'design-sample',
+    responderId: `visitor-${id}`,
+    status,
+    createdAt: at(minutes),
+    responder: { id: `visitor-${id}`, name, avatarSeed: `sample${id}` },
+  })
+  return [
+    make('03', '晚风里的橘子', 6, 'accepted'),
+    make('07', '小林同学', 3, 'pending'),
+    make('11', '一只路过的鲸鱼', 0, 'pending'),
+    make('15', '阿杰', 12, 'declined'),
+  ]
+}
+
+/** /design 展示：回应方四种状态（可点）与发起方「想加入的人」（同意 / 婉拒只改本页，不接数据层） */
+function RespondDemo({ expiresAt }: { expiresAt: string }) {
+  const [rows, setRows] = useState(() => SAMPLE_JOIN_ROWS.map((row) => row.status))
+  const [responses, setResponses] = useState(sampleResponses)
+  const [loading, setLoading] = useState(false)
+  const pendingCount = responses.filter((item) => item.status !== 'declined').length
+  const summary = responseSummary(loading ? { status: 'loading' } : { status: 'ready', items: responses }, pendingCount)
+
+  return (
+    <>
+      <h3 className="mt-8 mb-2 text-sm font-medium">想加入（回应方：还没举手 / 等对方同意 / 对方已同意 / 这次没约上）</h3>
+      <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
+        {SAMPLE_JOIN_ROWS.map((row, i) => (
+          <li key={row.message}>
+            <SignalCard
+              variant="row"
+              showSlice={false}
+              slice={COFFEE_SLICE}
+              message={row.message}
+              landmark={row.landmark}
+              distance={row.distance}
+              need={2}
+              expiresAt={expiresAt}
+              demo
+              myResponse={rows[i] ?? null}
+              onJoin={() => setRows((prev) => prev.map((value, j) => (j === i ? 'pending' : value)))}
+            />
+          </li>
+        ))}
+      </ul>
+
+      <div className="mt-8 mb-2 flex items-center justify-between gap-3">
+        <h3 className="text-sm font-medium">想加入的人（发起方）</h3>
+        <Button
+          variant="text"
+          onClick={() => {
+            setResponses(sampleResponses())
+            setLoading(true)
+            setTimeout(() => setLoading(false), 1200)
+          }}
+        >
+          重置并看骨架
+        </Button>
+      </div>
+      <MySignalCard
+        slice="coffee"
+        note="下楼买杯咖啡，有人拼单吗"
+        placeLabel="3 号楼咖啡机旁"
+        need={2}
+        expiresAt={expiresAt}
+        responseCount={pendingCount}
+        statusText={summary}
+        showSlice={false}
+        onEnd={async () => {
+          toast('示例：不会真的结束')
+          return false
+        }}
+      >
+        <ResponderList
+          loading={loading}
+          skeletonRows={2}
+          items={responses}
+          onAct={async (kind, id) => {
+            setResponses((prev) =>
+              prev.map((item) => (item.id === id ? { ...item, status: kind === 'accept' ? 'accepted' : 'declined' } : item)),
+            )
+            return true
+          }}
+        />
+      </MySignalCard>
+      <div className="mt-3">
+        <MySignalCard
+          slice="coffee"
+          note="想加入的人没加载出来时"
+          placeLabel="3 号楼咖啡机旁"
+          need={1}
+          expiresAt={expiresAt}
+          responseCount={1}
+          showSlice={false}
+          onEnd={async () => false}
+        >
+          <ResponderList items={[]} failed onRetry={() => toast('示例：重试')} onAct={async () => false} />
+        </MySignalCard>
+      </div>
     </>
   )
 }

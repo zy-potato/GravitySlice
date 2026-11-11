@@ -12,9 +12,10 @@ export function SignalListSkeleton({ rows = 4 }: { rows?: number }) {
             <span className="h-4 w-3/5 rounded-full bg-subtle" />
             <span className="h-3 w-16 rounded-full bg-subtle" />
           </div>
-          <div className="mt-1 flex h-5 items-center justify-between gap-3">
+          {/* 元信息行右侧是 32 高的「想加入」胶囊（M3-1），骨架同高 */}
+          <div className="mt-1 flex h-8 items-center justify-between gap-3">
             <span className="h-3 w-1/2 rounded-full bg-subtle" />
-            <span className="h-3 w-10 rounded-full bg-subtle" />
+            <span className="h-8 w-18 rounded-full bg-subtle" />
           </div>
         </div>
       ))}

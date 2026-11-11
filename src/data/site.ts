@@ -173,6 +173,16 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     }
   }
 
+  /** 站点真实信号 M3-4 前没有 myResponse 字段，补 null（DATA §14.1） */
+  const withMine = <T extends SignalView>(signal: T): T => ({ ...signal, myResponse: signal.myResponse ?? null })
+
+  /** 本机演示库里还没有本人时（进入同步失败、或回访直接进入），从站点取资料补进去；取不到就抛原错误 */
+  async function ensureDemoViewer(visitorId: string): Promise<void> {
+    if ((await demo.getVisitor(visitorId)) !== null) return
+    const visitor = await call<Visitor | null>('GET', `/visitors/${seg(visitorId)}`, { as: visitorId, nullOn404: true })
+    if (visitor) await syncDemoVisitor(visitor)
+  }
+
   /** 把服务端的本人资料同步进 demo（演示信号查询与演示伙伴要用）；失败不影响结果 */
   async function syncDemoVisitor(visitor: Visitor): Promise<void> {
     try {
@@ -222,9 +232,11 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
           as: viewerId,
           body: { slice: query.slice, lat: origin.lat, lng: origin.lng, radius: query.radiusMeters },
         }),
-        demo.getNearbySignals(viewerId, snapped).catch((): NearbySignal[] => []),
+        ensureDemoViewer(viewerId)
+          .then(() => demo.getNearbySignals(viewerId, snapped))
+          .catch((): NearbySignal[] => []),
       ])
-      const merged = [...remote.items, ...local.filter((signal) => signal.isDemo)]
+      const merged = [...remote.items.map(withMine), ...local.filter((signal) => signal.isDemo)]
       merged.sort(
         (a, b) =>
           bandOrder[a.distanceBand] - bandOrder[b.distanceBand] ||
@@ -247,7 +259,7 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         need: input.need,
         ttlMinutes: input.ttlMinutes,
       }
-      return call<SignalView>('POST', '/signals', { as: visitorId, body })
+      return withMine(await call<SignalView>('POST', '/signals', { as: visitorId, body }))
     },
 
     async collapseSignal(visitorId, signalId) {
@@ -262,17 +274,19 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       } catch {
         // 本机查不到就问站点
       }
-      return call<SignalView | null>('GET', `/signals/${seg(signalId)}`, { as: viewerId, nullOn404: true })
+      const remote = await call<SignalView | null>('GET', `/signals/${seg(signalId)}`, { as: viewerId, nullOn404: true })
+      return remote && withMine(remote)
     },
 
     async listMySignals(visitorId) {
-      return (await call<{ items: SignalView[] }>('GET', '/me/signals', { as: visitorId })).items
+      return (await call<{ items: SignalView[] }>('GET', '/me/signals', { as: visitorId })).items.map(withMine)
     },
 
     // ---- M3：站点侧按 §11.4 发请求（现阶段服务端回 501 → not_implemented）；演示信号留在本机
 
     async respond(visitorId, signalId) {
       if (await isDemoSignal(visitorId, signalId)) {
+        await ensureDemoViewer(visitorId)
         const response = await demo.respond(visitorId, signalId)
         demoResponseIds.add(response.id)
         return response

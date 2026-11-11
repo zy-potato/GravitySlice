@@ -4,6 +4,7 @@ import { ChevronRight, MapPin } from 'lucide-react'
 import { MAX_ACTIVE_SIGNALS } from '@/data'
 import { locationLabelOf, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
+import { responseSummary, responsesFor } from '@/app/shell/useResponses'
 import { HowToPlay } from '@/components/HowToPlay'
 import { Countdown } from '@/components/SignalCard'
 import { SliceIcon } from '@/components/SliceIcon'
@@ -74,11 +75,12 @@ export function RightRail() {
 }
 
 /**
- * 右栏「我的当前信号」：全部进行中的信号（最多 MAX_ACTIVE_SIGNALS 条），点一行回到附近页并切到该切片（置顶卡片里可结束）。
+ * 右栏「我的当前信号」：全部进行中的信号（最多 MAX_ACTIVE_SIGNALS 条），点一行回到附近页并切到该切片（置顶卡片里可结束、
+ * 可处理想加入的人）。有人想加入时多一行摘要（「1 人等你回复」「已同意 1 人 · 1 人等你回复」，列表没加载出来时「n 人想加入」），与置顶卡片底栏同一口径；同意 / 婉拒只在卡片里做。
  * 没有时说明怎么发；只放入口，不在这里结束信号。
  */
 function MyLiveSignals() {
-  const { mySignals, slice, setSlice } = useShell()
+  const { mySignals, slice, setSlice, responses } = useShell()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const now = useNow()
@@ -101,12 +103,15 @@ function MyLiveSignals() {
         {live.map((signal) => {
           const name = sliceMeta(signal.slice).name
           const current = pathname === '/' && signal.slice === slice
+          const summary = responseSummary(responsesFor(responses, signal), signal.responseCount)
           return (
             <li key={signal.id}>
               <button
                 type="button"
                 aria-current={current ? 'true' : undefined}
-                aria-label={`我发起的「${name}」：${signal.note || signal.placeLabel}，在附近页查看`}
+                aria-label={`我发起的「${name}」：${signal.note || signal.placeLabel}${
+                  summary ? `，${summary}` : ''
+                }，在附近页查看`}
                 onClick={() => {
                   setSlice(signal.slice)
                   if (pathname !== '/') navigate('/')
@@ -119,6 +124,11 @@ function MyLiveSignals() {
                   <Countdown expiresAt={signal.expiresAt} />
                 </span>
                 <span className="block w-full truncate text-sm">{signal.note || signal.placeLabel}</span>
+                {summary ? (
+                  <span className="block text-xs font-medium tnum" data-testid="rail-response-count">
+                    {summary}
+                  </span>
+                ) : null}
               </button>
             </li>
           )

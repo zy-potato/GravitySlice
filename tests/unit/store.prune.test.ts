@@ -153,3 +153,63 @@ describe('§7.4 prune', () => {
     expect(store.listMySignals('owner').map((s) => s.id)).toEqual([next.id])
   })
 })
+
+describe('§14.4 prune visitorIds 连带清理回应者数据', () => {
+  it('删除回应者连带删除其 Response、MeetRoom、MeetMessage 与其提交的 Report；responseCount 减少', () => {
+    const { store, signal } = setup()
+    const r1 = store.respond('r1', signal.id)
+    store.respond('r2', signal.id)
+    const room = store.accept('owner', r1.id)
+    store.sendMeetMessage('r1', room.id, '我到了')
+    store.report('r1', { targetType: 'signal', targetId: signal.id, reason: 'x' })
+    store.report('r2', { targetType: 'signal', targetId: signal.id, reason: 'x' })
+    expect(store.getSignal('viewer', signal.id)?.responseCount).toBe(2)
+
+    store.prune({ visitorIds: ['r1'] })
+
+    // 信号本身与其他回应者不受影响
+    expect(store.getSignal('owner', signal.id)).not.toBeNull()
+    expect(store.getSignal('viewer', signal.id)?.responseCount).toBe(1)
+    expect(store.listResponses('owner', signal.id).map((r) => r.responder.id)).toEqual(['r2'])
+    // 房间与消息消失
+    expect(store.getMeetRoom('owner', signal.id)).toBeNull()
+    expect(() => store.listMeetMessages('owner', room.id)).toThrow(DataError)
+    // r1 的举报已清：r1 重建后再举报得到新记录，且 r2、r3 + 新 r1 才凑满 3 人
+    store.ensureVisitor({ id: 'r1', name: '重建的 r1', ageConfirmedAt: new Date(T0).toISOString() })
+    store.report('r3', { targetType: 'signal', targetId: signal.id, reason: 'x' })
+    expect(store.getSignal('owner', signal.id)?.status).toBe('active') // 若 r1 旧举报残留，此时已是 3 人下架
+    store.report('r1', { targetType: 'signal', targetId: signal.id, reason: 'x' })
+    expect(store.getSignal('owner', signal.id)?.status).toBe('removed')
+  })
+
+  it('被清理访客的回应记录也消失：重建同 id 后可重新举手得到全新记录', () => {
+    const { store, signal } = setup()
+    const old = store.respond('r1', signal.id)
+    store.prune({ visitorIds: ['r1'] })
+    store.ensureVisitor({ id: 'r1', name: '重建的 r1', ageConfirmedAt: new Date(T0).toISOString() })
+    expect(store.getSignal('r1', signal.id)?.myResponse).toBeNull()
+    const fresh = store.respond('r1', signal.id)
+    expect(fresh.id).not.toBe(old.id)
+    expect(fresh.status).toBe('pending')
+  })
+
+  it('幂等：重复 prune 同一批访客不报错、结果不变', () => {
+    const { store, signal } = setup()
+    const resp = store.respond('r1', signal.id)
+    store.accept('owner', resp.id)
+    store.respond('r2', signal.id)
+    store.prune({ visitorIds: ['r1'] })
+    const once = JSON.stringify({
+      list: store.listResponses('owner', signal.id),
+      room: store.getMeetRoom('owner', signal.id),
+      count: store.getSignal('owner', signal.id)?.responseCount,
+    })
+    expect(() => store.prune({ visitorIds: ['r1'] })).not.toThrow()
+    const twice = JSON.stringify({
+      list: store.listResponses('owner', signal.id),
+      room: store.getMeetRoom('owner', signal.id),
+      count: store.getSignal('owner', signal.id)?.responseCount,
+    })
+    expect(twice).toBe(once)
+  })
+})

@@ -1,14 +1,16 @@
-import { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { ChevronDown, CloudOff, MapPin, Radar } from 'lucide-react'
 import { toast } from 'sonner'
-import type { NearbySignal, RadiusMeters, SliceKey } from '@/data'
+import { DataError, data, type NearbySignal, type RadiusMeters, type ResponseStatus, type SliceKey } from '@/data'
 import { DEFAULT_PLACE } from '@/lib/location'
 import { placeDisplayName } from '@/lib/places'
 import { storage } from '@/app/storage'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
-import { createNearbyFeed, type FeedState } from '@/app/nearby/nearbyFeed'
+import { createNearbyFeed, type FeedState, type NearbyFeed } from '@/app/nearby/nearbyFeed'
 import { PINNED_TITLE_ID, locationLabelOf, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
+import { SignalResponders } from '@/app/shell/SignalResponders'
+import { responseSummary, responsesFor } from '@/app/shell/useResponses'
 import { Button } from '@/components/Button'
 import { DemoBanner } from '@/components/DemoBanner'
 import { EmptyState } from '@/components/EmptyState'
@@ -23,9 +25,37 @@ import { SliceBar } from '@/components/SliceBar'
 import { sliceMeta, sliceTabId } from '@/components/slices'
 import { SwitchRow } from '@/components/SwitchRow'
 import { useNow } from '@/components/useNow'
+import { VisitorAvatar } from '@/components/VisitorAvatar'
 
 const PANEL_ID = 'nearby-panel'
 const PENDING_HINT_DELAY_MS = 800
+
+/** 「想加入」成功后的本地状态：在 after 号及更早的查询结果上生效，之后发出的查询以数据层为准（DATA §14.5） */
+interface JoinMark {
+  status: ResponseStatus
+  after: number
+}
+
+/** 回应方：「想加入」失败的轻提示（DATA §14.3 / §14.5） */
+function respondErrorText(error: unknown): string {
+  if (!(error instanceof DataError)) return '没举上手，请稍后重试'
+  switch (error.code) {
+    case 'not_implemented':
+      return '这条信号暂时还不能回应'
+    case 'conflict':
+      return '这条信号刚刚结束了'
+    case 'not_found':
+      return '这条信号已经不在了'
+    default:
+      return error.reason
+  }
+}
+
+/** 列表里这条信号上「我的回应」：本地刚举手的状态优先，直到有更新的查询结果 */
+function myResponseOf(signal: NearbySignal, marks: ReadonlyMap<string, JoinMark>, ticket: number): ResponseStatus | null {
+  const mark = marks.get(signal.id)
+  return mark && ticket <= mark.after ? mark.status : signal.myResponse
+}
 
 /**
  * 附近（`/`，原「引力广场」）：切片栏 + 半径 + 附近信号列表。
@@ -40,6 +70,7 @@ export function NearbyPage() {
 
   const [feed] = useState(() => createNearbyFeed((reason) => toast.error(reason, { id: 'nearby-error' })))
   const feedState = useSyncExternalStore(feed.subscribe, feed.getSnapshot)
+  const { marks, joining, join, announcement } = useJoin(visitorId, feed, feedState)
   const originLat = origin?.point.lat
   const originLng = origin?.point.lng
 
@@ -131,7 +162,15 @@ export function NearbyPage() {
         onRadiusChange={setRadius}
         onRetry={feed.retry}
         onShowDemo={() => changeDemoShown(true)}
+        marks={marks}
+        joining={joining}
+        onJoin={join}
       />
+
+      {/* 等待中的回应有了结果：同意由轻提示播报（sonner 自带读屏通知），婉拒只在这里告诉读屏，不弹提示 */}
+      <p className="sr-only" aria-live="polite">
+        {announcement}
+      </p>
 
       <section className="mt-8 px-4">
         <div className="overflow-hidden rounded-card bg-surface">
@@ -150,7 +189,7 @@ export function NearbyPage() {
  * 置顶在列表之上（不进 #nearby-panel，计数只算别人的）。每切片至多 1 条；倒计时归零即隐藏。
  */
 function MyPinnedSignal({ slice }: { slice: SliceKey }) {
-  const { mySignals, endSignal } = useShell()
+  const { mySignals, endSignal, responses } = useShell()
   const now = useNow()
   const reduceMotion = useReducedMotion()
   const mine = signalsOf(mySignals).find((signal) => signal.slice === slice && isLive(signal, now))
@@ -177,9 +216,13 @@ function MyPinnedSignal({ slice }: { slice: SliceKey }) {
             need={mine.need}
             expiresAt={mine.expiresAt}
             responseCount={mine.responseCount}
+            statusText={responseSummary(responsesFor(responses, mine), mine.responseCount)}
             showSlice={false}
+            signalId={mine.id}
             onEnd={() => endSignal(mine.id)}
-          />
+          >
+            <SignalResponders signal={mine} />
+          </MySignalCard>
         </motion.section>
       ) : null}
     </AnimatePresence>
@@ -196,13 +239,28 @@ interface LiveFeedProps {
   onRadiusChange: (radius: RadiusMeters) => void
   onRetry: () => void
   onShowDemo: () => void
+  marks: ReadonlyMap<string, JoinMark>
+  joining: ReadonlySet<string>
+  onJoin: (signal: NearbySignal) => void
 }
 
 /**
  * 计数行 + 列表面板。订阅共享时钟：倒计时归零的信号立即从展示层移除（数据层仍按惰性过期，下次查询落库），
  * 当前切片因此变空就进入空状态。时钟每秒只让本组件重渲染，行组件靠 memo 跳过。
  */
-function LiveFeed({ state, slice, radius, scope, demoHidden, onRadiusChange, onRetry, onShowDemo }: LiveFeedProps) {
+function LiveFeed({
+  state,
+  slice,
+  radius,
+  scope,
+  demoHidden,
+  onRadiusChange,
+  onRetry,
+  onShowDemo,
+  marks,
+  joining,
+  onJoin,
+}: LiveFeedProps) {
   const now = useNow()
   const reduceMotion = useReducedMotion()
   const live = useMemo<FeedState>(() => {
@@ -245,6 +303,9 @@ function LiveFeed({ state, slice, radius, scope, demoHidden, onRadiusChange, onR
             onRetry={onRetry}
             onWiden={() => onRadiusChange(radius < 5000 ? 5000 : CITY_RADIUS)}
             onShowDemo={onShowDemo}
+            marks={marks}
+            joining={joining}
+            onJoin={onJoin}
           />
         </motion.div>
       </section>
@@ -260,9 +321,12 @@ interface FeedBodyProps {
   onRetry: () => void
   onWiden: () => void
   onShowDemo: () => void
+  marks: ReadonlyMap<string, JoinMark>
+  joining: ReadonlySet<string>
+  onJoin: (signal: NearbySignal) => void
 }
 
-function FeedBody({ state, slice, radius, demoHidden, onRetry, onWiden, onShowDemo }: FeedBodyProps) {
+function FeedBody({ state, slice, radius, demoHidden, onRetry, onWiden, onShowDemo, marks, joining, onJoin }: FeedBodyProps) {
   const { openCompose } = useShell()
   if (state.status === 'loading') return <SignalListSkeleton />
 
@@ -328,10 +392,18 @@ function FeedBody({ state, slice, radius, demoHidden, onRetry, onWiden, onShowDe
     )
   }
 
-  return <SignalList signals={state.signals} />
+  return <SignalList signals={state.signals} ticket={state.ticket} marks={marks} joining={joining} onJoin={onJoin} />
 }
 
-function SignalList({ signals }: { signals: NearbySignal[] }) {
+interface SignalListProps {
+  signals: NearbySignal[]
+  ticket: number
+  marks: ReadonlyMap<string, JoinMark>
+  joining: ReadonlySet<string>
+  onJoin: (signal: NearbySignal) => void
+}
+
+function SignalList({ signals, ticket, marks, joining, onJoin }: SignalListProps) {
   const reduceMotion = useReducedMotion()
   return (
     <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
@@ -342,7 +414,12 @@ function SignalList({ signals }: { signals: NearbySignal[] }) {
             exit={{ opacity: 0 }}
             transition={{ duration: reduceMotion ? 0 : 0.16, ease: [0.23, 1, 0.32, 1] }}
           >
-            <SignalRow signal={signal} />
+            <SignalRow
+              signal={signal}
+              myResponse={myResponseOf(signal, marks, ticket)}
+              joining={joining.has(signal.id)}
+              onJoin={onJoin}
+            />
           </motion.li>
         ))}
       </AnimatePresence>
@@ -350,11 +427,22 @@ function SignalList({ signals }: { signals: NearbySignal[] }) {
   )
 }
 
-const SignalRow = memo(function SignalRow({ signal }: { signal: NearbySignal }) {
+interface SignalRowProps {
+  signal: NearbySignal
+  myResponse: ResponseStatus | null
+  joining: boolean
+  onJoin: (signal: NearbySignal) => void
+}
+
+const SignalRow = memo(function SignalRow({ signal, myResponse, joining, onJoin }: SignalRowProps) {
   return (
     <SignalCard
       variant="row"
       showSlice={false}
+      signalId={signal.id}
+      myResponse={myResponse}
+      joining={joining}
+      onJoin={() => onJoin(signal)}
       slice={sliceMeta(signal.slice)}
       message={signal.note || signal.placeLabel}
       landmark={signal.note ? signal.placeLabel : undefined}
@@ -365,3 +453,69 @@ const SignalRow = memo(function SignalRow({ signal }: { signal: NearbySignal }) 
     />
   )
 })
+
+/**
+ * 回应方「想加入」（DATA §14.5）：点了立刻显示「等对方同意」，请求中挡住重复点击；成功后记下本地状态并补查一次，
+ * 之后靠附近列表的 15 秒轮询更新为同意 / 婉拒；失败按 code 轻提示并退回原状态（结束、不存在时顺手刷新列表）。
+ * 等待中的回应有了结果：同意弹轻提示（带对方头像），婉拒只给读屏一句话，行内都会显示新状态。
+ */
+function useJoin(visitorId: string, feed: NearbyFeed, feedState: FeedState) {
+  const [marks, setMarks] = useState<ReadonlyMap<string, JoinMark>>(() => new Map())
+  const [joining, setJoining] = useState<ReadonlySet<string>>(() => new Set())
+  const inFlight = useRef(new Set<string>())
+  const [announcement, setAnnouncement] = useState('')
+  /** 每条信号上次看到的「我的回应」：只有从「等待中」变成同意 / 婉拒才提示 */
+  const seen = useRef(new Map<string, ResponseStatus | null>())
+  const marksRef = useRef(marks)
+  useEffect(() => {
+    marksRef.current = marks
+  }, [marks])
+
+  useEffect(() => {
+    if (feedState.status !== 'ready') return
+    for (const signal of feedState.signals) {
+      const now = myResponseOf(signal, marksRef.current, feedState.ticket)
+      const before = seen.current.get(signal.id)
+      seen.current.set(signal.id, now)
+      if (before !== 'pending') continue
+      const name = signal.initiator.name
+      if (now === 'accepted') {
+        toast(`${name}同意你加入了`, {
+          id: `join-accepted-${signal.id}`,
+          icon: <VisitorAvatar seed={signal.initiator.avatarSeed} size={20} />,
+          // 长代号会折成两行，用卡片圆角而不是胶囊（design 中-2）
+          style: { borderRadius: 'var(--radius-card)' },
+        })
+      } else if (now === 'declined') {
+        setAnnouncement(`${name}这次没同意，可以再举手`)
+      }
+    }
+  }, [feedState])
+
+  const join = useCallback(
+    async (signal: NearbySignal) => {
+      if (inFlight.current.has(signal.id)) return
+      inFlight.current.add(signal.id)
+      setJoining(new Set(inFlight.current))
+      const before = seen.current.get(signal.id) ?? signal.myResponse
+      seen.current.set(signal.id, 'pending')
+      try {
+        const response = await data.respond(visitorId, signal.id)
+        setMarks((prev) => new Map(prev).set(signal.id, { status: response.status, after: feed.currentTicket() }))
+        seen.current.set(signal.id, response.status)
+        feed.refresh()
+      } catch (error) {
+        seen.current.set(signal.id, before)
+        toast.error(respondErrorText(error), { id: 'respond-error' })
+        const code = error instanceof DataError ? error.code : undefined
+        if (code === 'conflict' || code === 'not_found') feed.refresh()
+      } finally {
+        inFlight.current.delete(signal.id)
+        setJoining(new Set(inFlight.current))
+      }
+    },
+    [visitorId, feed],
+  )
+
+  return { marks, joining, join, announcement }
+}

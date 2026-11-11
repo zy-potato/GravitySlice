@@ -114,6 +114,8 @@ export interface SignalView {
   status: SignalStatus
   isDemo: boolean
   responseCount: number
+  /** 查看者本人在这条信号上的回应状态；无记录或本人信号为 null（DATA §14.1） */
+  myResponse: ResponseStatus | null
   expiresAt: string
   endedAt: string | null
   createdAt: string
@@ -371,15 +373,22 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     return { id: visitorId, name: '未知访客', avatarSeed: visitorId }
   }
 
-  function responseCountOf(signalId: string): number {
+  function responseCountOf(signalId: string, initiatorId?: string): number {
     let count = 0
     for (const response of responses.values()) {
-      if (response.signalId === signalId && response.status !== 'declined') count += 1
+      if (response.signalId !== signalId || response.status === 'declined') continue
+      if (initiatorId !== undefined && isBlocked(initiatorId, response.responderId)) continue
+      count += 1
     }
     return count
   }
 
-  function toView(signal: Signal): SignalView {
+  function myResponseOf(signal: Signal, viewerId: string | undefined): ResponseStatus | null {
+    if (viewerId === undefined || viewerId === signal.visitorId) return null
+    return findResponse(signal.id, viewerId)?.status ?? null
+  }
+
+  function toView(signal: Signal, viewerId?: string): SignalView {
     const initiator = visitors.get(signal.visitorId)
     return {
       id: signal.id,
@@ -391,7 +400,8 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       ttlMinutes: signal.ttlMinutes,
       status: signal.status,
       isDemo: signal.isDemo,
-      responseCount: responseCountOf(signal.id),
+      responseCount: responseCountOf(signal.id, signal.visitorId),
+      myResponse: myResponseOf(signal, viewerId),
       expiresAt: signal.expiresAt,
       endedAt: signal.endedAt,
       createdAt: signal.createdAt,
@@ -420,7 +430,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
 
   function requireSignal(signalId: string): Signal {
     const signal = signals.get(signalId)
-    if (!signal) throw new DataError('信号不存在')
+    if (!signal) throw new DataError('信号不存在', 'not_found')
     return signal
   }
 
@@ -592,7 +602,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
         if (!inBoundingBox(signal.latGrid, signal.lngGrid, box)) continue
         const meters = haversineMeters(origin.lat, origin.lng, signal.latGrid, signal.lngGrid)
         if (meters > query.radiusMeters) continue
-        result.push({ ...toView(signal), distanceBand: distanceBand(meters) })
+        result.push({ ...toView(signal, viewerId), distanceBand: distanceBand(meters) })
       }
       result.sort(
         (a, b) =>
@@ -650,7 +660,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       requireVisitor(visitorId)
       const signal = requireSignal(signalId)
       if (signal.visitorId !== visitorId) throw new DataError('只能结束自己发起的信号')
-      if (signal.status !== 'active') throw new DataError('该信号已经结束')
+      if (signal.status !== 'active') throw new DataError('该信号已经结束', 'conflict')
       signal.status = 'collapsed'
       signal.endedAt = iso()
     },
@@ -663,7 +673,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
         if (signal.status === 'removed') return null
         if (isBlocked(viewerId, signal.visitorId)) return null
       }
-      return toView(signal)
+      return toView(signal, viewerId)
     },
 
     listMySignals(visitorId: string): SignalView[] {
@@ -681,10 +691,10 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       expireOverdue()
       requireAdult(requireVisitor(visitorId))
       const signal = requireSignal(signalId)
-      if (signal.visitorId === visitorId) throw new DataError('不能回应自己发起的信号')
-      if (isBlocked(visitorId, signal.visitorId)) throw new DataError('双方存在拉黑关系，无法回应')
-      if (signal.status === 'removed') throw new DataError('该信号不可用')
-      if (signal.status !== 'active') throw new DataError('该信号已经结束')
+      if (signal.visitorId === visitorId) throw new DataError('不能回应自己发起的信号', 'forbidden')
+      if (isBlocked(visitorId, signal.visitorId)) throw new DataError('双方存在拉黑关系，无法回应', 'forbidden')
+      if (signal.status === 'removed') throw new DataError('该信号不可用', 'not_found')
+      if (signal.status !== 'active') throw new DataError('该信号已经结束', 'conflict')
       const existing = findResponse(signalId, visitorId)
       if (existing) {
         // 幂等：pending/accepted 原样返回；declined 允许重新举手
@@ -709,10 +719,11 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       expireOverdue()
       requireVisitor(viewerId)
       const signal = requireSignal(signalId)
-      if (signal.visitorId !== viewerId) throw new DataError('只有发起人能查看回应列表')
+      if (signal.visitorId !== viewerId) throw new DataError('只有发起人能查看回应列表', 'forbidden')
       const result: ResponseView[] = []
       for (const response of responses.values()) {
         if (response.signalId !== signalId) continue
+        if (isBlocked(signal.visitorId, response.responderId)) continue
         const responder = visitors.get(response.responderId)
         result.push({
           ...response,
@@ -726,12 +737,12 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     accept(visitorId: string, responseId: string): MeetRoom {
       expireOverdue()
       const response = responses.get(responseId)
-      if (!response) throw new DataError('回应记录不存在')
+      if (!response) throw new DataError('回应记录不存在', 'not_found')
       const signal = requireSignal(response.signalId)
-      if (signal.visitorId !== visitorId) throw new DataError('只有发起人能处理回应')
-      if (isBlocked(visitorId, response.responderId)) throw new DataError('双方存在拉黑关系，无法同意加入')
-      if (signal.status !== 'active') throw new DataError('信号已结束，无法再同意加入')
-      if (response.status === 'declined') throw new DataError('该回应已被婉拒，无法再同意')
+      if (signal.visitorId !== visitorId) throw new DataError('只有发起人能处理回应', 'forbidden')
+      if (isBlocked(visitorId, response.responderId)) throw new DataError('双方存在拉黑关系，无法同意加入', 'forbidden')
+      if (signal.status !== 'active') throw new DataError('信号已结束，无法再同意加入', 'conflict')
+      if (response.status === 'declined') throw new DataError('该回应已被婉拒，无法再同意', 'conflict')
       const existingRoom = findRoom(response.signalId, response.responderId)
       if (response.status === 'accepted' && existingRoom) return { ...existingRoom }
       response.status = 'accepted'
@@ -750,10 +761,10 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     decline(visitorId: string, responseId: string): Response {
       expireOverdue()
       const response = responses.get(responseId)
-      if (!response) throw new DataError('回应记录不存在')
+      if (!response) throw new DataError('回应记录不存在', 'not_found')
       const signal = requireSignal(response.signalId)
-      if (signal.visitorId !== visitorId) throw new DataError('只有发起人能处理回应')
-      if (response.status === 'accepted') throw new DataError('该回应已被同意，无法再婉拒')
+      if (signal.visitorId !== visitorId) throw new DataError('只有发起人能处理回应', 'forbidden')
+      if (response.status === 'accepted') throw new DataError('该回应已被同意，无法再婉拒', 'conflict')
       response.status = 'declined'
       return { ...response }
     },
@@ -866,11 +877,11 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       const visitorIds = new Set(input.visitorIds ?? [])
       for (const id of signalIds) signals.delete(id)
       for (const [id, response] of responses) {
-        if (signalIds.has(response.signalId)) responses.delete(id)
+        if (signalIds.has(response.signalId) || visitorIds.has(response.responderId)) responses.delete(id)
       }
       const roomIds = new Set<string>()
       for (const [id, room] of rooms) {
-        if (signalIds.has(room.signalId)) {
+        if (signalIds.has(room.signalId) || visitorIds.has(room.responderId)) {
           roomIds.add(id)
           rooms.delete(id)
         }
@@ -884,7 +895,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       }
       for (const [id, report] of reports) {
         const targets = report.targetType === 'signal' ? signalIds : visitorIds
-        if (targets.has(report.targetId)) reports.delete(id)
+        if (targets.has(report.targetId) || visitorIds.has(report.reporterId)) reports.delete(id)
       }
     },
 

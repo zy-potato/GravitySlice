@@ -149,6 +149,7 @@ export interface SignalView {
   status: SignalStatus
   isDemo: boolean
   responseCount: number           // 非 declined 的回应数
+  myResponse: ResponseStatus | null   // 查看者本人对这条信号的回应状态，见 §14.1（M3-1 新增）
   expiresAt: string
   endedAt: string | null
   createdAt: string
@@ -355,7 +356,7 @@ export interface MemoryStorePrune {
 - 移除指定信号（连带其 `Response`/`MeetRoom`/`MeetMessage`/指向它的 `Report`）与指定访客（连带其 `Block`、指向它的 `Report`）。
 - 不存在的 id 静默忽略，重复调用结果一致（幂等）。
 - 2026-11-07 已在 `src/data/store.ts` 落地（此前仅有文档），`createMemoryStore` 返回类型为 `DataStore & MemoryStorePrune`。
-- **M3 前待定**：按本节字面，prune 访客不连带删除「该访客作为回应者」的 `Response`/`MeetRoom`。演示伙伴回应真实信号后若清理演示数据，会留下 responder 不存在的回应（显示「未知访客」且计入 `responseCount`）。M3 契约需补：prune 访客时连带删除其 Response、MeetRoom 及消息，以及该访客自己提交的 Report（code 审查 L-7）。
+- 2026-11-12（M3-1）：prune 访客时连带删除其作为回应者的 `Response`、`MeetRoom`、`MeetMessage` 及其提交的 `Report`，见 §14.4（原「M3 前待定」项，code 审查 L-7）。prune 访客不删除以该访客为发起人的信号；要删信号须同时传 `signalIds`。
 - 界面不得调用 `seed`/`prune`：由 eslint `no-restricted-syntax` 规则在 `src/app/**`、`src/components/**` 强制（code 审查 L-3）。
 - 只供 `src/demo`（隐藏演示数据、切换原点重生成）与 `tests/**` 使用；**界面代码不得调用**，界面只依赖 `DataStore` 接口。
 - `src/data/index.ts` 的单例 `store` 类型即 `DataStore & MemoryStorePrune`；`src/demo` 通过可选 `store` 参数接收，缺省用单例。
@@ -813,3 +814,42 @@ export function configureData(api: DataApi): void  // 切换当前实现
 - **code 审查 C-2（2026-11-11，负责人定，修订 §13.4 触发条件）**：「进入」时的部署类失败也退回本机演示——`ensureVisitor` 被 `forbidden`（Origin 被拒）；或因 `unauthorized` 换了全新身份后再次进入仍 `unauthorized`（平台去掉了身份头）。提示用「没能连上，先带你看演示」。进入之后的 401 仍按 §11.2 第 5 步。
 - **code 审查 C-1**：401 监听只在「storage 里的 id 等于本页当前身份 id」时才清身份；首屏阶段不处理迟到的 401。
 - **Qoder 实测（2026-11-12）**：前端 `baseUrl` 为 `/functions/v1/app/api`（网关不转发 `/api/*`；§11.4、§13.3 里写的 `/api` 指函数内的路由前缀）；`EXTRA_ALLOWED_HOSTS` 已填站点公网域名。本地 Vite 代理同时转发 `/api` 与 `/functions/v1/app`。
+
+## 14. M3-1 接口契约：回应流转（2026-11-12，负责人）
+
+> 范围：local 模式（内存实现）下「想加入 → 同意/婉拒」。`respond`/`listResponses`/`accept`/`decline` 的行为、幂等与错误文案沿用 §2.1，不改。站点后端的回应路由仍是 501，留到 M3-4；接头房间页留到 M3-2；演示伙伴留到 M3-3。
+
+### 14.1 `SignalView.myResponse`（backend）
+
+- 类型 `ResponseStatus | null`。查看者在这条信号上有 `Response` 记录 → 该记录的 `status`；没有记录、或查看者就是发起人 → `null`。
+- 只反映查看者本人：`getNearbySignals(viewerId, …)`、`getSignal(viewerId, …)` 按 `viewerId` 填；`emitSignal`、`listMySignals` 返回的是本人信号，恒为 `null`。任何接口都不返回别人的回应状态（别人的回应只有发起人经 `listResponses` 能看）。
+- 站点适配器（`src/data/site.ts`）：站点返回的真实信号在 M3-4 前没有这个字段，适配器补 `null`；演示信号取本机内存实现的值。
+
+### 14.2 `listResponses` 排序与内容（backend）
+
+- 按 `createdAt` 升序（先举手的在前）；`declined` 的也返回，由界面决定怎么摆。`declined` 后再次举手的记录，`createdAt` 更新为再次举手的时间。
+- 双向拉黑的回应者不出现在列表里，也不计入 `responseCount`。
+- `ResponseView` 不含坐标，`responder` 只有 `VisitorPublic` 三个字段。
+
+### 14.3 错误码（backend；内存实现填 `DataError.code`，文案不变）
+
+| 场景 | code |
+| --- | --- |
+| 回应自己的信号、拉黑、不是发起人却处理回应 | `forbidden` |
+| 信号已结束、回应已被婉拒不能同意、已被同意不能婉拒 | `conflict` |
+| 信号或回应不存在、信号不可用（`removed`） | `not_found` |
+| 站点模式回应真实信号（M3-4 前） | `not_implemented`（现状，不改） |
+
+`DataError.code` 的联合类型里已有的值直接用；缺 `conflict`/`not_found` 时补上，并在 §13.1 的表里登记。
+
+### 14.4 `prune` 访客的连带清理（backend，补 §7.4 的待定项）
+
+`prune({ visitorIds })` 连带删除该访客作为回应者的 `Response`、对应 `MeetRoom` 及其 `MeetMessage`，以及该访客提交的 `Report`。被清理访客的回应不再计入 `responseCount`。幂等。
+
+### 14.5 界面调用约定（frontend）
+
+- 回应方：点「想加入」调 `data.respond`，成功后立刻把这条信号的 `myResponse` 置为 `pending`（不等下一次轮询）；之后靠附近列表现有的 15 秒轮询更新为 `accepted`/`declined`。`declined` 时可以再点一次「想加入」。
+- 发起方：本人进行中的信号 `responseCount > 0` 时调 `data.listResponses`，跟随现有「我的信号」轮询刷新；同意调 `data.accept`、婉拒调 `data.decline`，成功后就地更新这一行，失败按 `error.code` 给轻提示并重新拉列表。按钮在请求中禁用，防重复提交。
+- `accept` 返回的 `MeetRoom` 本轮不用（没有房间页）；双方只显示「已同意」，不放进不去的入口。
+- `not_implemented`：轻提示「这条信号暂时还不能回应」，不改 `myResponse`。
+- 界面不得出现别人的回应状态；回应方看不到还有谁举了手，只看得到 `responseCount`。
