@@ -7,7 +7,6 @@ import {
   NEARBY_LIMIT,
   type EmitField,
   type EnsureVisitorInput,
-  type MeetMessage,
   type MeetRoom,
   type NearbySignal,
   type Response as SignalResponse,
@@ -43,6 +42,7 @@ const REASON = {
   rateLimited: '现在人有点多，稍后再试',
   network: '没能连上，请稍后重试',
   badLocation: '定位坐标无效，请重新定位或手动选择地标',
+  roomNotFound: '接头房间不存在',
 }
 
 const EMIT_FIELDS: readonly string[] = ['slice', 'note', 'placeLabel', 'need', 'ttl', 'place'] satisfies EmitField[]
@@ -171,6 +171,31 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     } catch {
       return false
     }
+  }
+
+  /**
+   * 本机演示库里有这间房 = 演示房间（站点模式下本机库只有演示信号）。
+   * 只看「有没有」，不看「当前能不能看」：拉黑后 getMeetRoomById 返回 null，不能拿它判断；
+   * 本机实现的错误码可区分——not_found 是本机没有，forbidden（拉黑或非双方）是本机有。
+   */
+  async function isDemoRoom(visitorId: string, roomId: string): Promise<boolean> {
+    if (demoRoomIds.has(roomId)) return true
+    try {
+      await demo.listMeetMessages(visitorId, roomId)
+    } catch (e) {
+      if (!(e instanceof DataError) || e.code !== 'forbidden') return false
+    }
+    demoRoomIds.add(roomId)
+    return true
+  }
+
+  /**
+   * M3-4 前站点没有房间路由，真实信号也不产生房间：本机演示库里找不到的房间一律按不存在处理，不发请求。
+   * 这样演示库丢失（刷新后内存库为空，M4-1 才持久化）时，演示房间的 id 与消息正文也不会发到站点。
+   * M3-4 接入 /rooms/:id/messages 时，站点分支只能对「确认不是演示房间」的 id 打开。
+   */
+  function roomNotFound(): DataError {
+    return new DataError(REASON.roomNotFound, 'not_found')
   }
 
   /** 站点真实信号 M3-4 前没有 myResponse 字段，补 null（DATA §14.1） */
@@ -326,14 +351,30 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       return call<MeetRoom | null>('GET', `/signals/${seg(signalId)}/room`, { as: visitorId, nullOn404: true })
     },
 
+    // M3-4 前只返回本机演示库里的房间（访客回应演示信号产生的），不发网络请求（DATA §15.2）
+    async getMeetRoomById(visitorId, roomId) {
+      const room = await demo.getMeetRoomById(visitorId, roomId)
+      if (!room?.isDemo) return null
+      demoRoomIds.add(room.id)
+      return room
+    },
+
+    async listMyMeetRooms(visitorId) {
+      // 本机演示库里还没有本人 → 不可能有演示房间；不为此去站点补资料
+      if ((await demo.getVisitor(visitorId)) === null) return []
+      const rooms = (await demo.listMyMeetRooms(visitorId)).filter((room) => room.isDemo)
+      for (const room of rooms) demoRoomIds.add(room.id)
+      return rooms
+    },
+
     async listMeetMessages(visitorId, roomId) {
-      if (demoRoomIds.has(roomId)) return demo.listMeetMessages(visitorId, roomId)
-      return (await call<{ items: MeetMessage[] }>('GET', `/rooms/${seg(roomId)}/messages`, { as: visitorId })).items
+      if (await isDemoRoom(visitorId, roomId)) return demo.listMeetMessages(visitorId, roomId)
+      throw roomNotFound()
     },
 
     async sendMeetMessage(visitorId, roomId, text) {
-      if (demoRoomIds.has(roomId)) return demo.sendMeetMessage(visitorId, roomId, text)
-      return call<MeetMessage>('POST', `/rooms/${seg(roomId)}/messages`, { as: visitorId, body: { text } })
+      if (await isDemoRoom(visitorId, roomId)) return demo.sendMeetMessage(visitorId, roomId, text)
+      throw roomNotFound()
     },
 
     async report(visitorId, input) {

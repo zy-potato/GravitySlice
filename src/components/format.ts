@@ -63,3 +63,31 @@ export function formatRecordTime(iso: string, now: number = Date.now()): string 
   if (date.getFullYear() === today.getFullYear()) return `${date.getMonth() + 1}月${date.getDate()}日 ${hhmm}`
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
 }
+
+/**
+ * 「消息」页每间房的最近动静：<1 分钟「刚刚」，<1 小时「N 分钟前」，<24 小时「N 小时前」，
+ * 再早：今年「11月8日」，往年「2025年11月8日」。按本机时区
+ */
+export function formatActivityAgo(iso: string, now: number): string {
+  const minutes = Math.floor(Math.max(0, now - Date.parse(iso)) / 60_000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟前`
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} 小时前`
+  const date = new Date(iso)
+  const md = `${date.getMonth() + 1}月${date.getDate()}日`
+  return date.getFullYear() === new Date(now).getFullYear() ? md : `${date.getFullYear()}年${md}`
+}
+
+/** 接头房间里的时间分隔：今天「14:20」，其余「11月8日 14:20」。按本机时区 */
+export function formatMessageTime(iso: string, now: number = Date.now()): string {
+  const date = new Date(iso)
+  const hhmm = `${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}`
+  if (date.toDateString() === new Date(now).toDateString()) return hhmm
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${hhmm}`
+}
+
+/** 只显示「时:分」，如只读倒计时的截止时刻 */
+export function formatClock(iso: string): string {
+  const date = new Date(iso)
+  return `${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}`
+}

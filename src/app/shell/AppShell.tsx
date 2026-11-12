@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { useEffect, useRef, type ReactNode } from 'react'
+import { Link, NavLink, Outlet, useLocation, useMatch } from 'react-router-dom'
 import { Images, MessageCircle, Plus, Radar, type LucideIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { useDataMode } from '@/app/dataMode'
@@ -40,6 +40,28 @@ function NavIcon({ icon: Icon, active }: { icon: LucideIcon | null; active: bool
   )
 }
 
+interface RailLinkProps {
+  to: string
+  /** 接头房间里：房间属于「消息」分区，「消息」项算当前项（DESIGN §4） */
+  inRoom: boolean
+  className: (active: boolean) => string
+  children: (active: boolean) => ReactNode
+}
+
+/**
+ * 侧栏导航项（平板、电脑）。不用 NavLink：它只在路径完全匹配时给 aria-current，
+ * 而房间页 `/meet/:id` 要把「消息」标为当前项。
+ */
+function RailLink({ to, inRoom, className, children }: RailLinkProps) {
+  const matched = useMatch({ path: to, end: true }) !== null
+  const active = matched || (inRoom && to === '/messages')
+  return (
+    <Link to={to} aria-current={active ? 'page' : undefined} className={className(active)}>
+      {children(active)}
+    </Link>
+  )
+}
+
 const press = 'transition-[transform,background-color,color] duration-press ease-soft active:scale-[0.97]'
 
 /**
@@ -54,6 +76,8 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
   const { pathname } = useLocation()
   const localOnly = useDataMode() === 'fallback'
   const prevPath = useRef<string | null>(null)
+  // 接头房间：手机上收起底部标签栏与「发起」，输入区贴底（DESIGN §8.1）；页面自己留安全区
+  const inRoom = pathname.startsWith('/meet/')
 
   // 换页：回到顶部，焦点交给新页面的 h1（读屏会念出页面名）；刚从首屏进入时同样接住焦点。
   // 按「上一次路径」判断而不是「挂载过没有」：StrictMode 下 effect 重跑时路径没变，直接跳过，不会刷新就抢焦点。
@@ -74,12 +98,16 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
       >
         跳到页面内容
       </a>
-      <TabletRail />
-      <DesktopRail localOnly={localOnly} />
+      <TabletRail inRoom={inRoom} />
+      <DesktopRail localOnly={localOnly} inRoom={inRoom} />
       <main
         id="main-content"
         tabIndex={-1}
-        className="min-w-0 pb-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+var(--site-badge-reserve)+80px)] outline-none md:pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+80px)] md:pl-20 lg:pl-0"
+        className={cx(
+          'min-w-0 outline-none md:pl-20 lg:pl-0',
+          !inRoom &&
+            'pb-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+var(--site-badge-reserve)+80px)] md:pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+80px)]',
+        )}
       >
         <div className="mx-auto w-full max-w-[600px]">
           {/* 退回本机演示时的常驻说明：<1024 在内容列最上方，电脑在左栏「发起」下方（DESIGN §8） */}
@@ -88,7 +116,7 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
         </div>
       </main>
       <RightRail />
-      <MobileTabBar />
+      {inRoom ? null : <MobileTabBar />}
     </div>
   )
 }
@@ -152,7 +180,7 @@ function MobileTabBar() {
 }
 
 /** 平板：左侧 80px 图标栏（图标 + 13px 小字），发起为圆形主按钮 */
-function TabletRail() {
+function TabletRail({ inRoom }: { inRoom: boolean }) {
   const { openCompose } = useShell()
   return (
     <div className="fixed inset-y-0 left-0 z-30 hidden w-20 flex-col items-center border-r border-line bg-bg pt-6 md:flex lg:hidden">
@@ -168,24 +196,24 @@ function TabletRail() {
         <ul className="flex flex-col gap-1">
           {NAV.map(({ to, label, icon }) => (
             <li key={to}>
-              <NavLink
+              <RailLink
                 to={to}
-                end
-                className={({ isActive }) =>
+                inRoom={inRoom}
+                className={(active) =>
                   cx(
                     'focus-ring flex w-16 flex-col items-center gap-1 rounded-card py-2 text-xs',
                     press,
-                    isActive ? 'bg-subtle font-medium text-text' : 'text-text-secondary hover:text-text',
+                    active ? 'bg-subtle font-medium text-text' : 'text-text-secondary hover:text-text',
                   )
                 }
               >
-                {({ isActive }) => (
+                {(active) => (
                   <>
-                    <NavIcon icon={icon} active={isActive} />
+                    <NavIcon icon={icon} active={active} />
                     {label}
                   </>
                 )}
-              </NavLink>
+              </RailLink>
             </li>
           ))}
         </ul>
@@ -210,7 +238,7 @@ function TabletRail() {
  * 电脑：左栏 品牌标识 + 四项导航 + 发起；整栏吸顶，最下面是本人身份条。
  * 身份条底边留 24px +「站点标识预留」，标识若落在左下角，只调 --site-badge-reserve 即可让开。
  */
-function DesktopRail({ localOnly }: { localOnly: boolean }) {
+function DesktopRail({ localOnly, inRoom }: { localOnly: boolean; inRoom: boolean }) {
   const { openCompose, me } = useShell()
   return (
     <div className="sticky top-0 hidden h-dvh flex-col pt-6 pb-[calc(var(--site-badge-reserve)+24px)] lg:flex">
@@ -225,26 +253,24 @@ function DesktopRail({ localOnly }: { localOnly: boolean }) {
         <ul className="flex flex-col gap-1">
           {NAV.map(({ to, label, icon }) => (
             <li key={to}>
-              <NavLink
+              <RailLink
                 to={to}
-                end
-                className={({ isActive }) =>
+                inRoom={inRoom}
+                className={(active) =>
                   cx(
                     'focus-ring flex h-12 items-center gap-3 rounded-card px-3 text-base',
                     press,
-                    isActive
-                      ? 'bg-subtle font-medium text-text'
-                      : 'text-text-secondary hover:bg-subtle hover:text-text',
+                    active ? 'bg-subtle font-medium text-text' : 'text-text-secondary hover:bg-subtle hover:text-text',
                   )
                 }
               >
-                {({ isActive }) => (
+                {(active) => (
                   <>
-                    <NavIcon icon={icon} active={isActive} />
+                    <NavIcon icon={icon} active={active} />
                     {label}
                   </>
                 )}
-              </NavLink>
+              </RailLink>
             </li>
           ))}
         </ul>

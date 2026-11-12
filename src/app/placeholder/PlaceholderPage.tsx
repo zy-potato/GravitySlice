@@ -1,4 +1,4 @@
-import { Images, MessageCircle, type LucideIcon } from 'lucide-react'
+import { Images, type LucideIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
@@ -78,22 +78,6 @@ export function PlazaPlaceholder() {
         { title: '按城市和话题看', detail: '默认看你所在的城市，也可以只看咖啡、篮球这些话题' },
         { title: '同感、评论、收藏', detail: '喜欢就点个同感。不做关注和粉丝' },
         { title: '一键转成信号', detail: '把一条分享变成一次线下组局' },
-      ]}
-    />
-  )
-}
-
-export function MessagesPlaceholder() {
-  return (
-    <Placeholder
-      title="消息"
-      icon={MessageCircle}
-      heading="约好的碰头会出现在这里"
-      description="你想加入的信号被同意了，或者你同意了别人，就会多一个临时碰头房间，用来说清在哪儿见。"
-      upcoming={[
-        { title: '只有你们两个人看得到', detail: '用快捷短语和 40 字以内的短消息约地方' },
-        { title: '用完就收起', detail: '信号结束 2 小时后，房间变成只读' },
-        { title: '不做长期私聊', detail: '见完面就散，不用加好友' },
       ]}
     />
   )

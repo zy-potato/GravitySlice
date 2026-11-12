@@ -471,6 +471,114 @@ describe('M3-1 回应（DATA §14.1、§14.3）：适配器行为', () => {
   })
 })
 
+describe('M3-2 接头房间视图（DATA §15.2）：站点适配器 M3-4 前只返回本机演示房间', () => {
+  const demoSignal = { id: 'demo-sig', visitorId: 'dv', slice: 'coffee' as const, lat: 31.2304, lng: 121.4737, placeLabel: '演示地标', note: '', need: 1, ttlMinutes: 120 as const, isDemo: true }
+
+  async function withDemoRoom() {
+    const ctx = setup()
+    await ctx.api.ensureVisitor({ id: ctx.identity.id, ageConfirmedAt: new Date(ctx.h.now()).toISOString() })
+    ctx.demoStore.ensureVisitor({ id: 'dv', name: '演示人' })
+    ctx.demoStore.seed({ signals: [demoSignal] })
+    const resp = await ctx.api.respond(ctx.identity.id, 'demo-sig')
+    const room = ctx.demoStore.accept('dv', resp.id) // 演示伙伴 M3-3 才有，这里直接以演示发起人同意
+    return { ...ctx, room }
+  }
+
+  it('listMyMeetRooms / getMeetRoomById：只返回本机演示房间，0 次网络请求', async () => {
+    const { api, identity, seen, room } = await withDemoRoom()
+    seen.length = 0
+    const list = await api.listMyMeetRooms(identity.id)
+    expect(list.map((r) => r.id)).toEqual([room.id])
+    expect(list[0]).toMatchObject({ role: 'responder', isDemo: true })
+    expect(list[0]?.peer.id).toBe('dv')
+    const one = await api.getMeetRoomById(identity.id, room.id)
+    expect(one?.id).toBe(room.id)
+    expect(await api.getMeetRoomById(identity.id, 'no-such-room')).toBeNull()
+    expect(seen).toHaveLength(0)
+  })
+
+  it('本机演示库里没有本人 → listMyMeetRooms 返回空数组且不抛错、不发请求', async () => {
+    const { api, identity, seen } = setup()
+    expect(await api.listMyMeetRooms(identity.id)).toEqual([])
+    expect(seen).toHaveLength(0)
+  })
+
+  it('非演示房间不暴露：本机库里的非 isDemo 房间被过滤', async () => {
+    const { api, identity, seen, demoStore, h } = setup()
+    await api.ensureVisitor({ id: identity.id, ageConfirmedAt: new Date(h.now()).toISOString() })
+    demoStore.ensureVisitor({ id: identity.id, name: '我' })
+    demoStore.ensureVisitor({ id: 'other', name: '别人', ageConfirmedAt: new Date(h.now()).toISOString() })
+    const s = demoStore.emitSignal('other', { slice: 'coffee', lat: 31.2304, lng: 121.4737, placeLabel: '真实', note: '', need: 1, ttlMinutes: 60 })
+    const r = demoStore.accept('other', demoStore.respond(identity.id, s.id).id)
+    seen.length = 0
+    expect(await api.listMyMeetRooms(identity.id)).toEqual([])
+    expect(await api.getMeetRoomById(identity.id, r.id)).toBeNull()
+    expect(seen).toHaveLength(0)
+  })
+
+  it('演示房间的消息读写也走本机（0 次请求），刷新后（新 api 实例）直接打开房间也路回本机', async () => {
+    const { api, identity, seen, demo, h, room } = await withDemoRoom()
+    seen.length = 0
+    await api.sendMeetMessage(identity.id, room.id, '我到了')
+    expect((await api.listMeetMessages(identity.id, room.id)).map((m) => m.text)).toEqual(['我到了'])
+    // 新实例：demoRoomIds 为空
+    const api2 = createSiteApi({
+      getKey: () => identity.key,
+      getVisitorId: () => identity.id,
+      demo,
+      fetch: async (input, init) => {
+        seen.push({ url: String(input), method: init?.method ?? 'GET', headers: {}, body: undefined, credentials: undefined })
+        return handlerFetch(h.handler)(input, init)
+      },
+    })
+    expect((await api2.listMeetMessages(identity.id, room.id)).map((m) => m.text)).toEqual(['我到了'])
+    await api2.sendMeetMessage(identity.id, room.id, '看到你了')
+    expect(seen).toHaveLength(0)
+  })
+
+  it('先拉黑演示伙伴，再用新 api 实例读写消息：forbidden 且 0 次请求', async () => {
+    const { identity, seen, demo, demoStore, h, room } = await withDemoRoom()
+    demoStore.block(identity.id, 'dv')
+    const api2 = createSiteApi({
+      getKey: () => identity.key,
+      getVisitorId: () => identity.id,
+      demo,
+      fetch: async (input, init) => {
+        seen.push({ url: String(input), method: init?.method ?? 'GET', headers: {}, body: undefined, credentials: undefined })
+        return handlerFetch(h.handler)(input, init)
+      },
+    })
+    seen.length = 0
+    expect((await caught(api2.sendMeetMessage(identity.id, room.id, '还在吗'))).code).toBe('forbidden')
+    expect((await caught(api2.listMeetMessages(identity.id, room.id))).code).toBe('forbidden')
+    expect(seen).toHaveLength(0)
+  })
+
+  it('空演示库新建 api 后对旧房间 id 读写消息：not_found 且 0 次请求', async () => {
+    const { identity, seen, h, room } = await withDemoRoom()
+    const api2 = createSiteApi({
+      getKey: () => identity.key,
+      getVisitorId: () => identity.id,
+      demo: createLocalApi(createMemoryStore({ now: h.now })),
+      fetch: async (input, init) => {
+        seen.push({ url: String(input), method: init?.method ?? 'GET', headers: {}, body: undefined, credentials: undefined })
+        return handlerFetch(h.handler)(input, init)
+      },
+    })
+    seen.length = 0
+    expect((await caught(api2.sendMeetMessage(identity.id, room.id, '嗨'))).code).toBe('not_found')
+    expect((await caught(api2.listMeetMessages(identity.id, room.id))).code).toBe('not_found')
+    expect(seen).toHaveLength(0)
+  })
+
+  it('演示房间视图不含坐标字段', async () => {
+    const { api, identity, room } = await withDemoRoom()
+    const text = JSON.stringify([await api.listMyMeetRooms(identity.id), await api.getMeetRoomById(identity.id, room.id)])
+    expect(text).not.toMatch(/"(lat|lng|latitude|longitude|coordinates?)"/)
+    expect(text).not.toMatch(/\d+\.\d{4,}/)
+  })
+})
+
 describe('configureData 切换', () => {
   it('data 是稳定对象，转发给当前实现；缺省 localData', async () => {
     const before = data

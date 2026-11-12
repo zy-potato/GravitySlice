@@ -210,6 +210,8 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     accept: notM3,
     decline: notM3,
     getMeetRoom: notM3,
+    getMeetRoomById: notM3,
+    listMyMeetRooms: notM3,
     listMeetMessages: notM3,
     sendMeetMessage: notM3,
     report: notM3,

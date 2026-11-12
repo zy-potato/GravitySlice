@@ -4,7 +4,7 @@ import { clsx as cx } from 'clsx'
 import type { ResponseView } from '@/data'
 import { Button } from '@/components/Button'
 import { formatRaisedAgo } from '@/components/format'
-import { InlineButton } from '@/components/InlineButton'
+import { InlineButton, InlineLink } from '@/components/InlineButton'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
@@ -21,6 +21,8 @@ export interface ResponderListProps {
   onRetry?: () => void
   /** 同意 / 婉拒；返回是否成功（失败的轻提示由调用方负责） */
   onAct: (kind: ResponderAction, responseId: string) => Promise<boolean>
+  /** 已同意的人对应的接头房间地址（DATA §15.3）；找不到为 null，不显示「去接头」 */
+  meetHrefFor?: (item: ResponseView) => string | null
 }
 
 /**
@@ -28,7 +30,7 @@ export interface ResponderListProps {
  * 每行 32px 头像 + 代号 + 举手时间；待处理的行右侧「婉拒」「同意」两个胶囊按钮（同意用强调色，是这一步的主操作），
  * 已同意 = 对勾 +「已同意」主文字色，已婉拒 = 整行降为次级色 +「已婉拒」。没有人时不渲染。
  */
-export function ResponderList({ loading, skeletonRows = 1, items, failed, onRetry, onAct }: ResponderListProps) {
+export function ResponderList({ loading, skeletonRows = 1, items, failed, onRetry, onAct, meetHrefFor }: ResponderListProps) {
   if (!loading && !failed && items.length === 0) return null
   return (
     <section aria-label="想加入的人" data-testid="responders" className="mt-3 border-t border-line pt-1">
@@ -47,7 +49,12 @@ export function ResponderList({ loading, skeletonRows = 1, items, failed, onRetr
       ) : (
         <ul>
           {items.map((item) => (
-            <ResponderRow key={item.id} item={item} onAct={onAct} />
+            <ResponderRow
+              key={item.id}
+              item={item}
+              onAct={onAct}
+              meetHref={item.status === 'accepted' ? (meetHrefFor?.(item) ?? null) : null}
+            />
           ))}
         </ul>
       )}
@@ -65,19 +72,27 @@ export function ResponderList({ loading, skeletonRows = 1, items, failed, onRetr
   )
 }
 
-function ResponderRow({ item, onAct }: { item: ResponseView; onAct: ResponderListProps['onAct'] }) {
+interface ResponderRowProps {
+  item: ResponseView
+  onAct: ResponderListProps['onAct']
+  meetHref: string | null
+}
+
+function ResponderRow({ item, onAct, meetHref }: ResponderRowProps) {
   const now = useNow()
   const [busy, setBusy] = useState<ResponderAction | null>(null)
   const statusRef = useRef<HTMLSpanElement>(null)
-  /** 键盘点了按钮、按钮被状态替换后，焦点交给状态文字（读屏念出「已同意」/「已婉拒」） */
+  const linkRef = useRef<HTMLAnchorElement>(null)
+  /** 键盘点了按钮、按钮被状态替换后，焦点交给「去接头」，没有入口时交给状态文字（读屏念出「已同意」/「已婉拒」） */
   const focusStatus = useRef(false)
   const { name, avatarSeed } = item.responder
   const declined = item.status === 'declined'
+  const raised = `${formatRaisedAgo(item.createdAt, now)}举手`
 
   useEffect(() => {
     if (item.status !== 'pending' && focusStatus.current) {
       focusStatus.current = false
-      statusRef.current?.focus({ preventScroll: true })
+      ;(linkRef.current ?? statusRef.current)?.focus({ preventScroll: true })
     }
   }, [item.status])
 
@@ -100,9 +115,32 @@ function ResponderRow({ item, onAct }: { item: ResponseView; onAct: ResponderLis
       <VisitorAvatar seed={avatarSeed} size={32} className={cx('transition-opacity duration-micro', declined && 'opacity-50')} />
       <div className="min-w-0 flex-1">
         <p className={cx('truncate text-sm', declined ? 'text-text-secondary' : 'font-medium')}>{name}</p>
-        <p className="text-xs text-text-secondary tnum">{formatRaisedAgo(item.createdAt, now)}举手</p>
+        {meetHref ? (
+          // 有「去接头」时右侧让给入口，「已同意」挪到举手时间前面
+          <p className="flex items-center gap-1 text-xs text-text-secondary tnum">
+            <span data-testid="responder-status" className="state-in inline-flex items-center gap-1 font-medium text-text">
+              <Check size={14} strokeWidth={2} aria-hidden />
+              已同意
+            </span>
+            <span aria-hidden>·</span>
+            <span className="truncate">{raised}</span>
+          </p>
+        ) : (
+          <p className="text-xs text-text-secondary tnum">{raised}</p>
+        )}
       </div>
-      {item.status === 'pending' ? (
+      {meetHref ? (
+        <InlineLink
+          ref={linkRef}
+          to={meetHref}
+          variant="primary"
+          data-testid="meet-entry"
+          aria-label={`和「${name}」去接头`}
+          className="state-in"
+        >
+          去接头
+        </InlineLink>
+      ) : item.status === 'pending' ? (
         <div className="flex shrink-0 items-center gap-2">
           <InlineButton
             busy={busy !== null}

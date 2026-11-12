@@ -129,6 +129,34 @@ export interface ResponseView extends Response {
   responder: VisitorPublic
 }
 
+export interface MeetRoomLastMessage {
+  senderId: string
+  text: string
+  createdAt: string
+}
+
+/** 接头房间视图（DATA §15.1）：按查看者视角给出身份与对方；红线——不含任何坐标字段 */
+export interface MeetRoomView {
+  id: string
+  signalId: string
+  /** 查看者在这间房里的身份 */
+  role: 'initiator' | 'responder'
+  /** 对方（不是查看者本人） */
+  peer: VisitorPublic
+  slice: SliceKey
+  placeLabel: string
+  isDemo: boolean
+  signalStatus: SignalStatus
+  /** 调用时刻是否已只读（信号 endedAt 起满 2 小时） */
+  readOnly: boolean
+  /** 信号已结束 → endedAt + 2 小时；仍 active → null */
+  readOnlyAt: string | null
+  lastMessage: MeetRoomLastMessage | null
+  /** 最后一条消息的 createdAt；没有消息 → 房间 createdAt */
+  lastActivityAt: string
+  createdAt: string
+}
+
 type CoordinateField =
   | 'lat'
   | 'lng'
@@ -143,7 +171,16 @@ type AssertTrue<T extends true> = T
 /** 类型级红线守卫：给任一对外视图加上坐标字段会让本类型编译报错 */
 export type ViewsContainNoCoordinates = AssertTrue<
   Extract<
-    keyof SignalView | keyof NearbySignal | keyof ResponseView | keyof MeetRoom | keyof MeetMessage | keyof Visitor | keyof Report | keyof Block,
+    | keyof SignalView
+    | keyof NearbySignal
+    | keyof ResponseView
+    | keyof MeetRoom
+    | keyof MeetRoomView
+    | keyof MeetRoomLastMessage
+    | keyof MeetMessage
+    | keyof Visitor
+    | keyof Report
+    | keyof Block,
     CoordinateField
   > extends never
     ? true
@@ -248,6 +285,8 @@ export interface DataStore {
   decline(visitorId: string, responseId: string): Response
 
   getMeetRoom(visitorId: string, signalId: string): MeetRoom | null
+  getMeetRoomById(visitorId: string, roomId: string): MeetRoomView | null
+  listMyMeetRooms(visitorId: string): MeetRoomView[]
   listMeetMessages(visitorId: string, roomId: string): MeetMessage[]
   sendMeetMessage(visitorId: string, roomId: string, text: string): MeetMessage
 
@@ -450,23 +489,70 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
 
   function requireRoomParty(roomId: string, visitorId: string, denyReason: string): MeetRoom {
     const room = rooms.get(roomId)
-    if (!room) throw new DataError('接头房间不存在')
+    if (!room) throw new DataError('接头房间不存在', 'not_found')
     if (room.initiatorId !== visitorId && room.responderId !== visitorId) {
-      throw new DataError(denyReason)
+      throw new DataError(denyReason, 'forbidden')
     }
     return room
+  }
+
+  /** 信号结束（以 endedAt 为准）起满 2 小时的时刻；信号仍 active 或已不存在 → null */
+  function readOnlyAtMs(signal: Signal | undefined): number | null {
+    return signal?.endedAt ? Date.parse(signal.endedAt) + ROOM_READONLY_MS : null
   }
 
   function requireWritableRoom(roomId: string, visitorId: string): MeetRoom {
     const room = requireRoomParty(roomId, visitorId, '只有接头双方能发消息')
     if (isBlocked(room.initiatorId, room.responderId)) {
-      throw new DataError('双方已拉黑，无法继续发消息')
+      throw new DataError('双方已拉黑，无法继续发消息', 'forbidden')
     }
-    const signal = signals.get(room.signalId)
-    if (signal?.endedAt && now() > Date.parse(signal.endedAt) + ROOM_READONLY_MS) {
-      throw new DataError('信号结束已超过 2 小时，接头房间已转为只读')
+    const readOnlyAt = readOnlyAtMs(signals.get(room.signalId))
+    if (readOnlyAt !== null && now() > readOnlyAt) {
+      throw new DataError('信号结束已超过 2 小时，接头房间已转为只读', 'conflict')
     }
     return room
+  }
+
+  /** 房间的最后一条消息；同刻取后写入的（messages 按写入顺序迭代） */
+  function lastMessageOf(roomId: string): MeetMessage | undefined {
+    let last: MeetMessage | undefined
+    for (const message of messages.values()) {
+      if (message.roomId !== roomId) continue
+      if (!last || message.createdAt >= last.createdAt) last = message
+    }
+    return last
+  }
+
+  /** 按查看者视角组装房间视图；查看者须是双方之一，信号缺失（不应发生）返回 null */
+  function toRoomView(room: MeetRoom, viewerId: string): MeetRoomView | null {
+    const signal = signals.get(room.signalId)
+    if (!signal) return null
+    const role = room.initiatorId === viewerId ? 'initiator' : 'responder'
+    const peerId = role === 'initiator' ? room.responderId : room.initiatorId
+    const peer = visitors.get(peerId)
+    const readOnlyAt = readOnlyAtMs(signal)
+    const last = lastMessageOf(room.id)
+    return {
+      id: room.id,
+      signalId: room.signalId,
+      role,
+      peer: peer ? publicOf(peer) : fallbackPublic(peerId),
+      slice: signal.slice,
+      placeLabel: signal.placeLabel,
+      isDemo: signal.isDemo,
+      signalStatus: signal.status,
+      readOnly: readOnlyAt !== null && now() > readOnlyAt,
+      readOnlyAt: readOnlyAt === null ? null : new Date(readOnlyAt).toISOString(),
+      lastMessage: last ? { senderId: last.senderId, text: last.text, createdAt: last.createdAt } : null,
+      lastActivityAt: last?.createdAt ?? room.createdAt,
+      createdAt: room.createdAt,
+    }
+  }
+
+  /** 查看者是双方之一且双方无拉黑关系 */
+  function canSeeRoom(room: MeetRoom, viewerId: string): boolean {
+    if (room.initiatorId !== viewerId && room.responderId !== viewerId) return false
+    return !isBlocked(room.initiatorId, room.responderId)
   }
 
   function generateName(): string {
@@ -775,7 +861,8 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       const matched: MeetRoom[] = []
       for (const room of rooms.values()) {
         if (room.signalId !== signalId) continue
-        if (room.initiatorId !== visitorId && room.responderId !== visitorId) continue
+        // 非双方、双方拉黑的房间都当作不存在（DATA §2.1）
+        if (!canSeeRoom(room, visitorId)) continue
         matched.push(room)
       }
       matched.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -783,13 +870,40 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       return latest ? { ...latest } : null
     },
 
+    getMeetRoomById(visitorId: string, roomId: string): MeetRoomView | null {
+      expireOverdue()
+      // 不存在、非双方、拉黑一律 null，不泄露房间是否存在（DATA §15.2）
+      const room = rooms.get(roomId)
+      if (!room || !canSeeRoom(room, visitorId)) return null
+      return toRoomView(room, visitorId)
+    },
+
+    listMyMeetRooms(visitorId: string): MeetRoomView[] {
+      expireOverdue()
+      requireVisitor(visitorId)
+      const result: MeetRoomView[] = []
+      for (const room of rooms.values()) {
+        if (!canSeeRoom(room, visitorId)) continue
+        const view = toRoomView(room, visitorId)
+        if (view) result.push(view)
+      }
+      result.sort(
+        (a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt) || b.createdAt.localeCompare(a.createdAt),
+      )
+      return result
+    },
+
     listMeetMessages(visitorId: string, roomId: string): MeetMessage[] {
       expireOverdue()
-      requireRoomParty(roomId, visitorId, '只有接头双方能查看消息')
+      const room = requireRoomParty(roomId, visitorId, '只有接头双方能查看消息')
+      if (isBlocked(room.initiatorId, room.responderId)) {
+        throw new DataError('双方已拉黑，无法查看消息', 'forbidden')
+      }
       const result: MeetMessage[] = []
       for (const message of messages.values()) {
         if (message.roomId === roomId) result.push({ ...message })
       }
+      // createdAt 升序；sort 稳定且 messages 按写入顺序迭代，同刻保持写入先后
       result.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       return result
     },
@@ -798,8 +912,9 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       expireOverdue()
       const room = requireWritableRoom(roomId, visitorId)
       const trimmed = text.trim()
-      if (!trimmed) throw new DataError('消息不能为空')
-      checkText(trimmed, 40, '消息')
+      if (!trimmed) throw new DataError('消息不能为空', 'invalid_input')
+      const problem = textProblem(trimmed, 40, '消息')
+      if (problem) throw new DataError(problem, 'invalid_input')
       const message: MeetMessage = {
         id: newId(),
         roomId: room.id,

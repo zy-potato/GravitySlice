@@ -1,6 +1,6 @@
 import { createElement, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { DataError, data, type ResponseStatus, type ResponseView, type SignalView } from '@/data'
+import { DataError, data, type MeetRoom, type ResponseStatus, type ResponseView, type SignalView } from '@/data'
 import { signalsOf, type MySignalsState } from '@/app/shell/useMySignals'
 import { sliceMeta } from '@/components/slices'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
@@ -43,7 +43,13 @@ function parseLiveKey(key: string): { id: string; count: number }[] {
  * 不另起定时器：跟着「我的信号」的轮询走——某条信号的回应数一变（有人举手、再次举手、被清理），就重拉它的列表。
  * 同意 / 婉拒成功后就地改这一行；失败按 code 轻提示并重拉。轮询发现新举手的人时轻提示一次（页面加载时已有的不提示）。
  */
-export function useResponses(visitorId: string | null, mySignals: MySignalsState, refreshMySignals: () => Promise<void>) {
+export function useResponses(
+  visitorId: string | null,
+  mySignals: MySignalsState,
+  refreshMySignals: () => Promise<void>,
+  /** 同意成功、拿到房间（DATA §15.3：用返回的房间 id 立即给「去接头」入口） */
+  onRoomOpened: (room: MeetRoom) => void,
+) {
   const [entries, setEntries] = useState<ReadonlyMap<string, ResponsesEntry>>(() => new Map())
   /** 每条信号的请求序号：只认最新一次；同意 / 婉拒时也领一个，作废在途的旧结果 */
   const seq = useRef(new Map<string, number>())
@@ -142,7 +148,7 @@ export function useResponses(visitorId: string | null, mySignals: MySignalsState
     async (kind: ResponseAction, signalId: string, responseId: string): Promise<boolean> => {
       if (!visitorId) return false
       try {
-        if (kind === 'accept') await data.accept(visitorId, responseId)
+        if (kind === 'accept') onRoomOpened(await data.accept(visitorId, responseId))
         else await data.decline(visitorId, responseId)
       } catch (error) {
         toast.error(actionErrorText(error), { id: 'response-action' })
@@ -164,7 +170,7 @@ export function useResponses(visitorId: string | null, mySignals: MySignalsState
       if (kind === 'decline') void refreshMySignals()
       return true
     },
-    [visitorId, load, refreshMySignals],
+    [visitorId, load, refreshMySignals, onRoomOpened],
   )
 
   return useMemo(() => ({ responses: entries, retryResponses: retry, actOnResponse: act }), [entries, retry, act])

@@ -10,14 +10,14 @@ import { isAvatarSeed, isVisitorId, isVisitorKey, newAvatarSeed, newId, newVisit
 describe('createLocalApi', () => {
   const T0 = Date.UTC(2026, 10, 9, 4, 0, 0)
 
-  it('对象上没有 seed / prune，其余 17 个方法都在', () => {
+  it('对象上没有 seed / prune，其余 19 个方法都在', () => {
     const api = createLocalApi(createMemoryStore({ now: () => T0 })) as unknown as Record<string, unknown>
     expect('seed' in api).toBe(false)
     expect('prune' in api).toBe(false)
     expect(Object.keys(api).sort()).toEqual(
       [
         'ensureVisitor', 'getVisitor', 'updateVisitorName', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'getSignal',
-        'listMySignals', 'respond', 'listResponses', 'accept', 'decline', 'getMeetRoom',
+        'listMySignals', 'respond', 'listResponses', 'accept', 'decline', 'getMeetRoom', 'getMeetRoomById', 'listMyMeetRooms',
         'listMeetMessages', 'sendMeetMessage', 'report', 'block',
       ].sort(),
     )
@@ -59,7 +59,7 @@ describe('createLocalApi', () => {
     const api = createLocalApi(store)
     const names = [
       'ensureVisitor', 'getVisitor', 'updateVisitorName', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'getSignal',
-      'listMySignals', 'respond', 'listResponses', 'accept', 'decline', 'getMeetRoom',
+      'listMySignals', 'respond', 'listResponses', 'accept', 'decline', 'getMeetRoom', 'getMeetRoomById', 'listMyMeetRooms',
       'listMeetMessages', 'sendMeetMessage', 'report', 'block',
     ] as const
     for (const name of names) {

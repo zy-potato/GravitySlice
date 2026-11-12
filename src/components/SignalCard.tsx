@@ -4,7 +4,7 @@ import { clsx as cx } from 'clsx'
 import type { ResponseStatus } from '@/data'
 import { DemoBadge } from '@/components/DemoBadge'
 import { formatCountdown } from '@/components/format'
-import { InlineButton } from '@/components/InlineButton'
+import { InlineButton, InlineLink } from '@/components/InlineButton'
 import { SliceIcon } from '@/components/SliceIcon'
 import type { SliceMeta } from '@/components/slices'
 import { useNow } from '@/components/useNow'
@@ -33,6 +33,8 @@ export interface SignalCardProps {
   joining?: boolean
   /** 点「想加入」/「再举手」；不传且没有回应状态时不渲染回应区 */
   onJoin?: () => void
+  /** 对方已同意且找得到接头房间时的房间地址：回应区换成「去接头」（DATA §15.3）；找不到不传，不显示入口 */
+  meetHref?: string | null
 }
 
 const URGENT_SECONDS = 5 * 60
@@ -70,9 +72,12 @@ export function SignalCard({
   myResponse = null,
   joining = false,
   onJoin,
+  meetHref = null,
 }: SignalCardProps) {
   const showResponse = onJoin !== undefined || myResponse !== null
-  const declinedNote = myResponse === 'declined' && !joining
+  const entry = myResponse === 'accepted' && !joining ? meetHref : null
+  /** 元信息行末尾的状态：婉拒 =「这次没约上」；同意且有房间 =「对方已同意」（回应区那一格让给「去接头」） */
+  const stateNote = joining ? null : myResponse === 'declined' ? '这次没约上' : entry ? '对方已同意' : null
   return (
     <article
       data-signal-id={signalId}
@@ -100,7 +105,7 @@ export function SignalCard({
           {/* 平时四项各自折行，地标最多一行（放不下才截断）。婉拒态多出「这次没约上」：这时分成两组、每组一行以内
               （地标 + 距离，地标让出位置；还缺 n 人 + 这次没约上），多出来的一项不会把窄屏的行再挤高一行（design 中-1）。
               平时两组是 display: contents，不改变原来的折行 */}
-          <span className={declinedNote ? 'flex max-w-full min-w-0' : 'contents'}>
+          <span className={stateNote ? 'flex max-w-full min-w-0' : 'contents'}>
             {landmark ? (
               <>
                 <span className="meta-item max-w-full truncate">{landmark}</span>
@@ -110,13 +115,17 @@ export function SignalCard({
             <span className="meta-item shrink-0 whitespace-nowrap">{distance}</span>
           </span>
           <span className="sr-only">，</span>
-          <span className={declinedNote ? 'flex max-w-full min-w-0 flex-wrap' : 'contents'}>
+          <span className={stateNote ? 'flex max-w-full min-w-0 flex-wrap' : 'contents'}>
             <span className="meta-item whitespace-nowrap">还缺 {need} 人</span>
-            {declinedNote ? (
+            {stateNote ? (
               <>
                 <span className="sr-only">，</span>
-                <span className="meta-item state-in whitespace-nowrap" data-testid="my-response" data-status="declined">
-                  这次没约上
+                <span
+                  className="meta-item state-in whitespace-nowrap"
+                  data-testid="my-response"
+                  data-status={myResponse ?? undefined}
+                >
+                  {stateNote}
                 </span>
               </>
             ) : null}
@@ -124,7 +133,13 @@ export function SignalCard({
         </p>
         {demo && !showSlice ? <DemoBadge /> : null}
         {showResponse ? (
-          <JoinSlot message={message} state={joining ? 'pending' : myResponse} busy={joining} onJoin={onJoin} />
+          <JoinSlot
+            message={message}
+            state={joining ? 'pending' : myResponse}
+            busy={joining}
+            onJoin={onJoin}
+            meetHref={entry}
+          />
         ) : null}
       </div>
     </article>
@@ -136,21 +151,33 @@ interface JoinSlotProps {
   state: ResponseStatus | null
   busy: boolean
   onJoin: (() => void) | undefined
+  meetHref: string | null
 }
 
 /**
- * 回应区（DATA §14.5，回应方）：还没举手 →「想加入」；等待中 →「等对方同意」；同意 →「对方已同意」；
- * 婉拒 →「再举手」（「这次没约上」写在元信息行末尾，不占这一格）。固定 32 高、88 宽，四种状态同宽，
+ * 回应区（DATA §14.5，回应方）：还没举手 →「想加入」；等待中 →「等对方同意」；同意 →「对方已同意」，
+ * 找得到接头房间时换成「去接头」（DATA §15.3，「对方已同意」挪到元信息行末尾）；
+ * 婉拒 →「再举手」（「这次没约上」写在元信息行末尾，不占这一格）。固定 32 高、88 宽，各状态同宽，
  * 切换时元信息不重新折行、行高不跳；新状态 200ms 淡入（state-in）。
  * 焦点：键盘点了按钮、按钮被状态文字替换时，焦点交给状态文字（读屏随即念出「等对方同意」）；
- * 请求失败退回按钮、或之后被婉拒时，焦点还给按钮。等待与同意共用同一个状态元素，轮询换字焦点不丢。
+ * 请求失败退回按钮、或之后被婉拒时，焦点还给按钮；状态文字换成「去接头」时焦点交给它。
+ * 等待与同意共用同一个状态元素，轮询换字焦点不丢。
  */
-function JoinSlot({ message, state, busy, onJoin }: JoinSlotProps) {
+function JoinSlot({ message, state, busy, onJoin, meetHref }: JoinSlotProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const statusRef = useRef<HTMLSpanElement>(null)
+  const linkRef = useRef<HTMLAnchorElement>(null)
   /** 'status'：刚点了按钮，等状态元素出现后接焦点；'held'：焦点在状态元素上 */
   const focusPlan = useRef<'status' | 'held' | null>(null)
-  const waiting = state === 'pending' || state === 'accepted'
+  const showEntry = state === 'accepted' && meetHref !== null
+  const waiting = !showEntry && (state === 'pending' || state === 'accepted')
+
+  useEffect(() => {
+    if (!showEntry || focusPlan.current !== 'held') return
+    focusPlan.current = null
+    const active = document.activeElement
+    if (!active || active === document.body) linkRef.current?.focus({ preventScroll: true })
+  }, [showEntry])
 
   useEffect(() => {
     if (waiting && focusPlan.current === 'status') {
@@ -171,7 +198,19 @@ function JoinSlot({ message, state, busy, onJoin }: JoinSlotProps) {
 
   return (
     <div className="flex h-8 w-[5.5rem] shrink-0 items-center justify-end" data-testid="join-slot">
-      {waiting ? (
+      {showEntry ? (
+        <InlineLink
+          key="entry"
+          ref={linkRef}
+          to={meetHref}
+          variant="primary"
+          data-testid="meet-entry"
+          aria-label={`去接头「${message}」`}
+          className="state-in"
+        >
+          去接头
+        </InlineLink>
+      ) : waiting ? (
         <span
           key="status"
           ref={statusRef}

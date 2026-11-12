@@ -186,6 +186,8 @@ export interface DataStore {
   decline(visitorId: string, responseId: string): Response
 
   getMeetRoom(visitorId: string, signalId: string): MeetRoom | null
+  getMeetRoomById(visitorId: string, roomId: string): MeetRoomView | null   // M3-2 新增，见 §15
+  listMyMeetRooms(visitorId: string): MeetRoomView[]                        // M3-2 新增，见 §15
   listMeetMessages(visitorId: string, roomId: string): MeetMessage[]
   sendMeetMessage(visitorId: string, roomId: string, text: string): MeetMessage
 
@@ -242,8 +244,8 @@ export interface ReportInput {
 | `listResponses` | 仅发起人 | — | `只有发起人能查看回应列表` |
 | `accept` | 仅发起人；信号须仍 `active`；已 `declined` 的回应不能同意；创建或返回 `(signalId, responderId)` 对应 `MeetRoom` | 重复 accept 返回已有房间 | `只有发起人能处理回应`、`信号已结束，无法再同意加入`、`该回应已被婉拒，无法再同意`、`双方存在拉黑关系，无法同意加入` |
 | `decline` | 仅发起人；已 `accepted` 不能婉拒 | 重复 decline 结果一致 | `该回应已被同意，无法再婉拒` |
-| `getMeetRoom` | 仅双方可见：非双方（含信号不存在）一律返回 `null`；发起人有多间时返回最新一间 | — | — |
-| `listMeetMessages` | 仅双方；只读期后仍可查看 | — | `只有接头双方能查看消息` |
+| `getMeetRoom` | 仅双方可见：非双方（含信号不存在）、双方存在拉黑关系（M3-2 起）一律返回 `null`；发起人有多间时返回最新一间未拉黑的 | — | — |
+| `listMeetMessages` | 仅双方；只读期后仍可查看；双方存在拉黑关系时拒读（M3-2 起，`forbidden`）；按 `createdAt` 升序 | — | `只有接头双方能查看消息`、`双方已拉黑，无法查看消息` |
 | `sendMeetMessage` | 仅双方；双向拉黑拒发；信号结束（`expired`/`collapsed`/`removed`）2 小时后只读拒发；`text` 1–40 字 + 敏感词 | — | `信号结束已超过 2 小时，接头房间已转为只读`、`双方已拉黑，无法继续发消息`、`消息不能超过 40 字`、`消息包含敏感词「××」，请修改后重试` |
 | `report` | 目标须存在；不能举报自己（含自己发起的信号——发起人可 `collapseSignal` 结束自己的信号，无需举报）；同一信号被 **3 个不同人**（发起人被拒，故不计入）举报自动置 `removed`（记 `endedAt`） | `(reporterId, targetType, targetId)` 幂等，重复举报返回已有记录 | `举报目标不存在`、`不能举报自己`（visitor 目标）、`不能举报自己发起的信号`（signal 目标） |
 | `block` | 不能拉黑自己；生效后双向过滤（§0.3） | 重复拉黑返回已有记录 | `不能拉黑自己` |
@@ -853,3 +855,61 @@ export function configureData(api: DataApi): void  // 切换当前实现
 - `accept` 返回的 `MeetRoom` 本轮不用（没有房间页）；双方只显示「已同意」，不放进不去的入口。
 - `not_implemented`：轻提示「这条信号暂时还不能回应」，不改 `myResponse`。
 - 界面不得出现别人的回应状态；回应方看不到还有谁举了手，只看得到 `responseCount`。
+
+## 15. M3-2 接口契约：接头房间与「消息」（2026-11-12，负责人）
+
+> 范围：local 模式（内存实现）下的接头房间页 `/meet/:roomId` 与「消息」页。`getMeetRoom`/`listMeetMessages`/`sendMeetMessage` 的行为与文案沿用 §2.1、§4、§5。站点后端的房间路由留到 M3-4；演示伙伴留到 M3-3；「下次还约」留到 M3-5。实体 `MeetRoom`/`MeetMessage` 不改字段。
+
+### 15.1 新视图 `MeetRoomView`（backend）
+
+```ts
+export interface MeetRoomView {
+  id: string
+  signalId: string
+  role: 'initiator' | 'responder'      // 查看者在这间房里的身份
+  peer: VisitorPublic                  // 对方（不是查看者本人）
+  slice: SliceKey
+  placeLabel: string
+  isDemo: boolean                      // 信号是演示信号 → 界面显示「演示」
+  signalStatus: SignalStatus
+  readOnly: boolean                    // 调用时刻是否已只读（§4：信号 endedAt 起超过 2 小时；恰好 2 小时整仍可发）
+  readOnlyAt: string | null            // 信号已结束 → endedAt + 2 小时；仍 active → null
+  lastMessage: { senderId: string; text: string; createdAt: string } | null
+  lastActivityAt: string               // 最后一条消息的 createdAt；没有消息 → 房间 createdAt
+  createdAt: string
+}
+```
+
+不含坐标字段，加入 §1 的编译期守卫 `ViewsContainNoCoordinates`。
+
+### 15.2 新接口（backend；同步进 §2 的 `DataStore`）
+
+| 函数 | 行为与权限 | 错误 |
+| --- | --- | --- |
+| `getMeetRoomById(visitorId, roomId): MeetRoomView \| null` | 仅双方。房间不存在、查看者不是双方之一、双方存在拉黑关系 → 一律 `null`（不区分原因，不泄露房间是否存在）。入口先惰性落过期 | — |
+| `listMyMeetRooms(visitorId): MeetRoomView[]` | 查看者作为发起人或回应者参与的全部房间（含只读的）；排除双方存在拉黑关系的；按 `lastActivityAt` 降序 | `访客不存在` |
+
+- `listMeetMessages` 明确按 `createdAt` 升序（同刻按写入先后）。
+- `sendMeetMessage` 等房间相关错误补 `DataError.code`：非双方、拉黑 → `forbidden`；已只读 → `conflict`；房间不存在 → `not_found`；长度与敏感词沿用现有校验类 code。文案不变。
+- 信号 `collapsed`/`expired`/`removed` 都不删房间，只按 §4 进入只读倒计时。
+- 站点适配器（`src/data/site.ts`）：M3-4 前这两个接口只返回本机演示库里的房间（站点访客回应本机演示信号产生的），真实信号没有房间；不发网络请求。M3-4 增加 `GET /api/rooms`、`GET /api/rooms/:id`，届时登记到 §11.4。
+
+### 15.3 界面调用约定（frontend）
+
+- 入口：外壳层一个「我的房间」数据源（`listMyMeetRooms`，15 秒轮询，页面隐藏时跳过），供「消息」页与入口共用。回应方行 `myResponse === 'accepted'` 且能按 `signalId` 找到房间 → 显示「去接头」；发起方「想加入的人」里已同意的行按 `(signalId, peer.id)` 找房间 → 显示「去接头」。`accept` 成功后用返回的 `MeetRoom.id` 立即给出入口，不等轮询。找不到房间时不显示入口（站点模式真实信号即此情况）。
+- 房间页 `/meet/:roomId`：`getMeetRoomById` 返回 `null` → 显示「这间接头房间不存在，或者你不在其中」与回附近的入口，不显示任何房间信息。
+- 消息：`listMeetMessages` 5 秒轮询，页面隐藏时暂停；发送成功后立即追加，不等轮询；发送中禁用，防重复提交；失败用轻提示展示 `reason`，`conflict` 时重新取房间（切到只读）。
+- 快捷短语固定 5 条，点一下直接发送：「我到了」「等我 3 分钟」「马上到」「在哪碰头？」「看到你了」。常量放前端。
+- 输入框 40 字上限（按码点计，与 §5 一致），显示剩余字数。
+- 只读：`readOnly` 为真，或本机时间已过 `readOnlyAt` → 输入区与快捷短语换成一行说明「信号结束已超过 2 小时，只能查看」，消息仍可看。
+- 「消息」页：每行显示对方代号与头像、切片、地标、最后一条消息（没有则「还没人说话」）、相对时间；只读的行标「已结束」；演示的标「演示」。空状态说明同意后房间会出现在这里，并给回附近的入口。不做未读数。
+- 界面不出现第三人：发起人同意了多人时是多间独立房间，各房间互不可见。
+
+### 15.4 实现登记（backend 交付后补，2026-11-12）
+
+- `lastMessage` 的类型单独导出为 `MeetRoomLastMessage`，同样在坐标守卫内。
+- `listMyMeetRooms` 在 `lastActivityAt` 相同时按房间 `createdAt` 降序；`lastMessage` 同刻多条取后写入的。
+- 消息为空、超长、命中敏感词的 `DataError.code` 为 `invalid_input`。
+- 站点适配器：两个新接口只返回 `isDemo` 的本机房间；本人不在本机演示库时 `listMyMeetRooms` 返回 `[]`。演示房间的 `listMeetMessages`/`sendMeetMessage` 也走本机。
+- 返工（code 审查 M-1、M-2、L-5）：演示房间的判断只看本机演示库里有没有这间房，拉黑后消息读写仍走本机并抛 `forbidden`。M3-4 前 `listMeetMessages`/`sendMeetMessage` 的站点分支关闭：本机演示库里找不到的房间抛 `not_found`（`接头房间不存在`），不发请求。M3-4 重新打开时，只能对确认不是演示房间的 id 打开。
+- 界面：房间页的 `listMeetMessages` 拿到 `forbidden`/`not_found` 时按房间不存在处理。

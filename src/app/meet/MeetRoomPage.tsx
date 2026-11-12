@@ -1,0 +1,414 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useReducedMotion } from 'motion/react'
+import { ChevronLeft, CloudOff, DoorClosed } from 'lucide-react'
+import { toast } from 'sonner'
+import { DataError, data, type MeetMessage, type MeetRoomView } from '@/data'
+import { useShell } from '@/app/shell/ShellContext'
+import { Button } from '@/components/Button'
+import { DemoBadge } from '@/components/DemoBadge'
+import { EmptyState } from '@/components/EmptyState'
+import { formatClock } from '@/components/format'
+import { MeetComposer } from '@/components/MeetComposer'
+import { MeetMessageList } from '@/components/MeetMessageList'
+import { SliceIcon } from '@/components/SliceIcon'
+import { sliceMeta } from '@/components/slices'
+import { useNow } from '@/components/useNow'
+import { VisitorAvatar } from '@/components/VisitorAvatar'
+
+/** 房间里消息的轮询节奏（DATA §15.3） */
+const POLL_MS = 5_000
+/** 离底部不超过这么多像素算「在看最新」，新消息来了才跟着滚到底 */
+const NEAR_BOTTOM_PX = 120
+
+type RoomState =
+  | { status: 'loading' }
+  | { status: 'ready'; room: MeetRoomView; messages: MeetMessage[] }
+  /** getMeetRoomById 返回 null：不存在、不是双方、拉黑，一律同一句话（不泄露房间是否存在） */
+  | { status: 'missing' }
+  /** 首次打开就没取到（站点模式多为网络） */
+  | { status: 'error'; reason: string }
+
+type Loaded =
+  | { kind: 'room'; room: MeetRoomView; messages: MeetMessage[] }
+  | { kind: 'missing' }
+  | { kind: 'failed'; reason: string }
+
+/** 非双方、房间不在了：都当作「看不到这间房」 */
+function isGone(error: unknown): boolean {
+  return error instanceof DataError && (error.code === 'forbidden' || error.code === 'not_found')
+}
+
+async function loadRoom(visitorId: string, roomId: string): Promise<Loaded> {
+  try {
+    const room = await data.getMeetRoomById(visitorId, roomId)
+    if (!room) return { kind: 'missing' }
+    return { kind: 'room', room, messages: await data.listMeetMessages(visitorId, roomId) }
+  } catch (error) {
+    if (isGone(error)) return { kind: 'missing' }
+    return { kind: 'failed', reason: error instanceof DataError ? error.reason : '网络开小差了，请稍后重试' }
+  }
+}
+
+function sendErrorText(error: unknown): string {
+  if (!(error instanceof DataError)) return '没发出去，请稍后重试'
+  if (error.code === 'conflict') return '信号结束已超过 2 小时，房间只能查看了'
+  return error.reason
+}
+
+/** 本机时间是否已过只读时刻（DATA §15.3：readOnly 为真，或本机时间已过 readOnlyAt） */
+function isReadOnly(room: MeetRoomView, now: number): boolean {
+  return room.readOnly || (room.readOnlyAt !== null && now >= Date.parse(room.readOnlyAt))
+}
+
+/** 路由入口：换房间或换访客时整页重挂，不把上一间房、上一位访客的消息带过来 */
+export function MeetRoomRoute() {
+  const { roomId = '' } = useParams()
+  const { visitorId } = useShell()
+  return <MeetRoomPage key={`${visitorId}/${roomId}`} roomId={roomId} />
+}
+
+/**
+ * 接头房间 `/meet/:roomId`（DATA §15.3）：约碰面用的临时小屋，只有双方看得到。
+ * 头部（返回 + 对方头像代号 + 切片 · 地标 + 演示）→ 消息 → 底部快捷短语与 40 字输入（贴底，留安全区）。
+ * 消息每 5 秒轮询一次，页面隐藏时暂停、回到前台补一次；发送成功立即追加，不等轮询。
+ * 信号结束满 2 小时只读：输入区换成一行说明，消息照常能看。
+ */
+function MeetRoomPage({ roomId }: { roomId: string }) {
+  const { visitorId, refreshMeetRooms } = useShell()
+  const [state, setState] = useState<RoomState>({ status: 'loading' })
+  const [sending, setSending] = useState(false)
+  const sendingRef = useRef(false)
+  /** 请求序号：只认最新一次；发送成功时也领一个，作废在途的旧轮询（免得刚发的那条被旧结果冲掉） */
+  const seq = useRef(0)
+  /** 轮询失败只提示一次，恢复后再失败才再提示 */
+  const pollFailed = useRef(false)
+  /** 房间是否已经显示出来：之后的失败只轻提示、保留已有消息，不换成整页错误 */
+  const shown = useRef(false)
+
+  const apply = useCallback((ticket: number, result: Loaded) => {
+    if (ticket !== seq.current) return
+    if (result.kind === 'failed') {
+      if (shown.current) {
+        if (!pollFailed.current) toast.error(`消息没刷新出来：${result.reason}`, { id: 'meet-poll' })
+        pollFailed.current = true
+        return
+      }
+      setState({ status: 'error', reason: result.reason })
+      return
+    }
+    pollFailed.current = false
+    shown.current = result.kind === 'room'
+    if (result.kind === 'missing') {
+      setState({ status: 'missing' })
+      return
+    }
+    setState((prev) =>
+      prev.status === 'ready' && sameRoom(prev.room, result.room) && sameMessages(prev.messages, result.messages)
+        ? prev
+        : { status: 'ready', room: result.room, messages: result.messages },
+    )
+  }, [])
+
+  const reload = useCallback(async () => {
+    const ticket = ++seq.current
+    apply(ticket, await loadRoom(visitorId, roomId))
+  }, [visitorId, roomId, apply])
+
+  useEffect(() => {
+    const ticket = ++seq.current
+    void loadRoom(visitorId, roomId).then((result) => apply(ticket, result))
+  }, [visitorId, roomId, apply])
+
+  // 5 秒轮询：页面隐藏时跳过，回到前台补一次；看不到这间房之后不再轮询
+  const polling = state.status === 'ready'
+  useEffect(() => {
+    if (!polling) return
+    const timer = setInterval(() => {
+      if (!document.hidden) void reload()
+    }, POLL_MS)
+    const onVisible = () => {
+      if (!document.hidden) void reload()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [polling, reload])
+
+  const send = useCallback(
+    async (text: string): Promise<boolean> => {
+      if (sendingRef.current) return false
+      sendingRef.current = true
+      setSending(true)
+      try {
+        const message = await data.sendMeetMessage(visitorId, roomId, text)
+        seq.current += 1
+        setState((prev) =>
+          prev.status === 'ready' && !prev.messages.some((item) => item.id === message.id)
+            ? { ...prev, messages: [...prev.messages, message] }
+            : prev,
+        )
+        // 「消息」页的最后一条跟着变
+        void refreshMeetRooms()
+        return true
+      } catch (error) {
+        toast.error(sendErrorText(error), { id: 'meet-send' })
+        // 已只读、已看不到这间房：重新取房间，界面切到只读或不可见
+        const code = error instanceof DataError ? error.code : undefined
+        if (code === 'conflict' || code === 'forbidden' || code === 'not_found') void reload()
+        return false
+      } finally {
+        sendingRef.current = false
+        setSending(false)
+      }
+    },
+    [visitorId, roomId, refreshMeetRooms, reload],
+  )
+
+  const room = state.status === 'ready' ? state.room : null
+
+  // 各状态共用同一个头部与 h1（换页时外壳把焦点交给 h1，加载完成后不能换掉这个元素）
+  return (
+    <div className="flex min-h-dvh flex-col">
+      <RoomHeader>
+        {room ? (
+          <VisitorAvatar seed={room.peer.avatarSeed} size={32} />
+        ) : state.status === 'loading' ? (
+          <span className="size-8 shrink-0 animate-pulse rounded-full bg-subtle" />
+        ) : null}
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 tabIndex={-1} className="min-w-0 truncate text-base font-semibold outline-none">
+              {room ? (
+                <>
+                  <span className="sr-only">和</span>
+                  {room.peer.name}
+                  <span className="sr-only">接头</span>
+                </>
+              ) : (
+                '接头房间'
+              )}
+            </h1>
+            {room?.isDemo ? <DemoBadge /> : null}
+          </div>
+          {room ? (
+            <p className="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary">
+              <SliceIcon slice={room.slice} size={16} />
+              <span className="shrink-0">{sliceMeta(room.slice).name}</span>
+              <span aria-hidden>·</span>
+              <span className="truncate">{room.placeLabel}</span>
+            </p>
+          ) : null}
+        </div>
+      </RoomHeader>
+
+      {state.status === 'ready' ? (
+        <RoomBody room={state.room} messages={state.messages} myId={visitorId} sending={sending} onSend={send} />
+      ) : (
+        <div className="flex-1 px-4 pt-4" aria-busy={state.status === 'loading'}>
+          {state.status === 'loading' ? (
+            <MessagesSkeleton />
+          ) : state.status === 'missing' ? (
+            <Missing />
+          ) : (
+            <div className="rounded-card bg-surface">
+              <EmptyState
+                icon={CloudOff}
+                title="房间没打开"
+                description={state.reason}
+                action={
+                  <Button variant="secondary" className="px-6" onClick={() => void reload()}>
+                    重试
+                  </Button>
+                }
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface RoomBodyProps {
+  room: MeetRoomView
+  messages: MeetMessage[]
+  myId: string
+  sending: boolean
+  onSend: (text: string) => Promise<boolean>
+}
+
+/** 消息区 + 底部输入区 */
+function RoomBody({ room, messages, myId, sending, onSend }: RoomBodyProps) {
+  const sliceName = sliceMeta(room.slice).name
+  useStickToBottom(messages, myId)
+  const announcement = usePeerAnnouncement(messages, myId, room.peer.name)
+
+  return (
+    <>
+      {/* 读屏播报对方的新消息；常驻在页面里，内容变了才会念 */}
+      <p role="status" data-testid="meet-announce" className="sr-only">
+        {announcement}
+      </p>
+      <div className="flex-1 px-4 pt-4 pb-6">
+        <p className="mx-auto max-w-[22rem] pb-2 text-center text-xs text-text-secondary text-pretty">
+          你们约了「{sliceName}」，在「{room.placeLabel}」碰头。这里只有你们两个人看得到，信号结束 2 小时后只能查看。
+        </p>
+        {messages.length > 0 ? (
+          <MeetMessageList messages={messages} myId={myId} peerName={room.peer.name} />
+        ) : (
+          <p data-testid="meet-empty" className="pt-6 text-center text-sm text-text-secondary text-pretty">
+            还没人说话。点下面的短语，一下就能发出去。
+          </p>
+        )}
+      </div>
+      <ComposerArea room={room} sending={sending} onSend={onSend} />
+    </>
+  )
+}
+
+/**
+ * 底部输入区：贴底（sticky），手机留安全区与站点标识预留。只读时换成一行说明。
+ * 订阅共享时钟：本机时间一过 readOnlyAt 就切到只读，不等轮询。
+ */
+function ComposerArea({ room, sending, onSend }: Pick<RoomBodyProps, 'room' | 'sending' | 'onSend'>) {
+  const now = useNow()
+  const readOnly = isReadOnly(room, now)
+  const note =
+    !readOnly && room.readOnlyAt !== null ? `信号已结束，${formatClock(room.readOnlyAt)} 后这里只能查看` : null
+
+  return (
+    <div className="sticky bottom-0 z-20 border-t border-line bg-bg px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
+      {readOnly ? (
+        <p
+          role="status"
+          data-testid="meet-readonly"
+          className="flex min-h-11 items-center justify-center text-center text-sm text-text-secondary text-pretty"
+        >
+          信号结束已超过 2 小时，只能查看
+        </p>
+      ) : (
+        <MeetComposer sending={sending} onSend={onSend} note={note} />
+      )}
+    </div>
+  )
+}
+
+/** 头部：返回 + 内容，吸顶实底（毛玻璃只许切片栏一处，DESIGN §4） */
+function RoomHeader({ children }: { children: ReactNode }) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  // 站内点进来的回上一页；直接打开链接（没有站内上一页）的回「消息」
+  const back = () => (location.key === 'default' ? navigate('/messages') : navigate(-1))
+  return (
+    <header className="sticky top-0 z-20 flex min-h-16 items-center gap-2 border-b border-line bg-bg py-2 pr-4 pl-1 md:pt-4">
+      <button
+        type="button"
+        onClick={back}
+        aria-label="返回"
+        className="focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text transition-[transform] duration-press ease-soft active:scale-[0.97]"
+      >
+        <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
+      </button>
+      {children}
+    </header>
+  )
+}
+
+function Missing() {
+  const navigate = useNavigate()
+  return (
+    <div className="rounded-card bg-surface" data-testid="meet-missing">
+      <EmptyState
+        icon={DoorClosed}
+        titleClassName="break-keep"
+        title="这间接头房间不存在，或者你不在其中"
+        description="接头房间只对约好的两个人开放。"
+        action={
+          <Button variant="secondary" className="px-6" onClick={() => navigate('/')}>
+            回到附近
+          </Button>
+        }
+      />
+    </div>
+  )
+}
+
+/** 加载中：左右交替的三条消息占位 */
+function MessagesSkeleton() {
+  return (
+    <div role="status" aria-label="正在打开接头房间" className="flex animate-pulse flex-col gap-3 pt-8">
+      <span className="h-10 w-2/5 self-start rounded-card bg-subtle" />
+      <span className="h-10 w-1/3 self-end rounded-card bg-subtle" />
+      <span className="h-10 w-1/2 self-start rounded-card bg-subtle" />
+    </div>
+  )
+}
+
+/**
+ * 新消息出现时滚到底：首次加载直接到底；之后自己发的总是跟到底，对方发的只在本来就看着底部时才跟（往上翻旧消息时不打断）。
+ * 页面本身滚动（不是内部滚动区），手机地址栏收放、键盘弹起都由浏览器处理。
+ */
+function useStickToBottom(messages: MeetMessage[], myId: string) {
+  const reduceMotion = useReducedMotion()
+  const nearBottom = useRef(true)
+  const lastId = useRef<string | null | undefined>(undefined)
+
+  useEffect(() => {
+    const onScroll = () => {
+      const root = document.documentElement
+      nearBottom.current = window.innerHeight + window.scrollY >= root.scrollHeight - NEAR_BOTTOM_PX
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useLayoutEffect(() => {
+    const last = messages.at(-1)
+    const id = last?.id ?? null
+    const first = lastId.current === undefined
+    if (lastId.current === id) return
+    lastId.current = id
+    if (!first && !nearBottom.current && last?.senderId !== myId) return
+    const top = document.documentElement.scrollHeight
+    window.scrollTo({ top, behavior: first || reduceMotion ? 'auto' : 'smooth' })
+  }, [messages, myId, reduceMotion])
+}
+
+/**
+ * 对方新消息的读屏播报文案：首次加载的历史消息不念，自己发的不念，之后对方每来一条念「代号：内容」。
+ * 消息靠轮询出现，没有这句读屏用户不知道对方回了话。
+ */
+function usePeerAnnouncement(messages: MeetMessage[], myId: string, peerName: string): string {
+  const [text, setText] = useState('')
+  const lastId = useRef<string | null | undefined>(undefined)
+
+  useEffect(() => {
+    const last = messages.at(-1)
+    const id = last?.id ?? null
+    const first = lastId.current === undefined
+    if (lastId.current === id) return
+    lastId.current = id
+    if (first || !last || last.senderId === myId) return
+    setText(`${peerName}：${last.text}`)
+  }, [messages, myId, peerName])
+
+  return text
+}
+
+function sameRoom(a: MeetRoomView, b: MeetRoomView): boolean {
+  return (
+    a.readOnly === b.readOnly &&
+    a.readOnlyAt === b.readOnlyAt &&
+    a.signalStatus === b.signalStatus &&
+    a.peer.name === b.peer.name &&
+    a.peer.avatarSeed === b.peer.avatarSeed &&
+    a.placeLabel === b.placeLabel
+  )
+}
+
+function sameMessages(a: readonly MeetMessage[], b: readonly MeetMessage[]): boolean {
+  return a.length === b.length && a.every((item, i) => item.id === b[i]?.id)
+}

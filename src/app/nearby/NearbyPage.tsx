@@ -8,7 +8,7 @@ import { placeDisplayName } from '@/lib/places'
 import { storage } from '@/app/storage'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
 import { createNearbyFeed, type FeedState, type NearbyFeed } from '@/app/nearby/nearbyFeed'
-import { PINNED_TITLE_ID, locationLabelOf, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
+import { PINNED_TITLE_ID, locationLabelOf, meetPath, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
 import { SignalResponders } from '@/app/shell/SignalResponders'
 import { responseSummary, responsesFor } from '@/app/shell/useResponses'
 import { Button } from '@/components/Button'
@@ -405,10 +405,29 @@ interface SignalListProps {
 
 function SignalList({ signals, ticket, marks, joining, onJoin }: SignalListProps) {
   const reduceMotion = useReducedMotion()
+  const { findMeetRoom, refreshMeetRooms } = useShell()
+  const responses = signals.map((signal) => myResponseOf(signal, marks, ticket))
+  const roomIds = signals.map((signal, i) => (responses[i] === 'accepted' ? findMeetRoom(signal.id) : null))
+
+  // 列表先看到「对方已同意」、房间列表还没轮询到：补拉一次房间，入口尽快出现（每条信号只补一次，
+  // 站点模式真实信号本来就没有房间，不会反复请求）
+  const asked = useRef(new Set<string>())
+  const missing = signals
+    .filter((_, i) => responses[i] === 'accepted' && roomIds[i] === null)
+    .map((signal) => signal.id)
+    .join('|')
+  useEffect(() => {
+    if (!missing) return
+    const fresh = missing.split('|').filter((id) => !asked.current.has(id))
+    if (fresh.length === 0) return
+    for (const id of fresh) asked.current.add(id)
+    void refreshMeetRooms()
+  }, [missing, refreshMeetRooms])
+
   return (
     <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
       <AnimatePresence initial={false}>
-        {signals.map((signal) => (
+        {signals.map((signal, i) => (
           <motion.li
             key={signal.id}
             exit={{ opacity: 0 }}
@@ -416,9 +435,10 @@ function SignalList({ signals, ticket, marks, joining, onJoin }: SignalListProps
           >
             <SignalRow
               signal={signal}
-              myResponse={myResponseOf(signal, marks, ticket)}
+              myResponse={responses[i] ?? null}
               joining={joining.has(signal.id)}
               onJoin={onJoin}
+              roomId={roomIds[i] ?? null}
             />
           </motion.li>
         ))}
@@ -432,11 +452,14 @@ interface SignalRowProps {
   myResponse: ResponseStatus | null
   joining: boolean
   onJoin: (signal: NearbySignal) => void
+  /** 对方已同意后的接头房间（DATA §15.3）；找不到为 null，不显示入口 */
+  roomId: string | null
 }
 
-const SignalRow = memo(function SignalRow({ signal, myResponse, joining, onJoin }: SignalRowProps) {
+const SignalRow = memo(function SignalRow({ signal, myResponse, joining, onJoin, roomId }: SignalRowProps) {
   return (
     <SignalCard
+      meetHref={roomId ? meetPath(roomId) : null}
       variant="row"
       showSlice={false}
       signalId={signal.id}

@@ -82,7 +82,7 @@ test.describe('回应方', () => {
     await expect(rowOf(page, 'rsp-1').getByTestId('join-button')).toHaveCount(0)
   })
 
-  test('发起人同意 → 轮询后「对方已同意」+ 轻提示；不出现房间入口', async ({ page }, testInfo) => {
+  test('发起人同意 → 轮询后「对方已同意」+ 轻提示；行上出现「去接头」链接（M3-2）', async ({ page }, testInfo) => {
     const row = await openSeeded(page, 'rsp-2')
     await row.getByTestId('join-button').click()
     await expect(row.getByTestId('my-response')).toHaveText('等对方同意')
@@ -92,8 +92,10 @@ test.describe('回应方', () => {
     await expect(row.getByTestId('my-response')).toHaveAttribute('data-status', 'accepted')
     await expect(row.getByTestId('my-response')).toContainText('对方已同意')
     await expect(toasts(page).filter({ hasText: `${OWNER.name}同意你加入了` })).toBeVisible()
-    await expect(row.getByRole('button', { name: /房间|接头|进入/ })).toHaveCount(0)
-    await expect(row.getByRole('link')).toHaveCount(0)
+    // M3-2 起：同意后有房间，回应区换成「去接头」链接
+    await expect(row.getByTestId('meet-entry')).toBeVisible()
+    await expect(row.getByTestId('meet-entry')).toHaveText('去接头')
+    await expect(row.getByTestId('meet-entry')).toHaveAttribute('href', /^\/meet\/.+/)
     await shot(page, testInfo, 'respond-accepted')
   })
 
@@ -149,7 +151,7 @@ test.describe('发起方', () => {
     return mine.id
   }
 
-  test('2 人等你回复 → 列表；同意一个、婉拒一个，行状态正确且没有进房间入口；「我的」页一致', async ({ page }, testInfo) => {
+  test('2 人等你回复 → 列表；同意一个、婉拒一个，行状态正确，只有已同意的行有「去接头」；「我的」页一致', async ({ page }, testInfo) => {
     await ownSignalWithResponders(page)
     const card = pinned(page)
     await expect(card.getByTestId('my-signal-status')).toHaveText('2 人等你回复')

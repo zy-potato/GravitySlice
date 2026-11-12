@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react'
 import type { RadiusMeters, SignalView, SliceKey } from '@/data'
 import type { useOrigin } from '@/app/nearby/useOrigin'
 import type { Me } from '@/app/shell/identity'
+import type { MeetRoomsState } from '@/app/shell/useMeetRooms'
 import type { MySignalsState } from '@/app/shell/useMySignals'
 import type { ResponseAction, ResponsesEntry } from '@/app/shell/useResponses'
 import { CITY_RADIUS, formatRadius } from '@/components/format'
@@ -38,10 +39,21 @@ export interface ShellValue {
   actOnResponse: (kind: ResponseAction, signalId: string, responseId: string) => Promise<boolean>
   /** 改代号：成功后外壳里的 me 与 gs.profile 同步更新；失败 reject DataError（原因内联展示） */
   renameMe: (name: string) => Promise<void>
+  /** 我参与的接头房间（lastActivityAt 降序），见 useMeetRooms（DATA §15.3） */
+  meetRooms: MeetRoomsState
+  /** 重新拉取我的房间 */
+  refreshMeetRooms: () => Promise<void>
+  /** 「去接头」的房间 id：不传 peerId = 回应方；传 peerId = 发起方与这位回应者。找不到为 null，不显示入口 */
+  findMeetRoom: (signalId: string, peerId?: string) => string | null
 }
 
 /** 附近页置顶「我发起的」卡片的标题 id：发出成功、抽屉关闭后焦点交给它 */
 export const PINNED_TITLE_ID = 'my-pinned-title'
+
+/** 接头房间页的地址（DATA §15.3） */
+export function meetPath(roomId: string): string {
+  return `/meet/${encodeURIComponent(roomId)}`
+}
 
 export const ShellContext = createContext<ShellValue | null>(null)
 
