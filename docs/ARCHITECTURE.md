@@ -15,7 +15,7 @@
 | 距离 | Haversine（src/lib）；包围盒粗筛 + 精算分档 | 不依赖 PostGIS |
 | 身份 | 访客一键进入，代号/头像种子存 localStorage | 无验证码登录，前端不放任何密钥 |
 | 实时 | 10–15 秒轮询 | P1 再考虑 SSE |
-| 定位 | navigator.geolocation → 手动选地标/默认城市（31.2304,121.4737） | 比赛版不用高德 Key |
+| 定位 | navigator.geolocation → 手动选地标/默认城市（31.2304,121.4737） | 前端不放高德 Key；M3-6 起 site 模式经站点函数代查高德「Web 服务」搜索接口，Key 放站点密钥 |
 | 测试 | Vitest（契约/单测）+ Playwright（E2E，375×812 与 1280×800） | 性能测试只在本地，不对线上站点压测 |
 | 质量门禁 | pnpm typecheck && pnpm lint && pnpm test；npx impeccable detect | Node 22.12+ |
 
