@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react'
 import type { RadiusMeters, SignalView, SliceKey } from '@/data'
 import type { useOrigin } from '@/app/nearby/useOrigin'
 import type { Me } from '@/app/shell/identity'
+import type { WatchedSignal } from '@/app/shell/useJoinWatch'
 import type { MeetRoomsState } from '@/app/shell/useMeetRooms'
 import type { MySignalsState } from '@/app/shell/useMySignals'
 import type { ResponseAction, ResponsesEntry } from '@/app/shell/useResponses'
@@ -37,6 +38,16 @@ export interface ShellValue {
   retryResponses: (signalId: string) => void
   /** 同意 / 婉拒一个回应：成功后就地更新，失败已轻提示；返回是否成功 */
   actOnResponse: (kind: ResponseAction, signalId: string, responseId: string) => Promise<boolean>
+  /** 刚举手、已轻提示过的回应 id（约 10 秒）：「想加入的人」里这几行挂上时高亮 */
+  freshResponses: ReadonlySet<string>
+  /** 每点一次轻提示「去看看」加一：还算「新」的那几行重新高亮一次 */
+  revealTick: number
+  /** 回应方：respond 成功且为 pending 后开始快查这条信号（DATA §16.4） */
+  watchJoin: (signal: WatchedSignal) => void
+  /** 回应方：这条信号变成已同意，轻提示「对方同意了」+「去接头」（每条只提示一次） */
+  announceAccepted: (signal: Pick<WatchedSignal, 'id' | 'initiator'>) => void
+  /** 快查有了结果就加一：附近页据此补查列表 */
+  joinSettledTick: number
   /** 改代号：成功后外壳里的 me 与 gs.profile 同步更新；失败 reject DataError（原因内联展示） */
   renameMe: (name: string) => Promise<void>
   /** 我参与的接头房间（lastActivityAt 降序），见 useMeetRooms（DATA §15.3） */

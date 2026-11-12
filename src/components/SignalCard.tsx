@@ -7,6 +7,7 @@ import { formatCountdown } from '@/components/format'
 import { InlineButton, InlineLink } from '@/components/InlineButton'
 import { SliceIcon } from '@/components/SliceIcon'
 import type { SliceMeta } from '@/components/slices'
+import { useMoment } from '@/components/useMoment'
 import { useNow } from '@/components/useNow'
 
 export interface SignalCardProps {
@@ -16,7 +17,8 @@ export interface SignalCardProps {
   landmark?: string
   /** 距离档位文案，如「约 500m」 */
   distance: string
-  need: number
+  /** 还缺几人（DATA §16.1 remaining）；0 =「人齐了」，这时还没举手或已被婉拒的人不能再点「想加入」 */
+  remaining: number
   /** ISO 到期时刻；倒计时由共享时钟推导，prop 变化即时生效 */
   expiresAt: string
   demo?: boolean
@@ -62,7 +64,7 @@ export function SignalCard({
   message,
   landmark,
   distance,
-  need,
+  remaining,
   expiresAt,
   demo,
   variant = 'card',
@@ -75,13 +77,23 @@ export function SignalCard({
   meetHref = null,
 }: SignalCardProps) {
   const showResponse = onJoin !== undefined || myResponse !== null
-  const entry = myResponse === 'accepted' && !joining ? meetHref : null
+  const accepted = myResponse === 'accepted' && !joining
+  const entry = accepted ? meetHref : null
+  const full = remaining === 0
+  /** 被同意的时刻：整行铺一层 subtle 底，停留后淡出（DESIGN §6「时刻高亮」） */
+  const lit = useMoment(accepted)
   /** 元信息行末尾的状态：婉拒 =「这次没约上」；同意且有房间 =「对方已同意」（回应区那一格让给「去接头」） */
   const stateNote = joining ? null : myResponse === 'declined' ? '这次没约上' : entry ? '对方已同意' : null
   return (
     <article
       data-signal-id={signalId}
-      className={cx('px-4 py-3', variant === 'card' && 'rounded-card bg-surface py-4', className)}
+      data-moment={lit || undefined}
+      className={cx(
+        'px-4 py-3 transition-[background-color] ease-soft',
+        variant === 'card' && 'rounded-card py-4',
+        lit ? 'bg-subtle duration-enter' : cx('duration-exit', variant === 'card' && 'bg-surface'),
+        className,
+      )}
     >
       {showSlice ? (
         <div className="mb-1 flex items-center gap-1.5">
@@ -116,7 +128,9 @@ export function SignalCard({
           </span>
           <span className="sr-only">，</span>
           <span className={stateNote ? 'flex max-w-full min-w-0 flex-wrap' : 'contents'}>
-            <span className="meta-item whitespace-nowrap">还缺 {need} 人</span>
+            <span className="meta-item whitespace-nowrap" data-testid="remaining" data-remaining={remaining}>
+              {full ? '人齐了' : `还缺 ${remaining} 人`}
+            </span>
             {stateNote ? (
               <>
                 <span className="sr-only">，</span>
@@ -137,6 +151,7 @@ export function SignalCard({
             message={message}
             state={joining ? 'pending' : myResponse}
             busy={joining}
+            full={full}
             onJoin={onJoin}
             meetHref={entry}
           />
@@ -150,6 +165,8 @@ interface JoinSlotProps {
   message: string
   state: ResponseStatus | null
   busy: boolean
+  /** 人齐了：「想加入」「再举手」不可点（aria-disabled，焦点不掉），已在等待或已同意的照旧 */
+  full: boolean
   onJoin: (() => void) | undefined
   meetHref: string | null
 }
@@ -157,13 +174,13 @@ interface JoinSlotProps {
 /**
  * 回应区（DATA §14.5，回应方）：还没举手 →「想加入」；等待中 →「等对方同意」；同意 →「对方已同意」，
  * 找得到接头房间时换成「去接头」（DATA §15.3，「对方已同意」挪到元信息行末尾）；
- * 婉拒 →「再举手」（「这次没约上」写在元信息行末尾，不占这一格）。固定 32 高、88 宽，各状态同宽，
+ * 婉拒 →「再举手」（「这次没约上」写在元信息行末尾，不占这一格）。人齐了（DATA §16.1）时「想加入」「再举手」置灰不可点。固定 32 高、88 宽，各状态同宽，
  * 切换时元信息不重新折行、行高不跳；新状态 200ms 淡入（state-in）。
  * 焦点：键盘点了按钮、按钮被状态文字替换时，焦点交给状态文字（读屏随即念出「等对方同意」）；
  * 请求失败退回按钮、或之后被婉拒时，焦点还给按钮；状态文字换成「去接头」时焦点交给它。
  * 等待与同意共用同一个状态元素，轮询换字焦点不丢。
  */
-function JoinSlot({ message, state, busy, onJoin, meetHref }: JoinSlotProps) {
+function JoinSlot({ message, state, busy, full, onJoin, meetHref }: JoinSlotProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const statusRef = useRef<HTMLSpanElement>(null)
   const linkRef = useRef<HTMLAnchorElement>(null)
@@ -191,7 +208,7 @@ function JoinSlot({ message, state, busy, onJoin, meetHref }: JoinSlotProps) {
   }, [waiting])
 
   function handleClick() {
-    if (busy || !onJoin) return
+    if (busy || full || !onJoin) return
     if (document.activeElement === buttonRef.current) focusPlan.current = 'status'
     onJoin()
   }
@@ -236,7 +253,8 @@ function JoinSlot({ message, state, busy, onJoin, meetHref }: JoinSlotProps) {
         <InlineButton
           ref={buttonRef}
           data-testid="join-button"
-          aria-label={`${state === 'declined' ? '再举手' : '想加入'}「${message}」`}
+          aria-disabled={full || undefined}
+          aria-label={`${state === 'declined' ? '再举手' : '想加入'}「${message}」${full ? '，人齐了' : ''}`}
           onClick={handleClick}
         >
           {state === 'declined' ? '再举手' : '想加入'}

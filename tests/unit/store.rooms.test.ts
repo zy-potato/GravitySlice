@@ -356,13 +356,13 @@ describe('M3-2 返工后的行为（DATA §2.1、§15.4；审查 L-2、L-3）', 
     expect(list.map((x) => x.id)).toEqual([newer.id, older.id])
   })
 
-  it('peer 恰好三个键：id、name、avatarSeed', () => {
+  it('peer 恰好四个键：id、name、avatarSeed、isDemo', () => {
     const { store, v, room } = setup()
     v('alice'); v('bob')
     const { room: r } = room()
     for (const who of ['alice', 'bob']) {
-      expect(Object.keys(store.getMeetRoomById(who, r.id)!.peer).sort()).toEqual(['avatarSeed', 'id', 'name'])
-      expect(Object.keys(store.listMyMeetRooms(who)[0]!.peer).sort()).toEqual(['avatarSeed', 'id', 'name'])
+      expect(Object.keys(store.getMeetRoomById(who, r.id)!.peer).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
+      expect(Object.keys(store.listMyMeetRooms(who)[0]!.peer).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
     }
   })
 

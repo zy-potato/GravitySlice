@@ -36,6 +36,8 @@ export interface Visitor {
   name: string
   avatarSeed: string
   ageConfirmedAt: string | null
+  /** 演示访客（src/demo 生成）；真实访客恒为 false（DATA §16.2） */
+  isDemo: boolean
   createdAt: string
 }
 
@@ -100,6 +102,7 @@ export interface VisitorPublic {
   id: string
   name: string
   avatarSeed: string
+  isDemo: boolean
 }
 
 /** 对外信号视图：红线——不含任何坐标字段 */
@@ -110,6 +113,8 @@ export interface SignalView {
   placeLabel: string
   note: string
   need: number
+  /** 还缺几人：max(0, need − 已同意且未与发起人拉黑的人数)；0 即人齐了（DATA §16.1） */
+  remaining: number
   ttlMinutes: TtlMinutes
   status: SignalStatus
   isDemo: boolean
@@ -145,6 +150,7 @@ export interface MeetRoomView {
   peer: VisitorPublic
   slice: SliceKey
   placeLabel: string
+  /** 信号是演示信号，或对方是演示访客（DATA §16.2） */
   isDemo: boolean
   signalStatus: SignalStatus
   /** 调用时刻是否已只读（信号 endedAt 起满 2 小时） */
@@ -241,7 +247,10 @@ export const MAX_ACTIVE_SIGNALS = 3
 /** 附近列表最多返回多少条（两套实现都截断，DATA §11.4） */
 export const NEARBY_LIMIT = 100
 
-export type SeedVisitorInput = EnsureVisitorInput
+/** seed 访客可标记为演示访客；公开的 ensureVisitor 不接受 isDemo */
+export interface SeedVisitorInput extends EnsureVisitorInput {
+  isDemo?: boolean
+}
 
 export interface SeedSignalInput {
   id?: string
@@ -405,11 +414,11 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
   }
 
   function publicOf(visitor: Visitor): VisitorPublic {
-    return { id: visitor.id, name: visitor.name, avatarSeed: visitor.avatarSeed }
+    return { id: visitor.id, name: visitor.name, avatarSeed: visitor.avatarSeed, isDemo: visitor.isDemo }
   }
 
   function fallbackPublic(visitorId: string): VisitorPublic {
-    return { id: visitorId, name: '未知访客', avatarSeed: visitorId }
+    return { id: visitorId, name: '未知访客', avatarSeed: visitorId, isDemo: false }
   }
 
   function responseCountOf(signalId: string, initiatorId?: string): number {
@@ -420,6 +429,17 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       count += 1
     }
     return count
+  }
+
+  /** 还缺几人：已同意且未与发起人拉黑的回应才占名额；拉黑后名额回升（DATA §16.1） */
+  function remainingOf(signal: Signal): number {
+    let accepted = 0
+    for (const response of responses.values()) {
+      if (response.signalId !== signal.id || response.status !== 'accepted') continue
+      if (isBlocked(signal.visitorId, response.responderId)) continue
+      accepted += 1
+    }
+    return Math.max(0, signal.need - accepted)
   }
 
   function myResponseOf(signal: Signal, viewerId: string | undefined): ResponseStatus | null {
@@ -436,6 +456,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       placeLabel: signal.placeLabel,
       note: signal.note,
       need: signal.need,
+      remaining: remainingOf(signal),
       ttlMinutes: signal.ttlMinutes,
       status: signal.status,
       isDemo: signal.isDemo,
@@ -539,7 +560,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       peer: peer ? publicOf(peer) : fallbackPublic(peerId),
       slice: signal.slice,
       placeLabel: signal.placeLabel,
-      isDemo: signal.isDemo,
+      isDemo: signal.isDemo || peer?.isDemo === true,
       signalStatus: signal.status,
       readOnly: readOnlyAt !== null && now() > readOnlyAt,
       readOnlyAt: readOnlyAt === null ? null : new Date(readOnlyAt).toISOString(),
@@ -576,7 +597,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     if (!visitor.ageConfirmedAt) throw new DataError('请先确认年满 18 岁', 'forbidden')
   }
 
-  function ensureVisitorImpl(input: EnsureVisitorInput, fromSeed = false): Visitor {
+  function ensureVisitorImpl(input: SeedVisitorInput, fromSeed = false): Visitor {
     if (input.id) {
       const existing = visitors.get(input.id)
       if (existing) {
@@ -589,7 +610,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     return { ...createVisitor(input, fromSeed) }
   }
 
-  function createVisitor(input: EnsureVisitorInput, fromSeed: boolean): Visitor {
+  function createVisitor(input: SeedVisitorInput, fromSeed: boolean): Visitor {
     const id = input.id ?? newId()
     const given = input.name?.trim()
     let name: string
@@ -603,6 +624,8 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       name,
       avatarSeed: input.avatarSeed ?? newAvatarSeed(),
       ageConfirmedAt: input.ageConfirmedAt ?? null,
+      // 只有 seed 能标演示访客；公开的 ensureVisitor 即使运行时多传 isDemo 也忽略
+      isDemo: fromSeed && input.isDemo === true,
       createdAt: iso(),
     }
     visitors.set(id, visitor)
@@ -782,12 +805,14 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       if (signal.status === 'removed') throw new DataError('该信号不可用', 'not_found')
       if (signal.status !== 'active') throw new DataError('该信号已经结束', 'conflict')
       const existing = findResponse(signalId, visitorId)
+      // 幂等：pending/accepted 原样返回（人齐后也一样）
+      if (existing && existing.status !== 'declined') return { ...existing }
+      // 人齐后不再接受新举手，被婉拒的也不能再举手（DATA §16.1）
+      if (remainingOf(signal) === 0) throw new DataError('人齐了，这条信号不再接受新的回应', 'conflict')
       if (existing) {
-        // 幂等：pending/accepted 原样返回；declined 允许重新举手
-        if (existing.status === 'declined') {
-          existing.status = 'pending'
-          existing.createdAt = iso()
-        }
+        // 只剩 declined：允许重新举手
+        existing.status = 'pending'
+        existing.createdAt = iso()
         return { ...existing }
       }
       const response: Response = {
@@ -831,6 +856,9 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       if (response.status === 'declined') throw new DataError('该回应已被婉拒，无法再同意', 'conflict')
       const existingRoom = findRoom(response.signalId, response.responderId)
       if (response.status === 'accepted' && existingRoom) return { ...existingRoom }
+      if (response.status !== 'accepted' && remainingOf(signal) === 0) {
+        throw new DataError('人已经齐了，无法再同意', 'conflict')
+      }
       response.status = 'accepted'
       if (existingRoom) return { ...existingRoom }
       const room: MeetRoom = {

@@ -238,7 +238,7 @@ function MySignalsSection() {
                 slice={signal.slice}
                 note={signal.note}
                 placeLabel={signal.placeLabel}
-                need={signal.need}
+                remaining={signal.remaining}
                 expiresAt={signal.expiresAt}
                 responseCount={signal.responseCount}
                 statusText={responseSummary(responsesFor(responses, signal), signal.responseCount)}

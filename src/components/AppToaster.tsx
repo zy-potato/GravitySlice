@@ -32,6 +32,17 @@ export function AppToaster({ theme = 'system' }: { theme?: 'light' | 'dark' | 's
       containerAriaLabel="通知"
       theme={theme}
       toastOptions={{
+        // 操作按钮（「去接头」「去看看」）：与行内 InlineButton secondary 同一外观——32 高 subtle 底胶囊、15/500 主文字色，
+        // 不占强调色（主操作留在行里，轻提示只负责告诉你）；命中区用伪元素上下各扩 6px 到 44；按压 scale(0.97)。
+        // sonner 自带样式（24 高、12px、4px 圆角）用 ! 覆盖
+        classNames: {
+          actionButton: [
+            'relative! h-8! rounded-full! bg-subtle! px-4! text-sm! font-medium! text-text!',
+            "after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-['']",
+            'transition-[transform]! duration-press! ease-soft! active:scale-[0.97]',
+            'focus-visible:shadow-[0_0_0_2px_var(--surface),0_0_0_4px_var(--focus-ring)]!',
+          ].join(' '),
+        },
         style: {
           background: 'var(--surface)',
           border: '1px solid var(--line)',

@@ -13,6 +13,7 @@ import {
   type ResponseView,
   type SignalView,
   type Visitor,
+  type VisitorPublic,
 } from './store'
 
 /**
@@ -198,8 +199,19 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     return new DataError(REASON.roomNotFound, 'not_found')
   }
 
-  /** 站点真实信号 M3-4 前没有 myResponse 字段，补 null（DATA §14.1） */
-  const withMine = <T extends SignalView>(signal: T): T => ({ ...signal, myResponse: signal.myResponse ?? null })
+  /** 站点访客都是真实访客：isDemo 恒为 false，站点表不存这一列（DATA §16.2） */
+  const realVisitor = <T extends VisitorPublic>(visitor: T): T => ({ ...visitor, isDemo: false })
+
+  /**
+   * 站点真实信号 M3-4 前没有 myResponse、remaining 字段：分别补 null（DATA §14.1）与 need（§16.1）；
+   * 发起人补 isDemo: false。
+   */
+  const fromSite = <T extends SignalView>(signal: T): T => ({
+    ...signal,
+    initiator: realVisitor(signal.initiator),
+    remaining: signal.remaining ?? signal.need,
+    myResponse: signal.myResponse ?? null,
+  })
 
   /** 本机演示库里还没有本人时（进入同步失败、或回访直接进入），从站点取资料补进去；取不到就抛原错误 */
   async function ensureDemoViewer(visitorId: string): Promise<void> {
@@ -230,18 +242,19 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       const body: { avatarSeed?: string; ageConfirmed?: boolean } = {}
       if (isAvatarSeed(input.avatarSeed)) body.avatarSeed = input.avatarSeed
       if (input.ageConfirmedAt) body.ageConfirmed = true
-      const visitor = await call<Visitor>('POST', '/visitors', { as: id, body })
+      const visitor = realVisitor(await call<Visitor>('POST', '/visitors', { as: id, body }))
       await syncDemoVisitor(visitor)
       return visitor
     },
 
     async getVisitor(visitorId) {
       if (await isDemoVisitor(visitorId)) return demo.getVisitor(visitorId)
-      return call<Visitor | null>('GET', `/visitors/${seg(visitorId)}`, { as: me(), nullOn404: true })
+      const visitor = await call<Visitor | null>('GET', `/visitors/${seg(visitorId)}`, { as: me(), nullOn404: true })
+      return visitor && realVisitor(visitor)
     },
 
     async updateVisitorName(visitorId, name) {
-      const visitor = await call<Visitor>('PATCH', '/visitors/me', { as: visitorId, body: { name } })
+      const visitor = realVisitor(await call<Visitor>('PATCH', '/visitors/me', { as: visitorId, body: { name } }))
       await syncDemoVisitor(visitor)
       return visitor
     },
@@ -261,7 +274,7 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
           .then(() => demo.getNearbySignals(viewerId, snapped))
           .catch((): NearbySignal[] => []),
       ])
-      const merged = [...remote.items.map(withMine), ...local.filter((signal) => signal.isDemo)]
+      const merged = [...remote.items.map(fromSite), ...local.filter((signal) => signal.isDemo)]
       merged.sort(
         (a, b) =>
           bandOrder[a.distanceBand] - bandOrder[b.distanceBand] ||
@@ -284,7 +297,7 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         need: input.need,
         ttlMinutes: input.ttlMinutes,
       }
-      return withMine(await call<SignalView>('POST', '/signals', { as: visitorId, body }))
+      return fromSite(await call<SignalView>('POST', '/signals', { as: visitorId, body }))
     },
 
     async collapseSignal(visitorId, signalId) {
@@ -300,11 +313,11 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         // 本机查不到就问站点
       }
       const remote = await call<SignalView | null>('GET', `/signals/${seg(signalId)}`, { as: viewerId, nullOn404: true })
-      return remote && withMine(remote)
+      return remote && fromSite(remote)
     },
 
     async listMySignals(visitorId) {
-      return (await call<{ items: SignalView[] }>('GET', '/me/signals', { as: visitorId })).items.map(withMine)
+      return (await call<{ items: SignalView[] }>('GET', '/me/signals', { as: visitorId })).items.map(fromSite)
     },
 
     // ---- M3：站点侧按 §11.4 发请求（现阶段服务端回 501 → not_implemented）；演示信号留在本机
@@ -325,7 +338,8 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         for (const response of list) demoResponseIds.add(response.id)
         return list
       }
-      return (await call<{ items: ResponseView[] }>('GET', `/signals/${seg(signalId)}/responses`, { as: viewerId })).items
+      const { items } = await call<{ items: ResponseView[] }>('GET', `/signals/${seg(signalId)}/responses`, { as: viewerId })
+      return items.map((response) => ({ ...response, responder: realVisitor(response.responder) }))
     },
 
     async accept(visitorId, responseId) {

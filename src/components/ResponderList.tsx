@@ -3,8 +3,10 @@ import { Check } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import type { ResponseView } from '@/data'
 import { Button } from '@/components/Button'
+import { DemoBadge } from '@/components/DemoBadge'
 import { formatRaisedAgo } from '@/components/format'
 import { InlineButton, InlineLink } from '@/components/InlineButton'
+import { useMoment } from '@/components/useMoment'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
@@ -23,6 +25,12 @@ export interface ResponderListProps {
   onAct: (kind: ResponderAction, responseId: string) => Promise<boolean>
   /** 已同意的人对应的接头房间地址（DATA §15.3）；找不到为 null，不显示「去接头」 */
   meetHrefFor?: (item: ResponseView) => string | null
+  /** 人齐了（DATA §16.1）：待处理行的「同意」不可点，「婉拒」照旧 */
+  full?: boolean
+  /** 刚举手、已轻提示过的回应 id：这几行挂上时高亮一下（DESIGN §6「时刻高亮」） */
+  freshIds?: ReadonlySet<string>
+  /** 值一变，freshIds 里的行重新高亮一次（点「去看看」滚过来时） */
+  replay?: unknown
 }
 
 /**
@@ -30,10 +38,27 @@ export interface ResponderListProps {
  * 每行 32px 头像 + 代号 + 举手时间；待处理的行右侧「婉拒」「同意」两个胶囊按钮（同意用强调色，是这一步的主操作），
  * 已同意 = 对勾 +「已同意」主文字色，已婉拒 = 整行降为次级色 +「已婉拒」。没有人时不渲染。
  */
-export function ResponderList({ loading, skeletonRows = 1, items, failed, onRetry, onAct, meetHrefFor }: ResponderListProps) {
+export function ResponderList({
+  loading,
+  skeletonRows = 1,
+  items,
+  failed,
+  onRetry,
+  onAct,
+  meetHrefFor,
+  full = false,
+  freshIds,
+  replay,
+}: ResponderListProps) {
   if (!loading && !failed && items.length === 0) return null
   return (
-    <section aria-label="想加入的人" data-testid="responders" className="mt-3 border-t border-line pt-1">
+    // tabIndex=-1：轻提示「去看看」把焦点交给这一块（DATA §16.4）
+    <section
+      aria-label="想加入的人"
+      data-testid="responders"
+      tabIndex={-1}
+      className="mt-3 border-t border-line pt-1 outline-none"
+    >
       {loading ? (
         <div role="status" aria-label="正在加载想加入的人">
           {Array.from({ length: Math.min(Math.max(skeletonRows, 1), 3) }, (_, i) => (
@@ -54,6 +79,9 @@ export function ResponderList({ loading, skeletonRows = 1, items, failed, onRetr
               item={item}
               onAct={onAct}
               meetHref={item.status === 'accepted' ? (meetHrefFor?.(item) ?? null) : null}
+              full={full}
+              fresh={freshIds?.has(item.id) ?? false}
+              replay={replay}
             />
           ))}
         </ul>
@@ -76,18 +104,27 @@ interface ResponderRowProps {
   item: ResponseView
   onAct: ResponderListProps['onAct']
   meetHref: string | null
+  full: boolean
+  fresh: boolean
+  replay: unknown
 }
 
-function ResponderRow({ item, onAct, meetHref }: ResponderRowProps) {
+function ResponderRow({ item, onAct, meetHref, full, fresh, replay }: ResponderRowProps) {
   const now = useNow()
   const [busy, setBusy] = useState<ResponderAction | null>(null)
   const statusRef = useRef<HTMLSpanElement>(null)
   const linkRef = useRef<HTMLAnchorElement>(null)
   /** 键盘点了按钮、按钮被状态替换后，焦点交给「去接头」，没有入口时交给状态文字（读屏念出「已同意」/「已婉拒」） */
   const focusStatus = useRef(false)
-  const { name, avatarSeed } = item.responder
+  const { name, avatarSeed, isDemo } = item.responder
   const declined = item.status === 'declined'
   const raised = `${formatRaisedAgo(item.createdAt, now)}举手`
+  // 两个时刻：有人想加入（刚举手的行挂上）、同意（待处理变成已同意）
+  const arrived = useMoment(fresh, { atMount: true, replay })
+  const agreed = useMoment(item.status === 'accepted')
+  const lit = arrived || agreed
+  // 「演示」放在第二行末尾：第一行留给代号，窄屏上待处理行右侧还有两个按钮，代号不被挤成省略号
+  const demoBadge = isDemo ? <DemoBadge className="ml-1" /> : null
 
   useEffect(() => {
     if (item.status !== 'pending' && focusStatus.current) {
@@ -97,7 +134,7 @@ function ResponderRow({ item, onAct, meetHref }: ResponderRowProps) {
   }, [item.status])
 
   async function act(kind: ResponderAction, button: HTMLButtonElement) {
-    if (busy) return
+    if (busy || (kind === 'accept' && full)) return
     focusStatus.current = document.activeElement === button
     setBusy(kind)
     const ok = await onAct(kind, item.id)
@@ -110,7 +147,12 @@ function ResponderRow({ item, onAct, meetHref }: ResponderRowProps) {
       data-testid="responder"
       data-response-id={item.id}
       data-status={item.status}
-      className="flex min-h-14 items-center gap-3 py-2"
+      data-moment={lit || undefined}
+      // 高亮是一块内缩的圆角底：左右各伸出 8px（离卡片边 8px），不顶到卡片边，与内缩的分隔线不打架
+      className={cx(
+        '-mx-2 flex min-h-14 items-center gap-3 rounded-[8px] px-2 py-2 transition-[background-color] ease-soft',
+        lit ? 'bg-subtle duration-enter' : 'duration-exit',
+      )}
     >
       <VisitorAvatar seed={avatarSeed} size={32} className={cx('transition-opacity duration-micro', declined && 'opacity-50')} />
       <div className="min-w-0 flex-1">
@@ -124,9 +166,14 @@ function ResponderRow({ item, onAct, meetHref }: ResponderRowProps) {
             </span>
             <span aria-hidden>·</span>
             <span className="truncate">{raised}</span>
+            {demoBadge}
           </p>
         ) : (
-          <p className="text-xs text-text-secondary tnum">{raised}</p>
+          // 窄屏待处理行右侧有两个按钮：放不下时「演示」折到下一行，不把举手时间截成省略号
+          <p className="flex flex-wrap items-center gap-x-1 gap-y-1 text-xs text-text-secondary tnum">
+            <span className="whitespace-nowrap">{raised}</span>
+            {demoBadge}
+          </p>
         )}
       </div>
       {meetHref ? (
@@ -149,10 +196,12 @@ function ResponderRow({ item, onAct, meetHref }: ResponderRowProps) {
           >
             婉拒
           </InlineButton>
+          {/* 人齐了：「同意」不可点，换成中性底置灰（不可用的按钮不占强调色） */}
           <InlineButton
-            variant="primary"
+            variant={full ? 'secondary' : 'primary'}
             busy={busy !== null}
-            aria-label={`同意「${name}」加入`}
+            aria-disabled={busy !== null || full || undefined}
+            aria-label={full ? `同意「${name}」加入，人已经齐了` : `同意「${name}」加入`}
             onClick={(event) => void act('accept', event.currentTarget)}
           >
             同意

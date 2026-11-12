@@ -25,7 +25,6 @@ import { SliceBar } from '@/components/SliceBar'
 import { sliceMeta, sliceTabId } from '@/components/slices'
 import { SwitchRow } from '@/components/SwitchRow'
 import { useNow } from '@/components/useNow'
-import { VisitorAvatar } from '@/components/VisitorAvatar'
 
 const PANEL_ID = 'nearby-panel'
 const PENDING_HINT_DELAY_MS = 800
@@ -43,7 +42,8 @@ function respondErrorText(error: unknown): string {
     case 'not_implemented':
       return '这条信号暂时还不能回应'
     case 'conflict':
-      return '这条信号刚刚结束了'
+      // 已结束或人齐了（DATA §16.1）：数据层的原因本身就是大白话
+      return error.reason
     case 'not_found':
       return '这条信号已经不在了'
     default:
@@ -71,6 +71,7 @@ export function NearbyPage() {
   const [feed] = useState(() => createNearbyFeed((reason) => toast.error(reason, { id: 'nearby-error' })))
   const feedState = useSyncExternalStore(feed.subscribe, feed.getSnapshot)
   const { marks, joining, join, announcement } = useJoin(visitorId, feed, feedState)
+  const { joinSettledTick } = useShell()
   const originLat = origin?.point.lat
   const originLng = origin?.point.lng
 
@@ -87,6 +88,10 @@ export function NearbyPage() {
   }, [awaitingFirstFix])
 
   useEffect(() => feed.start(), [feed])
+  // 外壳的回应快查有了结果（同意 / 婉拒 / 信号没了）：补查一次列表，行内状态跟上（DATA §16.4）
+  useEffect(() => {
+    if (joinSettledTick > 0) feed.refresh()
+  }, [feed, joinSettledTick])
   useEffect(() => {
     const point = originLat === undefined || originLng === undefined ? null : { lat: originLat, lng: originLng }
     feed.update({ visitorId, origin: point, slice, radius, demoHidden })
@@ -213,7 +218,7 @@ function MyPinnedSignal({ slice }: { slice: SliceKey }) {
             slice={mine.slice}
             note={mine.note}
             placeLabel={mine.placeLabel}
-            need={mine.need}
+            remaining={mine.remaining}
             expiresAt={mine.expiresAt}
             responseCount={mine.responseCount}
             statusText={responseSummary(responsesFor(responses, mine), mine.responseCount)}
@@ -470,7 +475,7 @@ const SignalRow = memo(function SignalRow({ signal, myResponse, joining, onJoin,
       message={signal.note || signal.placeLabel}
       landmark={signal.note ? signal.placeLabel : undefined}
       distance={formatDistanceBand(signal.distanceBand)}
-      need={signal.need}
+      remaining={signal.remaining}
       expiresAt={signal.expiresAt}
       demo={signal.isDemo}
     />
@@ -478,11 +483,14 @@ const SignalRow = memo(function SignalRow({ signal, myResponse, joining, onJoin,
 })
 
 /**
- * 回应方「想加入」（DATA §14.5）：点了立刻显示「等对方同意」，请求中挡住重复点击；成功后记下本地状态并补查一次，
- * 之后靠附近列表的 15 秒轮询更新为同意 / 婉拒；失败按 code 轻提示并退回原状态（结束、不存在时顺手刷新列表）。
- * 等待中的回应有了结果：同意弹轻提示（带对方头像），婉拒只给读屏一句话，行内都会显示新状态。
+ * 回应方「想加入」（DATA §14.5、§16.4）：点了立刻显示「等对方同意」，请求中挡住重复点击；成功后记下本地状态并补查一次，
+ * 等待中的交给外壳快查（演示信号每秒、真实信号每 5 秒，最多 30 秒），附近列表的 15 秒轮询兜底；
+ * 失败按 code 轻提示并退回原状态（结束、人齐了、不存在时顺手刷新列表）。
+ * 等待中的回应有了结果：同意由外壳轻提示「对方同意了」+「去接头」（快查与兜底谁先看到都只提示一次），
+ * 婉拒只给读屏一句话，行内都会显示新状态。
  */
 function useJoin(visitorId: string, feed: NearbyFeed, feedState: FeedState) {
+  const { watchJoin, announceAccepted } = useShell()
   const [marks, setMarks] = useState<ReadonlyMap<string, JoinMark>>(() => new Map())
   const [joining, setJoining] = useState<ReadonlySet<string>>(() => new Set())
   const inFlight = useRef(new Set<string>())
@@ -501,19 +509,10 @@ function useJoin(visitorId: string, feed: NearbyFeed, feedState: FeedState) {
       const before = seen.current.get(signal.id)
       seen.current.set(signal.id, now)
       if (before !== 'pending') continue
-      const name = signal.initiator.name
-      if (now === 'accepted') {
-        toast(`${name}同意你加入了`, {
-          id: `join-accepted-${signal.id}`,
-          icon: <VisitorAvatar seed={signal.initiator.avatarSeed} size={20} />,
-          // 长代号会折成两行，用卡片圆角而不是胶囊（design 中-2）
-          style: { borderRadius: 'var(--radius-card)' },
-        })
-      } else if (now === 'declined') {
-        setAnnouncement(`${name}这次没同意，可以再举手`)
-      }
+      if (now === 'accepted') announceAccepted(signal)
+      else if (now === 'declined') setAnnouncement(`${signal.initiator.name}这次没同意，可以再举手`)
     }
-  }, [feedState])
+  }, [feedState, announceAccepted])
 
   const join = useCallback(
     async (signal: NearbySignal) => {
@@ -527,6 +526,7 @@ function useJoin(visitorId: string, feed: NearbyFeed, feedState: FeedState) {
         setMarks((prev) => new Map(prev).set(signal.id, { status: response.status, after: feed.currentTicket() }))
         seen.current.set(signal.id, response.status)
         feed.refresh()
+        if (response.status === 'pending') watchJoin(signal)
       } catch (error) {
         seen.current.set(signal.id, before)
         toast.error(respondErrorText(error), { id: 'respond-error' })
@@ -537,7 +537,7 @@ function useJoin(visitorId: string, feed: NearbyFeed, feedState: FeedState) {
         setJoining(new Set(inFlight.current))
       }
     },
-    [visitorId, feed],
+    [visitorId, feed, watchJoin],
   )
 
   return { marks, joining, join, announcement }

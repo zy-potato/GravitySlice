@@ -435,7 +435,7 @@ export function defineContractSuite(impl: ContractImpl): void {
         const bob = await makeVisitor('bob')
         const s = await api.emitSignal(alice.id, sig('coffee'))
         const view = await api.getSignal(bob.id, s.id)
-        expect(Object.keys(view?.initiator ?? {}).sort()).toEqual(['avatarSeed', 'id', 'name'])
+        expect(Object.keys(view?.initiator ?? {}).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
       })
     })
 
@@ -661,14 +661,14 @@ export function defineContractSuite(impl: ContractImpl): void {
         expect(ra.status).toBe('pending')
       })
 
-      resTest('listResponses：ResponseView 不含坐标，responder 只有公开三字段', async ({ api, makeVisitor }) => {
+      resTest('listResponses：ResponseView 不含坐标，responder 只有公开四字段', async ({ api, makeVisitor }) => {
         const owner = await makeVisitor('owner')
         const b = await makeVisitor('bob')
         const s = await api.emitSignal(owner.id, sig('basketball'))
         await api.respond(b.id, s.id)
         const [r] = await api.listResponses(owner.id, s.id)
         expectNoCoordKeys(r!)
-        expect(Object.keys(r!.responder).sort()).toEqual(['avatarSeed', 'id', 'name'])
+        expect(Object.keys(r!.responder).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
       })
 
       resTest('listResponses 与 responseCount 过滤双向拉黑（任一方向）', async ({ api, makeVisitor }) => {
@@ -788,6 +788,140 @@ export function defineContractSuite(impl: ContractImpl): void {
         }
         const removed = await errOf(api.respond(b.id, s.id))
         expect([removed.code, removed.reason]).toEqual(['not_found', '该信号不可用'])
+      })
+    })
+
+    // docs/DATA.md §16.1、§16.2（M3-3）：还缺人数与人满规则。站点回应路由 M3-4 才实现，站点实现下明确跳过。
+    describe('15. 人满规则与演示标记（M3-3）', () => {
+      const fullTest = (title: string, fn: (ctx: ContractCtx) => Promise<void>) =>
+        impl.kind === 'site'
+          ? it.skip(`${title}（M3-4 实现：站点回应路由现为 501）`, async () => {})
+          : test(title, fn)
+
+      async function errOf(p: Promise<unknown>): Promise<DataError> {
+        try {
+          await p
+        } catch (e) {
+          expect(e).toBeInstanceOf(DataError)
+          return e as DataError
+        }
+        throw new Error('预期 reject')
+      }
+
+      const NEAR = { slice: 'basketball' as SliceKey, origin: BASE, radiusMeters: 500 as RadiusMeters }
+
+      // 两种实现都跑：站点适配器补 remaining = need、真实访客 isDemo 恒为 false
+      test('新信号：remaining = need，发起人 isDemo 为 false（emit / getSignal / nearby / listMySignals）', async ({ api, makeVisitor }) => {
+        const owner = await makeVisitor('owner')
+        const b = await makeVisitor('bob')
+        const emitted = await api.emitSignal(owner.id, sig('basketball', { need: 4 }))
+        expect(emitted.need).toBe(4)
+        expect(emitted.remaining).toBe(4)
+        expect(emitted.initiator.isDemo).toBe(false)
+        expect((await api.getSignal(b.id, emitted.id))?.remaining).toBe(4)
+        const nearby = (await api.getNearbySignals(b.id, NEAR)).find((x) => x.id === emitted.id)
+        expect(nearby?.remaining).toBe(4)
+        expect(nearby?.initiator.isDemo).toBe(false)
+        expect((await api.listMySignals(owner.id))[0]?.remaining).toBe(4)
+        expect((await api.getVisitor(b.id))?.isDemo).toBe(false)
+      })
+
+      fullTest('remaining = max(0, need − 已同意人数)：pending 不计，need 不改写，各视图一致', async ({ api, makeVisitor }) => {
+        const owner = await makeVisitor('owner')
+        const b = await makeVisitor('bob')
+        const c = await makeVisitor('cat')
+        const d = await makeVisitor('dan')
+        const s = await api.emitSignal(owner.id, sig('basketball', { need: 2 }))
+        const rb = await api.respond(b.id, s.id)
+        const rc = await api.respond(c.id, s.id)
+        await api.respond(d.id, s.id)
+        expect((await api.getSignal(owner.id, s.id))?.remaining).toBe(2) // 三人 pending，不计
+        await api.accept(owner.id, rb.id)
+        for (const viewer of [owner.id, d.id]) {
+          const v = await api.getSignal(viewer, s.id)
+          expect([v?.need, v?.remaining]).toEqual([2, 1])
+        }
+        expect((await api.getNearbySignals(d.id, NEAR)).find((x) => x.id === s.id)?.remaining).toBe(1)
+        expect((await api.listMySignals(owner.id))[0]?.remaining).toBe(1)
+        await api.accept(owner.id, rc.id)
+        const full = await api.getSignal(owner.id, s.id)
+        expect([full?.need, full?.remaining, full?.status]).toEqual([2, 0, 'active'])
+      })
+
+      fullTest('人齐后：新人举手与被婉拒者再举手 conflict；信号仍 active 且留在附近列表', async ({ api, makeVisitor }) => {
+        const owner = await makeVisitor('owner')
+        const b = await makeVisitor('bob')
+        const c = await makeVisitor('cat')
+        const d = await makeVisitor('dan')
+        const s = await api.emitSignal(owner.id, sig('basketball', { need: 1 }))
+        const rc = await api.respond(c.id, s.id)
+        const rd = await api.respond(d.id, s.id)
+        await api.decline(owner.id, rd.id)
+        await api.accept(owner.id, rc.id)
+        const fresh = await errOf(api.respond(b.id, s.id))
+        expect([fresh.code, fresh.reason]).toEqual(['conflict', '人齐了，这条信号不再接受新的回应'])
+        const redo = await errOf(api.respond(d.id, s.id))
+        expect([redo.code, redo.reason]).toEqual(['conflict', '人齐了，这条信号不再接受新的回应'])
+        expect((await api.getSignal(d.id, s.id))?.myResponse).toBe('declined') // 失败不改记录
+        expect((await api.getSignal(b.id, s.id))?.myResponse).toBeNull()
+        const listed = (await api.getNearbySignals(b.id, NEAR)).find((x) => x.id === s.id)
+        expect([listed?.status, listed?.remaining]).toEqual(['active', 0])
+      })
+
+      fullTest('人齐后：同意别的 pending conflict；已同意重复同意返回原房间；pending 保留且可手动婉拒', async ({ api, makeVisitor }) => {
+        const owner = await makeVisitor('owner')
+        const b = await makeVisitor('bob')
+        const c = await makeVisitor('cat')
+        const s = await api.emitSignal(owner.id, sig('basketball', { need: 1 }))
+        const rb = await api.respond(b.id, s.id)
+        const rc = await api.respond(c.id, s.id)
+        const room = await api.accept(owner.id, rb.id)
+        const e = await errOf(api.accept(owner.id, rc.id))
+        expect([e.code, e.reason]).toEqual(['conflict', '人已经齐了，无法再同意'])
+        expect((await api.accept(owner.id, rb.id)).id).toBe(room.id)
+        // 剩下的 pending 不自动婉拒
+        expect((await api.getSignal(c.id, s.id))?.myResponse).toBe('pending')
+        const pendings = (await api.listResponses(owner.id, s.id)).filter((r) => r.status === 'pending')
+        expect(pendings.map((r) => r.id)).toEqual([rc.id])
+        expect((await api.decline(owner.id, rc.id)).status).toBe('declined')
+      })
+
+      fullTest('人齐后：已有 pending/accepted 的回应者再 respond 仍幂等返回原记录', async ({ api, makeVisitor }) => {
+        const owner = await makeVisitor('owner')
+        const b = await makeVisitor('bob')
+        const c = await makeVisitor('cat')
+        const s = await api.emitSignal(owner.id, sig('basketball', { need: 1 }))
+        const rb = await api.respond(b.id, s.id)
+        const rc = await api.respond(c.id, s.id)
+        await api.accept(owner.id, rb.id)
+        const againB = await api.respond(b.id, s.id)
+        const againC = await api.respond(c.id, s.id)
+        expect([againB.id, againB.status]).toEqual([rb.id, 'accepted'])
+        expect([againC.id, againC.status]).toEqual([rc.id, 'pending'])
+      })
+
+      fullTest('拉黑已同意的人：不再计入，remaining 回升并可再接受举手', async ({ api, makeVisitor }) => {
+        const owner = await makeVisitor('owner')
+        const b = await makeVisitor('bob')
+        const c = await makeVisitor('cat')
+        const s = await api.emitSignal(owner.id, sig('basketball', { need: 1 }))
+        const rb = await api.respond(b.id, s.id)
+        await api.accept(owner.id, rb.id)
+        expect((await api.getSignal(owner.id, s.id))?.remaining).toBe(0)
+        await api.block(owner.id, b.id)
+        expect((await api.getSignal(owner.id, s.id))?.remaining).toBe(1)
+        const rc = await api.respond(c.id, s.id)
+        await api.accept(owner.id, rc.id)
+        expect((await api.getSignal(owner.id, s.id))?.remaining).toBe(0)
+      })
+
+      fullTest('被拉黑方向相反（已同意者拉黑发起人）同样不再计入', async ({ api, makeVisitor }) => {
+        const owner = await makeVisitor('owner')
+        const b = await makeVisitor('bob')
+        const s = await api.emitSignal(owner.id, sig('basketball', { need: 1 }))
+        await api.accept(owner.id, (await api.respond(b.id, s.id)).id)
+        await api.block(b.id, owner.id)
+        expect((await api.getSignal(owner.id, s.id))?.remaining).toBe(1)
       })
     })
   })

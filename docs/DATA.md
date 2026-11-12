@@ -913,3 +913,72 @@ export interface MeetRoomView {
 - 站点适配器：两个新接口只返回 `isDemo` 的本机房间；本人不在本机演示库时 `listMyMeetRooms` 返回 `[]`。演示房间的 `listMeetMessages`/`sendMeetMessage` 也走本机。
 - 返工（code 审查 M-1、M-2、L-5）：演示房间的判断只看本机演示库里有没有这间房，拉黑后消息读写仍走本机并抛 `forbidden`。M3-4 前 `listMeetMessages`/`sendMeetMessage` 的站点分支关闭：本机演示库里找不到的房间抛 `not_found`（`接头房间不存在`），不发请求。M3-4 重新打开时，只能对确认不是演示房间的 id 打开。
 - 界面：房间页的 `listMeetMessages` 拿到 `forbidden`/`not_found` 时按房间不存在处理。
+
+## 16. M3-3 接口契约：人满规则、演示伙伴与快查（2026-11-12，负责人）
+
+> 范围：local 模式（内存实现）；站点模式下只对本机演示信号生效。站点后端的回应与房间路由仍留到 M3-4，届时按 §16.1–16.2 同样实现。实体表结构不改（站点不加列）。
+
+### 16.1 还缺人数 `remaining` 与人满规则（backend）
+
+- `SignalView` 新增 `remaining: number`：`max(0, need − 已同意人数)`。已同意人数 = 这条信号上 `status='accepted'` 且与发起人没有拉黑关系的 `Response` 数。`need` 保持发起时填的原值，不改写。
+- `remaining === 0` 即「人齐了」。信号状态不变（仍 `active`），照常出现在附近列表，排序不变，保留到到期或发起人手动结束。
+- `respond`：人齐后，没有记录的人、以及 `declined` 想再举手的人 → 抛 `conflict`，文案 `人齐了，这条信号不再接受新的回应`。已有 `pending`/`accepted` 记录的照旧原样返回（幂等不变）。
+- `accept`：人齐后再同意别的 `pending` → 抛 `conflict`，文案 `人已经齐了，无法再同意`。对已 `accepted` 的重复同意照旧返回已有房间。
+- 人齐后剩下的 `pending` 不自动婉拒，发起人可以手动婉拒；回应方继续看到「等对方同意」。
+- 拉黑一名已同意的人 → 不再计入，`remaining` 回升，可以再接受举手。
+- 站点适配器：站点返回的真实信号在 M3-4 前没有这个字段，适配器补 `remaining = need`；演示信号取本机值。
+
+### 16.2 演示标记 `VisitorPublic.isDemo`（backend）
+
+- `Visitor` 与 `VisitorPublic` 新增 `isDemo: boolean`。内存实现：`seed` 访客时可传，缺省 `false`；`src/demo` 生成的演示访客一律 `true`。站点真实访客恒为 `false`，由适配器补，站点表不加列。
+- `MeetRoomView.isDemo` 改为：信号是演示信号 **或** 对方是演示访客。
+- 界面凡是出现演示访客（想加入的人列表、房间、消息页）都显示「演示」。
+
+### 16.3 演示伙伴（backend，`src/demo/partner.ts`，平台无关）
+
+```ts
+export interface DemoPartnerOptions {
+  store?: DemoStore                 // 缺省 @/data 单例
+  schedule?: (fn: () => void, delayMs: number) => () => void   // 缺省 globalThis.setTimeout；返回取消函数。测试注入假调度
+  random?: () => number             // 缺省确定性 PRNG；只用于挑延时、挑人、挑短语
+}
+/** 给一个本机 DataApi 套上演示伙伴：调用照常转发，成功后按下表安排演示伙伴的动作 */
+export function withDemoPartner(api: DataApi, options?: DemoPartnerOptions): DataApi & { disposeDemoPartner(): void }
+export const DEMO_PARTNER_DELAYS: { acceptMs: [2500, 4000]; respondMs: [6000, 9000]; messageMs: [1500, 3000] }
+export const DEMO_PARTNER_MAX_REPLIES = 3
+```
+
+| 触发（访客的调用成功后） | 演示伙伴的动作（一律走标准接口） |
+| --- | --- |
+| `respond` 一条演示信号，返回 `pending` | `acceptMs` 后，该信号的演示发起人 `accept`；再过 `messageMs`，在房间里 `sendMeetMessage` 一句开场短语 |
+| `emitSignal`（本机内存里的非演示信号） | `respondMs` 后，从已生成的演示访客里挑一位 `respond`，只回应一次 |
+| `accept` 一位演示访客的回应 | `messageMs` 后，该演示访客在房间里发一句开场短语 |
+| `sendMeetMessage` 到对方是演示访客的房间 | `messageMs` 后对方回一句；每间房最多回 `DEMO_PARTNER_MAX_REPLIES` 句，之后不再回 |
+
+- 不开后门：只调用 `store.respond`/`accept`/`sendMeetMessage`/读接口，不直接改数据。标准接口抛错（信号已结束、人齐了、被拉黑、房间只读）一律吞掉，不重试、不向界面抛。
+- 没有演示访客（演示数据被隐藏或清空）时，`emitSignal` 后什么都不做。`clearDemoSignals` 或 `disposeDemoPartner` 后，尚未触发的动作全部取消。
+- 短语放 `src/demo/phrases.ts`：开场与回复各一组，每句 ≤40 字、不含敏感词、不含联系方式，读起来像约碰面的短句。
+- 演示伙伴永远不婉拒、不拉黑、不举报、不结束信号。
+- 只在本机内存里动作。站点模式的装配是 `createSiteApi({ demo: withDemoPartner(localData) })`：访客在站点模式发的真实信号存在站点，演示伙伴不回应它（红线：演示数据不写进公共数据）；回应演示信号、演示房间里的回复照常。local 模式的装配是 `configureData(withDemoPartner(localData))`。
+- 不引用 React、DOM、window；定时只经 `schedule`。
+
+### 16.4 界面调用约定（frontend）
+
+- 装配：`src/app/dataMode.ts` 按 §16.3 两种装配接入；页面代码不知道演示伙伴存在。
+- 还缺人数：凡是显示「还缺 n 人」的地方改用 `remaining`；`remaining === 0` 显示「人齐了」，这时没有回应记录或已被婉拒的查看者，「想加入」不可点；已 `pending`/`accepted` 的状态照旧。`respond`/`accept` 拿到人满的 `conflict` → 轻提示展示 `reason` 并刷新这条信号。发起方「想加入的人」里，人齐后其余 `pending` 行的「同意」不可点，「婉拒」仍可点。
+- 回应后快查：`respond` 成功且为 `pending` 后，对这条信号调 `data.getSignal`，演示信号每 1 秒、真实信号每 5 秒，最多 30 秒，状态离开 `pending` 即停；页面隐藏时暂停。变成 `accepted` 时立刻刷新「我的房间」数据源并给轻提示「对方同意了」，带「去接头」入口。现有 15 秒轮询保留作兜底。
+- 发起后快查：local 运行时模式下，`emitSignal` 成功后「我的信号」每 1 秒刷新一次，最多 20 秒，出现第一条回应即停；site 模式不加快。
+- 「xx 想加入你的…」轻提示加「去看看」入口，点了打开这条信号的「想加入的人」。
+- 同意、被同意、有人想加入这三个时刻要有提示动效，时长与缓动用 DESIGN.md 的令牌，尊重减少动效设置。
+- 快查间隔与上限写成前端常量，供测试引用。
+
+### 16.5 实现登记（backend 交付后补，2026-11-12）
+
+- 人满检查的先后：`respond` 先查拉黑、信号可用与是否结束，已有 `pending`/`accepted` 原样返回，之后才判人满；`accept` 的人满检查排在「信号已结束」「已被婉拒」之后。
+- `isDemo` 只有 `seed` 能设为 true，`ensureVisitor` 多传会被忽略。演示访客 seed 时同时补 `ageConfirmedAt`（否则不能回应）。
+- `src/demo/registry.ts` 存演示 id 登记与「清空时通知」；`clearDemoSignals`（含 `generateDemoSignals` 内部那次）会取消演示伙伴尚未触发的动作。`disposeDemoPartner` 之后调用照常转发，不再安排新动作。
+- 触发细则：回应演示信号且返回 `pending` 才安排同意，同一条回应只安排一次；访客发信号须是本机库里的非演示信号且本机有演示访客，优先挑近距离组的演示访客，遇拉黑换下一位，其他拒绝就放弃；每间房只说一次开场白，不计入 3 句回复；回复句数在安排时计数，连发也不超 3 句；只读房间不回。
+- `DEMO_PARTNER_DELAYS` 用 `as const`，是只读元组。
+- 界面约束（frontend）：同一原点不得重复调用 `generateDemoSignals`（它先清后建，会删掉演示信号上的回应、房间、消息）。离开附近页再回来不重新生成；只在原点变化、页面重新加载、重新打开演示数据时生成。
+- 界面登记（frontend 交付后补）：快查常量在 `src/app/shell/quickPoll.ts` 的 `QUICK_POLL`；回应后快查放在外壳层，离开附近页也会提示；fallback 运行时模式同 local，也装演示伙伴并启用发起后快查。演示房间（`room.isDemo`）的消息轮询为 1 秒（本机内存，不走网络），其余房间仍按 §15.3 的 5 秒。
+- 演示伙伴挑人只在近距离组内轮换；近距离组全被访客拉黑时直接放弃，不改找远距离组（qa 指出，负责人确认可接受）。

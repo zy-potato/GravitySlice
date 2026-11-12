@@ -158,9 +158,12 @@ describe('混合负载压测（100 虚拟用户，20k 交错操作）', () => {
       rooms.push({ roomId: room.id, parties: [owner, responder] })
     }
 
-    // respond 池：持有者信号 × 未占用回应者
+    // respond 池：持有者信号 × 未占用回应者。
+    // 预建房间已各同意一人，need=1 的信号因此人齐（DATA §16.1），再举手会 409；这类信号不进池。
+    // 其余信号只有 pending 举手、不再同意，remaining 不会降到 0，负载全程不触发人满拒绝。
     const respondPool: [signalId: string, responderId: string][] = []
     for (const o of ownerIdx) {
+      if ((store.getSignal(vuId(o), vsId(o))?.remaining ?? 0) === 0) continue
       for (const r of responderIdx) {
         respondPool.push([vsId(o), vuId(r)])
       }

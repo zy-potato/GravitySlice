@@ -91,7 +91,7 @@ test.describe('回应方', () => {
     await poke(page)
     await expect(row.getByTestId('my-response')).toHaveAttribute('data-status', 'accepted')
     await expect(row.getByTestId('my-response')).toContainText('对方已同意')
-    await expect(toasts(page).filter({ hasText: `${OWNER.name}同意你加入了` })).toBeVisible()
+    await expect(toasts(page).filter({ hasText: '对方同意了' })).toBeVisible()
     // M3-2 起：同意后有房间，回应区换成「去接头」链接
     await expect(row.getByTestId('meet-entry')).toBeVisible()
     await expect(row.getByTestId('meet-entry')).toHaveText('去接头')
@@ -121,11 +121,11 @@ test.describe('回应方', () => {
     expect(list[0]!.status).toBe('pending')
   })
 
-  test('回应前信号被结束：轻提示「这条信号刚刚结束了」，行消失，没有残留状态', async ({ page }) => {
+  test('回应前信号被结束：轻提示展示数据层原因「该信号已经结束」，行消失，没有残留状态', async ({ page }) => {
     const row = await openSeeded(page, 'rsp-4')
     await storeCall(page, 'collapseSignal', OWNER.id, 'rsp-4')
     await row.getByTestId('join-button').click()
-    await expect(toasts(page).filter({ hasText: '这条信号刚刚结束了' })).toBeVisible()
+    await expect(toasts(page).filter({ hasText: '该信号已经结束' })).toBeVisible()
     await expect(rowOf(page, 'rsp-4')).toHaveCount(0)
   })
 })

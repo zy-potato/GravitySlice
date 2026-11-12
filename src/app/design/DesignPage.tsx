@@ -348,7 +348,7 @@ export function DesignPage() {
           message="下楼买杯咖啡，有人拼单吗"
           landmark="3 号楼咖啡机旁"
           distance="约 500m"
-          need={2}
+          remaining={2}
           expiresAt={sampleExpiresAt}
           demo
           onJoin={() => toast.success('已回应（演示）')}
@@ -395,27 +395,34 @@ function EmitDrawerDemo() {
   )
 }
 
-const SAMPLE_JOIN_ROWS: { message: string; landmark: string; distance: string; status: ResponseStatus | null }[] = [
-  { message: '下楼买杯咖啡，有人拼单吗', landmark: '3 号楼咖啡机旁', distance: '约 500m', status: null },
-  { message: '午后来杯冰美式', landmark: '园区南门', distance: '约 200m', status: 'pending' },
-  { message: '拼一单瑞幸，凑满减', landmark: '图书馆一楼', distance: '约 1km', status: 'accepted' },
-  { message: '有人一起去星巴克吗', landmark: '东门', distance: '1–2km', status: 'declined' },
+const SAMPLE_JOIN_ROWS: {
+  message: string
+  landmark: string
+  distance: string
+  remaining: number
+  status: ResponseStatus | null
+}[] = [
+  { message: '下楼买杯咖啡，有人拼单吗', landmark: '3 号楼咖啡机旁', distance: '约 500m', remaining: 2, status: null },
+  { message: '午后来杯冰美式', landmark: '园区南门', distance: '约 200m', remaining: 1, status: 'pending' },
+  { message: '拼一单瑞幸，凑满减', landmark: '图书馆一楼', distance: '约 1km', remaining: 1, status: 'accepted' },
+  { message: '有人一起去星巴克吗', landmark: '东门', distance: '1–2km', remaining: 2, status: 'declined' },
+  { message: '咖啡外带，路上聊两句', landmark: '北门', distance: '约 500m', remaining: 0, status: null },
 ]
 
 function sampleResponses(): ResponseView[] {
   const now = Date.now()
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
-  const make = (id: string, name: string, minutes: number, status: ResponseStatus): ResponseView => ({
+  const make = (id: string, name: string, minutes: number, status: ResponseStatus, isDemo = false): ResponseView => ({
     id,
     signalId: 'design-sample',
     responderId: `visitor-${id}`,
     status,
     createdAt: at(minutes),
-    responder: { id: `visitor-${id}`, name, avatarSeed: `sample${id}` },
+    responder: { id: `visitor-${id}`, name, avatarSeed: `sample${id}`, isDemo },
   })
   return [
     make('03', '晚风里的橘子', 6, 'accepted'),
-    make('07', '小林同学', 3, 'pending'),
+    make('07', '小林同学', 3, 'pending', true),
     make('11', '一只路过的鲸鱼', 0, 'pending'),
     make('15', '阿杰', 12, 'declined'),
   ]
@@ -428,10 +435,14 @@ function RespondDemo({ expiresAt }: { expiresAt: string }) {
   const [loading, setLoading] = useState(false)
   const pendingCount = responses.filter((item) => item.status !== 'declined').length
   const summary = responseSummary(loading ? { status: 'loading' } : { status: 'ready', items: responses }, pendingCount)
+  // 样例信号还缺 2 人：再同意一位就人齐了，剩下的「同意」置灰（DATA §16.1）
+  const remaining = Math.max(0, 2 - responses.filter((item) => item.status === 'accepted').length)
 
   return (
     <>
-      <h3 className="mt-8 mb-2 text-sm font-medium">想加入（回应方：还没举手 / 等对方同意 / 对方已同意 / 这次没约上）</h3>
+      <h3 className="mt-8 mb-2 text-sm font-medium">
+        想加入（回应方：还没举手 / 等对方同意 / 对方已同意 / 这次没约上 / 人齐了）
+      </h3>
       <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
         {SAMPLE_JOIN_ROWS.map((row, i) => (
           <li key={row.message}>
@@ -442,7 +453,7 @@ function RespondDemo({ expiresAt }: { expiresAt: string }) {
               message={row.message}
               landmark={row.landmark}
               distance={row.distance}
-              need={2}
+              remaining={row.remaining}
               expiresAt={expiresAt}
               demo
               myResponse={rows[i] ?? null}
@@ -469,7 +480,7 @@ function RespondDemo({ expiresAt }: { expiresAt: string }) {
         slice="coffee"
         note="下楼买杯咖啡，有人拼单吗"
         placeLabel="3 号楼咖啡机旁"
-        need={2}
+        remaining={remaining}
         expiresAt={expiresAt}
         responseCount={pendingCount}
         statusText={summary}
@@ -483,6 +494,7 @@ function RespondDemo({ expiresAt }: { expiresAt: string }) {
           loading={loading}
           skeletonRows={2}
           items={responses}
+          full={remaining === 0}
           onAct={async (kind, id) => {
             setResponses((prev) =>
               prev.map((item) => (item.id === id ? { ...item, status: kind === 'accept' ? 'accepted' : 'declined' } : item)),
@@ -496,7 +508,7 @@ function RespondDemo({ expiresAt }: { expiresAt: string }) {
           slice="coffee"
           note="想加入的人没加载出来时"
           placeLabel="3 号楼咖啡机旁"
-          need={1}
+          remaining={1}
           expiresAt={expiresAt}
           responseCount={1}
           showSlice={false}

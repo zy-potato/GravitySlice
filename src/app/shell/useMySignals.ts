@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DataError, data, type SignalView } from '@/data'
+import { getDataMode } from '@/app/dataMode'
+import { QUICK_POLL, startQuickPoll } from '@/app/shell/quickPoll'
 
 export type MySignalsState =
   | { status: 'loading' }
@@ -34,6 +36,8 @@ async function load(visitorId: string): Promise<Loaded> {
  * 电脑右栏「我的当前信号」、发起抽屉（标出进行中的切片）与「我的」页共用。
  * 发出（added）、结束（end）先改本地列表再后台刷新；请求带序号，只认最新一次的结果。
  * 每 15 秒轮询一次（M3-1：发起人要看到新举手的人）。
+ * 发起后快查（DATA §16.4）：local 运行时模式（含退回本机的 fallback）下，刚发出的信号每 1 秒刷新一次，
+ * 最多 20 秒，出现第一条回应（或信号已不在进行中）即停；site 模式不加快。
  */
 export function useMySignals(visitorId: string | null) {
   const [state, setState] = useState<MySignalsState>({ status: 'loading' })
@@ -94,13 +98,44 @@ export function useMySignals(visitorId: string | null) {
     )
   }, [])
 
-  /** 刚发出的一条（emitSignal 的返回值）插到最前面，置顶卡片不用等下一次请求 */
+  // 发起后快查：同一时刻只跟一条（再发一条就换成新的）；换访客或卸载时停
+  const stopQuick = useRef<(() => void) | null>(null)
+  useEffect(
+    () => () => {
+      stopQuick.current?.()
+      stopQuick.current = null
+    },
+    [visitorId],
+  )
+
+  const watchEmitted = useCallback(
+    (signalId: string) => {
+      if (!visitorId || getDataMode() === 'site') return
+      stopQuick.current?.()
+      stopQuick.current = startQuickPoll({
+        intervalMs: QUICK_POLL.emitMs,
+        maxMs: QUICK_POLL.emitMaxMs,
+        tick: async () => {
+          const ticket = ++seq.current
+          const result = await load(visitorId)
+          apply(ticket, result)
+          if (!result.ok) return false
+          const signal = result.signals.find((item) => item.id === signalId)
+          return !signal || signal.status !== 'active' || signal.responseCount > 0
+        },
+      })
+    },
+    [visitorId, apply],
+  )
+
+  /** 刚发出的一条（emitSignal 的返回值）插到最前面，置顶卡片不用等下一次请求；随后快查第一条回应 */
   const added = useCallback(
     (signal: SignalView) => {
       patch((signals) => [signal, ...signals.filter((item) => item.id !== signal.id)])
       void refresh()
+      watchEmitted(signal.id)
     },
-    [patch, refresh],
+    [patch, refresh, watchEmitted],
   )
 
   /** 结束一条（DATA §2.1 collapseSignal）；失败 reject DataError，由调用方提示 */
@@ -126,7 +161,7 @@ export function useMySignals(visitorId: string | null) {
   return useMemo(() => ({ state, refresh, added, end }), [state, refresh, added, end])
 }
 
-/** 列表内容是否相同（会变的只有状态、回应数与结束时间） */
+/** 列表内容是否相同（会变的只有状态、回应数、还缺人数与结束时间） */
 function sameSignals(a: readonly SignalView[], b: readonly SignalView[]): boolean {
   return (
     a.length === b.length &&
@@ -137,6 +172,7 @@ function sameSignals(a: readonly SignalView[], b: readonly SignalView[]): boolea
         item.id === other.id &&
         item.status === other.status &&
         item.responseCount === other.responseCount &&
+        item.remaining === other.remaining &&
         item.endedAt === other.endedAt &&
         item.expiresAt === other.expiresAt
       )

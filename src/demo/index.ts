@@ -2,8 +2,6 @@ import {
   SLICES,
   TTL_MINUTES,
   store as defaultStore,
-  type DataStore,
-  type MemoryStorePrune,
   type SeedSignalInput,
   type SeedVisitorInput,
   type SliceKey,
@@ -13,9 +11,10 @@ import { snapToGrid } from '@/lib/grid'
 import { haversineMeters } from '@/lib/haversine'
 import { NAME_ADJECTIVES, NAME_ANIMALS, SLICE_PHRASES } from './phrases'
 import { createRng, hashString, type Rng } from './random'
+import { notifyDemoCleared, recordDemo, takeDemo, type DemoStore } from './registry'
 
-/** 演示数据只能写进本机内存 store：需要 seed 写入与 prune 清理（DATA.md §7.3、§7.4） */
-export type DemoStore = DataStore & MemoryStorePrune
+export type { DemoStore } from './registry'
+export * from './partner'
 
 export interface DemoOptions {
   origin: { lat: number; lng: number }
@@ -56,18 +55,16 @@ const TIERS: Record<Tier, { target: [number, number]; accept: [number, number] }
 
 const MINUTE_MS = 60_000
 
-/** 每个 store 记下本模块生成过的 id，clearDemoSignals 只删这些，真实数据一律不动 */
-const registry = new WeakMap<DemoStore, { visitorIds: string[]; signalIds: string[] }>()
-
 export function seedFromOrigin(origin: { lat: number; lng: number }): number {
   return hashString(`${origin.lat.toFixed(6)},${origin.lng.toFixed(6)}`)
 }
 
+/** 只删本模块生成过的演示信号与演示访客；并让演示伙伴取消尚未触发的动作（DATA §16.3） */
 export function clearDemoSignals(store: DemoStore = defaultStore): void {
-  const entry = registry.get(store)
+  notifyDemoCleared(store)
+  const entry = takeDemo(store)
   if (!entry) return
   store.prune({ signalIds: entry.signalIds, visitorIds: entry.visitorIds })
-  registry.delete(store)
 }
 
 /**
@@ -97,13 +94,14 @@ export function generateDemoSignals(options: DemoOptions): DemoResult {
   const visitorIds = Array.from({ length: total }, (_, i) => `demo-v-${tag}-${i}`)
   const signalIds = Array.from({ length: total }, (_, i) => `demo-s-${tag}-${i}`)
   // 先登记再写入：即使写入中途失败，下次清理也能把半成品删干净
-  registry.set(store, { visitorIds, signalIds })
+  recordDemo(store, { visitorIds, signalIds, nearCount: count })
 
   const names = rng.shuffle(NAME_ADJECTIVES.flatMap((adj) => NAME_ANIMALS.map((animal) => `${adj}的${animal}`)))
   const visitors: SeedVisitorInput[] = visitorIds.map((id, i) => ({
     id,
     name: names[i % names.length] ?? '散步的企鹅',
     avatarSeed: `${id}-${Math.floor((i < count ? rng : farRng).next() * 0xffffffff).toString(36)}`,
+    isDemo: true,
   }))
   // store 未暴露时钟，但 ensureVisitor 的 createdAt 就是数据层时钟（演示访客刚被清掉，必为新建）
   const seeded = store.seed({ visitors })
@@ -149,7 +147,8 @@ export function generateDemoSignals(options: DemoOptions): DemoResult {
       expiresAt: new Date(expiresAtMs).toISOString(),
     }
   })
-  store.seed({ signals })
+  // 演示伙伴要以演示访客身份回应，回应要求已确认年满 18 岁；用同一时钟补上确认时刻
+  store.seed({ visitors: visitorIds.map((id) => ({ id, ageConfirmedAt: createdAt })), signals })
 
   return { visitorIds: [...visitorIds], signalIds: [...signalIds], count }
 }

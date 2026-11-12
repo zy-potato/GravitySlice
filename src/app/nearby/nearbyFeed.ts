@@ -1,5 +1,5 @@
 import { DataError, data, type NearbySignal, type RadiusMeters, type SliceKey } from '@/data'
-import { clearDemoSignals, generateDemoSignals } from '@/demo'
+import { syncDemo } from '@/app/nearby/demoSync'
 import type { GridPoint } from '@/app/nearby/useOrigin'
 
 export type FeedState =
@@ -41,7 +41,7 @@ function sameParams(a: FeedParams, b: FeedParams) {
 
 /**
  * 附近页数据源（DATA §9.4 第 3–5 步），React 之外的小型外部 store：
- * 原点或「隐藏演示」变化时重建 / 清理演示信号；参数变化立即重查；每 15 秒轮询一次，页面隐藏时跳过、回到前台补查。
+ * 原点或「隐藏演示」变化时重建 / 清理演示信号（demoSync，跨页面挂载只生成一次）；参数变化立即重查；每 15 秒轮询一次，页面隐藏时跳过、回到前台补查。
  * 参数未变的重复 update 不触发查询（StrictMode 双调用、无关重渲染都会合流成一次）。
  * 查询是异步的（DATA §11.1）：每次发起都领一个序号，只有最新一次的结果会落到界面；停止轮询（卸载）后
  * 迟到的结果一律丢弃。换查询时先保留旧列表、结果到了再整体替换（local 模式几乎同步，不闪骨架）；
@@ -53,7 +53,6 @@ export function createNearbyFeed(onError: (reason: string) => void) {
   const listeners = new Set<() => void>()
   let state: FeedState = { status: 'loading' }
   let params: FeedParams | null = null
-  let demoKey: string | null = null
   /** 请求序号：只认最新一次 */
   let seq = 0
   /** 轮询是否在跑（页面是否挂着）；停掉后迟到的结果丢弃。StrictMode 的 停→启 之间在途的请求仍有效 */
@@ -62,14 +61,6 @@ export function createNearbyFeed(onError: (reason: string) => void) {
   function emit(next: FeedState) {
     state = next
     listeners.forEach((listener) => listener())
-  }
-
-  function syncDemo(origin: GridPoint, hidden: boolean) {
-    const key = hidden ? 'hidden' : `${origin.lat},${origin.lng}`
-    if (key === demoKey) return
-    if (hidden) clearDemoSignals()
-    else generateDemoSignals({ origin })
-    demoKey = key
   }
 
   function queryKeyOf(p: FeedParams & { origin: GridPoint }) {

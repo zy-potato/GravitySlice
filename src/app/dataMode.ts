@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from 'react'
 import { DataError, configureData, createSiteApi, localData, type DataApi } from '@/data'
+import { withDemoPartner } from '@/demo'
 import { storage } from '@/app/storage'
 
 /**
  * 数据模式装配（DATA §13.3、§13.4）：浏览器专属的适配文件，src/data 不读构建变量。
- * - local：本机内存实现（缺省构建）
+ * - local：本机内存实现 + 演示伙伴（缺省构建）
  * - site：站点构建，走 /api
  * - fallback：站点构建，但本次会话「进入」时连不上或被限流，已退回本机演示；只记在内存，刷新后重试站点
  *
@@ -46,6 +47,12 @@ function watchUnauthorized(api: DataApi): DataApi {
   return wrapped as DataApi
 }
 
+/**
+ * 本机实现套上演示伙伴（DATA §16.3）：全页只有这一个实例，local、fallback 与站点模式的演示部分共用，
+ * 同一个动作不会被安排两次。页面代码不知道它存在。
+ */
+const localWithPartner: DataApi = withDemoPartner(localData)
+
 if (SITE_BUILD) {
   configureData(
     watchUnauthorized(
@@ -55,10 +62,13 @@ if (SITE_BUILD) {
         // 密钥只按当前访客 id 取：id 对不上（换过身份）就当没有，适配器会以 unauthorized 拒绝
         getKey: (visitorId) => (storage.getVisitorId() === visitorId ? storage.getVisitorKey() : null),
         getVisitorId: () => storage.getVisitorId(),
-        demo: localData,
+        // 站点模式下演示伙伴只碰本机演示数据：访客发的真实信号在站点上，它不回应（红线：演示数据不写进公共数据）
+        demo: localWithPartner,
       }),
     ),
   )
+} else {
+  configureData(localWithPartner)
 }
 
 function setMode(next: DataMode) {
@@ -122,7 +132,7 @@ export async function enterWithFallback<T>(
     // 按构建判断而不是按当前模式：StrictMode 下两次并发的进入，后失败的那次也要退回本机（模式此时已是 fallback）
     const reason = SITE_BUILD ? fallbackReasonOf(error, freshIdentity) : null
     if (!reason) throw error
-    configureData(localData)
+    configureData(localWithPartner)
     setMode('fallback')
     return { value: await attempt(), fellBack: reason }
   }

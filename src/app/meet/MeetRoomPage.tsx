@@ -4,6 +4,7 @@ import { useReducedMotion } from 'motion/react'
 import { ChevronLeft, CloudOff, DoorClosed } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, data, type MeetMessage, type MeetRoomView } from '@/data'
+import { QUICK_POLL } from '@/app/shell/quickPoll'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
@@ -120,13 +121,15 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
     void loadRoom(visitorId, roomId).then((result) => apply(ticket, result))
   }, [visitorId, roomId, apply])
 
-  // 5 秒轮询：页面隐藏时跳过，回到前台补一次；看不到这间房之后不再轮询
+  // 5 秒轮询：页面隐藏时跳过，回到前台补一次；看不到这间房之后不再轮询。
+  // 演示房间的消息在本机内存里、不走网络，每 1 秒查一次：演示伙伴 1.5–3 秒后的开场白与回话及时出现（DATA §16.3）
   const polling = state.status === 'ready'
+  const pollMs = state.status === 'ready' && state.room.isDemo ? QUICK_POLL.roomDemoMs : POLL_MS
   useEffect(() => {
     if (!polling) return
     const timer = setInterval(() => {
       if (!document.hidden) void reload()
-    }, POLL_MS)
+    }, pollMs)
     const onVisible = () => {
       if (!document.hidden) void reload()
     }
@@ -135,7 +138,7 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [polling, reload])
+  }, [polling, pollMs, reload])
 
   const send = useCallback(
     async (text: string): Promise<boolean> => {

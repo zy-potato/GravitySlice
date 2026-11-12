@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { CloudOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, type RadiusMeters, type SliceKey } from '@/data'
@@ -11,7 +12,9 @@ import { originFromPlace, restoreOrigin, useOrigin } from '@/app/nearby/useOrigi
 import { AppShell } from '@/app/shell/AppShell'
 import { ComposeDrawer } from '@/app/shell/ComposeDrawer'
 import { enterAsNewVisitor, readReturningVisitor, renameVisitor, restoreVisitor, type Me } from '@/app/shell/identity'
+import { hasResponders, revealResponders } from '@/app/shell/reveal'
 import { ShellContext, type ShellValue } from '@/app/shell/ShellContext'
+import { useJoinWatch } from '@/app/shell/useJoinWatch'
 import { useMeetRooms } from '@/app/shell/useMeetRooms'
 import { useMySignals } from '@/app/shell/useMySignals'
 import { useResponses } from '@/app/shell/useResponses'
@@ -128,7 +131,35 @@ export function AppRoot() {
   const visitorId = me?.id ?? null
   const { state: mySignals, refresh: refreshMySignals, added: addMySignal, end: endMySignal } = useMySignals(visitorId)
   const { state: meetRooms, refresh: refreshMeetRooms, remember: rememberRoom, findRoom: findMeetRoom } = useMeetRooms(visitorId)
-  const { responses, retryResponses, actOnResponse } = useResponses(visitorId, mySignals, refreshMySignals, rememberRoom)
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const pathnameRef = useRef(pathname)
+  useEffect(() => {
+    pathnameRef.current = pathname
+  }, [pathname])
+  /** 轻提示「去看看」：当前页上有这张卡片（附近页置顶或「我的」页）就地滚过去；否则切到它的切片、回附近页 */
+  const showResponders = useCallback(
+    (signalId: string, signalSlice: SliceKey) => {
+      if (!hasResponders(signalId)) {
+        setSlice(signalSlice)
+        if (pathnameRef.current !== '/') navigate('/')
+      }
+      revealResponders(signalId)
+    },
+    [setSlice, navigate],
+  )
+  const { responses, retryResponses, actOnResponse, freshResponses, revealTick } = useResponses(
+    visitorId,
+    mySignals,
+    refreshMySignals,
+    rememberRoom,
+    showResponders,
+  )
+  const findMyRoom = useCallback((signalId: string) => findMeetRoom(signalId), [findMeetRoom])
+  const { watchJoin, announceAccepted, settledTick: joinSettledTick } = useJoinWatch(visitorId, {
+    refreshMeetRooms,
+    findMeetRoom: findMyRoom,
+  })
 
   // 打开发起抽屉时顺手刷新一次，第 ① 步标出的「进行中」以数据层为准（到期的已落为 expired）
   // 收起还挂着的轻提示：手机上它浮在底部，会盖住抽屉里的提示与按钮
@@ -182,6 +213,11 @@ export function AppRoot() {
             responses,
             retryResponses,
             actOnResponse,
+            freshResponses,
+            revealTick,
+            watchJoin,
+            announceAccepted,
+            joinSettledTick,
             renameMe,
             meetRooms,
             refreshMeetRooms,
@@ -204,6 +240,11 @@ export function AppRoot() {
       responses,
       retryResponses,
       actOnResponse,
+      freshResponses,
+      revealTick,
+      watchJoin,
+      announceAccepted,
+      joinSettledTick,
       renameMe,
       meetRooms,
       refreshMeetRooms,

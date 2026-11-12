@@ -164,6 +164,13 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     return identity
   }
 
+  /** 与 src/data createSiteApi 一致（DATA §16.1、§16.2）：站点返回补 remaining = need，发起人与访客补 isDemo: false */
+  const asSignal = (raw: unknown): never => {
+    const sv = raw as { need: number; remaining?: number; initiator: object; myResponse?: unknown }
+    return { ...sv, remaining: sv.remaining ?? sv.need, myResponse: sv.myResponse ?? null, initiator: { ...sv.initiator, isDemo: false } } as never
+  }
+  const asVisitor = (raw: unknown): Visitor => ({ ...(raw as Visitor), isDemo: false })
+
   const api: DataApi = {
     async ensureVisitor(input: EnsureVisitorInput = {}) {
       const identity = input.id ? need(input.id) : newIdentity()
@@ -171,7 +178,7 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
       const body: Record<string, unknown> = {}
       if (input.avatarSeed) body.avatarSeed = input.avatarSeed
       if (input.ageConfirmedAt) body.ageConfirmed = true
-      return (await unwrap(await raw('POST', '/api/visitors', { identity, body }))) as Visitor
+      return asVisitor(await unwrap(await raw('POST', '/api/visitors', { identity, body })))
     },
     async getVisitor(visitorId) {
       const asSelf = identities.get(visitorId)
@@ -179,19 +186,19 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
       if (!viewer) throw new DataError('身份校验失败，请重新进入')
       const res = await raw('GET', `/api/visitors/${visitorId}`, { identity: viewer })
       if (res.status === 404) return null
-      return (await unwrap(res)) as Visitor
+      return asVisitor(await unwrap(res))
     },
     async updateVisitorName(visitorId, name) {
-      return (await unwrap(await raw('PATCH', '/api/visitors/me', { identity: need(visitorId), body: { name } }))) as Visitor
+      return asVisitor(await unwrap(await raw('PATCH', '/api/visitors/me', { identity: need(visitorId), body: { name } })))
     },
     async getNearbySignals(viewerId, query: NearbyQuery) {
       const body = { slice: query.slice, lat: query.origin.lat, lng: query.origin.lng, radius: query.radiusMeters }
       const out = (await unwrap(await raw('POST', '/api/signals/nearby', { identity: need(viewerId), body }))) as { items: never[] }
-      return out.items
+      return out.items.map(asSignal)
     },
     async emitSignal(visitorId, input: EmitSignalInput) {
       const { isDemo: _ignored, ...body } = input
-      return (await unwrap(await raw('POST', '/api/signals', { identity: need(visitorId), body }))) as never
+      return asSignal(await unwrap(await raw('POST', '/api/signals', { identity: need(visitorId), body })))
     },
     async collapseSignal(visitorId, signalId) {
       await unwrap(await raw('POST', `/api/signals/${signalId}/collapse`, { identity: need(visitorId), body: {} }))
@@ -199,11 +206,11 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     async getSignal(viewerId, signalId) {
       const res = await raw('GET', `/api/signals/${signalId}`, { identity: need(viewerId) })
       if (res.status === 404) return null
-      return (await unwrap(res)) as never
+      return asSignal(await unwrap(res))
     },
     async listMySignals(visitorId) {
       const out = (await unwrap(await raw('GET', '/api/me/signals', { identity: need(visitorId) }))) as { items: never[] }
-      return out.items
+      return out.items.map(asSignal)
     },
     respond: notM3,
     listResponses: notM3,

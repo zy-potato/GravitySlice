@@ -11,7 +11,8 @@ export interface MySignalCardProps {
   /** 一句话；为空时主句用地标 */
   note: string
   placeLabel: string
-  need: number
+  /** 还缺几人（DATA §16.1 remaining）；0 =「人齐了」 */
+  remaining: number
   expiresAt: string
   responseCount: number
   /**
@@ -55,7 +56,7 @@ export function MySignalCard({
   slice,
   note,
   placeLabel,
-  need,
+  remaining,
   expiresAt,
   responseCount,
   statusText,
@@ -120,7 +121,9 @@ export function MySignalCard({
             <span className="sr-only">，</span>
           </>
         ) : null}
-        <span className="meta-item whitespace-nowrap">还缺 {need} 人</span>
+        <span className="meta-item whitespace-nowrap" data-testid="remaining" data-remaining={remaining}>
+          {remaining === 0 ? '人齐了' : `还缺 ${remaining} 人`}
+        </span>
       </p>
 
       {children}
