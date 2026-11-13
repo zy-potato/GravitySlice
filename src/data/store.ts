@@ -163,6 +163,12 @@ export interface MeetRoomView {
   createdAt: string
 }
 
+/** 房间页一次拿到房间与消息（DATA §17.1） */
+export interface MeetRoomSnapshot {
+  room: MeetRoomView
+  messages: MeetMessage[]
+}
+
 type CoordinateField =
   | 'lat'
   | 'lng'
@@ -183,6 +189,7 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof MeetRoom
     | keyof MeetRoomView
     | keyof MeetRoomLastMessage
+    | keyof MeetRoomSnapshot
     | keyof MeetMessage
     | keyof Visitor
     | keyof Report
@@ -296,6 +303,7 @@ export interface DataStore {
   getMeetRoom(visitorId: string, signalId: string): MeetRoom | null
   getMeetRoomById(visitorId: string, roomId: string): MeetRoomView | null
   listMyMeetRooms(visitorId: string): MeetRoomView[]
+  getMeetRoomSnapshot(visitorId: string, roomId: string): MeetRoomSnapshot | null
   listMeetMessages(visitorId: string, roomId: string): MeetMessage[]
   sendMeetMessage(visitorId: string, roomId: string, text: string): MeetMessage
 
@@ -508,11 +516,11 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     return undefined
   }
 
-  function requireRoomParty(roomId: string, visitorId: string, denyReason: string): MeetRoom {
+  /** 房间不存在与查看者不是双方之一（含查看者不存在）不可区分，一律 not_found（DATA §17.2） */
+  function requireRoomParty(roomId: string, visitorId: string): MeetRoom {
     const room = rooms.get(roomId)
-    if (!room) throw new DataError('接头房间不存在', 'not_found')
-    if (room.initiatorId !== visitorId && room.responderId !== visitorId) {
-      throw new DataError(denyReason, 'forbidden')
+    if (!room || (room.initiatorId !== visitorId && room.responderId !== visitorId)) {
+      throw new DataError('接头房间不存在', 'not_found')
     }
     return room
   }
@@ -523,7 +531,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
   }
 
   function requireWritableRoom(roomId: string, visitorId: string): MeetRoom {
-    const room = requireRoomParty(roomId, visitorId, '只有接头双方能发消息')
+    const room = requireRoomParty(roomId, visitorId)
     if (isBlocked(room.initiatorId, room.responderId)) {
       throw new DataError('双方已拉黑，无法继续发消息', 'forbidden')
     }
@@ -568,6 +576,16 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       lastActivityAt: last?.createdAt ?? room.createdAt,
       createdAt: room.createdAt,
     }
+  }
+
+  /** 房间消息，createdAt 升序；sort 稳定且 messages 按写入顺序迭代，同刻保持写入先后 */
+  function messagesOf(roomId: string): MeetMessage[] {
+    const result: MeetMessage[] = []
+    for (const message of messages.values()) {
+      if (message.roomId === roomId) result.push({ ...message })
+    }
+    result.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    return result
   }
 
   /** 查看者是双方之一且双方无拉黑关系 */
@@ -921,19 +939,22 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       return result
     },
 
+    getMeetRoomSnapshot(visitorId: string, roomId: string): MeetRoomSnapshot | null {
+      expireOverdue()
+      // 可见性与 getMeetRoomById 相同；先确认可见再读消息（DATA §17.1）
+      const room = rooms.get(roomId)
+      if (!room || !canSeeRoom(room, visitorId)) return null
+      const view = toRoomView(room, visitorId)
+      return view ? { room: view, messages: messagesOf(room.id) } : null
+    },
+
     listMeetMessages(visitorId: string, roomId: string): MeetMessage[] {
       expireOverdue()
-      const room = requireRoomParty(roomId, visitorId, '只有接头双方能查看消息')
+      const room = requireRoomParty(roomId, visitorId)
       if (isBlocked(room.initiatorId, room.responderId)) {
         throw new DataError('双方已拉黑，无法查看消息', 'forbidden')
       }
-      const result: MeetMessage[] = []
-      for (const message of messages.values()) {
-        if (message.roomId === roomId) result.push({ ...message })
-      }
-      // createdAt 升序；sort 稳定且 messages 按写入顺序迭代，同刻保持写入先后
-      result.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      return result
+      return messagesOf(room.id)
     },
 
     sendMeetMessage(visitorId: string, roomId: string, text: string): MeetMessage {

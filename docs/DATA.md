@@ -982,3 +982,95 @@ export const DEMO_PARTNER_MAX_REPLIES = 3
 - 界面约束（frontend）：同一原点不得重复调用 `generateDemoSignals`（它先清后建，会删掉演示信号上的回应、房间、消息）。离开附近页再回来不重新生成；只在原点变化、页面重新加载、重新打开演示数据时生成。
 - 界面登记（frontend 交付后补）：快查常量在 `src/app/shell/quickPoll.ts` 的 `QUICK_POLL`；回应后快查放在外壳层，离开附近页也会提示；fallback 运行时模式同 local，也装演示伙伴并启用发起后快查。演示房间（`room.isDemo`）的消息轮询为 1 秒（本机内存，不走网络），其余房间仍按 §15.3 的 5 秒。
 - 演示伙伴挑人只在近距离组内轮换；近距离组全被访客拉黑时直接放弃，不改找远距离组（qa 指出，负责人确认可接受）。
+
+## 17. M3-4 接口契约：站点回应、接头与合并读取（2026-11-13，负责人）
+
+> 范围：sites/ 实现 `respond`/`listResponses`/`accept`/`decline`/`getMeetRoom`/`getMeetRoomById`/`listMyMeetRooms`/`listMeetMessages`/`sendMeetMessage`，行为、幂等、错误文案与 §2.1、§14、§15、§16.1 一致；站点返回 `myResponse`、`remaining`、`responseCount`。新增一个合并读取接口（两种实现都做）。
+> **不做**：`report`/`block` 的站点路由继续 501（拉黑联动与 M3-5 搭子一起做，届时再加表）；因此站点上没有拉黑关系，§2.1、§16.1 里与拉黑相关的分支在站点实现中暂不存在，对应契约用例标注「站点 M3-5」跳过。演示伙伴仍不回应站点真实信号。
+
+### 17.1 合并读取 `getMeetRoomSnapshot`（backend，两种实现；同步进 §2 的 `DataStore` 与 `DataApi`）
+
+```ts
+export interface MeetRoomSnapshot { room: MeetRoomView; messages: MeetMessage[] }
+getMeetRoomSnapshot(visitorId: string, roomId: string): MeetRoomSnapshot | null
+```
+
+- 可见性与 `getMeetRoomById` 完全相同：房间不存在、非双方、拉黑 → `null`。先确认可见，再读消息；`messages` 与 `listMeetMessages` 同序同内容。
+- 加入坐标守卫。`getMeetRoomById`、`listMeetMessages` 保留不删。
+
+### 17.2 非双方统一为「不存在」（backend，两种实现；code 审查 M3-2 L-1）
+
+`listMeetMessages`、`sendMeetMessage` 对非双方（含查看者不存在）改为抛 `not_found`、文案 `接头房间不存在`，与房间不存在不可区分。拉黑仍是 `forbidden`。站点所有 `/api/rooms/**` 路由对非双方一律 404 `not_found`。§2.1 中「只有接头双方能查看消息」文案作废。
+
+### 17.3 站点表（`sites/migrations/002_responses_rooms.sql`，守 DDL 限制；用户 2026-11-13 同意）
+
+| 表 | 列 | 约束与索引 |
+| --- | --- | --- |
+| `app.responses` | `id uuid` 主键、`signal_id uuid`、`visitor_id text`、`raise_id uuid`、`status text`、`created_at timestamptz`、`updated_at timestamptz` | `UNIQUE (signal_id, visitor_id)`；索引 `(visitor_id, created_at)` |
+| `app.accept_slots` | `signal_id uuid`、`slot_no integer`、`response_id uuid`、`raise_id uuid` | `UNIQUE (signal_id, slot_no)`、`UNIQUE (response_id)` |
+| `app.rooms` | `id uuid` 主键、`signal_id uuid`、`response_id uuid`、`initiator_id text`、`responder_id text`、`slice text`、`place_label text`、`created_at timestamptz`、`last_sender_id text`、`last_text text`、`last_at timestamptz` | `UNIQUE (response_id)`；索引 `(initiator_id)`、`(responder_id)`、`(signal_id)` |
+| `app.room_messages` | `id uuid` 主键、`room_id uuid`、`sender_id text`、`text text`、`created_at timestamptz` | 索引 `(room_id, created_at)` |
+| `app.signals` 加列 | `response_count integer`、`accepted_count integer`（可空、无默认值，`null` 当 0） | — |
+
+- `raise_id`（code 审查 M3-4 中-1 返工）：每一轮举手（新建、婉拒后再举手）给回应换一个新值，占位记下它属于哪一轮；不出现在任何视图里。
+- 任何新表都不含坐标、IP、密钥。`rooms.slice/place_label` 是建房时从信号抄的不变值；`last_*` 是最后一条消息的冗余（code 审查 M3-2 L-4），发消息后更新，并发时后写覆盖，可接受。
+- `signals.response_count/accepted_count` 只是**列表用的缓存**（附近查询、「我的信号」不逐条扫回应表，code 审查 M3-3 低-5）。每次 `respond`/`accept`/`decline` 成功后**重数再写**（不做加减）。权威值永远是回应表与占位表：`getSignal`、`listResponses`、`respond`、`accept` 用权威值判定，`getSignal` 发现缓存不一致时顺手纠正（尽力而为）。`responseCount` 的口径与内存实现一致。
+
+### 17.4 无事务下的流转（backend；只靠 `UNIQUE` 与带条件的 `update`）
+
+- **respond**：身份、年龄确认、信号可用与未结束、不是本人 → 插入 `responses`。插入失败则重读：已有 `pending`/`accepted` 原样返回；`declined` → `update … eq id, eq status 'declined'` 置 `pending` 并更新 `created_at`（§14.2）。人满判定（占位表行数 ≥ `need`）排在「已有 `pending`/`accepted` 原样返回」之后（§16.5）。
+- **accept**：检查顺序同 §16.5 → 依次尝试 `slot_no = 1..need` 插入占位 `(signal_id, slot_no, response_id)`。插入失败重读：该 `response_id` 已有占位 → 走幂等分支；否则试下一个；全部被占 → 409 `人已经齐了，无法再同意`。占到位后 `update responses … eq id, eq status 'pending'` 置 `accepted` 并 `.select()`：影响 0 行（被并发婉拒）→ 删掉刚占的位，409 `该回应已被婉拒，无法再同意`。然后插入房间（`UNIQUE (response_id)`，冲突即读已有）。
+- **accept 幂等与自愈**：对已 `accepted` 的回应再 accept → 确保占位与房间都在（缺房间就补建），返回房间。中途失败只会留下「占了位、未建房」，重试即补齐，不会超员。
+- **decline**：`update … eq id, eq status 'pending'` 置 `declined`；影响 0 行则重读：已 `declined` → 幂等返回；已 `accepted` → 409。
+- **契约用例（两种实现都跑，假数据库在两次 await 之间插入对方操作）**：`need=1` 两个 `pending` 的 accept 交错 → 恰好一个成功、一个 `conflict`，`remaining=0`、房间 1 间；同一访客两次 respond 交错 → 只有一条记录；同一回应的 accept 与 decline 交错 → 终态自洽（要么已同意且有占位有房间，要么已婉拒且无占位无房间）；同一回应两次 accept 交错 → 同一间房。
+- **轮次令牌（2026-11-13 返工，取代上面三条里与占位删除有关的写法）**：`respond` 新建与 `declined` 置回 `pending` 时都写新的 `raise_id`。`accept` 的占位行带回应的 `raise_id`，状态更新条件是 `eq id, eq status 'pending', eq raise_id`；影响 0 行且重读不是 `accepted` → 只删 `(response_id, 本请求读到的 raise_id)` 的占位并 409；重读已是 `accepted` → 按幂等继续建房。本回应名下留着别的轮次的占位时，重读回应，确认轮次不同才删掉再占。`decline` 的状态更新同样带 `eq raise_id`；只要没有返回 409，就删 `(response_id, 开头读到的 raise_id)` 的占位。任何删占位都只按 `(response_id, raise_id)`，不按 `(signal_id, response_id)`。
+- **站点专属交错用例（返工新增）**：婉拒的改状态与删占位之间插入「重新举手 + 同意」；同意回滚前插入「婉拒 + 重新举手 + 再同意」；三方交错（同意占位 → 婉拒生效 → 重新举手 → 同意的状态更新 → 婉拒删占位）。断言已同意数 ≤ `need`，且每条已同意的回应都有同一轮次的占位。
+- 信号结束、到期不删占位与房间。占位的释放（拉黑已同意的人，§16.1）随 M3-5 拉黑一起做。
+
+### 17.5 站点 HTTP 接口（补 §11.4；通用约定不变）
+
+| 方法 路径 | 对应 DataApi | 说明 |
+| --- | --- | --- |
+| POST `/api/signals/:id/responses` | `respond` | 201 新建 / 200 已有，返回 `Response` 视图；过 `respond` 频控 |
+| GET `/api/signals/:id/responses` | `listResponses` | `{ items: ResponseView[] }`；非发起人 403 |
+| POST `/api/responses/:id/accept` | `accept` | 返回 `MeetRoom`；回应不存在 404 |
+| POST `/api/responses/:id/decline` | `decline` | 返回 `Response` 视图 |
+| GET `/api/signals/:id/room` | `getMeetRoom` | 没有或不可见 404（适配器映射 `null`） |
+| GET `/api/rooms` | `listMyMeetRooms` | `{ items: MeetRoomView[] }`；按发起人、回应者各查一次再合并，最多 `MY_ROOMS_LIMIT = 50` 间（按 `lastActivityAt` 降序截断） |
+| GET `/api/rooms/:id` | `getMeetRoomSnapshot`、`getMeetRoomById` | `{ room, messages }`；不存在或非双方 404 |
+| GET · POST `/api/rooms/:id/messages` | `listMeetMessages` · `sendMeetMessage` | GET `{ items }`；POST 体 `{ text }`，201 返回 `MeetMessage`，过 `message` 频控；只读 409 |
+| POST `/api/reports` · `/api/blocks` | `report` · `block` | 仍 501，M3-5 |
+
+- `SignalView`：站点所有返回信号的接口都带 `myResponse`（查看者本人在 `responses` 里的记录，一次按 `visitor_id` 查出再对照，不逐条查）、`remaining`、`responseCount`。
+- 消息：按 `created_at` 升序，最多返回最近 `ROOM_MESSAGES_LIMIT = 200` 条；同一毫秒的先后站点不保证（内存实现保证）。
+- 频控新增两桶（访客键；`limits.mjs` 纯函数，先写后复核的做法同 §12.6）：`respond` 最近 10 分钟 > 30 → 429 `回应得太频繁了，稍后再试`；`message` 最近 1 分钟 > 20 → 429 `发得太快了，稍等一下`。被拒的请求撤销本次计数。
+- 视图不含坐标、密钥、哈希；`peer`/`responder` 只有 `VisitorPublic` 字段。操作者只取通过校验的请求头。日志不记录消息内容。
+
+### 17.6 站点适配器（backend，`src/data/site.ts`）
+
+- 按 id 分流不变：本机演示库里有的信号、回应、房间走本机；其余走站点。消息分支重新打开，但只对「本机演示库里确认没有」的房间 id 发请求（§15.4）。
+- `listMyMeetRooms` = 本机演示房间 + 站点房间，按 `lastActivityAt` 降序合并；站点请求失败照常抛错。
+- `getMeetRoomSnapshot`：演示房间走本机，其余 `GET /api/rooms/:id`，404 → `null`。`getMeetRoomById` 的站点分支复用同一请求。
+- `report`/`block`：目标 id 以 `demo-` 开头或在本机演示库里 → 只走本机，不发请求（code 审查 M3-3 低-1）；其余仍会得到 `not_implemented`。
+- `fromSite` 把站点来的访客强制 `isDemo: false`（低-2）；删掉给真实信号补 `myResponse = null`、`remaining = need` 的垫片，改用站点返回值。
+
+### 17.7 界面调用约定（frontend）
+
+- 房间页 `/meet/:roomId` 的轮询改为只调 `data.getMeetRoomSnapshot`，一次拿房间与消息（code 审查 M3-2 F-4）；间隔不变（演示房间 1 秒，其余 5 秒，页面隐藏暂停）。返回 `null` 按房间不存在处理。发送仍用 `sendMeetMessage`。
+- 其余界面不改：`not_implemented` 的轻提示保留（举报、拉黑仍会遇到）。
+
+### 17.8 实现登记（backend 交付后补，2026-11-13）
+
+- 状态码：`respond` 新建 201，已有记录、婉拒后再举手、并发重复举手 200；`accept`、`decline` 200；回应 id 不存在 404 `回应记录不存在`；房间不存在或非双方 404 `接头房间不存在`；发消息 `text` 不是字符串 400 `请求内容无效`，为空 400 `消息不能为空`。
+- `respond` 检查顺序：年满 18 → 信号存在 → 不是本人 → 未下架 → 未结束 → 已有 `pending`/`accepted` 原样返回 → 人满 → 频控 → 写入。只有真正写入才计频控，幂等返回与并发落败的一方不计。
+- `accept` 检查顺序：回应存在 → 信号存在 → 是发起人 → 未结束 → 未被婉拒 → 占位（满员 409）→ 置 `accepted` → 建房。对已同意的回应再 accept：缺占位就补（满员也不报错），缺房间就补建。
+- `decline` 顺带删掉该回应本轮的占位，清理「占了位、回应仍 `pending`」的中途失败残留；按轮次删（§17.4），不会误删之后合法同意的占位。婉拒落败后重读到「已重新举手的 `pending`」时，返回的视图状态是 `pending`。
+- 占位插入冲突后重读找不到冲突行（对方刚回滚）时重读再试，试满 `need + 6` 次才 500。
+- `getSignal` 的 `myResponse` 按 `(signal_id, visitor_id)` 单查；适配器的已确认房间集合按「访客 id + 房间 id」记。
+- 已登记不改（reviews/code-2026-11-13-m3-4.md）：低-1 举手与同意交错时人齐后可能多出一条 `pending`，不超员；低-2「我的房间」每次轮询的数据库调用随房间数增长（最多约 100 次，平台不支持 `.in()`）；低-4 同意请求在占位后被平台终止、回应又已被婉拒时残留一个占位，此人再举手并被处理时清掉，否则这条信号一直少一个名额。
+- `remaining` = `need − 占位表行数`。`getSignal` 每次取权威值并纠正缓存；附近列表与「我的信号」只读缓存列；发信号不写这两列。缓存并发时可能被旧值覆盖，下次 `getSignal` 纠正。
+- 消息读取：先升序取 201 条，不超过 200 条直接用（同毫秒仍按写入先后）；超过才降序取最近 200 条再翻转。快照里的 `lastMessage` 以本次读到的消息为准。
+- 「我的房间」：发起人、回应者两侧各取最近创建的 200 间，按最后活动时间降序合并截到 50 间，只为这 50 间读信号与对方资料。`MY_ROOMS_LIMIT`、`ROOM_MESSAGES_LIMIT` 从 `routes.mjs` 导出。
+- 服务端返回的 `peer`/`responder` 只有 `{ id, name, avatarSeed }`，`isDemo: false` 由适配器补；站点房间 `isDemo` 恒为 false。
+- 适配器：本机库里有的房间只返回演示房间，非演示的返回 `null` 且不再问站点；本机部分出错时「我的房间」只返回站点结果。
+- **消息正文只发往已确认的房间**（负责人定）：适配器实例记下本次会话里站点确认存在的房间 id（`GET /rooms`、`GET /rooms/:id`、`GET /signals/:id/room`、`accept` 的返回）；`sendMeetMessage` 对未确认的 id 先 `GET /rooms/:id`，404 即抛 `not_found`，不发 POST。读接口对未知 id 照常请求。

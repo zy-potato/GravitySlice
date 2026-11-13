@@ -2,10 +2,7 @@
  * startQuickPoll 语义（src/app/shell/quickPoll.ts，DATA §16.4）：onEnd 只调一次、停止后不再查、
  * 上限与隐藏暂停、tick 抛错当作「还没结果」。假定时器 + 假 document，不装任何 DOM 库。
  *
- * 没覆盖到的部分：useJoinWatch 这个 hook（真实信号同时最多 2 条、新的挤掉最早的、演示信号不受限、
- * 停止后在途结果不更新状态）——不引入 React 测试依赖就无法在单测里渲染它，
- * 并发上限由 E2E（tests/e2e/demo-partner.spec.ts「快查并发上限」）间接覆盖；
- * 「在途结果丢弃」没有直接用例，只有代码审阅。
+ * useJoinWatch 这个 hook 的并发上限与停止后丢弃在途结果见 tests/unit/joinwatch.test.ts。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 

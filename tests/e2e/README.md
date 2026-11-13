@@ -29,6 +29,13 @@ pnpm test:e2e                                   # webServer 自动拉起 pnpm de
   （已存在不覆盖，需覆盖再加 `GS_REPORT_OVERWRITE=1`）。实现见 `tests/report-output.ts`。
 - 计时：用例里 `recordTiming` 打印 `[timing][project] 标签 = N ms`，并写入用例注解。
 
+## 站点项目（site-mobile / site-desktop）新增（M3-4）
+
+| 文件 | 内容 |
+| --- | --- |
+| `site/site-respond.spec.ts` | 回应演示信号走本机（不发站点请求）；回应真实信号走站点 `POST /signals/:id/responses`，显示「等对方同意」（不再放行 501） |
+| `site/site-meet.spec.ts` | 两个站点访客：发信号 → 想加入 → 同意 → 双方进房间 → 互发消息；房间页只走合并读取 `GET /rooms/:id`、不单拉 `/messages`；响应无坐标；第三人打开房间链接只看到「房间不存在」 |
+
 ## 延后的 E2E 清单（M2–M3）
 
 以下用例依赖尚未完成的业务 UI，按 docs/STATUS.md 的里程碑范围重新标注（2026-11-07）：

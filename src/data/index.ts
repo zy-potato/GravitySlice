@@ -35,6 +35,7 @@ export const data: DataApi = {
   getMeetRoom: (...a) => current.getMeetRoom(...a),
   getMeetRoomById: (...a) => current.getMeetRoomById(...a),
   listMyMeetRooms: (...a) => current.listMyMeetRooms(...a),
+  getMeetRoomSnapshot: (...a) => current.getMeetRoomSnapshot(...a),
   listMeetMessages: (...a) => current.listMeetMessages(...a),
   sendMeetMessage: (...a) => current.sendMeetMessage(...a),
   report: (...a) => current.report(...a),

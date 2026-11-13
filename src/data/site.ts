@@ -7,7 +7,10 @@ import {
   NEARBY_LIMIT,
   type EmitField,
   type EnsureVisitorInput,
+  type MeetMessage,
   type MeetRoom,
+  type MeetRoomSnapshot,
+  type MeetRoomView,
   type NearbySignal,
   type Response as SignalResponse,
   type ResponseView,
@@ -93,9 +96,12 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
   // 不以 options 为 this 调用：浏览器的 fetch 绑到别的对象上会抛 Illegal invocation
   const doFetch: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
 
-  /** M3 前置：演示信号上产生的回应、房间留在本机，按 id 记下以便后续按 id 路由回 demo */
+  /** 演示信号上产生的回应、房间留在本机，按 id 记下以便后续按 id 路由回 demo */
   const demoResponseIds = new Set<string>()
   const demoRoomIds = new Set<string>()
+  /** 本次会话里站点确认存在、且该访客可见的房间（按访客区分）；消息正文只发往这些房间（DATA §17.6，负责人 2026-11-13） */
+  const siteRoomIds = new Set<string>()
+  const siteRoomKey = (visitorId: string, roomId: string): string => `${visitorId}:${roomId}`
 
   async function call<T>(method: string, path: string, opts: CallOptions): Promise<T> {
     const visitorId = opts.as
@@ -177,7 +183,8 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
   /**
    * 本机演示库里有这间房 = 演示房间（站点模式下本机库只有演示信号）。
    * 只看「有没有」，不看「当前能不能看」：拉黑后 getMeetRoomById 返回 null，不能拿它判断；
-   * 本机实现的错误码可区分——not_found 是本机没有，forbidden（拉黑或非双方）是本机有。
+   * 本机实现的错误码可区分——forbidden（拉黑）是本机有；not_found 是本机没有或本人不是双方（DATA §17.2），
+   * 后者只在换过身份后才会出现，这时已登记过的房间仍由 demoRoomIds 认出。
    */
   async function isDemoRoom(visitorId: string, roomId: string): Promise<boolean> {
     if (demoRoomIds.has(roomId)) return true
@@ -190,28 +197,28 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     return true
   }
 
-  /**
-   * M3-4 前站点没有房间路由，真实信号也不产生房间：本机演示库里找不到的房间一律按不存在处理，不发请求。
-   * 这样演示库丢失（刷新后内存库为空，M4-1 才持久化）时，演示房间的 id 与消息正文也不会发到站点。
-   * M3-4 接入 /rooms/:id/messages 时，站点分支只能对「确认不是演示房间」的 id 打开。
-   */
-  function roomNotFound(): DataError {
-    return new DataError(REASON.roomNotFound, 'not_found')
-  }
+  /** 举报、拉黑的目标是演示数据：id 以 demo- 开头（演示数据生成的 id），或在本机演示库里（DATA §17.6） */
+  const looksDemo = (id: string): boolean => id.startsWith('demo-')
 
   /** 站点访客都是真实访客：isDemo 恒为 false，站点表不存这一列（DATA §16.2） */
   const realVisitor = <T extends VisitorPublic>(visitor: T): T => ({ ...visitor, isDemo: false })
 
-  /**
-   * 站点真实信号 M3-4 前没有 myResponse、remaining 字段：分别补 null（DATA §14.1）与 need（§16.1）；
-   * 发起人补 isDemo: false。
-   */
-  const fromSite = <T extends SignalView>(signal: T): T => ({
-    ...signal,
-    initiator: realVisitor(signal.initiator),
-    remaining: signal.remaining ?? signal.need,
-    myResponse: signal.myResponse ?? null,
-  })
+  /** 站点返回的信号已带 myResponse、remaining、responseCount（DATA §17.5）；发起人强制 isDemo: false */
+  const fromSite = <T extends SignalView>(signal: T): T => ({ ...signal, initiator: realVisitor(signal.initiator) })
+
+  /** 站点房间的对方是真实访客（DATA §17.6） */
+  const roomFromSite = (room: MeetRoomView): MeetRoomView => ({ ...room, isDemo: false, peer: realVisitor(room.peer) })
+
+  /** 站点房间：GET /rooms/:id，不存在或非双方 404 → null（DATA §17.5） */
+  async function siteSnapshot(visitorId: string, roomId: string): Promise<MeetRoomSnapshot | null> {
+    const snapshot = await call<MeetRoomSnapshot | null>('GET', `/rooms/${seg(roomId)}`, { as: visitorId, nullOn404: true })
+    if (!snapshot) return null
+    siteRoomIds.add(siteRoomKey(visitorId, snapshot.room.id))
+    return { room: roomFromSite(snapshot.room), messages: snapshot.messages }
+  }
+
+  const byActivity = (a: MeetRoomView, b: MeetRoomView): number =>
+    b.lastActivityAt.localeCompare(a.lastActivityAt) || b.createdAt.localeCompare(a.createdAt)
 
   /** 本机演示库里还没有本人时（进入同步失败、或回访直接进入），从站点取资料补进去；取不到就抛原错误 */
   async function ensureDemoViewer(visitorId: string): Promise<void> {
@@ -320,7 +327,7 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       return (await call<{ items: SignalView[] }>('GET', '/me/signals', { as: visitorId })).items.map(fromSite)
     },
 
-    // ---- M3：站点侧按 §11.4 发请求（现阶段服务端回 501 → not_implemented）；演示信号留在本机
+    // ---- 回应与房间：演示信号、回应、房间留在本机；其余走站点（DATA §17.5、§17.6）
 
     async respond(visitorId, signalId) {
       if (await isDemoSignal(visitorId, signalId)) {
@@ -348,7 +355,9 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         demoRoomIds.add(room.id)
         return room
       }
-      return call<MeetRoom>('POST', `/responses/${seg(responseId)}/accept`, { as: visitorId })
+      const room = await call<MeetRoom>('POST', `/responses/${seg(responseId)}/accept`, { as: visitorId })
+      siteRoomIds.add(siteRoomKey(visitorId, room.id))
+      return room
     },
 
     async decline(visitorId, responseId) {
@@ -362,47 +371,71 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         if (room) demoRoomIds.add(room.id)
         return room
       }
-      return call<MeetRoom | null>('GET', `/signals/${seg(signalId)}/room`, { as: visitorId, nullOn404: true })
-    },
-
-    // M3-4 前只返回本机演示库里的房间（访客回应演示信号产生的），不发网络请求（DATA §15.2）
-    async getMeetRoomById(visitorId, roomId) {
-      const room = await demo.getMeetRoomById(visitorId, roomId)
-      if (!room?.isDemo) return null
-      demoRoomIds.add(room.id)
+      const room = await call<MeetRoom | null>('GET', `/signals/${seg(signalId)}/room`, { as: visitorId, nullOn404: true })
+      if (room) siteRoomIds.add(siteRoomKey(visitorId, room.id))
       return room
     },
 
-    async listMyMeetRooms(visitorId) {
-      // 本机演示库里还没有本人 → 不可能有演示房间；不为此去站点补资料
-      if ((await demo.getVisitor(visitorId)) === null) return []
-      const rooms = (await demo.listMyMeetRooms(visitorId)).filter((room) => room.isDemo)
-      for (const room of rooms) demoRoomIds.add(room.id)
-      return rooms
+    // 本机库里的房间只认演示的（站点模式下本机库本该只有演示数据）；本机有就不再问站点
+    async getMeetRoomById(visitorId, roomId) {
+      if (await isDemoRoom(visitorId, roomId)) {
+        const room = await demo.getMeetRoomById(visitorId, roomId)
+        return room?.isDemo ? room : null
+      }
+      return (await siteSnapshot(visitorId, roomId))?.room ?? null
     },
 
+    async getMeetRoomSnapshot(visitorId, roomId) {
+      if (await isDemoRoom(visitorId, roomId)) {
+        const snapshot = await demo.getMeetRoomSnapshot(visitorId, roomId)
+        return snapshot?.room.isDemo ? snapshot : null
+      }
+      return siteSnapshot(visitorId, roomId)
+    },
+
+    async listMyMeetRooms(visitorId) {
+      const [remote, local] = await Promise.all([
+        call<{ items: MeetRoomView[] }>('GET', '/rooms', { as: visitorId }),
+        // 本机演示库里还没有本人 → 不可能有演示房间；不为此去站点补资料
+        demo
+          .getVisitor(visitorId)
+          .then((viewer) => (viewer === null ? [] : demo.listMyMeetRooms(visitorId)))
+          .catch((): MeetRoomView[] => []),
+      ])
+      for (const room of remote.items) siteRoomIds.add(siteRoomKey(visitorId, room.id))
+      const demoRooms = local.filter((room) => room.isDemo)
+      for (const room of demoRooms) demoRoomIds.add(room.id)
+      return [...remote.items.map(roomFromSite), ...demoRooms].sort(byActivity)
+    },
+
+    // 演示房间的 id 与消息正文不发到站点：只对本机演示库里确认没有的房间发请求（DATA §15.4、§17.6）
     async listMeetMessages(visitorId, roomId) {
       if (await isDemoRoom(visitorId, roomId)) return demo.listMeetMessages(visitorId, roomId)
-      throw roomNotFound()
+      return (await call<{ items: MeetMessage[] }>('GET', `/rooms/${seg(roomId)}/messages`, { as: visitorId })).items
     },
 
     async sendMeetMessage(visitorId, roomId, text) {
       if (await isDemoRoom(visitorId, roomId)) return demo.sendMeetMessage(visitorId, roomId, text)
-      throw roomNotFound()
+      // 未确认的房间先 GET 确认，404 就不发 POST：刷新后丢了本机演示库时，演示房间的消息正文也不会出本机
+      if (!siteRoomIds.has(siteRoomKey(visitorId, roomId)) && !(await siteSnapshot(visitorId, roomId))) {
+        throw new DataError(REASON.roomNotFound, 'not_found')
+      }
+      return call<MeetMessage>('POST', `/rooms/${seg(roomId)}/messages`, { as: visitorId, body: { text } })
     },
 
     async report(visitorId, input) {
       const onDemo =
-        input.targetType === 'signal'
+        looksDemo(input.targetId) ||
+        (input.targetType === 'signal'
           ? await isDemoSignal(visitorId, input.targetId)
-          : await isDemoVisitor(input.targetId)
+          : await isDemoVisitor(input.targetId))
       if (onDemo) return demo.report(visitorId, input)
       const body = { targetType: input.targetType, targetId: input.targetId, reason: input.reason }
       return call('POST', '/reports', { as: visitorId, body })
     },
 
     async block(visitorId, targetVisitorId) {
-      if (await isDemoVisitor(targetVisitorId)) return demo.block(visitorId, targetVisitorId)
+      if (looksDemo(targetVisitorId) || (await isDemoVisitor(targetVisitorId))) return demo.block(visitorId, targetVisitorId)
       return call('POST', '/blocks', { as: visitorId, body: { targetVisitorId } })
     },
   }

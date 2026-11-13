@@ -180,7 +180,9 @@ describe('limits.mjs 频控纯函数', () => {
     expect(limits.LIMITS.emit).toMatchObject({ windowMs: HOUR, perVisitor: 10, perIp: 30, reason: '发得太频繁了，稍后再试' })
     expect(limits.LIMITS.visitor).toMatchObject({ windowMs: HOUR, perIp: 20, global: 300, reason: '进入太频繁了，稍后再试' })
     expect(limits.LIMITS.rename).toMatchObject({ windowMs: 24 * HOUR, perVisitor: 5, reason: '改得太频繁了，明天再试' })
-    expect(limits.RETENTION_MS).toEqual({ origin: HOUR, emit: HOUR, visitor: HOUR, rename: 24 * HOUR })
+    expect(limits.LIMITS.respond).toMatchObject({ windowMs: 10 * MIN, perVisitor: 30, reason: '回应得太频繁了，稍后再试' })
+    expect(limits.LIMITS.message).toMatchObject({ windowMs: MIN, perVisitor: 20, reason: '发得太快了，稍等一下' })
+    expect(limits.RETENTION_MS).toEqual({ origin: HOUR, emit: HOUR, visitor: HOUR, rename: 24 * HOUR, respond: HOUR, message: HOUR })
   })
 
   it('inWindow：窗口左开右闭，未来事件不计', () => {
@@ -251,7 +253,7 @@ describe('limits.mjs 频控纯函数', () => {
 })
 
 describe('建表脚本与假数据库 / 部署限制', () => {
-  const sql = read('sites/migrations/001_init.sql')
+  const sql = `${read('sites/migrations/001_init.sql')}\n${read('sites/migrations/002_responses_rooms.sql')}`
   const noComments = sql.replace(/--.*$/gm, '')
 
   function parseTables() {
@@ -270,6 +272,12 @@ describe('建表脚本与假数据库 / 部署限制', () => {
         if (col![3]) t.pk.push(col![1]!)
       }
       out[m[1]!] = t
+    }
+    // 迁移 002 起用 ALTER TABLE … ADD COLUMN 给旧表加列
+    for (const m of noComments.matchAll(/ALTER TABLE app\.(\w+) ADD COLUMN (\w+) (\w+);/g)) {
+      const t = out[m[1]!]
+      expect(t, `ALTER 的表 ${m[1]} 必须先建`).toBeDefined()
+      t!.columns[m[2]!] = m[3]!
     }
     return out
   }
@@ -294,6 +302,8 @@ describe('建表脚本与假数据库 / 部署限制', () => {
     // 索引：普通 CREATE INDEX，且对应 DATA §12.3
     expect([...noComments.matchAll(/CREATE INDEX \w+ ON app\.(\w+) \(([^)]+)\)/g)].map((m) => `${m[1]}(${m[2]})`)).toEqual([
       'signals(slice, status, lat_grid)', 'signals(visitor_id, status)', 'rate_events(bucket, key, at)',
+      'responses(visitor_id, created_at)', 'rooms(initiator_id)', 'rooms(responder_id)', 'rooms(signal_id)',
+      'room_messages(room_id, created_at)',
     ])
   })
 

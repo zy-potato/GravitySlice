@@ -544,7 +544,7 @@ describe('频控', () => {
     const headers = { 'x-forwarded-for': '203.0.113.7, 198.51.100.9', 'x-real-ip': '203.0.113.7', 'cf-connecting-ip': '203.0.113.7' }
     await h.raw('POST', '/api/signals/nearby', { identity, headers, body: { slice: 'coffee', lat: 10.5, lng: 100.5, radius: 500 } })
     await emitAs(h, identity)
-    const dump = JSON.stringify(['visitors', 'signals', 'signal_slots', 'rate_events', 'settings'].map((t) => h.fake.dump(t)))
+    const dump = JSON.stringify(['visitors', 'signals', 'signal_slots', 'rate_events', 'settings', 'responses', 'accept_slots', 'rooms', 'room_messages'].map((t) => h.fake.dump(t)))
     expect(dump).not.toContain('203.0.113')
     expect(dump).not.toContain('198.51.100')
     expect(h.fake.dump('rate_events').every((r) => String(r.key).startsWith('v:') || r.key === 'all')).toBe(true)
@@ -631,12 +631,22 @@ describe('隐私：响应与全部表不含原始坐标 / IP / 密钥明文', ()
     await take(await h.raw('GET', '/api/visitors/me', { identity: a.identity }))
     await take(await h.raw('GET', `/api/visitors/${a.visitor.id}`, { identity: b.identity }))
     await take(await h.raw('PATCH', '/api/visitors/me', { identity: a.identity, body: { name: '新代号' } }))
+    // 回应 → 同意 → 房间 → 消息：各接口的响应与新表里都不能出现坐标
+    const resp = await take(await h.raw('POST', `/api/signals/${emitted.id}/responses`, { identity: b.identity, body: {} }))
+    await take(await h.raw('GET', `/api/signals/${emitted.id}/responses`, { identity: a.identity }))
+    const room = await take(await h.raw('POST', `/api/responses/${resp.id}/accept`, { identity: a.identity, body: {} }))
+    await take(await h.raw('GET', `/api/signals/${emitted.id}/room`, { identity: b.identity }))
+    await take(await h.raw('GET', '/api/rooms', { identity: a.identity }))
+    await take(await h.raw('GET', `/api/rooms/${room.id}`, { identity: b.identity }))
+    await take(await h.raw('POST', `/api/rooms/${room.id}/messages`, { identity: b.identity, body: { text: '我到了' } }))
+    await take(await h.raw('GET', `/api/rooms/${room.id}/messages`, { identity: a.identity }))
+    await take(await h.raw('GET', `/api/signals/${emitted.id}`, { identity: b.identity }))
     await take(await h.raw('POST', `/api/signals/${emitted.id}/collapse`, { identity: a.identity, body: {} }))
     await take(await h.raw('GET', '/api/health'))
     await take(await h.raw('GET', '/api/nope', { identity: a.identity }))
 
     const all = texts.join('\n')
-    const dumps = ['visitors', 'signals', 'signal_slots', 'rate_events', 'settings'].map((t) => JSON.stringify(h.fake.dump(t))).join('\n')
+    const dumps = ['visitors', 'signals', 'signal_slots', 'rate_events', 'settings', 'responses', 'accept_slots', 'rooms', 'room_messages'].map((t) => JSON.stringify(h.fake.dump(t))).join('\n')
     const forbiddenValues = ['31.2304', '121.4737', '31.23041', '121.47371', String(PRECISE.lat), String(PRECISE.lng)]
     for (const v of forbiddenValues) {
       expect(all, `响应含 ${v}`).not.toContain(v)
@@ -656,11 +666,17 @@ describe('隐私：响应与全部表不含原始坐标 / IP / 密钥明文', ()
     expect(Number.isInteger(sig.lng_grid)).toBe(true)
     expect(Object.keys(sig).filter((k) => /lat|lng/.test(k)).sort()).toEqual(['lat_grid', 'lng_grid'])
     for (const v of h.fake.dump('visitors')) expect(String(v.key_hash)).toMatch(/^[0-9a-f]{64}$/)
+    // 新表只有身份、状态、文字与时间：任何一列名都不含坐标
+    for (const t of ['responses', 'accept_slots', 'rooms', 'room_messages']) {
+      const rows = h.fake.dump(t)
+      expect(rows.length, t).toBeGreaterThan(0)
+      for (const row of rows) expect(Object.keys(row).filter((k) => /lat|lng|coord|ip|key/i.test(k)), t).toEqual([])
+    }
     // 视图里的发起人只有公开字段
     expect(Object.keys(emitted.initiator).sort()).toEqual(['avatarSeed', 'id', 'name'])
     expect(Object.keys(emitted).sort()).toEqual([
-      'createdAt', 'distanceBand', 'endedAt', 'expiresAt', 'id', 'initiator', 'isDemo', 'need', 'note', 'placeLabel',
-      'responseCount', 'slice', 'status', 'ttlMinutes',
+      'createdAt', 'distanceBand', 'endedAt', 'expiresAt', 'id', 'initiator', 'isDemo', 'myResponse', 'need', 'note', 'placeLabel',
+      'remaining', 'responseCount', 'slice', 'status', 'ttlMinutes',
     ].filter((k) => k !== 'distanceBand'))
   })
 
@@ -729,15 +745,8 @@ describe('500：不泄露异常信息', () => {
   })
 })
 
-describe('M3 路由占位：先过 Origin 与身份，再 501', () => {
+describe('M3-5 路由占位：先过 Origin 与身份，再 501（只剩举报与拉黑）', () => {
   const routes: Array<[string, string]> = [
-    ['GET', `/api/signals/${UNKNOWN_SIGNAL}/responses`],
-    ['POST', `/api/signals/${UNKNOWN_SIGNAL}/responses`],
-    ['POST', `/api/responses/${UNKNOWN_SIGNAL}/accept`],
-    ['POST', `/api/responses/${UNKNOWN_SIGNAL}/decline`],
-    ['GET', `/api/signals/${UNKNOWN_SIGNAL}/room`],
-    ['GET', `/api/rooms/${UNKNOWN_SIGNAL}/messages`],
-    ['POST', `/api/rooms/${UNKNOWN_SIGNAL}/messages`],
     ['POST', '/api/reports'],
     ['POST', '/api/blocks'],
   ]

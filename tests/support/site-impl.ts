@@ -171,6 +171,17 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
   }
   const asVisitor = (raw: unknown): Visitor => ({ ...(raw as Visitor), isDemo: false })
 
+  const asRoom = (raw: unknown): never => {
+    const room = raw as { peer: object }
+    return { ...room, isDemo: false, peer: { ...room.peer, isDemo: false } } as never
+  }
+  const snapshot = async (visitorId: string, roomId: string): Promise<{ room: never; messages: never[] } | null> => {
+    const res = await raw('GET', `/api/rooms/${roomId}`, { identity: need(visitorId) })
+    if (res.status === 404) return null
+    const out = (await unwrap(res)) as { room: object; messages: never[] }
+    return { room: asRoom(out.room), messages: out.messages }
+  }
+
   const api: DataApi = {
     async ensureVisitor(input: EnsureVisitorInput = {}) {
       const identity = input.id ? need(input.id) : newIdentity()
@@ -212,15 +223,41 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
       const out = (await unwrap(await raw('GET', '/api/me/signals', { identity: need(visitorId) }))) as { items: never[] }
       return out.items.map(asSignal)
     },
-    respond: notM3,
-    listResponses: notM3,
-    accept: notM3,
-    decline: notM3,
-    getMeetRoom: notM3,
-    getMeetRoomById: notM3,
-    listMyMeetRooms: notM3,
-    listMeetMessages: notM3,
-    sendMeetMessage: notM3,
+    async respond(visitorId, signalId) {
+      return (await unwrap(await raw('POST', `/api/signals/${signalId}/responses`, { identity: need(visitorId), body: {} }))) as never
+    },
+    async listResponses(viewerId, signalId) {
+      const out = (await unwrap(await raw('GET', `/api/signals/${signalId}/responses`, { identity: need(viewerId) }))) as {
+        items: Array<{ responder: object }>
+      }
+      return out.items.map((r) => ({ ...r, responder: { ...r.responder, isDemo: false } })) as never
+    },
+    async accept(visitorId, responseId) {
+      return (await unwrap(await raw('POST', `/api/responses/${responseId}/accept`, { identity: need(visitorId), body: {} }))) as never
+    },
+    async decline(visitorId, responseId) {
+      return (await unwrap(await raw('POST', `/api/responses/${responseId}/decline`, { identity: need(visitorId), body: {} }))) as never
+    },
+    async getMeetRoom(visitorId, signalId) {
+      const res = await raw('GET', `/api/signals/${signalId}/room`, { identity: need(visitorId) })
+      if (res.status === 404) return null
+      return (await unwrap(res)) as never
+    },
+    async getMeetRoomById(visitorId, roomId) {
+      return (await snapshot(visitorId, roomId))?.room ?? null
+    },
+    getMeetRoomSnapshot: (visitorId, roomId) => snapshot(visitorId, roomId),
+    async listMyMeetRooms(visitorId) {
+      const out = (await unwrap(await raw('GET', '/api/rooms', { identity: need(visitorId) }))) as { items: Array<{ peer: object }> }
+      return out.items.map(asRoom) as never
+    },
+    async listMeetMessages(visitorId, roomId) {
+      const out = (await unwrap(await raw('GET', `/api/rooms/${roomId}/messages`, { identity: need(visitorId) }))) as { items: never[] }
+      return out.items
+    },
+    async sendMeetMessage(visitorId, roomId, text) {
+      return (await unwrap(await raw('POST', `/api/rooms/${roomId}/messages`, { identity: need(visitorId), body: { text } }))) as never
+    },
     report: notM3,
     block: notM3,
   }

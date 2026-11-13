@@ -11,10 +11,12 @@ export const LIMITS = {
   emit: { windowMs: HOUR, perVisitor: 10, perIp: 30, reason: '发得太频繁了，稍后再试' },
   visitor: { windowMs: HOUR, perIp: 20, global: 300, reason: '进入太频繁了，稍后再试' },
   rename: { windowMs: DAY, perVisitor: 5, reason: '改得太频繁了，明天再试' },
+  respond: { windowMs: 10 * MINUTE, perVisitor: 30, reason: '回应得太频繁了，稍后再试' },
+  message: { windowMs: MINUTE, perVisitor: 20, reason: '发得太快了，稍等一下' },
 }
 
 /** 各桶事件的保留时长：除 rename 保留 24 小时外都是 1 小时 */
-export const RETENTION_MS = { origin: HOUR, emit: HOUR, visitor: HOUR, rename: DAY }
+export const RETENTION_MS = { origin: HOUR, emit: HOUR, visitor: HOUR, rename: DAY, respond: HOUR, message: HOUR }
 
 export function inWindow(event, nowMs, windowMs) {
   return event.at > nowMs - windowMs && event.at <= nowMs
@@ -75,6 +77,18 @@ export function renameExceeded(events, { nowMs, visitorKey }) {
   return countExceeded(events, { bucket: 'rename', key: visitorKey, nowMs, windowMs, max: perVisitor })
 }
 
+/** 回应（respond 桶，访客键，DATA §17.5） */
+export function respondExceeded(events, { nowMs, visitorKey }) {
+  const { windowMs, perVisitor } = LIMITS.respond
+  return countExceeded(events, { bucket: 'respond', key: visitorKey, nowMs, windowMs, max: perVisitor })
+}
+
+/** 房间消息（message 桶，访客键，DATA §17.5） */
+export function messageExceeded(events, { nowMs, visitorKey }) {
+  const { windowMs, perVisitor } = LIMITS.message
+  return countExceeded(events, { bucket: 'message', key: visitorKey, nowMs, windowMs, max: perVisitor })
+}
+
 /** 清理用：早于保留期的事件 */
 export function isStale(event, nowMs) {
   return nowMs - event.at >= (RETENTION_MS[event.bucket] ?? HOUR)
@@ -111,4 +125,14 @@ export function registerOver(events, { nowMs, ipKey }) {
 export function renameOver(events, { nowMs, visitorKey }) {
   const { windowMs, perVisitor } = LIMITS.rename
   return countOver(events, { bucket: 'rename', key: visitorKey, nowMs, windowMs, max: perVisitor })
+}
+
+export function respondOver(events, { nowMs, visitorKey }) {
+  const { windowMs, perVisitor } = LIMITS.respond
+  return countOver(events, { bucket: 'respond', key: visitorKey, nowMs, windowMs, max: perVisitor })
+}
+
+export function messageOver(events, { nowMs, visitorKey }) {
+  const { windowMs, perVisitor } = LIMITS.message
+  return countOver(events, { bucket: 'message', key: visitorKey, nowMs, windowMs, max: perVisitor })
 }

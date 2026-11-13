@@ -23,6 +23,7 @@ export function createLocalApi(store: DataStore): DataApi {
     getMeetRoom: async (...a) => store.getMeetRoom(...a),
     getMeetRoomById: async (...a) => store.getMeetRoomById(...a),
     listMyMeetRooms: async (...a) => store.listMyMeetRooms(...a),
+    getMeetRoomSnapshot: async (...a) => store.getMeetRoomSnapshot(...a),
     listMeetMessages: async (...a) => store.listMeetMessages(...a),
     sendMeetMessage: async (...a) => store.sendMeetMessage(...a),
     report: async (...a) => store.report(...a),

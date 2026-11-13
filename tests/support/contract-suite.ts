@@ -571,12 +571,12 @@ export function defineContractSuite(impl: ContractImpl): void {
         expect(e.field).toBeUndefined()
       })
     })
-    // docs/DATA.md §14（M3-1）：回应流转。站点路由 M3-4 才实现，站点实现下明确跳过（不静默通过）。
+    // docs/DATA.md §14（M3-1）、§17（M3-4）：回应流转，两种实现都跑。
+    // 站点还没有拉黑与举报（M3-5）：涉及它们的用例对站点明确跳过（不静默通过）。
     describe('14. 回应流转（M3-1）', () => {
-      const resTest = (title: string, fn: (ctx: ContractCtx) => Promise<void>) =>
-        impl.kind === 'site'
-          ? it.skip(`${title}（M3-4 实现：站点回应路由现为 501）`, async () => {})
-          : test(title, fn)
+      const resTest = test
+      const blockTest = (title: string, fn: (ctx: ContractCtx) => Promise<void>) =>
+        impl.kind === 'site' ? it.skip(`${title}（站点 M3-5）`, async () => {}) : test(title, fn)
 
       async function errOf(p: Promise<unknown>): Promise<DataError> {
         try {
@@ -671,7 +671,7 @@ export function defineContractSuite(impl: ContractImpl): void {
         expect(Object.keys(r!.responder).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
       })
 
-      resTest('listResponses 与 responseCount 过滤双向拉黑（任一方向）', async ({ api, makeVisitor }) => {
+      blockTest('listResponses 与 responseCount 过滤双向拉黑（任一方向）', async ({ api, makeVisitor }) => {
         const owner = await makeVisitor('owner')
         const b = await makeVisitor('bob')
         const c = await makeVisitor('cat')
@@ -707,7 +707,7 @@ export function defineContractSuite(impl: ContractImpl): void {
         expect((await api.getSignal(owner.id, s.id))?.responseCount).toBe(2)
       })
 
-      resTest('错误 code forbidden：回应自己、拉黑、非发起人查看/同意/婉拒', async ({ api, makeVisitor }) => {
+      resTest('错误 code forbidden：回应自己、非发起人查看/同意/婉拒', async ({ api, makeVisitor }) => {
         const owner = await makeVisitor('owner')
         const b = await makeVisitor('bob')
         const c = await makeVisitor('cat')
@@ -721,12 +721,18 @@ export function defineContractSuite(impl: ContractImpl): void {
         expect([acc.code, acc.reason]).toEqual(['forbidden', '只有发起人能处理回应'])
         const dec = await errOf(api.decline(c.id, rb.id))
         expect([dec.code, dec.reason]).toEqual(['forbidden', '只有发起人能处理回应'])
+      })
+
+      blockTest('错误 code forbidden：发起人拉黑后对方无法回应', async ({ api, makeVisitor }) => {
+        const owner = await makeVisitor('owner')
+        const c = await makeVisitor('cat')
+        const s = await api.emitSignal(owner.id, sig('basketball', { need: 2 }))
         await api.block(owner.id, c.id)
         const blocked = await errOf(api.respond(c.id, s.id))
         expect([blocked.code, blocked.reason]).toEqual(['forbidden', '双方存在拉黑关系，无法回应'])
       })
 
-      resTest('错误 code forbidden：同意时双方已拉黑', async ({ api, makeVisitor }) => {
+      blockTest('错误 code forbidden：同意时双方已拉黑', async ({ api, makeVisitor }) => {
         const owner = await makeVisitor('owner')
         const b = await makeVisitor('bob')
         const s = await api.emitSignal(owner.id, sig('basketball'))
@@ -769,7 +775,7 @@ export function defineContractSuite(impl: ContractImpl): void {
         expect([e.code, e.reason]).toEqual(['conflict', '该信号已经结束'])
       })
 
-      resTest('错误 code not_found：信号不存在、回应不存在、信号被下架不可用', async ({ api, makeVisitor }) => {
+      resTest('错误 code not_found：信号不存在、回应不存在', async ({ api, makeVisitor }) => {
         const owner = await makeVisitor('owner')
         const b = await makeVisitor('bob')
         const missing = await errOf(api.respond(b.id, 'no-such-signal'))
@@ -780,6 +786,11 @@ export function defineContractSuite(impl: ContractImpl): void {
         expect(missingAcc.code).toBe('not_found')
         const missingDec = await errOf(api.decline(owner.id, 'no-such-response'))
         expect(missingDec.code).toBe('not_found')
+      })
+
+      blockTest('错误 code not_found：信号被举报下架后回应得「该信号不可用」', async ({ api, makeVisitor }) => {
+        const owner = await makeVisitor('owner')
+        const b = await makeVisitor('bob')
         // 3 个不同人举报 → removed → 回应得「该信号不可用」
         const s = await api.emitSignal(owner.id, sig('basketball'))
         for (const l of ['r1', 'r2', 'r3']) {
@@ -791,12 +802,11 @@ export function defineContractSuite(impl: ContractImpl): void {
       })
     })
 
-    // docs/DATA.md §16.1、§16.2（M3-3）：还缺人数与人满规则。站点回应路由 M3-4 才实现，站点实现下明确跳过。
+    // docs/DATA.md §16.1、§16.2（M3-3）、§17：还缺人数与人满规则，两种实现都跑；拉黑相关对站点跳过（M3-5）。
     describe('15. 人满规则与演示标记（M3-3）', () => {
-      const fullTest = (title: string, fn: (ctx: ContractCtx) => Promise<void>) =>
-        impl.kind === 'site'
-          ? it.skip(`${title}（M3-4 实现：站点回应路由现为 501）`, async () => {})
-          : test(title, fn)
+      const fullTest = test
+      const blockTest = (title: string, fn: (ctx: ContractCtx) => Promise<void>) =>
+        impl.kind === 'site' ? it.skip(`${title}（站点 M3-5）`, async () => {}) : test(title, fn)
 
       async function errOf(p: Promise<unknown>): Promise<DataError> {
         try {
@@ -900,7 +910,7 @@ export function defineContractSuite(impl: ContractImpl): void {
         expect([againC.id, againC.status]).toEqual([rc.id, 'pending'])
       })
 
-      fullTest('拉黑已同意的人：不再计入，remaining 回升并可再接受举手', async ({ api, makeVisitor }) => {
+      blockTest('拉黑已同意的人：不再计入，remaining 回升并可再接受举手', async ({ api, makeVisitor }) => {
         const owner = await makeVisitor('owner')
         const b = await makeVisitor('bob')
         const c = await makeVisitor('cat')
@@ -915,13 +925,275 @@ export function defineContractSuite(impl: ContractImpl): void {
         expect((await api.getSignal(owner.id, s.id))?.remaining).toBe(0)
       })
 
-      fullTest('被拉黑方向相反（已同意者拉黑发起人）同样不再计入', async ({ api, makeVisitor }) => {
+      blockTest('被拉黑方向相反（已同意者拉黑发起人）同样不再计入', async ({ api, makeVisitor }) => {
         const owner = await makeVisitor('owner')
         const b = await makeVisitor('bob')
         const s = await api.emitSignal(owner.id, sig('basketball', { need: 1 }))
         await api.accept(owner.id, (await api.respond(b.id, s.id)).id)
         await api.block(b.id, owner.id)
         expect((await api.getSignal(owner.id, s.id))?.remaining).toBe(1)
+      })
+    })
+
+    // docs/DATA.md §15、§17.1、§17.2：接头房间视图、消息、合并读取。两种实现都跑；拉黑相关只在内存实现的 store.rooms 里测（站点 M3-5）。
+    describe('16. 接头房间与合并读取（M3-2、M3-4）', () => {
+      const HOUR = 60 * MIN
+      const ROOM_KEYS = [
+        'createdAt', 'id', 'isDemo', 'lastActivityAt', 'lastMessage', 'peer', 'placeLabel', 'readOnly', 'readOnlyAt',
+        'role', 'signalId', 'signalStatus', 'slice',
+      ]
+
+      async function errOf(p: Promise<unknown>): Promise<DataError> {
+        try {
+          await p
+        } catch (e) {
+          expect(e).toBeInstanceOf(DataError)
+          return e as DataError
+        }
+        throw new Error('预期 reject')
+      }
+
+      /** owner 发信号，guest 举手，owner 同意 → 房间 */
+      async function makeRoom(
+        { api, makeVisitor }: ContractCtx,
+        ownerLabel = 'owner',
+        guestLabel = 'guest',
+        extra: Partial<EmitSignalInput> = {},
+      ) {
+        const owner = await makeVisitor(ownerLabel)
+        const guest = await makeVisitor(guestLabel)
+        const signal = await api.emitSignal(owner.id, sig('coffee', { need: 3, ttlMinutes: 120, ...extra }))
+        const room = await api.accept(owner.id, (await api.respond(guest.id, signal.id)).id)
+        return { owner, guest, signal, room }
+      }
+
+      test('双方视角：role 与 peer 各自正确，peer 是对方；signalStatus 与 createdAt', async (ctx) => {
+        const { api } = ctx
+        const { owner, guest, signal, room } = await makeRoom(ctx)
+        const a = await api.getMeetRoomById(owner.id, room.id)
+        const b = await api.getMeetRoomById(guest.id, room.id)
+        expect(a).toMatchObject({ id: room.id, signalId: signal.id, role: 'initiator', slice: 'coffee', isDemo: false, signalStatus: 'active' })
+        expect(b).toMatchObject({ id: room.id, signalId: signal.id, role: 'responder' })
+        expect(a?.peer.id).toBe(guest.id)
+        expect(a?.peer.name).toBe(guest.name)
+        expect(b?.peer.id).toBe(owner.id)
+        expect(a?.createdAt).toBe(room.createdAt)
+        expect(a?.placeLabel).toBe('楼下')
+        expect(Object.keys(a!).sort()).toEqual(ROOM_KEYS)
+        expect(Object.keys(a!.peer).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
+      })
+
+      test('getMeetRoom：双方按信号取到房间；第三人 null', async (ctx) => {
+        const { api, makeVisitor } = ctx
+        const { owner, guest, signal, room } = await makeRoom(ctx)
+        const carol = await makeVisitor('carol')
+        expect((await api.getMeetRoom(owner.id, signal.id))?.id).toBe(room.id)
+        expect((await api.getMeetRoom(guest.id, signal.id))?.id).toBe(room.id)
+        expect(await api.getMeetRoom(carol.id, signal.id)).toBeNull()
+      })
+
+      test('发起人在同一信号下有多间房：getMeetRoom 返回最新一间', async (ctx) => {
+        const { api, advance, makeVisitor } = ctx
+        const owner = await makeVisitor('owner')
+        const signal = await api.emitSignal(owner.id, sig('coffee', { need: 3, ttlMinutes: 120 }))
+        const rooms = []
+        for (const l of ['g1', 'g2', 'g3']) {
+          const g = await makeVisitor(l)
+          rooms.push(await api.accept(owner.id, (await api.respond(g.id, signal.id)).id))
+          advance(1000)
+        }
+        expect((await api.getMeetRoom(owner.id, signal.id))?.id).toBe(rooms[2]!.id)
+        expect((await api.listMyMeetRooms(owner.id)).map((r) => r.id)).toHaveLength(3)
+      })
+
+      test('第三人与不存在的房间：getMeetRoomById / getMeetRoomSnapshot 返回 null，不抛错', async (ctx) => {
+        const { api, makeVisitor } = ctx
+        const { room } = await makeRoom(ctx)
+        const carol = await makeVisitor('carol')
+        expect(await api.getMeetRoomById(carol.id, room.id)).toBeNull()
+        expect(await api.getMeetRoomSnapshot(carol.id, room.id)).toBeNull()
+        expect(await api.getMeetRoomById(carol.id, 'no-such-room')).toBeNull()
+        expect(await api.getMeetRoomSnapshot(carol.id, 'no-such-room')).toBeNull()
+      })
+
+      test('没有消息：lastMessage 为 null，lastActivityAt 为建房时刻；有消息后跟随最后一条', async (ctx) => {
+        const { api, advance } = ctx
+        const { owner, guest, room } = await makeRoom(ctx)
+        const empty = await api.getMeetRoomById(owner.id, room.id)
+        expect(empty?.lastMessage).toBeNull()
+        expect(empty?.lastActivityAt).toBe(room.createdAt)
+        advance(1000)
+        await api.sendMeetMessage(guest.id, room.id, '我到了')
+        advance(1000)
+        const m2 = await api.sendMeetMessage(owner.id, room.id, '看到你了')
+        const view = await api.getMeetRoomById(guest.id, room.id)
+        expect(view?.lastMessage).toEqual({ senderId: owner.id, text: '看到你了', createdAt: m2.createdAt })
+        expect(view?.lastActivityAt).toBe(m2.createdAt)
+        expect(Object.keys(view?.lastMessage ?? {}).sort()).toEqual(['createdAt', 'senderId', 'text'])
+      })
+
+      test('只读：active 时 readOnlyAt 为 null；collapse 后 readOnlyAt = endedAt + 2h，满 2 小时后才 readOnly', async (ctx) => {
+        const { api, advance, now } = ctx
+        const { owner, guest, signal, room } = await makeRoom(ctx)
+        expect(await api.getMeetRoomById(owner.id, room.id)).toMatchObject({ readOnly: false, readOnlyAt: null })
+        advance(10 * MIN)
+        await api.collapseSignal(owner.id, signal.id)
+        const endedAt = now()
+        let view = await api.getMeetRoomById(guest.id, room.id)
+        expect(view?.signalStatus).toBe('collapsed')
+        expect(view?.readOnlyAt).toBe(new Date(endedAt + 2 * HOUR).toISOString())
+        expect(view?.readOnly).toBe(false)
+        advance(2 * HOUR - 1000)
+        expect((await api.getMeetRoomById(guest.id, room.id))?.readOnly).toBe(false)
+        advance(2000)
+        view = await api.getMeetRoomById(guest.id, room.id)
+        expect(view?.readOnly).toBe(true)
+        expect(view?.readOnlyAt).toBe(new Date(endedAt + 2 * HOUR).toISOString())
+      })
+
+      test('信号自然过期后房间仍在，进入只读倒计时', async (ctx) => {
+        const { api, advance } = ctx
+        const { owner, room } = await makeRoom(ctx, 'owner', 'guest', { ttlMinutes: 15 })
+        advance(16 * MIN)
+        const view = await api.getMeetRoomById(owner.id, room.id)
+        expect(view?.signalStatus).toBe('expired')
+        expect(view?.readOnly).toBe(false)
+        expect(view?.readOnlyAt).not.toBeNull()
+        advance(2 * HOUR)
+        expect((await api.getMeetRoomById(owner.id, room.id))?.readOnly).toBe(true)
+      })
+
+      test('listMyMeetRooms：发起与回应两种身份都列出，第三人看不到；按 lastActivityAt 降序，新消息顶到最前', async (ctx) => {
+        const { api, advance, makeVisitor } = ctx
+        const alice = await makeVisitor('alice')
+        const bob = await makeVisitor('bob')
+        const carol = await makeVisitor('carol')
+        const dave = await makeVisitor('dave')
+        const roomFor = async (owner: Visitor, guest: Visitor, slice: SliceKey) => {
+          const s = await api.emitSignal(owner.id, sig(slice, { need: 2, ttlMinutes: 120 }))
+          return api.accept(owner.id, (await api.respond(guest.id, s.id)).id)
+        }
+        const r1 = await roomFor(alice, bob, 'coffee')
+        advance(1000)
+        const r2 = await roomFor(carol, alice, 'meal')
+        advance(1000)
+        const r3 = await roomFor(alice, dave, 'gaming')
+        expect((await api.listMyMeetRooms(alice.id)).map((x) => x.id)).toEqual([r3.id, r2.id, r1.id])
+        expect((await api.listMyMeetRooms(alice.id)).map((x) => x.role)).toEqual(['initiator', 'responder', 'initiator'])
+        expect((await api.listMyMeetRooms(bob.id)).map((x) => x.id)).toEqual([r1.id])
+        expect((await api.listMyMeetRooms(carol.id)).map((x) => x.id)).toEqual([r2.id])
+        advance(1000)
+        await api.sendMeetMessage(bob.id, r1.id, '在吗')
+        const list = await api.listMyMeetRooms(alice.id)
+        expect(list.map((x) => x.id)).toEqual([r1.id, r3.id, r2.id])
+        expect(list[0]?.lastMessage?.text).toBe('在吗')
+      })
+
+      test('listMyMeetRooms：没有房间为空数组；信号结束超过 2 小时的只读房间仍列出', async (ctx) => {
+        const { api, advance, makeVisitor } = ctx
+        const lonely = await makeVisitor('lonely')
+        expect(await api.listMyMeetRooms(lonely.id)).toEqual([])
+        const { owner, signal, room } = await makeRoom(ctx)
+        await api.collapseSignal(owner.id, signal.id)
+        advance(3 * HOUR)
+        const list = await api.listMyMeetRooms(owner.id)
+        expect(list.map((x) => x.id)).toEqual([room.id])
+        expect(list[0]?.readOnly).toBe(true)
+      })
+
+      test('消息：按 createdAt 升序；非双方与不存在的房间同为 not_found「接头房间不存在」', async (ctx) => {
+        const { api, advance, makeVisitor } = ctx
+        const { owner, guest, room } = await makeRoom(ctx)
+        const carol = await makeVisitor('carol')
+        await api.sendMeetMessage(guest.id, room.id, '1')
+        advance(10)
+        await api.sendMeetMessage(owner.id, room.id, '2')
+        advance(500)
+        await api.sendMeetMessage(guest.id, room.id, '3')
+        const list = await api.listMeetMessages(owner.id, room.id)
+        expect(list.map((m) => m.text)).toEqual(['1', '2', '3'])
+        const times = list.map((m) => m.createdAt)
+        expect([...times].sort()).toEqual(times)
+        for (const call of [
+          () => api.listMeetMessages(carol.id, room.id),
+          () => api.sendMeetMessage(carol.id, room.id, '带我'),
+          () => api.listMeetMessages(owner.id, 'no-such-room'),
+          () => api.sendMeetMessage(owner.id, 'no-such-room', '嗨'),
+        ]) {
+          const e = await errOf(call())
+          expect([e.code, e.reason]).toEqual(['not_found', '接头房间不存在'])
+        }
+        expect(await api.listMeetMessages(owner.id, room.id)).toHaveLength(3) // 被拒的没写进去
+      })
+
+      test('消息校验：空、超长、敏感词 invalid_input；按码点计 40 字；非中文字符正常', async (ctx) => {
+        const { api } = ctx
+        const { owner, guest, room } = await makeRoom(ctx)
+        for (const bad of ['   ', 'x'.repeat(41), '来赌博吧', '😀'.repeat(41)]) {
+          expect((await errOf(api.sendMeetMessage(owner.id, room.id, bad))).code).toBe('invalid_input')
+        }
+        expect((await api.sendMeetMessage(owner.id, room.id, '😀'.repeat(40))).text).toBe('😀'.repeat(40))
+        expect((await api.sendMeetMessage(guest.id, room.id, 'On my way — どこ？ مرحبا')).text).toBe('On my way — どこ？ مرحبا')
+      })
+
+      test('只读后发消息 conflict；恰好 2 小时整仍可发，多 1 毫秒才只读', async (ctx) => {
+        const { api, advance } = ctx
+        const { owner, guest, signal, room } = await makeRoom(ctx)
+        await api.collapseSignal(owner.id, signal.id)
+        advance(2 * HOUR)
+        expect((await api.getMeetRoomById(guest.id, room.id))?.readOnly).toBe(false)
+        expect((await api.sendMeetMessage(guest.id, room.id, '刚好两小时')).text).toBe('刚好两小时')
+        advance(1)
+        expect((await api.getMeetRoomById(guest.id, room.id))?.readOnly).toBe(true)
+        expect((await errOf(api.sendMeetMessage(guest.id, room.id, '晚了一毫秒'))).code).toBe('conflict')
+        expect(await api.listMeetMessages(guest.id, room.id)).toHaveLength(1)
+      })
+
+      test('getMeetRoomSnapshot：room 与 getMeetRoomById 相同，messages 与 listMeetMessages 同序同内容', async (ctx) => {
+        const { api, advance } = ctx
+        const { owner, guest, room } = await makeRoom(ctx)
+        expect((await api.getMeetRoomSnapshot(owner.id, room.id))?.messages).toEqual([])
+        await api.sendMeetMessage(guest.id, room.id, '我到了')
+        advance(10)
+        await api.sendMeetMessage(owner.id, room.id, '看到你了')
+        advance(10)
+        await api.sendMeetMessage(guest.id, room.id, '好')
+        for (const who of [owner.id, guest.id]) {
+          const snap = await api.getMeetRoomSnapshot(who, room.id)
+          expect(snap?.room).toEqual(await api.getMeetRoomById(who, room.id))
+          expect(snap?.messages).toEqual(await api.listMeetMessages(who, room.id))
+          expect(snap?.messages.map((m) => m.text)).toEqual(['我到了', '看到你了', '好'])
+        }
+        expect((await api.getMeetRoomSnapshot(owner.id, room.id))?.room.role).toBe('initiator')
+        expect((await api.getMeetRoomSnapshot(guest.id, room.id))?.room.role).toBe('responder')
+      })
+
+      test('红线：房间视图、快照、消息的全部键（含嵌套）不含坐标，值里不含高精度小数', async (ctx) => {
+        const { api } = ctx
+        const { owner, guest, room } = await makeRoom(ctx, 'owner', 'guest', { lat: 31.234567891, lng: 121.473712345 })
+        await api.sendMeetMessage(guest.id, room.id, '我到了')
+        const outputs: unknown[] = [
+          await api.getMeetRoomById(owner.id, room.id),
+          await api.getMeetRoomSnapshot(owner.id, room.id),
+          await api.getMeetRoom(owner.id, room.signalId),
+          ...(await api.listMyMeetRooms(guest.id)),
+          ...(await api.listMeetMessages(owner.id, room.id)),
+        ]
+        const collect = (v: unknown, out = new Set<string>()): Set<string> => {
+          if (Array.isArray(v)) v.forEach((x) => collect(x, out))
+          else if (v && typeof v === 'object') {
+            for (const [k, x] of Object.entries(v)) {
+              out.add(k)
+              collect(x, out)
+            }
+          }
+          return out
+        }
+        for (const out of outputs) {
+          const keys = collect(out)
+          for (const bad of COORD_FIELDS) expect(keys.has(bad), `不应出现 ${bad}`).toBe(false)
+          expect(JSON.stringify(out)).not.toMatch(/\d+\.\d{4,}/)
+        }
       })
     })
   })

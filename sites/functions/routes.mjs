@@ -2,7 +2,10 @@
 // 引力切片站点后端：全部业务逻辑。数据库对象、BackendError、时钟、随机源都经参数传入，
 // 本文件不 import src/**、不依赖 npm 包，只用 Web 标准 API（DATA.md §12）。
 import { BAND_ORDER, ORIGIN_GRID_METERS, SIGNAL_GRID_METERS, boundingBox, distanceBand, gridCoord, haversineMeters, latIndexRange, snapIndex, validLatLng } from './geo.mjs'
-import { LIMITS, RETENTION_MS, emitExceeded, emitOver, originCheck, originOver, registerExceeded, registerOver, renameExceeded, renameOver } from './limits.mjs'
+import {
+  LIMITS, RETENTION_MS, emitExceeded, emitOver, messageExceeded, messageOver, originCheck, originOver,
+  registerExceeded, registerOver, renameExceeded, renameOver, respondExceeded, respondOver,
+} from './limits.mjs'
 import { PLACES } from './places.mjs'
 import { isAvatarSeed, isUuid, isVisitorId, isVisitorKey, newAvatarSeed, newUuid, newVisitorName, textProblem } from './text.mjs'
 
@@ -24,6 +27,12 @@ const EXTRA_ALLOWED_HOSTS = ['gravity-slice-45dooydkvu2.qoder.zone']
 export const NEARBY_LIMIT = 100
 export const MAX_ACTIVE_SIGNALS = 3
 const COARSE_LIMIT = 1000 // 包围盒粗筛最多取多少行
+export const MY_ROOMS_LIMIT = 50 // 「我的房间」最多返回多少间（DATA §17.5）
+export const ROOM_MESSAGES_LIMIT = 200 // 房间消息最多返回最近多少条
+const RESPONSES_LIMIT = 500 // 一条信号最多读多少条回应
+const MY_RESPONSES_LIMIT = 500 // 附近查询时最多读本人最近多少条回应（填 myResponse）
+const ROOMS_SCAN_LIMIT = 200 // 「我的房间」按发起人、回应者各最多读多少间再合并
+const ROOM_READONLY_MS = 2 * 60 * 60 * 1000 // 信号结束起满 2 小时只读（DATA §4）
 const BODY_LIMIT = 8192
 const SLICES = [
   ['fresh-air', '下楼放风'], ['coffee', '咖啡'], ['meal', '饭搭子'],
@@ -38,6 +47,8 @@ const MSG = {
   origin: '请求来源不被允许',
   badLocation: '定位坐标无效，请重新定位或手动选择地标',
   notImplemented: '这个功能还没开放',
+  roomNotFound: '接头房间不存在',
+  responseNotFound: '回应记录不存在',
 }
 
 class Fail extends Error {
@@ -179,6 +190,89 @@ function createStore(db) {
     async updateSignalIf(id, from, patch) {
       return ok('signals.update', await db.from('signals').update(patch).eq('id', id).eq('status', from).select('id')).length
     },
+    /** 列表缓存 response_count / accepted_count（DATA §17.3） */
+    async updateSignalCounts(id, patch) {
+      ok('signals.update', await db.from('signals').update(patch).eq('id', id))
+    },
+
+    // responses
+    async responseById(id) {
+      return ok('responses.select', await db.from('responses').select('*').eq('id', id).limit(1))[0] ?? null
+    },
+    async responseOf(signalId, visitorId) {
+      return ok('responses.select', await db.from('responses').select('*').eq('signal_id', signalId).eq('visitor_id', visitorId).limit(1))[0] ?? null
+    },
+    async responsesOfSignal(signalId) {
+      return ok('responses.select',
+        await db.from('responses').select('*').eq('signal_id', signalId).order('created_at', { ascending: true }).limit(RESPONSES_LIMIT))
+    },
+    async responsesOfVisitor(visitorId) {
+      return ok('responses.select',
+        await db.from('responses').select('signal_id,status').eq('visitor_id', visitorId).order('created_at', { ascending: false }).limit(MY_RESPONSES_LIMIT))
+    },
+    insertResponse(row) {
+      return tryInsert('responses', row, async () => (await store.responseOf(row.signal_id, row.visitor_id)) !== null)
+    },
+    /**
+     * 仅当状态仍为 from、且仍是读到的那一轮举手（raise_id）时更新；返回受影响行数。
+     * 带上 raise_id 是为了挡住「婉拒 → 重新举手」之后状态又回到 pending 的旧请求（DATA §17.4）
+     */
+    async updateResponseIf(row, from, patch) {
+      return ok('responses.update',
+        await db.from('responses').update(patch).eq('id', row.id).eq('status', from).eq('raise_id', row.raise_id).select('id')).length
+    },
+
+    // accept_slots
+    async acceptSlotsOfSignal(signalId) {
+      return ok('accept_slots.select', await db.from('accept_slots').select('*').eq('signal_id', signalId).limit(50))
+    },
+    /**
+     * 没写进去一律返回 false，不在这里区分唯一冲突与别的错误：冲突的那一行可能转眼就被对方回滚删掉，
+     * 重读看不到它并不代表出了故障。调用方重读占位表后再试，次数用完才按 500 处理
+     */
+    async insertAcceptSlot(row) {
+      const result = await db.from('accept_slots').insert(row)
+      if (result.error) console.error('gs-db', 'accept_slots.insert', String(result.error.code ?? ''))
+      return !result.error
+    },
+    /** 只删某一轮举手留下的占位：之后合法同意的占位属于新一轮，raise_id 不同，删不到 */
+    async deleteAcceptSlotOfRaise(responseId, raiseId) {
+      ok('accept_slots.delete', await db.from('accept_slots').delete().eq('response_id', responseId).eq('raise_id', raiseId))
+    },
+
+    // rooms
+    async roomById(id) {
+      return ok('rooms.select', await db.from('rooms').select('*').eq('id', id).limit(1))[0] ?? null
+    },
+    async roomOfResponse(responseId) {
+      return ok('rooms.select', await db.from('rooms').select('*').eq('response_id', responseId).limit(1))[0] ?? null
+    },
+    async roomsOfSignal(signalId) {
+      return ok('rooms.select', await db.from('rooms').select('*').eq('signal_id', signalId).order('created_at', { ascending: false }).limit(50))
+    },
+    async roomsAs(column, visitorId) {
+      return ok('rooms.select',
+        await db.from('rooms').select('*').eq(column, visitorId).order('created_at', { ascending: false }).limit(ROOMS_SCAN_LIMIT))
+    },
+    insertRoom(row) {
+      return tryInsert('rooms', row, async () => (await store.roomOfResponse(row.response_id)) !== null)
+    },
+    async updateRoom(id, patch) {
+      ok('rooms.update', await db.from('rooms').update(patch).eq('id', id))
+    },
+
+    // room_messages：取最近 ROOM_MESSAGES_LIMIT 条，按 created_at 升序返回。
+    // 先按升序多取一条：不超过上限（常见情形）就直接用；超过才改按降序取最近的再翻转
+    async messagesOfRoom(roomId) {
+      const query = (ascending, n) =>
+        db.from('room_messages').select('*').eq('room_id', roomId).order('created_at', { ascending }).limit(n)
+      const first = ok('room_messages.select', await query(true, ROOM_MESSAGES_LIMIT + 1))
+      if (first.length <= ROOM_MESSAGES_LIMIT) return first
+      return ok('room_messages.select', await query(false, ROOM_MESSAGES_LIMIT)).reverse()
+    },
+    async insertMessage(row) {
+      ok('room_messages.insert', await db.from('room_messages').insert(row))
+    },
 
     // signal_slots
     async slotsOfVisitor(visitorId) {
@@ -235,6 +329,11 @@ function visitorPublic(row) {
   return { id: row.id, name: row.name, avatarSeed: row.avatar_seed }
 }
 
+/** 查不到的访客（不应发生）给个占位，不让整个列表失败 */
+function visitorPublicOr(row, id) {
+  return row ? visitorPublic(row) : { id, name: '未知访客', avatarSeed: id }
+}
+
 /** 读取时按服务端时钟折算过期：库里仍是 active 但已到期的，视图一律按 expired 返回 */
 function effective(row, nowMs) {
   if (row.status === 'active' && msOf(row.expires_at) <= nowMs) {
@@ -243,22 +342,86 @@ function effective(row, nowMs) {
   return { status: row.status, endedAt: isoOf(row.ended_at) }
 }
 
-function signalView(row, initiator, nowMs) {
+/** 缓存列可空，null 当 0 */
+const countOf = (v) => (v === null || v === undefined ? 0 : Number(v))
+
+/**
+ * stats 缺省时用 signals 上的缓存列（附近、我的信号）；getSignal 传入回应表与占位表的权威值（DATA §17.3）。
+ * myResponse 只反映查看者本人（DATA §14.1）。
+ */
+function signalView(row, initiator, nowMs, stats = {}) {
   const { status, endedAt } = effective(row, nowMs)
+  const need = Number(row.need)
   return {
     id: row.id,
     slice: row.slice,
-    initiator: initiator ? visitorPublic(initiator) : { id: row.visitor_id, name: '未知访客', avatarSeed: row.visitor_id },
+    initiator: visitorPublicOr(initiator, row.visitor_id),
     placeLabel: row.place_label,
     note: row.note,
-    need: Number(row.need),
+    need,
+    remaining: Math.max(0, need - (stats.acceptedCount ?? countOf(row.accepted_count))),
     ttlMinutes: Number(row.ttl_minutes),
     status,
     isDemo: false,
-    responseCount: 0, // M3 起由回应表计数
+    responseCount: stats.responseCount ?? countOf(row.response_count),
+    myResponse: stats.myResponse ?? null,
     expiresAt: isoOf(row.expires_at),
     endedAt,
     createdAt: isoOf(row.created_at),
+  }
+}
+
+function responseOut(row) {
+  return {
+    id: row.id,
+    signalId: row.signal_id,
+    responderId: row.visitor_id,
+    status: row.status,
+    createdAt: isoOf(row.created_at),
+  }
+}
+
+function roomOut(row) {
+  return {
+    id: row.id,
+    signalId: row.signal_id,
+    initiatorId: row.initiator_id,
+    responderId: row.responder_id,
+    createdAt: isoOf(row.created_at),
+  }
+}
+
+function messageOut(row) {
+  return { id: row.id, roomId: row.room_id, senderId: row.sender_id, text: row.text, createdAt: isoOf(row.created_at) }
+}
+
+/** rooms 上冗余的最后一条消息（DATA §17.3） */
+function lastMessageOf(row) {
+  return row.last_at ? { senderId: row.last_sender_id, text: row.last_text, createdAt: isoOf(row.last_at) } : null
+}
+
+const isRoomParty = (row, visitorId) => row.initiator_id === visitorId || row.responder_id === visitorId
+const peerIdOf = (row, viewerId) => (row.initiator_id === viewerId ? row.responder_id : row.initiator_id)
+
+/** 房间视图（DATA §15.1），查看者视角；last 缺省用 rooms 上的冗余列 */
+function roomView(row, viewerId, signal, peer, nowMs, last = lastMessageOf(row)) {
+  const { status, endedAt } = effective(signal, nowMs)
+  const readOnlyAtMs = endedAt ? msOf(endedAt) + ROOM_READONLY_MS : null
+  const createdAt = isoOf(row.created_at)
+  return {
+    id: row.id,
+    signalId: row.signal_id,
+    role: row.initiator_id === viewerId ? 'initiator' : 'responder',
+    peer: visitorPublicOr(peer, peerIdOf(row, viewerId)),
+    slice: row.slice,
+    placeLabel: row.place_label,
+    isDemo: false,
+    signalStatus: status,
+    readOnly: readOnlyAtMs !== null && nowMs > readOnlyAtMs,
+    readOnlyAt: readOnlyAtMs === null ? null : iso(readOnlyAtMs),
+    lastMessage: last,
+    lastActivityAt: last?.createdAt ?? createdAt,
+    createdAt,
   }
 }
 
@@ -606,8 +769,19 @@ export function application({ db, BackendError, now = () => Date.now(), randomBy
     }
     hits.sort((a, b) => BAND_ORDER[a.band] - BAND_ORDER[b.band] || isoOf(b.row.created_at).localeCompare(isoOf(a.row.created_at)))
     const top = hits.slice(0, NEARBY_LIMIT)
-    const initiators = new Map((await store.visitorsByIds([...new Set(top.map((h) => h.row.visitor_id))])).map((v) => [v.id, v]))
-    return json({ items: top.map((h) => ({ ...signalView(h.row, initiators.get(h.row.visitor_id), nowMs), distanceBand: h.band })) })
+    // 计数用信号上的缓存列；本人的回应一次按 visitor_id 查出再对照，不逐条查（DATA §17.5）
+    const [initiatorRows, myResponses] = await Promise.all([
+      store.visitorsByIds([...new Set(top.map((h) => h.row.visitor_id))]),
+      top.length > 0 ? store.responsesOfVisitor(me.id) : [],
+    ])
+    const initiators = new Map(initiatorRows.map((v) => [v.id, v]))
+    const mine = new Map(myResponses.map((r) => [r.signal_id, r.status]))
+    return json({
+      items: top.map((h) => ({
+        ...signalView(h.row, initiators.get(h.row.visitor_id), nowMs, { myResponse: mine.get(h.row.id) ?? null }),
+        distanceBand: h.band,
+      })),
+    })
   }
 
   /** 清掉本人已结束 / 已到期信号遗留的占位；信号行不存在的占位只在占位到期后清（可能是另一个 emit 正在进行） */
@@ -739,8 +913,12 @@ export function application({ db, BackendError, now = () => Date.now(), randomBy
     const row = await store.signalById(requireSignalId(id))
     if (!row) throw notFound('信号不存在')
     if (row.visitor_id !== me.id && row.status === 'removed') throw notFound('信号不存在')
-    const initiator = row.visitor_id === me.id ? me : (await store.visitorsByIds([row.visitor_id]))[0]
-    return json(signalView(row, initiator, nowMs))
+    const [initiator, stats] = await Promise.all([
+      row.visitor_id === me.id ? me : store.visitorsByIds([row.visitor_id]).then((rows) => rows[0]),
+      liveStats(row.id, row.visitor_id === me.id ? null : me.id),
+    ])
+    await syncCounts(row, stats)
+    return json(signalView(row, initiator, nowMs, stats))
   }
 
   async function mySignals(me) {
@@ -749,18 +927,341 @@ export function application({ db, BackendError, now = () => Date.now(), randomBy
     return json({ items: rows.map((row) => signalView(row, me, nowMs)) })
   }
 
+  // ---- 回应计数（DATA §17.3：缓存列只给列表用，权威值是回应表与占位表）
+
+  /** 权威计数：回应表（不计 declined）与占位表行数；viewerId 给出时按 (signal_id, visitor_id) 单查本人的 myResponse */
+  async function liveStats(signalId, viewerId) {
+    const [responses, slots, mine] = await Promise.all([
+      store.responsesOfSignal(signalId),
+      store.acceptSlotsOfSignal(signalId),
+      viewerId ? store.responseOf(signalId, viewerId) : null,
+    ])
+    return {
+      responseCount: responses.filter((r) => r.status !== 'declined').length,
+      acceptedCount: slots.length,
+      myResponse: mine?.status ?? null,
+    }
+  }
+
+  /** 缓存与权威值不一致时顺手纠正（尽力而为） */
+  async function syncCounts(row, stats) {
+    if (countOf(row.response_count) === stats.responseCount && countOf(row.accepted_count) === stats.acceptedCount) return
+    try {
+      await store.updateSignalCounts(row.id, { response_count: stats.responseCount, accepted_count: stats.acceptedCount })
+    } catch {
+      // 下一次 getSignal 或回应流转会再写
+    }
+  }
+
+  /** 回应、同意、婉拒成功后重数再写（不做加减；并发时后写覆盖，下次重数纠正） */
+  async function refreshCounts(signalId) {
+    try {
+      const stats = await liveStats(signalId, null)
+      await store.updateSignalCounts(signalId, { response_count: stats.responseCount, accepted_count: stats.acceptedCount })
+    } catch {
+      // 同上：只是缓存
+    }
+  }
+
+  // ---- 回应流转（DATA §17.4：无事务，只靠 UNIQUE 与带条件的 update）
+
+  function requireResponseId(id) {
+    if (!isUuid(id)) throw notFound(MSG.responseNotFound)
+    return id
+  }
+
+  /** 信号已到期或已结束：到期的顺手落库 */
+  async function isEnded(signal, nowMs) {
+    if (effective(signal, nowMs).status === 'active') return false
+    if (signal.status === 'active') await settleExpired(signal)
+    return true
+  }
+
+  async function respond(me, id) {
+    if (!me.age_confirmed_at) throw forbidden('请先确认年满 18 岁')
+    const nowMs = now()
+    const signal = await store.signalById(requireSignalId(id))
+    if (!signal) throw notFound('信号不存在')
+    if (signal.visitor_id === me.id) throw forbidden('不能回应自己发起的信号')
+    if (signal.status === 'removed') throw notFound('该信号不可用')
+    if (await isEnded(signal, nowMs)) throw conflict('该信号已经结束')
+    const existing = await store.responseOf(signal.id, me.id)
+    // 幂等：pending/accepted 原样返回（人齐后也一样），之后才判人满（DATA §16.5）
+    if (existing && existing.status !== 'declined') return json(responseOut(existing))
+    if ((await store.acceptSlotsOfSignal(signal.id)).length >= Number(signal.need)) {
+      throw conflict('人齐了，这条信号不再接受新的回应')
+    }
+
+    const visitorKey = visitorKeyOf(me)
+    const events = await loadEvents('respond', [visitorKey], LIMITS.respond.windowMs, nowMs)
+    if (respondExceeded(events, { nowMs, visitorKey })) throw tooMany(LIMITS.respond.reason)
+    const release = await claim({
+      bucket: 'respond', keys: [visitorKey], cell: '', nowMs, over: (ev) => respondOver(ev, { nowMs, visitorKey }),
+    })
+    let placed
+    try {
+      placed = await placeResponse(me, signal, existing, nowMs)
+    } catch (error) {
+      await release()
+      throw error
+    }
+    if (!placed.wrote) await release() // 并发里另一个请求已写好，这次没有写入，不占额度
+    await refreshCounts(signal.id)
+    return json(responseOut(placed.row), placed.created ? 201 : 200)
+  }
+
+  /**
+   * 新建回应，或把 declined 重新置为 pending（createdAt 更新为再次举手的时间，DATA §14.2）。
+   * 每一轮举手换一个新的 raise_id：同意、婉拒、占位都认这一轮，旧一轮的请求不会作用到新一轮上
+   */
+  async function placeResponse(me, signal, existing, nowMs) {
+    const at = iso(nowMs)
+    const raiseId = newUuid(randomBytes)
+    let current = existing
+    if (!current) {
+      const row = { id: newUuid(randomBytes), signal_id: signal.id, visitor_id: me.id, status: 'pending', raise_id: raiseId, created_at: at, updated_at: at }
+      if (await store.insertResponse(row)) return { row, created: true, wrote: true }
+      // 同一访客并发举手：UNIQUE (signal_id, visitor_id) 只放进一条，以库里那条为准
+      current = await store.responseOf(signal.id, me.id)
+      if (!current) throw internal()
+      if (current.status !== 'declined') return { row: current, created: false, wrote: false }
+    }
+    const patch = { status: 'pending', raise_id: raiseId, created_at: at, updated_at: at }
+    const changed = await store.updateResponseIf(current, 'declined', patch)
+    if (changed > 0) return { row: { ...current, ...patch }, created: false, wrote: true }
+    const latest = await store.responseById(current.id)
+    if (!latest) throw internal()
+    return { row: latest, created: false, wrote: false }
+  }
+
+  async function listResponses(me, id) {
+    const signal = await store.signalById(requireSignalId(id))
+    if (!signal) throw notFound('信号不存在')
+    if (signal.visitor_id !== me.id) throw forbidden('只有发起人能查看回应列表')
+    const rows = await store.responsesOfSignal(signal.id)
+    const responders = new Map((await store.visitorsByIds(rows.map((r) => r.visitor_id))).map((v) => [v.id, v]))
+    return json({
+      items: rows.map((r) => ({ ...responseOut(r), responder: visitorPublicOr(responders.get(r.visitor_id), r.visitor_id) })),
+    })
+  }
+
+  /**
+   * 给这一轮举手占一个同意位（slot_no = 1..need）。已有本轮的占位 → 直接返回；全部被占：required 时 409，否则放过
+   * （已 accepted 的回应补位时不因满员失败；占位行数受 UNIQUE (signal_id, slot_no) 限制，补位本身不会超员）。
+   * 本回应名下若留着别的轮次的占位：重读回应，确认那一轮已作废才删掉再占；
+   * 若那正是回应的当前轮次，说明本请求读到的回应已过时，不动它，交给后面带 raise_id 条件的 update 判定。
+   */
+  async function takeAcceptSlot(signal, response, required) {
+    const need = Number(signal.need)
+    // 每一轮要么返回，要么是别人刚占了一个位或清掉了一个作废占位；次数用完说明插入一直失败却看不到冲突行，按 500 处理
+    for (let attempt = 0; ; attempt += 1) {
+      if (attempt >= need + 6) throw internal()
+      const slots = await store.acceptSlotsOfSignal(signal.id)
+      const own = slots.find((s) => s.response_id === response.id)
+      if (own) {
+        if (own.raise_id === response.raise_id) return
+        const fresh = await store.responseById(response.id)
+        if (!fresh || fresh.raise_id === own.raise_id) return
+        await store.deleteAcceptSlotOfRaise(response.id, own.raise_id)
+        continue
+      }
+      let free = 0
+      for (let n = 1; n <= need && free === 0; n += 1) {
+        if (!slots.some((s) => s.slot_no === n)) free = n
+      }
+      if (free === 0) {
+        if (required) throw conflict('人已经齐了，无法再同意')
+        return
+      }
+      // 没占上：该序号被别人抢先，或同一回应的另一个 accept 已占位；重读后继续
+      if (await store.insertAcceptSlot({ signal_id: signal.id, slot_no: free, response_id: response.id, raise_id: response.raise_id })) return
+    }
+  }
+
+  /** 一条已同意的回应对应一间房；UNIQUE (response_id) 冲突即读已有的 */
+  async function ensureRoom(signal, response, nowMs) {
+    const found = await store.roomOfResponse(response.id)
+    if (found) return found
+    const row = {
+      id: newUuid(randomBytes),
+      signal_id: signal.id,
+      response_id: response.id,
+      initiator_id: signal.visitor_id,
+      responder_id: response.visitor_id,
+      slice: signal.slice,
+      place_label: signal.place_label,
+      created_at: iso(nowMs),
+    }
+    if (await store.insertRoom(row)) return row
+    const raced = await store.roomOfResponse(response.id)
+    if (!raced) throw internal()
+    return raced
+  }
+
+  async function accept(me, id) {
+    const nowMs = now()
+    const response = await store.responseById(requireResponseId(id))
+    if (!response) throw notFound(MSG.responseNotFound)
+    const signal = await store.signalById(response.signal_id)
+    if (!signal) throw notFound('信号不存在')
+    if (signal.visitor_id !== me.id) throw forbidden('只有发起人能处理回应')
+    if (await isEnded(signal, nowMs)) throw conflict('信号已结束，无法再同意加入')
+    if (response.status === 'declined') throw conflict('该回应已被婉拒，无法再同意')
+
+    // 先占位、再改状态、最后建房：中途失败只会留下「占了位、未建房」，重试即补齐，不会超员
+    await takeAcceptSlot(signal, response, response.status !== 'accepted')
+    if (response.status !== 'accepted') {
+      const changed = await store.updateResponseIf(response, 'pending', { status: 'accepted', updated_at: iso(nowMs) })
+      if (changed === 0 && (await store.responseById(response.id))?.status !== 'accepted') {
+        // 被并发婉拒：这一轮举手已作废，只退还这一轮的占位（之后重新举手再被同意的占位属于新一轮，不受影响）
+        await store.deleteAcceptSlotOfRaise(response.id, response.raise_id)
+        await refreshCounts(signal.id)
+        throw conflict('该回应已被婉拒，无法再同意')
+      }
+    }
+    const room = await ensureRoom(signal, response, nowMs)
+    await refreshCounts(signal.id)
+    return json(roomOut(room))
+  }
+
+  async function decline(me, id) {
+    const nowMs = now()
+    const response = await store.responseById(requireResponseId(id))
+    if (!response) throw notFound(MSG.responseNotFound)
+    const signal = await store.signalById(response.signal_id)
+    if (!signal) throw notFound('信号不存在')
+    if (signal.visitor_id !== me.id) throw forbidden('只有发起人能处理回应')
+    if (response.status === 'accepted') throw conflict('该回应已被同意，无法再婉拒')
+    let row = response
+    if (response.status === 'pending') {
+      const at = iso(nowMs)
+      const changed = await store.updateResponseIf(response, 'pending', { status: 'declined', updated_at: at })
+      if (changed > 0) row = { ...response, status: 'declined', updated_at: at }
+      else {
+        row = await store.responseById(response.id)
+        if (!row) throw notFound(MSG.responseNotFound)
+        if (row.status === 'accepted') throw conflict('该回应已被同意，无法再婉拒')
+      }
+    }
+    // 中途失败的同意可能留下「占了位、回应仍 pending」的占位：婉拒后一并释放，免得永久少一个名额。
+    // 走到这里，开头读到的那一轮举手必然已被婉拒（本次或并发的另一次），只删那一轮的占位
+    await store.deleteAcceptSlotOfRaise(response.id, response.raise_id)
+    await refreshCounts(signal.id)
+    return json(responseOut(row))
+  }
+
+  // ---- 接头房间（DATA §15、§17.2：非双方一律 404，与房间不存在不可区分）
+
+  async function visibleRoom(me, id) {
+    if (!isUuid(id)) throw notFound(MSG.roomNotFound)
+    const room = await store.roomById(id)
+    if (!room || !isRoomParty(room, me.id)) throw notFound(MSG.roomNotFound)
+    return room
+  }
+
+  async function signalRoom(me, id) {
+    const rooms = await store.roomsOfSignal(requireSignalId(id))
+    // 发起人可能有多间（同意了多人），取最新一间；回应者只有自己那间
+    const room = rooms.filter((r) => isRoomParty(r, me.id)).sort((a, b) => isoOf(b.created_at).localeCompare(isoOf(a.created_at)))[0]
+    if (!room) throw notFound(MSG.roomNotFound)
+    return json(roomOut(room))
+  }
+
+  async function myRooms(me) {
+    const nowMs = now()
+    const [asInitiator, asResponder] = await Promise.all([store.roomsAs('initiator_id', me.id), store.roomsAs('responder_id', me.id)])
+    // 先按冗余列算出 lastActivityAt 排序截断，只为留下的房间读信号与对方
+    const activity = (row) => (row.last_at ? isoOf(row.last_at) : isoOf(row.created_at))
+    const rows = [...asInitiator, ...asResponder]
+      .sort((a, b) => activity(b).localeCompare(activity(a)) || isoOf(b.created_at).localeCompare(isoOf(a.created_at)))
+      .slice(0, MY_ROOMS_LIMIT)
+    const [signalRows, peerRows] = await Promise.all([
+      store.signalsByIds(rows.map((r) => r.signal_id)),
+      store.visitorsByIds(rows.map((r) => peerIdOf(r, me.id))),
+    ])
+    const signals = new Map(signalRows.map((r) => [r.id, r]))
+    const peers = new Map(peerRows.map((v) => [v.id, v]))
+    const items = []
+    for (const row of rows) {
+      const signal = signals.get(row.signal_id)
+      if (signal) items.push(roomView(row, me.id, signal, peers.get(peerIdOf(row, me.id)), nowMs))
+    }
+    return json({ items })
+  }
+
+  /** GET /api/rooms/:id：先确认可见，再读消息（DATA §17.1）；lastMessage 以读到的消息为准 */
+  async function roomSnapshot(me, id) {
+    const nowMs = now()
+    const room = await visibleRoom(me, id)
+    const [signal, peers, messages] = await Promise.all([
+      store.signalById(room.signal_id),
+      store.visitorsByIds([peerIdOf(room, me.id)]),
+      store.messagesOfRoom(room.id),
+    ])
+    if (!signal) throw notFound(MSG.roomNotFound)
+    const last = messages.at(-1)
+    const lastMessage = last ? { senderId: last.sender_id, text: last.text, createdAt: isoOf(last.created_at) } : lastMessageOf(room)
+    return json({ room: roomView(room, me.id, signal, peers[0], nowMs, lastMessage), messages: messages.map(messageOut) })
+  }
+
+  async function roomMessages(me, id) {
+    const room = await visibleRoom(me, id)
+    return json({ items: (await store.messagesOfRoom(room.id)).map(messageOut) })
+  }
+
+  async function sendMessage(me, id, request) {
+    const body = await readJson(request)
+    const nowMs = now()
+    const room = await visibleRoom(me, id)
+    const signal = await store.signalById(room.signal_id)
+    if (!signal) throw notFound(MSG.roomNotFound)
+    const { endedAt } = effective(signal, nowMs)
+    if (endedAt && nowMs > msOf(endedAt) + ROOM_READONLY_MS) throw conflict('信号结束已超过 2 小时，接头房间已转为只读')
+    if (typeof body.text !== 'string') throw bad('请求内容无效')
+    const text = body.text.trim()
+    if (!text) throw bad('消息不能为空')
+    const problem = textProblem(text, 40, '消息')
+    if (problem) throw bad(problem)
+
+    const visitorKey = visitorKeyOf(me)
+    const events = await loadEvents('message', [visitorKey], LIMITS.message.windowMs, nowMs)
+    if (messageExceeded(events, { nowMs, visitorKey })) throw tooMany(LIMITS.message.reason)
+    const release = await claim({
+      bucket: 'message', keys: [visitorKey], cell: '', nowMs, over: (ev) => messageOver(ev, { nowMs, visitorKey }),
+    })
+    const row = { id: newUuid(randomBytes), room_id: room.id, sender_id: me.id, text, created_at: iso(nowMs) }
+    try {
+      await store.insertMessage(row)
+    } catch (error) {
+      await release()
+      throw error
+    }
+    try {
+      // 冗余的最后一条消息；并发时后写覆盖，可接受（DATA §17.3）
+      await store.updateRoom(room.id, { last_sender_id: me.id, last_text: text, last_at: row.created_at })
+    } catch {
+      // 消息已存；房间列表的最后一条可能暂时落后
+    }
+    return json(messageOut(row), 201)
+  }
+
   // ---- 路由表
 
-  /** M3 接口：占位，先过身份校验，一律 501 */
-  function isM3Route(method, parts) {
+  /** 回应与房间路由（M3-4） */
+  function isRoomRoute(method, parts) {
     const [a, b, c] = parts
-    if (a === 'signals' && b && c === 'responses') return method === 'GET' || method === 'POST'
-    if (a === 'responses' && b && (c === 'accept' || c === 'decline')) return method === 'POST'
-    if (a === 'signals' && b && c === 'room') return method === 'GET'
-    if (a === 'rooms' && b && c === 'messages') return method === 'GET' || method === 'POST'
-    if ((a === 'reports' || a === 'blocks') && parts.length === 1) return method === 'POST'
+    const n = parts.length
+    if (a === 'signals' && b && b !== 'nearby' && c === 'responses' && n === 3) return method === 'GET' || method === 'POST'
+    if (a === 'signals' && b && b !== 'nearby' && c === 'room' && n === 3) return method === 'GET'
+    if (a === 'responses' && b && (c === 'accept' || c === 'decline') && n === 3) return method === 'POST'
+    if (a === 'rooms' && n === 1) return method === 'GET'
+    if (a === 'rooms' && b && n === 2) return method === 'GET'
+    if (a === 'rooms' && b && c === 'messages' && n === 3) return method === 'GET' || method === 'POST'
     return false
   }
+
+  /** 举报、拉黑：占位，先过身份校验，一律 501（M3-5） */
+  const isPendingRoute = (method, parts) => (parts[0] === 'reports' || parts[0] === 'blocks') && parts.length === 1 && method === 'POST'
 
   async function dispatch(request, parts) {
     const method = request.method
@@ -778,7 +1279,8 @@ export function application({ db, BackendError, now = () => Date.now(), randomBy
       (a === 'signals' && b && b !== 'nearby' && parts.length === 2 && method === 'GET') ||
       (a === 'signals' && b && c === 'collapse' && parts.length === 3 && method === 'POST') ||
       (a === 'me' && b === 'signals' && parts.length === 2 && method === 'GET') ||
-      isM3Route(method, parts)
+      isRoomRoute(method, parts) ||
+      isPendingRoute(method, parts)
     if (!known) throw notFound('接口不存在')
     const me = await authenticate(request)
 
@@ -788,6 +1290,12 @@ export function application({ db, BackendError, now = () => Date.now(), randomBy
     if (a === 'signals' && c === 'collapse') return collapse(me, b)
     if (a === 'signals' && parts.length === 2) return getSignal(me, b)
     if (a === 'me') return mySignals(me)
+    if (a === 'signals' && c === 'responses') return method === 'POST' ? respond(me, b) : listResponses(me, b)
+    if (a === 'signals' && c === 'room') return signalRoom(me, b)
+    if (a === 'responses') return c === 'accept' ? accept(me, b) : decline(me, b)
+    if (a === 'rooms' && parts.length === 1) return myRooms(me)
+    if (a === 'rooms' && parts.length === 2) return roomSnapshot(me, b)
+    if (a === 'rooms') return method === 'POST' ? sendMessage(me, b, request) : roomMessages(me, b)
     return json({ error: { code: 'not_implemented', reason: MSG.notImplemented } }, 501)
   }
 

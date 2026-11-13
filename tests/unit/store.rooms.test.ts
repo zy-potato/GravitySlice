@@ -40,6 +40,16 @@ function codeOf(fn: () => unknown): string | undefined {
   throw new Error('预期抛出 DataError')
 }
 
+function reasonOf(fn: () => unknown): string | undefined {
+  try {
+    fn()
+  } catch (e) {
+    expect(e).toBeInstanceOf(DataError)
+    return (e as DataError).reason
+  }
+  throw new Error('预期抛出 DataError')
+}
+
 const COORD_KEYS = ['lat', 'lng', 'latGrid', 'lngGrid', 'latitude', 'longitude', 'coordinate', 'coordinates', 'origin']
 
 function collectKeys(value: unknown, out: Set<string> = new Set()): Set<string> {
@@ -255,12 +265,15 @@ describe('listMeetMessages 排序与房间错误码（DATA §15.2）', () => {
     expect([...times].sort()).toEqual(times)
   })
 
-  it('错误码：非双方 forbidden；不存在 not_found；拉黑 forbidden；只读 conflict；空/超长/敏感词 invalid_input', () => {
+  it('错误码：非双方与不存在都是 not_found；拉黑 forbidden；只读 conflict；空/超长/敏感词 invalid_input', () => {
     const { store, v, room, advance } = setup()
     v('alice'); v('bob'); v('carol')
     const { signal, room: r } = room()
-    expect(codeOf(() => store.sendMeetMessage('carol', r.id, '带我'))).toBe('forbidden')
-    expect(codeOf(() => store.listMeetMessages('carol', r.id))).toBe('forbidden')
+    // 非双方统一为「不存在」（DATA §17.2），与房间不存在不可区分
+    expect(codeOf(() => store.sendMeetMessage('carol', r.id, '带我'))).toBe('not_found')
+    expect(codeOf(() => store.listMeetMessages('carol', r.id))).toBe('not_found')
+    expect(reasonOf(() => store.listMeetMessages('carol', r.id))).toBe('接头房间不存在')
+    expect(reasonOf(() => store.sendMeetMessage('carol', r.id, '带我'))).toBe(reasonOf(() => store.sendMeetMessage('alice', 'no-such-room', '嗨')))
     expect(codeOf(() => store.sendMeetMessage('alice', 'no-such-room', '嗨'))).toBe('not_found')
     expect(codeOf(() => store.listMeetMessages('alice', 'no-such-room'))).toBe('not_found')
     expect(codeOf(() => store.sendMeetMessage('alice', r.id, '   '))).toBe('invalid_input')

@@ -209,6 +209,7 @@ export function withDemoPartner(
     getMeetRoom: (...a) => api.getMeetRoom(...a),
     getMeetRoomById: (...a) => api.getMeetRoomById(...a),
     listMyMeetRooms: (...a) => api.listMyMeetRooms(...a),
+    getMeetRoomSnapshot: (...a) => api.getMeetRoomSnapshot(...a),
     listMeetMessages: (...a) => api.listMeetMessages(...a),
     async sendMeetMessage(visitorId, roomId, text) {
       const message = await api.sendMeetMessage(visitorId, roomId, text)

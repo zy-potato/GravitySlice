@@ -25,7 +25,7 @@ const NEAR_BOTTOM_PX = 120
 type RoomState =
   | { status: 'loading' }
   | { status: 'ready'; room: MeetRoomView; messages: MeetMessage[] }
-  /** getMeetRoomById 返回 null：不存在、不是双方、拉黑，一律同一句话（不泄露房间是否存在） */
+  /** getMeetRoomSnapshot 返回 null：不存在、不是双方、拉黑，一律同一句话（不泄露房间是否存在） */
   | { status: 'missing' }
   /** 首次打开就没取到（站点模式多为网络） */
   | { status: 'error'; reason: string }
@@ -40,11 +40,12 @@ function isGone(error: unknown): boolean {
   return error instanceof DataError && (error.code === 'forbidden' || error.code === 'not_found')
 }
 
+/** 一次取回房间与消息（DATA §17.7） */
 async function loadRoom(visitorId: string, roomId: string): Promise<Loaded> {
   try {
-    const room = await data.getMeetRoomById(visitorId, roomId)
-    if (!room) return { kind: 'missing' }
-    return { kind: 'room', room, messages: await data.listMeetMessages(visitorId, roomId) }
+    const snapshot = await data.getMeetRoomSnapshot(visitorId, roomId)
+    if (!snapshot) return { kind: 'missing' }
+    return { kind: 'room', room: snapshot.room, messages: snapshot.messages }
   } catch (error) {
     if (isGone(error)) return { kind: 'missing' }
     return { kind: 'failed', reason: error instanceof DataError ? error.reason : '网络开小差了，请稍后重试' }

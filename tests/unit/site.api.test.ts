@@ -402,13 +402,14 @@ describe('按 id 路由（演示信号走本机，其余走站点）', () => {
     expect(seen.at(-1)).toMatchObject({ method: 'POST', url: `/api/signals/${real.id}/collapse` })
   })
 
-  it('listMySignals 只走站点（不含演示）；M3 方法对站点返回 not_implemented', async () => {
-    const { api, identity, demoStore } = setup()
-    await api.ensureVisitor({ id: identity.id })
+  it('listMySignals 只走站点（不含演示）；举报与拉黑（M3-5 前）对站点目标返回 not_implemented，回应不存在的信号 not_found', async () => {
+    const { api, identity, demoStore, h } = setup()
+    await api.ensureVisitor({ id: identity.id, ageConfirmedAt: new Date(h.now()).toISOString() })
     demoStore.ensureVisitor({ id: 'dv', name: '演示人' })
     expect(await api.listMySignals(identity.id)).toEqual([])
-    const e = await caught(api.respond(identity.id, newId()))
-    expect(e.code).toBe('not_implemented')
+    expect((await caught(api.respond(identity.id, newId()))).code).toBe('not_found')
+    expect((await caught(api.report(identity.id, { targetType: 'signal', targetId: newId(), reason: '测试' }))).code).toBe('not_implemented')
+    expect((await caught(api.block(identity.id, newId()))).code).toBe('not_implemented')
   })
 })
 
@@ -417,7 +418,7 @@ describe('M3-1 回应（DATA §14.1、§14.3）：适配器行为', () => {
   const NEAR = { slice: 'coffee' as const, origin: ORIGIN, radiusMeters: 500 as const }
   const demoSignal = { id: 'demo-sig', visitorId: 'dv', slice: 'coffee' as const, lat: 31.2304, lng: 121.4737, placeLabel: '演示地标', note: '', need: 1, ttlMinutes: 120 as const, isDemo: true }
 
-  it('站点返回的真实信号（附近/详情/我的/发出）myResponse 一律为 null', async () => {
+  it('站点返回的真实信号（附近/详情/我的/发出）在没有回应时 myResponse 为 null、remaining = need', async () => {
     const { api, identity, h } = setup()
     await api.ensureVisitor({ id: identity.id, ageConfirmedAt: new Date(h.now()).toISOString() })
     const other = await h.newVisitor()
@@ -460,18 +461,21 @@ describe('M3-1 回应（DATA §14.1、§14.3）：适配器行为', () => {
     expect(nearby.find((x) => x.id === 'demo-sig')?.isDemo).toBe(true)
   })
 
-  it('回应真实信号 → not_implemented（M3-4 前），不改本机状态', async () => {
-    const { api, identity, h } = setup()
+  it('回应真实信号走站点（POST /signals/:id/responses），本机演示库不变；myResponse 随站点返回', async () => {
+    const { api, identity, h, seen, demo } = setup()
     await api.ensureVisitor({ id: identity.id, ageConfirmedAt: new Date(h.now()).toISOString() })
     const other = await h.newVisitor()
     const theirs = await h.api.emitSignal(other.visitor.id, { slice: 'coffee', lat: ORIGIN.lat, lng: ORIGIN.lng, placeLabel: '真实咖啡机', note: '', need: 1, ttlMinutes: 60 })
-    const e = await caught(api.respond(identity.id, theirs.id))
-    expect(e.code).toBe('not_implemented')
-    expect((await api.getSignal(identity.id, theirs.id))?.myResponse).toBeNull()
+    seen.length = 0
+    const r = await api.respond(identity.id, theirs.id)
+    expect(r.status).toBe('pending')
+    expect(seen.map((x) => `${x.method} ${x.url}`)).toEqual([`POST /api/signals/${theirs.id}/responses`])
+    expect((await api.getSignal(identity.id, theirs.id))?.myResponse).toBe('pending')
+    expect(await demo.listMyMeetRooms(identity.id)).toEqual([])
   })
 })
 
-describe('M3-2 接头房间视图（DATA §15.2）：站点适配器 M3-4 前只返回本机演示房间', () => {
+describe('M3-2 接头房间视图（DATA §15.2、§17.6）：演示房间走本机，其余问站点', () => {
   const demoSignal = { id: 'demo-sig', visitorId: 'dv', slice: 'coffee' as const, lat: 31.2304, lng: 121.4737, placeLabel: '演示地标', note: '', need: 1, ttlMinutes: 120 as const, isDemo: true }
 
   async function withDemoRoom() {
@@ -484,23 +488,29 @@ describe('M3-2 接头房间视图（DATA §15.2）：站点适配器 M3-4 前只
     return { ...ctx, room }
   }
 
-  it('listMyMeetRooms / getMeetRoomById：只返回本机演示房间，0 次网络请求', async () => {
+  it('listMyMeetRooms 发 1 次 GET /rooms 并并入本机演示房间；演示房间的 getMeetRoomById 0 次请求', async () => {
     const { api, identity, seen, room } = await withDemoRoom()
     seen.length = 0
     const list = await api.listMyMeetRooms(identity.id)
     expect(list.map((r) => r.id)).toEqual([room.id])
     expect(list[0]).toMatchObject({ role: 'responder', isDemo: true })
     expect(list[0]?.peer.id).toBe('dv')
+    expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual(['GET /api/rooms'])
+    seen.length = 0
     const one = await api.getMeetRoomById(identity.id, room.id)
     expect(one?.id).toBe(room.id)
-    expect(await api.getMeetRoomById(identity.id, 'no-such-room')).toBeNull()
     expect(seen).toHaveLength(0)
+    // 本机没有的 id 才问站点，404 → null
+    expect(await api.getMeetRoomById(identity.id, 'no-such-room')).toBeNull()
+    expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual(['GET /api/rooms/no-such-room'])
   })
 
-  it('本机演示库里没有本人 → listMyMeetRooms 返回空数组且不抛错、不发请求', async () => {
-    const { api, identity, seen } = setup()
+  it('本机演示库里没有本人 → listMyMeetRooms 只发 1 次 GET /rooms，返回空数组且不抛错', async () => {
+    const { api, identity, seen, h } = setup()
+    await h.register(identity) // 只在服务端注册；本机演示库里没有本人
+    seen.length = 0
     expect(await api.listMyMeetRooms(identity.id)).toEqual([])
-    expect(seen).toHaveLength(0)
+    expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual(['GET /api/rooms'])
   })
 
   it('非演示房间不暴露：本机库里的非 isDemo 房间被过滤', async () => {
@@ -513,7 +523,7 @@ describe('M3-2 接头房间视图（DATA §15.2）：站点适配器 M3-4 前只
     seen.length = 0
     expect(await api.listMyMeetRooms(identity.id)).toEqual([])
     expect(await api.getMeetRoomById(identity.id, r.id)).toBeNull()
-    expect(seen).toHaveLength(0)
+    expect(seen.map((x) => `${x.method} ${x.url}`)).toEqual(['GET /api/rooms'])
   })
 
   it('演示房间的消息读写也走本机（0 次请求），刷新后（新 api 实例）直接打开房间也路回本机', async () => {
@@ -554,7 +564,7 @@ describe('M3-2 接头房间视图（DATA §15.2）：站点适配器 M3-4 前只
     expect(seen).toHaveLength(0)
   })
 
-  it('空演示库新建 api 后对旧房间 id 读写消息：not_found 且 0 次请求', async () => {
+  it('空演示库新建 api 后对旧房间 id 读写消息：not_found；读发 1 次 GET，写只发 GET /rooms/:id 不发 POST（消息正文不出本机）', async () => {
     const { identity, seen, h, room } = await withDemoRoom()
     const api2 = createSiteApi({
       getKey: () => identity.key,
@@ -566,9 +576,12 @@ describe('M3-2 接头房间视图（DATA §15.2）：站点适配器 M3-4 前只
       },
     })
     seen.length = 0
-    expect((await caught(api2.sendMeetMessage(identity.id, room.id, '嗨'))).code).toBe('not_found')
     expect((await caught(api2.listMeetMessages(identity.id, room.id))).code).toBe('not_found')
-    expect(seen).toHaveLength(0)
+    expect(seen.map((x) => `${x.method} ${x.url}`)).toEqual([`GET /api/rooms/${room.id}/messages`])
+    seen.length = 0
+    expect((await caught(api2.sendMeetMessage(identity.id, room.id, '嗨'))).code).toBe('not_found')
+    expect(seen.map((x) => `${x.method} ${x.url}`)).toEqual([`GET /api/rooms/${room.id}`])
+    expect(seen.some((x) => x.method === 'POST')).toBe(false)
   })
 
   it('演示房间视图不含坐标字段', async () => {
@@ -576,6 +589,51 @@ describe('M3-2 接头房间视图（DATA §15.2）：站点适配器 M3-4 前只
     const text = JSON.stringify([await api.listMyMeetRooms(identity.id), await api.getMeetRoomById(identity.id, room.id)])
     expect(text).not.toMatch(/"(lat|lng|latitude|longitude|coordinates?)"/)
     expect(text).not.toMatch(/\d+\.\d{4,}/)
+  })
+})
+
+describe('站点适配器 M3-4：isDemo 强制与演示目标的举报拉黑', () => {
+  const peer = { id: 'p1', name: '站点来的人', avatarSeed: 'abcdefgh', isDemo: true } // 站点不该带 true；适配器要压成 false
+  const roomView = {
+    id: 'room-1', signalId: 'sig-1', role: 'initiator', peer, slice: 'coffee', placeLabel: '楼下', isDemo: true, signalStatus: 'active',
+    readOnly: false, readOnlyAt: null, lastMessage: null, lastActivityAt: '2026-11-06T12:00:00.000Z', createdAt: '2026-11-06T12:00:00.000Z',
+  }
+  const signalView = {
+    id: 'sig-1', slice: 'coffee', note: '', placeLabel: '楼下', need: 1, remaining: 1, ttlMinutes: 30, status: 'active',
+    createdAt: '2026-11-06T12:00:00.000Z', expiresAt: '2026-11-06T12:30:00.000Z', endedAt: null, isDemo: false,
+    responseCount: 0, myResponse: null, initiator: peer,
+  }
+
+  it('fromSite：站点返回的发起人、房间对方、回应者 isDemo 一律强制 false', async () => {
+    const routes: Record<string, unknown> = {
+      '/api/signals/sig-1': signalView,
+      '/api/rooms': { items: [roomView] },
+      '/api/rooms/room-1': { room: roomView, messages: [] },
+      '/api/signals/sig-1/responses': { items: [{ id: 'r1', signalId: 'sig-1', status: 'pending', createdAt: '2026-11-06T12:00:00.000Z', updatedAt: '2026-11-06T12:00:00.000Z', responder: peer }] },
+    }
+    const { api, id } = apiWith(async (input) => new Response(JSON.stringify(routes[String(input)] ?? { error: { code: 'not_found', reason: '无' } }), { status: routes[String(input)] ? 200 : 404 }))
+    expect((await api.getSignal(id, 'sig-1'))?.initiator.isDemo).toBe(false)
+    const list = await api.listMyMeetRooms(id)
+    expect([list[0]?.isDemo, list[0]?.peer.isDemo]).toEqual([false, false])
+    const snap = await api.getMeetRoomSnapshot(id, 'room-1')
+    expect([snap?.room.isDemo, snap?.room.peer.isDemo]).toEqual([false, false])
+    expect((await api.getMeetRoomById(id, 'room-1'))?.peer.isDemo).toBe(false)
+    expect((await api.listResponses(id, 'sig-1'))[0]?.responder.isDemo).toBe(false)
+  })
+
+  it('demo- 开头 id 的举报与拉黑只走本机，不发任何请求', async () => {
+    const { api, identity, seen, demoStore, h } = setup()
+    await api.ensureVisitor({ id: identity.id, ageConfirmedAt: new Date(h.now()).toISOString() })
+    demoStore.ensureVisitor({ id: 'demo-v1', name: '演示人' })
+    demoStore.seed({ signals: [{ id: 'demo-sig-9', visitorId: 'demo-v1', slice: 'coffee', lat: 31.23, lng: 121.47, placeLabel: '演示地标', note: '', need: 1, ttlMinutes: 60, isDemo: true }] })
+    seen.length = 0
+    await api.report(identity.id, { targetType: 'signal', targetId: 'demo-sig-9', reason: '测试' })
+    await api.report(identity.id, { targetType: 'visitor', targetId: 'demo-v1', reason: '测试' })
+    await api.block(identity.id, 'demo-v1')
+    expect(seen).toHaveLength(0)
+    // demo- 开头但本机没有：照样不发请求（本机报错，而不是发给站点）
+    await caught(api.block(identity.id, 'demo-nobody'))
+    expect(seen).toHaveLength(0)
   })
 })
 
