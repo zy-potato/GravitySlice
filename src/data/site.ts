@@ -1,10 +1,12 @@
-import { bandOrder } from '@/lib/distance'
 import { snapToGrid } from '@/lib/grid'
 import { isAvatarSeed } from '@/lib/id'
 import type { DataApi } from './api'
 import {
   DataError,
   NEARBY_LIMIT,
+  compareNearby,
+  type BuddyState,
+  type BuddyView,
   type EmitField,
   type EnsureVisitorInput,
   type MeetMessage,
@@ -87,6 +89,8 @@ interface CallOptions {
   body?: unknown
   /** 404 时 resolve null（只用于「不存在即 null」的读接口） */
   nullOn404?: boolean
+  /** 成功时没有响应体（204） */
+  empty?: boolean
 }
 
 export function createSiteApi(options: SiteApiOptions): DataApi {
@@ -152,6 +156,7 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       }
     }
     if (ok) {
+      if (opts.empty) return undefined as T
       if (parsed === undefined) throw new DataError(REASON.network, 'network')
       return parsed as T
     }
@@ -170,11 +175,23 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     }
   }
 
-  /** 本机 demo 里有、且不是本人的访客 = 演示人物 */
+  /** 本机 demo 里有、且不是本人的访客 = 演示人物（只用于读资料：本机有就不问站点） */
   async function isDemoVisitor(visitorId: string): Promise<boolean> {
     if (visitorId === me()) return false
     try {
       return (await demo.getVisitor(visitorId)) !== null
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * 写操作（举报、拉黑、解除搭子）的分流：本机 demo 里标了 isDemo 的访客才是演示人物。只看「本机有没有」不够：
+   * 真实访客进入时也会同步进本机库（syncDemoVisitor），换过身份后旧身份仍在，会把对真实目标的写操作误留在本机
+   */
+  async function isDemoPerson(visitorId: string): Promise<boolean> {
+    try {
+      return (await demo.getVisitor(visitorId))?.isDemo === true
     } catch {
       return false
     }
@@ -203,10 +220,10 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
   /** 站点访客都是真实访客：isDemo 恒为 false，站点表不存这一列（DATA §16.2） */
   const realVisitor = <T extends VisitorPublic>(visitor: T): T => ({ ...visitor, isDemo: false })
 
-  /** 站点返回的信号已带 myResponse、remaining、responseCount（DATA §17.5）；发起人强制 isDemo: false */
+  /** 站点返回的信号已带 myResponse、remaining、responseCount、initiatorIsBuddy（DATA §17.5、§18.6）；发起人强制 isDemo: false */
   const fromSite = <T extends SignalView>(signal: T): T => ({ ...signal, initiator: realVisitor(signal.initiator) })
 
-  /** 站点房间的对方是真实访客（DATA §17.6） */
+  /** 站点房间的对方是真实访客（DATA §17.6）；met/myWish/isBuddy 用站点值（DATA §18.6） */
   const roomFromSite = (room: MeetRoomView): MeetRoomView => ({ ...room, isDemo: false, peer: realVisitor(room.peer) })
 
   /** 站点房间：GET /rooms/:id，不存在或非双方 404 → null（DATA §17.5） */
@@ -282,12 +299,7 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
           .catch((): NearbySignal[] => []),
       ])
       const merged = [...remote.items.map(fromSite), ...local.filter((signal) => signal.isDemo)]
-      merged.sort(
-        (a, b) =>
-          bandOrder[a.distanceBand] - bandOrder[b.distanceBand] ||
-          Number(a.isDemo) - Number(b.isDemo) ||
-          b.createdAt.localeCompare(a.createdAt),
-      )
+      merged.sort(compareNearby)
       return merged.slice(0, NEARBY_LIMIT)
     },
 
@@ -428,15 +440,44 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         looksDemo(input.targetId) ||
         (input.targetType === 'signal'
           ? await isDemoSignal(visitorId, input.targetId)
-          : await isDemoVisitor(input.targetId))
+          : await isDemoPerson(input.targetId))
       if (onDemo) return demo.report(visitorId, input)
       const body = { targetType: input.targetType, targetId: input.targetId, reason: input.reason }
       return call('POST', '/reports', { as: visitorId, body })
     },
 
     async block(visitorId, targetVisitorId) {
-      if (looksDemo(targetVisitorId) || (await isDemoVisitor(targetVisitorId))) return demo.block(visitorId, targetVisitorId)
+      if (looksDemo(targetVisitorId) || (await isDemoPerson(targetVisitorId))) return demo.block(visitorId, targetVisitorId)
       return call('POST', '/blocks', { as: visitorId, body: { targetVisitorId } })
+    },
+
+    // ---- 搭子（DATA §18.7）：演示房间、演示搭子走本机，其余走站点
+
+    async wishBuddy(visitorId, roomId) {
+      if (await isDemoRoom(visitorId, roomId)) return demo.wishBuddy(visitorId, roomId)
+      return call<BuddyState>('POST', `/rooms/${seg(roomId)}/buddy`, { as: visitorId })
+    },
+
+    async listBuddies(visitorId) {
+      const [remote, local] = await Promise.all([
+        call<{ items: Array<Omit<BuddyView, 'isDemo'>> }>('GET', '/buddies', { as: visitorId }),
+        // 本机演示库里还没有本人 → 不可能有演示搭子；本机部分出错只返回站点结果
+        demo
+          .getVisitor(visitorId)
+          .then((viewer) => (viewer === null ? [] : demo.listBuddies(visitorId)))
+          .catch((): BuddyView[] => []),
+      ])
+      const siteBuddies = remote.items.map((buddy) => ({ ...buddy, peer: realVisitor(buddy.peer), isDemo: false }))
+      return [...siteBuddies, ...local.filter((buddy) => buddy.isDemo)].sort((a, b) => b.since.localeCompare(a.since))
+    },
+
+    async removeBuddy(visitorId, peerId) {
+      if (looksDemo(peerId) || (await isDemoPerson(peerId))) {
+        // 本机没有本人就不可能有这位演示搭子；幂等，直接返回
+        if ((await demo.getVisitor(visitorId)) === null) return
+        return demo.removeBuddy(visitorId, peerId)
+      }
+      await call<undefined>('DELETE', `/buddies/${seg(peerId)}`, { as: visitorId, empty: true })
     },
   }
 }

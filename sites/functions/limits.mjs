@@ -13,10 +13,15 @@ export const LIMITS = {
   rename: { windowMs: DAY, perVisitor: 5, reason: '改得太频繁了，明天再试' },
   respond: { windowMs: 10 * MINUTE, perVisitor: 30, reason: '回应得太频繁了，稍后再试' },
   message: { windowMs: MINUTE, perVisitor: 20, reason: '发得太快了，稍等一下' },
+  report: { windowMs: 10 * MINUTE, perVisitor: 10, reason: '举报得太频繁了，稍后再试' },
+  block: { windowMs: 10 * MINUTE, perVisitor: 20, reason: '操作太频繁了，稍后再试' },
+  buddy: { windowMs: 10 * MINUTE, perVisitor: 30, reason: '操作太频繁了，稍后再试' },
 }
 
 /** 各桶事件的保留时长：除 rename 保留 24 小时外都是 1 小时 */
-export const RETENTION_MS = { origin: HOUR, emit: HOUR, visitor: HOUR, rename: DAY, respond: HOUR, message: HOUR }
+export const RETENTION_MS = {
+  origin: HOUR, emit: HOUR, visitor: HOUR, rename: DAY, respond: HOUR, message: HOUR, report: HOUR, block: HOUR, buddy: HOUR,
+}
 
 export function inWindow(event, nowMs, windowMs) {
   return event.at > nowMs - windowMs && event.at <= nowMs
@@ -89,6 +94,16 @@ export function messageExceeded(events, { nowMs, visitorKey }) {
   return countExceeded(events, { bucket: 'message', key: visitorKey, nowMs, windowMs, max: perVisitor })
 }
 
+/** 访客键计数桶的预判（不含本次）：举报、拉黑、下次还约（DATA §18.6） */
+function visitorCountExceeded(bucket, events, { nowMs, visitorKey }) {
+  const { windowMs, perVisitor } = LIMITS[bucket]
+  return countExceeded(events, { bucket, key: visitorKey, nowMs, windowMs, max: perVisitor })
+}
+
+export const reportExceeded = (events, opts) => visitorCountExceeded('report', events, opts)
+export const blockExceeded = (events, opts) => visitorCountExceeded('block', events, opts)
+export const buddyExceeded = (events, opts) => visitorCountExceeded('buddy', events, opts)
+
 /** 清理用：早于保留期的事件 */
 export function isStale(event, nowMs) {
   return nowMs - event.at >= (RETENTION_MS[event.bucket] ?? HOUR)
@@ -136,3 +151,13 @@ export function messageOver(events, { nowMs, visitorKey }) {
   const { windowMs, perVisitor } = LIMITS.message
   return countOver(events, { bucket: 'message', key: visitorKey, nowMs, windowMs, max: perVisitor })
 }
+
+/** 访客键计数桶的写后复核（已含本次） */
+function visitorCountOver(bucket, events, { nowMs, visitorKey }) {
+  const { windowMs, perVisitor } = LIMITS[bucket]
+  return countOver(events, { bucket, key: visitorKey, nowMs, windowMs, max: perVisitor })
+}
+
+export const reportOver = (events, opts) => visitorCountOver('report', events, opts)
+export const blockOver = (events, opts) => visitorCountOver('block', events, opts)
+export const buddyOver = (events, opts) => visitorCountOver('buddy', events, opts)

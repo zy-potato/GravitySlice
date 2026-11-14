@@ -1,11 +1,19 @@
-import { DataError, store as defaultStore, type DataApi, type MeetRoom, type Response, type SignalView } from '@/data'
+import {
+  DataError,
+  store as defaultStore,
+  type BuddyState,
+  type DataApi,
+  type MeetRoom,
+  type Response,
+  type SignalView,
+} from '@/data'
 import { DEMO_PARTNER_OPENERS, DEMO_PARTNER_REPLIES } from './phrases'
 import { createRng } from './random'
 import { demoVisitorIds, onDemoCleared, type DemoStore } from './registry'
 
 /**
- * 演示伙伴（DATA §16.3）：访客对本机演示数据的调用成功后，让演示访客按时同意、回应、回话。
- * 只走标准接口（respond / accept / sendMeetMessage / 读接口），不直接改数据；标准接口抛错一律吞掉。
+ * 演示伙伴（DATA §16.3、§18.3）：访客对本机演示数据的调用成功后，让演示访客按时同意、回应、回话。
+ * 只走标准接口（respond / accept / sendMeetMessage / wishBuddy / 读接口），不直接改数据；标准接口抛错一律吞掉。
  * 平台无关：不引用 React、DOM、window，定时只经 schedule。
  */
 export interface DemoPartnerOptions {
@@ -21,6 +29,7 @@ export const DEMO_PARTNER_DELAYS = {
   acceptMs: [2500, 4000],
   respondMs: [6000, 9000],
   messageMs: [1500, 3000],
+  buddyMs: [1500, 2500],
 } as const
 
 /** 每间房演示伙伴最多回几句（开场那句不算） */
@@ -176,6 +185,28 @@ export function withDemoPartner(
     )
   }
 
+  /**
+   * 访客在对方是演示访客的房间里点「下次还约」且还没成为搭子 → 对方也点一次（DATA §18.3）。
+   * 按这一对人只安排一次；动作执行后放开，访客解除搭子后再点仍会得到回应。演示伙伴从不先点、不解除。
+   */
+  function afterWish(visitorId: string, roomId: string, state: BuddyState): void {
+    if (state.isBuddy) return
+    const view = store.getMeetRoomById(visitorId, roomId)
+    if (!view?.peer.isDemo) return
+    const peerId = view.peer.id
+    const key = `buddy:${visitorId}:${peerId}`
+    if (disposed || arranged.has(key)) return
+    arranged.add(key)
+    later(
+      DEMO_PARTNER_DELAYS.buddyMs,
+      () => {
+        arranged.delete(key)
+        store.wishBuddy(peerId, roomId)
+      },
+      () => arranged.delete(key),
+    )
+  }
+
   /** 调用照常转发、结果原样返回；安排演示伙伴的过程出任何错都不影响访客的调用 */
   function after(hook: () => void): void {
     if (!disposed) quietly(hook)
@@ -218,6 +249,13 @@ export function withDemoPartner(
     },
     report: (...a) => api.report(...a),
     block: (...a) => api.block(...a),
+    async wishBuddy(visitorId, roomId) {
+      const state = await api.wishBuddy(visitorId, roomId)
+      after(() => afterWish(visitorId, roomId, state))
+      return state
+    },
+    listBuddies: (...a) => api.listBuddies(...a),
+    removeBuddy: (...a) => api.removeBuddy(...a),
     disposeDemoPartner() {
       if (disposed) return
       cancelAll()

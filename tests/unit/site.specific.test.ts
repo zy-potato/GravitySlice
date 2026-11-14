@@ -15,6 +15,7 @@ const app = application as SiteApplication
 const mk = (opts: Partial<Parameters<typeof createSiteHarness>[0]> = {}): SiteHarness =>
   createSiteHarness({ application: app, ...opts })
 
+const AMAP_OK = { reachable: true, status: 200, ms: expect.any(Number) }
 const BASE = { lat: 31.2304, lng: 121.4737 }
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -105,8 +106,8 @@ describe('身份：缺失或不对一律 401，且不泄露接口细节', () => 
     const dev = mk({ dev: true })
     const res = await dev.raw('GET', '/api/health', { origin: null })
     expect(res.status).toBe(200)
-    expect(await body(res)).toEqual({ ok: true, trustedIp: false, originOk: null }) // 无 Origin 时无从判断
-    expect(await body(await dev.raw('GET', '/api/health'))).toEqual({ ok: true, trustedIp: false, originOk: true })
+    expect(await body(res)).toEqual({ ok: true, trustedIp: false, originOk: null, amap: AMAP_OK }) // 无 Origin 时无从判断
+    expect(await body(await dev.raw('GET', '/api/health'))).toEqual({ ok: true, trustedIp: false, originOk: true, amap: AMAP_OK })
     expect((await dev.raw('GET', '/api/health', { origin: 'https://evil.test' })).status).toBe(403) // 跨域连 health 也拒
     const prod = mk({ dev: false })
     expect(await body(await prod.raw('GET', '/api/health'))).toEqual({ ok: true })
@@ -675,7 +676,7 @@ describe('隐私：响应与全部表不含原始坐标 / IP / 密钥明文', ()
     // 视图里的发起人只有公开字段
     expect(Object.keys(emitted.initiator).sort()).toEqual(['avatarSeed', 'id', 'name'])
     expect(Object.keys(emitted).sort()).toEqual([
-      'createdAt', 'distanceBand', 'endedAt', 'expiresAt', 'id', 'initiator', 'isDemo', 'myResponse', 'need', 'note', 'placeLabel',
+      'createdAt', 'distanceBand', 'endedAt', 'expiresAt', 'id', 'initiator', 'initiatorIsBuddy', 'isDemo', 'myResponse', 'need', 'note', 'placeLabel',
       'remaining', 'responseCount', 'slice', 'status', 'ttlMinutes',
     ].filter((k) => k !== 'distanceBand'))
   })
@@ -741,26 +742,6 @@ describe('500：不泄露异常信息', () => {
       expect(h.fake.dump('visitors')).toHaveLength(0)
     } finally {
       spy.mockRestore()
-    }
-  })
-})
-
-describe('M3-5 路由占位：先过 Origin 与身份，再 501（只剩举报与拉黑）', () => {
-  const routes: Array<[string, string]> = [
-    ['POST', '/api/reports'],
-    ['POST', '/api/blocks'],
-  ]
-
-  it('无身份 401、身份正确 501 {code: not_implemented}', async () => {
-    const h = mk()
-    const { identity } = await h.newVisitor()
-    for (const [method, path] of routes) {
-      const payload = method === 'GET' ? undefined : {}
-      const anon = await h.raw(method, path, { body: payload })
-      expect(anon.status, `${method} ${path} 匿名`).toBe(401)
-      const ok = await h.raw(method, path, { identity, body: payload })
-      expect(ok.status, `${method} ${path}`).toBe(501)
-      expect((await body(ok)).error.code).toBe('not_implemented')
     }
   })
 })

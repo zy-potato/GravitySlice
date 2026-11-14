@@ -9,6 +9,7 @@ import { storage } from '@/app/storage'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
 import { createNearbyFeed, type FeedState, type NearbyFeed } from '@/app/nearby/nearbyFeed'
 import { PINNED_TITLE_ID, locationLabelOf, meetPath, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
+import { SafetyDrawer, type SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { SignalResponders } from '@/app/shell/SignalResponders'
 import { responseSummary, responsesFor } from '@/app/shell/useResponses'
 import { Button } from '@/components/Button'
@@ -25,9 +26,11 @@ import { SliceBar } from '@/components/SliceBar'
 import { sliceMeta, sliceTabId } from '@/components/slices'
 import { SwitchRow } from '@/components/SwitchRow'
 import { useNow } from '@/components/useNow'
+import { VisitorAvatar } from '@/components/VisitorAvatar'
 
 const PANEL_ID = 'nearby-panel'
 const PENDING_HINT_DELAY_MS = 800
+const focusPanel = () => document.getElementById(PANEL_ID)
 
 /** 「想加入」成功后的本地状态：在 after 号及更早的查询结果上生效，之后发出的查询以数据层为准（DATA §14.5） */
 interface JoinMark {
@@ -71,7 +74,12 @@ export function NearbyPage() {
   const [feed] = useState(() => createNearbyFeed((reason) => toast.error(reason, { id: 'nearby-error' })))
   const feedState = useSyncExternalStore(feed.subscribe, feed.getSnapshot)
   const { marks, joining, join, announcement } = useJoin(visitorId, feed, feedState)
-  const { joinSettledTick } = useShell()
+  const freshBuddy = useBuddySignalAlerts(feedState)
+  const { joinSettledTick, blockTick } = useShell()
+  const [safety, setSafety] = useState<{ open: boolean; target: SafetyTarget | null }>({ open: false, target: null })
+  const openSafety = useCallback((signal: NearbySignal) => {
+    setSafety({ open: true, target: signalSafetyTarget(signal) })
+  }, [])
   const originLat = origin?.point.lat
   const originLng = origin?.point.lng
 
@@ -92,6 +100,10 @@ export function NearbyPage() {
   useEffect(() => {
     if (joinSettledTick > 0) feed.refresh()
   }, [feed, joinSettledTick])
+  // 拉黑成功（DATA §18.10）：重查一次，对方的信号立即消失
+  useEffect(() => {
+    if (blockTick > 0) feed.refresh()
+  }, [feed, blockTick])
   useEffect(() => {
     const point = originLat === undefined || originLng === undefined ? null : { lat: originLat, lng: originLng }
     feed.update({ visitorId, origin: point, slice, radius, demoHidden })
@@ -170,6 +182,16 @@ export function NearbyPage() {
         marks={marks}
         joining={joining}
         onJoin={join}
+        fresh={freshBuddy}
+        onMore={openSafety}
+      />
+      {/* 关闭时保留 target，抽屉退场动画里内容不跳空 */}
+      <SafetyDrawer
+        open={safety.open}
+        onOpenChange={(open) => setSafety((prev) => ({ ...prev, open }))}
+        target={safety.target}
+        // 拉黑后那一行连同「更多」按钮一起移除：焦点交给列表面板
+        returnFallback={focusPanel}
       />
 
       {/* 等待中的回应有了结果：同意由轻提示播报（sonner 自带读屏通知），婉拒只在这里告诉读屏，不弹提示 */}
@@ -247,6 +269,9 @@ interface LiveFeedProps {
   marks: ReadonlyMap<string, JoinMark>
   joining: ReadonlySet<string>
   onJoin: (signal: NearbySignal) => void
+  /** 首次加载之后新出现的搭子信号 id */
+  fresh: ReadonlySet<string>
+  onMore: (signal: NearbySignal) => void
 }
 
 /**
@@ -265,6 +290,8 @@ function LiveFeed({
   marks,
   joining,
   onJoin,
+  fresh,
+  onMore,
 }: LiveFeedProps) {
   const now = useNow()
   const reduceMotion = useReducedMotion()
@@ -291,7 +318,9 @@ function LiveFeed({
         role="tabpanel"
         aria-labelledby={sliceTabId(slice)}
         aria-busy={live.status === 'loading'}
-        className="px-4"
+        // 可用脚本聚焦：拉黑后那一行没了，焦点落到这里（读屏念出所在切片的面板）
+        tabIndex={-1}
+        className="px-4 outline-none"
       >
         {/* 按结果所属查询分 key：换切片/半径/原点时整体重挂（淡入、不播行退场），同一查询内只有到期的行淡出 */}
         <motion.div
@@ -311,6 +340,8 @@ function LiveFeed({
             marks={marks}
             joining={joining}
             onJoin={onJoin}
+            fresh={fresh}
+            onMore={onMore}
           />
         </motion.div>
       </section>
@@ -329,9 +360,24 @@ interface FeedBodyProps {
   marks: ReadonlyMap<string, JoinMark>
   joining: ReadonlySet<string>
   onJoin: (signal: NearbySignal) => void
+  fresh: ReadonlySet<string>
+  onMore: (signal: NearbySignal) => void
 }
 
-function FeedBody({ state, slice, radius, demoHidden, onRetry, onWiden, onShowDemo, marks, joining, onJoin }: FeedBodyProps) {
+function FeedBody({
+  state,
+  slice,
+  radius,
+  demoHidden,
+  onRetry,
+  onWiden,
+  onShowDemo,
+  marks,
+  joining,
+  onJoin,
+  fresh,
+  onMore,
+}: FeedBodyProps) {
   const { openCompose } = useShell()
   if (state.status === 'loading') return <SignalListSkeleton />
 
@@ -397,7 +443,17 @@ function FeedBody({ state, slice, radius, demoHidden, onRetry, onWiden, onShowDe
     )
   }
 
-  return <SignalList signals={state.signals} ticket={state.ticket} marks={marks} joining={joining} onJoin={onJoin} />
+  return (
+    <SignalList
+      signals={state.signals}
+      ticket={state.ticket}
+      marks={marks}
+      joining={joining}
+      onJoin={onJoin}
+      fresh={fresh}
+      onMore={onMore}
+    />
+  )
 }
 
 interface SignalListProps {
@@ -406,11 +462,13 @@ interface SignalListProps {
   marks: ReadonlyMap<string, JoinMark>
   joining: ReadonlySet<string>
   onJoin: (signal: NearbySignal) => void
+  fresh: ReadonlySet<string>
+  onMore: (signal: NearbySignal) => void
 }
 
-function SignalList({ signals, ticket, marks, joining, onJoin }: SignalListProps) {
+function SignalList({ signals, ticket, marks, joining, onJoin, fresh, onMore }: SignalListProps) {
   const reduceMotion = useReducedMotion()
-  const { findMeetRoom, refreshMeetRooms } = useShell()
+  const { findMeetRoom, refreshMeetRooms, visitorId } = useShell()
   const responses = signals.map((signal) => myResponseOf(signal, marks, ticket))
   const roomIds = signals.map((signal, i) => (responses[i] === 'accepted' ? findMeetRoom(signal.id) : null))
 
@@ -444,6 +502,9 @@ function SignalList({ signals, ticket, marks, joining, onJoin }: SignalListProps
               joining={joining.has(signal.id)}
               onJoin={onJoin}
               roomId={roomIds[i] ?? null}
+              fresh={fresh.has(signal.id)}
+              // 附近列表本来不含本人的信号；保险起见本人的不给「更多」
+              onMore={signal.initiator.id === visitorId ? undefined : onMore}
             />
           </motion.li>
         ))}
@@ -459,9 +520,13 @@ interface SignalRowProps {
   onJoin: (signal: NearbySignal) => void
   /** 对方已同意后的接头房间（DATA §15.3）；找不到为 null，不显示入口 */
   roomId: string | null
+  /** 首次加载之后新出现的搭子信号：挂上时高亮一次 */
+  fresh: boolean
+  /** 「更多」（举报、拉黑）；本人的信号不传 */
+  onMore?: (signal: NearbySignal) => void
 }
 
-const SignalRow = memo(function SignalRow({ signal, myResponse, joining, onJoin, roomId }: SignalRowProps) {
+const SignalRow = memo(function SignalRow({ signal, myResponse, joining, onJoin, roomId, fresh, onMore }: SignalRowProps) {
   return (
     <SignalCard
       meetHref={roomId ? meetPath(roomId) : null}
@@ -478,9 +543,68 @@ const SignalRow = memo(function SignalRow({ signal, myResponse, joining, onJoin,
       remaining={signal.remaining}
       expiresAt={signal.expiresAt}
       demo={signal.isDemo}
+      buddy={signal.initiatorIsBuddy ? signal.initiator : null}
+      fresh={fresh}
+      onMore={onMore ? () => onMore(signal) : undefined}
     />
   )
 })
+
+function signalSafetyTarget(signal: NearbySignal): SafetyTarget {
+  return {
+    kind: 'signal',
+    signalId: signal.id,
+    visitorId: signal.initiator.id,
+    name: signal.initiator.name,
+    avatarSeed: signal.initiator.avatarSeed,
+    isDemo: signal.isDemo,
+    sliceName: sliceMeta(signal.slice).name,
+    message: signal.note || signal.placeLabel,
+  }
+}
+
+/**
+ * 搭子发了新信号（DATA §18.8）：同一查询首次加载之后的轮询里，新出现、发起人是搭子的信号，轻提示一次
+ * 「你的搭子xx发了「篮球」信号」并让那一行高亮。换切片 / 半径 / 原点后的第一批结果只当底数，不提示；
+ * 同一条信号只提示一次（换回来再出现也不再提示）。排序以数据层为准，这里不挪位置。
+ */
+function useBuddySignalAlerts(state: FeedState): ReadonlySet<string> {
+  const base = useRef<{ queryKey: string | null; ids: Set<string> }>({ queryKey: null, ids: new Set() })
+  const announced = useRef(new Set<string>())
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set())
+
+  useEffect(() => {
+    if (state.status !== 'ready') return
+    const seen = base.current
+    if (seen.queryKey !== state.queryKey) {
+      base.current = { queryKey: state.queryKey, ids: new Set(state.signals.map((signal) => signal.id)) }
+      return
+    }
+    const arrived = state.signals.filter(
+      (signal) => signal.initiatorIsBuddy && !seen.ids.has(signal.id) && !announced.current.has(signal.id),
+    )
+    for (const signal of state.signals) seen.ids.add(signal.id)
+    const first = arrived[0]
+    if (!first) return
+    for (const signal of arrived) announced.current.add(signal.id)
+    const sliceName = sliceMeta(first.slice).name
+    toast(
+      arrived.length === 1
+        ? `你的搭子${first.initiator.name}发了「${sliceName}」信号`
+        : `${arrived.length} 个搭子发了「${sliceName}」信号`,
+      {
+        id: `buddy-signal-${first.id}`,
+        icon: <VisitorAvatar seed={first.initiator.avatarSeed} size={20} />,
+        duration: 4000,
+        // 带代号可能折成两行：用卡片圆角，不用胶囊（同「xx想加入你的…」）
+        style: { borderRadius: 'var(--radius-card)' },
+      },
+    )
+    setFresh(new Set(arrived.map((signal) => signal.id)))
+  }, [state])
+
+  return fresh
+}
 
 /**
  * 回应方「想加入」（DATA §14.5、§16.4）：点了立刻显示「等对方同意」，请求中挡住重复点击；成功后记下本地状态并补查一次，

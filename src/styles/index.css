@@ -221,6 +221,11 @@
   @apply focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg focus-visible:outline-none;
 }
 
+/* 分组列表里的整宽行（外层 overflow-hidden + 圆角）：外扩的环会被裁成一条线，改用内描边 */
+@utility focus-ring-inset {
+  @apply focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:outline-none focus-visible:ring-inset;
+}
+
 /* vaul 运行时注入的抽屉样式（未分层，0.5s）会盖过 animate-sheet-* 工具类，这里按 DESIGN §6 改写时长：
    抽屉进 280ms / 出 220ms，遮罩进 200ms / 出 160ms；曲线沿用 vaul 的 cubic-bezier(.32,.72,0,1)（= --ease-sheet）。
    选择器比 vaul 设时长的 [data-vaul-drawer] / [data-vaul-overlay][data-vaul-snap-points=false] 更具体；拖拽松手的 transition 不动。 */

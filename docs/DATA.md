@@ -1074,3 +1074,129 @@ getMeetRoomSnapshot(visitorId: string, roomId: string): MeetRoomSnapshot | null
 - 服务端返回的 `peer`/`responder` 只有 `{ id, name, avatarSeed }`，`isDemo: false` 由适配器补；站点房间 `isDemo` 恒为 false。
 - 适配器：本机库里有的房间只返回演示房间，非演示的返回 `null` 且不再问站点；本机部分出错时「我的房间」只返回站点结果。
 - **消息正文只发往已确认的房间**（负责人定）：适配器实例记下本次会话里站点确认存在的房间 id（`GET /rooms`、`GET /rooms/:id`、`GET /signals/:id/room`、`accept` 的返回）；`sendMeetMessage` 对未确认的 id 先 `GET /rooms/:id`，404 即抛 `not_found`，不发 POST。读接口对未知 id 照常请求。
+
+## 18. M3-5 接口契约：搭子、站点举报与拉黑（2026-11-13，负责人）
+
+> 范围：两种实现（内存 + sites/）都做搭子；sites/ 补齐 `report`/`block`（行为、幂等、文案同 §2.1）与拉黑联动（§0.3、§16.1 里与拉黑有关的分支在站点全部补上）；`/api/health` 加高德连通探测；code 审查 M3-4 低-7 文案。来源：CHANGES 变更 6。
+> **不做**：推送、私信、关注、搭子发信号的服务端通知、撤回单方意愿、「想加入的人」里的搭子标识、搜索地点（M3-6）、刷新后保留（M4-1）。
+
+### 18.1 概念与红线
+
+- **碰过面（`met`）**：一间接头房间里双方各发过至少一条消息。只读后仍然成立。
+- **下次还约（意愿）**：`met` 的房间里，一方对另一方表达的单向意愿，按「谁 → 对谁」记一条，与房间多少无关。
+- **搭子**：双方互有意愿即成立，按无序的一对人记一条。
+- **红线：单方意愿不暴露。** 任何接口都不返回「对方是否点过」；一方点击前后，对方能拿到的所有响应逐字节相同（搭子成立除外）。`wishBuddy` 无论对方点没点，状态码与响应形状一致。
+- 搭子关系、意愿都不含坐标；碰面记录只有对方、切片、日期，不含地标以外的位置信息（地标是发起人自填的模糊文字，沿用 `MeetRoomView.placeLabel`，界面在碰面记录里**不显示**）。
+
+### 18.2 类型与接口（backend；同步进 §2 的 `DataStore` 与 §11.1 的 `DataApi`）
+
+```ts
+export interface BuddyState { wished: boolean; isBuddy: boolean }   // wished 只指调用者本人
+export interface BuddyView { peer: VisitorPublic; since: string; isDemo: boolean }   // since = 成为搭子的时刻
+
+wishBuddy(visitorId: string, roomId: string): BuddyState
+listBuddies(visitorId: string): BuddyView[]
+removeBuddy(visitorId: string, peerId: string): void
+```
+
+视图加字段（都加进坐标守卫）：
+- `MeetRoomView.met: boolean`、`MeetRoomView.myWish: boolean`（查看者本人对这位对方有没有意愿）、`MeetRoomView.isBuddy: boolean`。
+- `SignalView.initiatorIsBuddy: boolean`（查看者与发起人互为搭子；本人的信号恒为 `false`）。
+
+| 函数 | 行为与权限 | 幂等性 | 错误 |
+| --- | --- | --- | --- |
+| `wishBuddy` | 房间可见性同 `getMeetRoomById`（不存在、非双方、拉黑 → `not_found` `接头房间不存在`）；房间须 `met`，否则 `conflict` `双方都说过话后才能约下次`；只读房间可以点。记下「我 → 对方」的意愿；对方也有 → 成为搭子 | 重复调用结果一致；已是搭子直接返回 `{ wished: true, isBuddy: true }` | 见左 |
+| `listBuddies` | 本人的全部搭子，`since` 降序；排除有拉黑关系的；站点最多 `BUDDIES_LIMIT = 100` | — | `访客不存在` |
+| `removeBuddy` | 删除这对搭子关系，并删除**双方**互相的意愿（之后再碰面可以重新点）；不是搭子也不报错（顺带清掉本人对此人的意愿） | 幂等 | `访客不存在` |
+
+- `block`（两种实现）：生效时删除这对人的搭子关系与双方意愿。终态不变量：**存在拉黑关系的两个人之间不存在搭子关系**。
+- `getNearbySignals` 排序改为（修订 §3）：① 距离档位升序 → ② `initiatorIsBuddy` 在前 → ③ 真实在演示之前 → ④ `createdAt` 降序。
+- 清理联动（内存实现）：`prune` 访客、清空演示数据（`clearDemoSignals`）时，连带删掉涉及这些访客的搭子关系与意愿，不留悬空记录。
+- 内存实现不持久化（刷新后保留属于 M4-1，届时一并处理）。
+
+### 18.3 演示伙伴（backend，`src/demo/partner.ts`，补 §16.3）
+
+| 触发（访客的调用成功后） | 演示伙伴的动作 |
+| --- | --- |
+| `wishBuddy` 一间对方是演示访客的房间，返回 `isBuddy: false` | `DEMO_PARTNER_DELAYS.buddyMs = [1500, 2500]` 后，对方调 `wishBuddy`，只安排一次 |
+
+- 仍然不开后门、吞掉标准接口的错误；演示伙伴不主动先点，不解除搭子。
+- 评委路径：演示伙伴已说过开场白（§16.3）→ 评委发一句 → `met` → 点「下次还约」→ 约 2 秒后成为搭子 → 回到附近，这位演示搭子的信号置顶带标识。
+
+### 18.4 站点表（`sites/migrations/003_buddies_blocks.sql`，守 DDL 限制；用户 2026-11-13 同意）
+
+| 表 | 列 | 约束与索引 |
+| --- | --- | --- |
+| `app.blocks` | `blocker_id text`、`blocked_id text`、`created_at timestamptz` | `UNIQUE (blocker_id, blocked_id)`；索引 `(blocked_id)` |
+| `app.reports` | `id uuid` 主键、`reporter_id text`、`target_type text`、`target_id text`、`reason text`、`created_at timestamptz` | `UNIQUE (reporter_id, target_type, target_id)`；索引 `(target_type, target_id)` |
+| `app.buddy_wishes` | `wisher_id text`、`target_id text`、`room_id uuid`、`created_at timestamptz` | `UNIQUE (wisher_id, target_id)` |
+| `app.buddies` | `a_id text`、`b_id text`（写入前按字符串排序，`a_id < b_id`）、`room_id uuid`、`created_at timestamptz` | `UNIQUE (a_id, b_id)`；索引 `(b_id)` |
+| `app.rooms` 加列 | `initiator_spoke boolean`、`responder_spoke boolean`（可空，`null` 当 false） | — |
+
+- 新表不含坐标、IP、密钥。`reports.reason` 过长度上限（沿用内存实现的校验；没有就定 200 字）。
+- `met` = 两列都为 true。发消息成功后把发送方那一列置 true（已是 true 不写）。迁移前的旧房间两列为 null：`GET /api/rooms/:id` 读到消息后以消息为准，并顺手把缺的列补上。
+
+### 18.5 站点无事务下的流转（backend）
+
+- **wishBuddy**：校验房间与 `met`、复查拉黑 → 插入意愿（冲突即已有）→ 读对方意愿 → 有则插入 `buddies`（冲突即已有）→ **再查一次拉黑**，有拉黑就删掉刚才的搭子行与意愿并按房间不可见返回 404。
+- **removeBuddy**：删 `buddies` 行，再删双方意愿。
+- **block**：先插入 `blocks` 行，再做联动：删这对人的 `buddies` 行与双方意愿；释放占位（见下）；重数受影响信号的 `accepted_count`/`response_count` 缓存。
+- **拉黑释放占位（§16.1）**：这对人之间所有 `accepted` 的回应（任一方是发起人），按 `(response_id, raise_id)` 删占位（§17.4 的规则不变）。回应行保持 `accepted` 不动，房间不删，只是对双方不可见。因此 §17.4「每条已同意的回应都有同轮次占位」的不变量改为「…除非双方存在拉黑关系」；`accept` 的幂等自愈分支遇到拉黑一律拒绝，不补占位。
+- **拉黑过滤要补的地方**：附近、`getSignal`（非本人时返回 404）、`respond`、`accept`、`listResponses`（是否隐藏被拉黑者的回应，以内存实现现状为准，两种实现跑同一组契约用例）、`responseCount`/`remaining` 口径、全部 `/api/rooms/**`（列表排除、单间 404、消息拒读拒发按 §2.1 `forbidden`）、`listBuddies`。每个请求最多用 2 次查询取出「与我有拉黑关系的人」集合，不逐条查。
+- **report**：校验同 §2.1 → 插入（冲突返回已有）→ 目标是信号时数不同举报人，≥3 → 带条件 `update` 置 `removed` 并记 `ended_at`，释放发信号占位（同 `collapseSignal` 的做法）。
+- **契约与交错用例（qa 写，后端交付时附随机调度脚本并做变异检查）**：双方 `wishBuddy` 交错 → 恰好一条搭子关系；`wishBuddy` 与 `block` 交错 → 终态无搭子关系；`wishBuddy` 与 `removeBuddy` 交错 → 终态自洽（有关系则双方意愿都在，或无关系）；`block` 与 `accept` 交错 → 已同意数不超 `need`，拉黑成立后该回应不占位；3 人举报交错 → 信号 `removed` 且占位只释放一次。
+
+### 18.6 站点 HTTP 接口（补 §11.4、§17.5）
+
+| 方法 路径 | 对应 DataApi | 说明 |
+| --- | --- | --- |
+| POST `/api/reports` | `report` | 体 `{ targetType, targetId, reason }`；201 新建 / 200 已有；过 `report` 频控 |
+| POST `/api/blocks` | `block` | 体 `{ targetVisitorId }`；201 / 200；目标访客不存在 404；过 `block` 频控 |
+| POST `/api/rooms/:id/buddy` | `wishBuddy` | 恒 200，返回 `BuddyState`；过 `buddy` 频控 |
+| GET `/api/buddies` | `listBuddies` | `{ items: BuddyView[] }`（`isDemo` 由适配器补 false） |
+| DELETE `/api/buddies/:peerId` | `removeBuddy` | 204；平台若不支持 DELETE 方法，改 POST `/api/buddies/:peerId/remove`（先按 DELETE 写，Qoder 验证清单里查） |
+| GET `/api/health`（`dev=true` 时） | — | 多返回 `amap: { reachable: boolean, status: number \| null, ms: number }`：不带 Key 请求一次 `https://restapi.amap.com/v3/ip`，3 秒超时；任何 HTTP 响应都算可达。`dev=false` 时不发这个请求、不返回这个字段 |
+
+- 频控新增三桶（访客键，做法同 §17.5）：`report` 10 分钟 > 10 → 429 `举报得太频繁了，稍后再试`；`block` 10 分钟 > 20 → 429 `操作太频繁了，稍后再试`；`buddy` 10 分钟 > 30 → 429 同文案。幂等返回不计。
+- 所有返回信号的接口带 `initiatorIsBuddy`；所有返回房间的接口带 `met`、`myWish`、`isBuddy`。取搭子集合、意愿集合各按访客查一到两次，不逐条查。
+- code 审查 M3-4 低-7：`accept` 读到过时回应的 409 文案改为 `回应状态已变化，请刷新后再试`（两种实现里只有站点会出现）。
+
+### 18.7 站点适配器（backend，`src/data/site.ts`）
+
+- `report`/`block`：演示目标仍只走本机（§17.6）；其余发往站点，不再得到 `not_implemented`。拉黑真实访客后，本机不需要额外状态。
+- `wishBuddy`：演示房间走本机，其余走站点（沿用「已确认房间」集合的做法不强制，因为请求体里没有正文）。
+- `listBuddies` = 本机演示搭子 + 站点搭子，按 `since` 降序合并。`removeBuddy`：对方是演示访客走本机，否则走站点。
+
+### 18.8 界面调用约定（frontend）
+
+- **房间页**：`room.met` 为真时出现「下次还约」（只读房间也有）。三种状态：未点 → 可点；已点未成（`myWish && !isBuddy`）→ 不可再点，说明「对方也点了才会成为搭子，对方不会知道你点过」；已是搭子 → 显示搭子标识。状态由 `getMeetRoomSnapshot` 轮询得到；`isBuddy` 由假变真的那一刻给一次提示动效与轻提示（时长与缓动用 DESIGN 令牌，尊重减少动效）。
+- **附近**：`initiatorIsBuddy` 的卡片带低调的「搭子」标识（不是大色块，不抢切片与距离的层级）；排序以数据层为准，界面不重排。首次加载之后的轮询里新出现的搭子信号，给一次轻提示「你的搭子 ×× 发了「篮球」信号」，同一条信号只提示一次。
+- **「我的」**：加「搭子」列表（头像、代号、演示标记、碰面次数、最近一次的切片与日期、解除入口，解除要二次确认）与「碰面记录」（`listMyMeetRooms` 里 `met` 的房间：和谁、哪个切片、哪天；不显示地标）。碰面次数与最近一次由界面从 `listMyMeetRooms` 算，不另加接口。空状态要说明怎样成为搭子。
+- **拉黑、举报**：现有入口不变；拉黑成功后刷新搭子列表、房间列表与附近。站点模式下 `not_implemented` 的分支可以保留作兜底。
+- 文案统一用「搭子」「下次还约」，不出现「好友」「关注」。
+
+### 18.9 实现登记（backend 交付后补，2026-11-13）
+
+- `wishBuddy` 检查顺序（两种实现）：房间可见（含拉黑）→ 已是搭子直接返回 `{ true, true }`（即使这间房还没 `met`）→ `met` → 记意愿 → 成立。
+- **删除顺序（修订 §18.5）**：`removeBuddy` 与 `block` 的联动都是**先删双方意愿，再删搭子行**。原文的顺序在交错下会留下「有搭子行、没有意愿」。站点 `wishBuddy` 写完后复核「搭子行 ⇔ 双方意愿都在」，不符再来一轮，最多 4 轮。
+- 不是搭子时 `removeBuddy`：删本人意愿，不动对方意愿；站点另外再删一次搭子行（防对方刚好凑成一对）。
+- `block` 的联动幂等：重复拉黑会再跑一遍，补齐上次中断留下的残局。站点 `accept` 在占位并置 `accepted` 之后再查一次拉黑，有则退还本轮占位并 403。
+- 举报、拉黑错误 code（两种实现）：未知目标类型、理由超过 `REPORT_REASON_MAX = 200` 字 → `invalid_input`；举报目标不存在 → `not_found`；举报自己、举报自己发起的信号、拉黑自己 → `forbidden`；拉黑目标不存在 → `not_found` `访客不存在`。已结束的信号被 3 人举报同样置 `removed`。
+- 状态码：`report`、`block` 201 新建 / 200 已有；`wishBuddy` 200，未 `met` 409，房间不可见 404；`DELETE /api/buddies/:peerId` 恒 204。`buddy` 频控只在本人意愿不存在、真正写入时计数。
+- 演示伙伴：按一对人防重复安排，动作执行后放开（访客解除后再点，伙伴会再点一次）。
+- 适配器：举报、拉黑、解除搭子按 `isDemo` 标记判断是否演示目标（原来按「本机库里有没有这个访客」判断，真实访客进入后也在本机库里，会误判）。
+- 已知并接受：每个请求多 2–4 次查询（拉黑、搭子、意愿整批取）；`listBuddies` 读对方资料逐个查，最多 100 位；迁移前的旧房间在被打开一次之前，列表里 `met` 为 false；内存实现的 `met` 每次从消息现算。
+- `application` 新增注入参数 `fetch`（只给 health 探测用）；测试用的 harness 必须传假实现，不能真的请求高德。
+
+### 18.10 举报与拉黑入口（frontend；用户 2026-11-13 决定本轮补）
+
+- 入口两处：接头房间页头部「更多」菜单（对象是对方）；附近信号行上的「更多」（对象是发起人与这条信号，本人的信号不显示；信号详情抽屉并不存在，实现时改挂在这里）。菜单项：「举报」「拉黑」。
+- 举报：选一个固定理由（如「骚扰或不友善」「虚假信号」「不当内容」「其他」），不做自由输入；房间页举报对象是访客（`targetType: 'visitor'`），信号详情举报对象是信号（`targetType: 'signal'`）。成功轻提示「已收到举报」，重复举报同样提示，不暴露是否已举报过。
+- 拉黑：二次确认，说明后果（互相看不到对方的信号与房间、自动解除搭子、目前不能撤销）。成功后：在房间页则退回「消息」页；刷新搭子列表、房间列表与附近。
+- 演示对象同样可以举报与拉黑（只在本机生效）。失败按 `reason` 轻提示。
+- 不做：拉黑名单管理与取消拉黑（数据层没有接口，赛后再做）。
+
+### 18.11 审查与界面登记（2026-11-14）
+
+- code 审查登记（reviews/code-2026-11-13-m3-5.md，可合并）：低-4 已修——站点 `wishBuddy` 要搭子行与双方意愿都在才直接返回，否则走正常流程由 settle 补齐或删掉孤儿行（孤儿行出在未 `met` 的房间时得到 409，等以后在 `met` 的房间里点或解除时清掉）。登记不改：低-1 被拉黑方在 `respond`、消息接口能看到「拉黑」字样（契约如此，赛后考虑统一 404）；低-2 `dev=true` 时匿名 health 每次都探高德（正式部署 `dev=false`）；低-3 拉黑集合查询上限 1000 行，被超过 1000 人拉黑时过滤会漏；低-5 `getSignal`、`accept` 查拉黑集合超过 §18.5 写的「最多 2 次」，只影响性能；低-6 举报接口能确认已下架或已拉黑的信号是否存在。
+- 界面登记（frontend 交付与返工后）：手机布局（<768）成为搭子时不弹轻提示，靠 `buddy-prompt` 高亮、头部徽章与 `aria-live` 表达，电脑宽度仍弹；举报与拉黑抽屉是 `SafetySheet`（展示）+ `SafetyDrawer`（接线），拉黑成功经外壳的 `notifyBlocked`/`blockTick` 通知附近与搭子列表重取；`useMeetRooms` 的房间比较含 `met`/`isBuddy`/`myWish`；新增 `focus-ring-inset` 用于分组列表行。

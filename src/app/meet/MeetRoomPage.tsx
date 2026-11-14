@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useReducedMotion } from 'motion/react'
-import { ChevronLeft, CloudOff, DoorClosed } from 'lucide-react'
+import { ChevronLeft, CloudOff, DoorClosed, MoreHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, data, type MeetMessage, type MeetRoomView } from '@/data'
 import { QUICK_POLL } from '@/app/shell/quickPoll'
+import { SafetyDrawer, type SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { useShell } from '@/app/shell/ShellContext'
+import { BuddyBadge } from '@/components/BuddyBadge'
+import { BuddyPrompt } from '@/components/BuddyPrompt'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
 import { EmptyState } from '@/components/EmptyState'
@@ -52,6 +55,11 @@ async function loadRoom(visitorId: string, roomId: string): Promise<Loaded> {
   }
 }
 
+function wishErrorText(error: unknown): string {
+  if (!(error instanceof DataError)) return '没点上，请稍后重试'
+  return error.reason
+}
+
 function sendErrorText(error: unknown): string {
   if (!(error instanceof DataError)) return '没发出去，请稍后重试'
   if (error.code === 'conflict') return '信号结束已超过 2 小时，房间只能查看了'
@@ -78,9 +86,13 @@ export function MeetRoomRoute() {
  */
 function MeetRoomPage({ roomId }: { roomId: string }) {
   const { visitorId, refreshMeetRooms } = useShell()
+  const navigate = useNavigate()
   const [state, setState] = useState<RoomState>({ status: 'loading' })
+  const [safetyOpen, setSafetyOpen] = useState(false)
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
+  const [wishing, setWishing] = useState(false)
+  const wishingRef = useRef(false)
   /** 请求序号：只认最新一次；发送成功时也领一个，作废在途的旧轮询（免得刚发的那条被旧结果冲掉） */
   const seq = useRef(0)
   /** 轮询失败只提示一次，恢复后再失败才再提示 */
@@ -149,9 +161,14 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
       try {
         const message = await data.sendMeetMessage(visitorId, roomId, text)
         seq.current += 1
+        // 对方已经说过话，这一句发出去就算碰过面（DATA §18.1）：「下次还约」立刻出现，不等轮询
         setState((prev) =>
           prev.status === 'ready' && !prev.messages.some((item) => item.id === message.id)
-            ? { ...prev, messages: [...prev.messages, message] }
+            ? {
+                ...prev,
+                room: prev.room.met || !prev.messages.some((item) => item.senderId !== visitorId) ? prev.room : { ...prev.room, met: true },
+                messages: [...prev.messages, message],
+              }
             : prev,
         )
         // 「消息」页的最后一条跟着变
@@ -171,7 +188,37 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
     [visitorId, roomId, refreshMeetRooms, reload],
   )
 
+  /** 「下次还约」（DATA §18.8）：成功后就地更新，并作废在途的旧轮询（免得已点的状态被旧结果冲回去） */
+  const wish = useCallback(async () => {
+    if (wishingRef.current) return
+    wishingRef.current = true
+    setWishing(true)
+    try {
+      const result = await data.wishBuddy(visitorId, roomId)
+      seq.current += 1
+      setState((prev) =>
+        prev.status === 'ready'
+          ? { ...prev, room: { ...prev.room, myWish: result.wished, isBuddy: result.isBuddy } }
+          : prev,
+      )
+    } catch (error) {
+      toast.error(wishErrorText(error), { id: 'meet-buddy' })
+      // 还没碰过面、看不到这间房了：重新取房间，界面跟上
+      const code = error instanceof DataError ? error.code : undefined
+      if (code === 'conflict' || code === 'forbidden' || code === 'not_found') void reload()
+    } finally {
+      wishingRef.current = false
+      setWishing(false)
+    }
+  }, [visitorId, roomId, reload])
+
   const room = state.status === 'ready' ? state.room : null
+  useBuddyToast(room)
+  // 已经进了房间：「对方同意了 · 去接头」那条提示没用了，收起来（手机上它浮在底部，会盖住「下次还约」）
+  const roomSignalId = room?.signalId
+  useEffect(() => {
+    if (roomSignalId) toast.dismiss(`join-accepted-${roomSignalId}`)
+  }, [roomSignalId])
 
   // 各状态共用同一个头部与 h1（换页时外壳把焦点交给 h1，加载完成后不能换掉这个元素）
   return (
@@ -195,6 +242,7 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
                 '接头房间'
               )}
             </h1>
+            {room?.isBuddy ? <BuddyBadge /> : null}
             {room?.isDemo ? <DemoBadge /> : null}
           </div>
           {room ? (
@@ -206,10 +254,37 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
             </p>
           ) : null}
         </div>
+        {room ? (
+          <button
+            type="button"
+            onClick={() => setSafetyOpen(true)}
+            aria-label="更多"
+            aria-haspopup="dialog"
+            data-testid="room-more"
+            className="focus-ring -mr-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-[transform] duration-press ease-soft active:scale-[0.97]"
+          >
+            <MoreHorizontal size={20} strokeWidth={1.5} aria-hidden />
+          </button>
+        ) : null}
       </RoomHeader>
+      <SafetyDrawer
+        open={safetyOpen}
+        onOpenChange={setSafetyOpen}
+        target={room ? roomSafetyTarget(room) : null}
+        // 拉黑后这间房对双方都不可见：退回「消息」（替换历史，返回键不再回到这里）
+        onBlocked={() => navigate('/messages', { replace: true })}
+      />
 
       {state.status === 'ready' ? (
-        <RoomBody room={state.room} messages={state.messages} myId={visitorId} sending={sending} onSend={send} />
+        <RoomBody
+          room={state.room}
+          messages={state.messages}
+          myId={visitorId}
+          sending={sending}
+          onSend={send}
+          wishing={wishing}
+          onWish={() => void wish()}
+        />
       ) : (
         <div className="flex-1 px-4 pt-4" aria-busy={state.status === 'loading'}>
           {state.status === 'loading' ? (
@@ -242,10 +317,12 @@ interface RoomBodyProps {
   myId: string
   sending: boolean
   onSend: (text: string) => Promise<boolean>
+  wishing: boolean
+  onWish: () => void
 }
 
 /** 消息区 + 底部输入区 */
-function RoomBody({ room, messages, myId, sending, onSend }: RoomBodyProps) {
+function RoomBody({ room, messages, myId, sending, onSend, wishing, onWish }: RoomBodyProps) {
   const sliceName = sliceMeta(room.slice).name
   useStickToBottom(messages, myId)
   const announcement = usePeerAnnouncement(messages, myId, room.peer.name)
@@ -268,16 +345,23 @@ function RoomBody({ room, messages, myId, sending, onSend }: RoomBodyProps) {
           </p>
         )}
       </div>
-      <ComposerArea room={room} sending={sending} onSend={onSend} />
+      <ComposerArea room={room} sending={sending} onSend={onSend} wishing={wishing} onWish={onWish} />
     </>
   )
 }
 
 /**
  * 底部输入区：贴底（sticky），手机留安全区与站点标识预留。只读时换成一行说明。
+ * 碰过面之后最上面多一行「下次还约」（只读房间也有）。
  * 订阅共享时钟：本机时间一过 readOnlyAt 就切到只读，不等轮询。
  */
-function ComposerArea({ room, sending, onSend }: Pick<RoomBodyProps, 'room' | 'sending' | 'onSend'>) {
+function ComposerArea({
+  room,
+  sending,
+  onSend,
+  wishing,
+  onWish,
+}: Pick<RoomBodyProps, 'room' | 'sending' | 'onSend' | 'wishing' | 'onWish'>) {
   const now = useNow()
   const readOnly = isReadOnly(room, now)
   const note =
@@ -285,6 +369,14 @@ function ComposerArea({ room, sending, onSend }: Pick<RoomBodyProps, 'room' | 's
 
   return (
     <div className="sticky bottom-0 z-20 border-t border-line bg-bg px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
+      <BuddyPrompt
+        met={room.met}
+        myWish={room.myWish}
+        isBuddy={room.isBuddy}
+        peerName={room.peer.name}
+        busy={wishing}
+        onWish={onWish}
+      />
       {readOnly ? (
         <p
           role="status"
@@ -402,6 +494,16 @@ function usePeerAnnouncement(messages: MeetMessage[], myId: string, peerName: st
   return text
 }
 
+function roomSafetyTarget(room: MeetRoomView): SafetyTarget {
+  return {
+    kind: 'visitor',
+    visitorId: room.peer.id,
+    name: room.peer.name,
+    avatarSeed: room.peer.avatarSeed,
+    isDemo: room.isDemo,
+  }
+}
+
 function sameRoom(a: MeetRoomView, b: MeetRoomView): boolean {
   return (
     a.readOnly === b.readOnly &&
@@ -409,8 +511,37 @@ function sameRoom(a: MeetRoomView, b: MeetRoomView): boolean {
     a.signalStatus === b.signalStatus &&
     a.peer.name === b.peer.name &&
     a.peer.avatarSeed === b.peer.avatarSeed &&
-    a.placeLabel === b.placeLabel
+    a.placeLabel === b.placeLabel &&
+    a.met === b.met &&
+    a.myWish === b.myWish &&
+    a.isBuddy === b.isBuddy
   )
+}
+
+/**
+ * 成为搭子的那一刻（isBuddy 由假变真，DATA §18.8）轻提示一次「你和xx成了搭子」。页面打开时已是搭子的不提示。
+ * 只在电脑布局弹（顶部居中）；手机上不弹，见下。
+ */
+function useBuddyToast(room: MeetRoomView | null) {
+  const was = useRef<boolean | null>(null)
+  const isBuddy = room?.isBuddy ?? null
+  const peerName = room?.peer.name
+  const seed = room?.peer.avatarSeed
+  const id = room?.id
+  useEffect(() => {
+    if (isBuddy === null) return
+    const before = was.current
+    was.current = isBuddy
+    if (before !== false || !isBuddy || seed === undefined) return
+    // 手机布局（<768，同 AppToaster）不弹：顶部会盖住返回键与头部刚出现的「搭子」徽章，底部会盖住「下次还约」那一行；
+    // 那一行的时刻高亮、徽章与 aria-live 已经说清了。电脑上轻提示在顶部居中，照旧
+    if (!window.matchMedia('(min-width: 768px)').matches) return
+    toast(`你和${peerName}成了搭子`, {
+      id: `buddy-${id}`,
+      icon: <VisitorAvatar seed={seed} size={20} />,
+      duration: 3500,
+    })
+  }, [isBuddy, peerName, seed, id])
 }
 
 function sameMessages(a: readonly MeetMessage[], b: readonly MeetMessage[]): boolean {

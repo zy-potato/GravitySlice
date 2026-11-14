@@ -213,3 +213,37 @@ describe('§14.4 prune visitorIds 连带清理回应者数据', () => {
     expect(twice).toBe(once)
   })
 })
+
+describe('prune 访客：搭子关系与意愿连带删除（DATA §18.2 清理联动）', () => {
+  function buddyPair() {
+    const { store, signal } = setup()
+    const room = store.accept('owner', store.respond('r1', signal.id).id)
+    store.sendMeetMessage('owner', room.id, '到了')
+    store.sendMeetMessage('r1', room.id, '好')
+    return { store, room }
+  }
+
+  it('prune 其中一方：搭子关系消失；同 id 重建后双方意愿都不残留', () => {
+    const { store, room } = buddyPair()
+    store.wishBuddy('owner', room.id)
+    store.wishBuddy('r1', room.id)
+    expect(store.listBuddies('owner')).toHaveLength(1)
+    store.prune({ visitorIds: ['r1'] })
+    expect(store.listBuddies('owner')).toEqual([])
+    store.ensureVisitor({ id: 'r1', name: '访客r1', ageConfirmedAt: new Date(T0).toISOString() })
+    expect(store.listBuddies('owner')).toEqual([])
+    expect(store.listBuddies('r1')).toEqual([])
+  })
+
+  it('prune 单方意愿的对方：重建后另一方点一次不会直接成为搭子（意愿没有悬空残留）', () => {
+    const { store, room } = buddyPair()
+    store.wishBuddy('r1', room.id) // r1 的意愿
+    store.prune({ visitorIds: ['r1'] })
+    store.ensureVisitor({ id: 'r1', name: '访客r1', ageConfirmedAt: new Date(T0).toISOString() })
+    const signal2 = store.emitSignal('owner', { slice: 'meal', lat: ORIGIN.lat, lng: ORIGIN.lng, placeLabel: '楼下', note: '', need: 1, ttlMinutes: 60 })
+    const room2 = store.accept('owner', store.respond('r1', signal2.id).id)
+    store.sendMeetMessage('owner', room2.id, '嗨')
+    store.sendMeetMessage('r1', room2.id, '嗨')
+    expect(store.wishBuddy('owner', room2.id)).toEqual({ wished: true, isBuddy: false })
+  })
+})

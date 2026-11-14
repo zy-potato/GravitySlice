@@ -1,0 +1,254 @@
+import { useEffect, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { Drawer } from 'vaul'
+import { clsx as cx } from 'clsx'
+import { Button } from '@/components/Button'
+import { DemoBadge } from '@/components/DemoBadge'
+import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
+import { useReturnFocus } from '@/components/useReturnFocus'
+import { VisitorAvatar } from '@/components/VisitorAvatar'
+
+/** 举报理由：固定几项，不做自由输入（DATA §18.10）。举报信号多一项「虚假信号」 */
+const REASONS: Record<SafetySubject['kind'], readonly string[]> = {
+  signal: ['虚假信号', '骚扰或不友善', '不当内容', '其他'],
+  visitor: ['骚扰或不友善', '不当内容', '其他'],
+}
+
+export interface SafetySubject {
+  /** signal：从信号行打开，举报这条信号、拉黑发起人；visitor：从接头房间打开，举报与拉黑对方 */
+  kind: 'signal' | 'visitor'
+  /** 对方（信号的发起人 / 房间里的对方） */
+  name: string
+  avatarSeed: string
+  isDemo: boolean
+  /** kind = signal 时的切片名，写在菜单第二行 */
+  sliceName?: string
+  /** kind = signal 时信号的那句话：菜单标题用它，同一切片下认得出是哪一条 */
+  message?: string
+}
+
+export interface SafetySheetProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  subject: SafetySubject | null
+  /** 提交举报：成功返回 true（抽屉随即关闭），失败已由调用方提示 */
+  onReport: (reason: string) => Promise<boolean>
+  /** 确定拉黑：同上 */
+  onBlock: () => Promise<boolean>
+  /** 关闭时触发按钮已不在页面上（拉黑后那一行被移除）：焦点交给这里给的元素，不掉回 body */
+  returnFallback?: () => HTMLElement | null
+}
+
+type View = 'menu' | 'report' | 'block'
+
+/**
+ * 举报与拉黑（DATA §18.10，DESIGN §8 `SafetySheet`）：低频的安全功能，只用中性色，危险色只在「拉黑」字样与「确定拉黑」上。
+ * 一个底部抽屉三屏：菜单（举报 / 拉黑）→ 举报理由（点一项即提交）→ 拉黑确认（写清后果，含「目前不能撤销」）。
+ * 换屏时焦点交给新一屏的标题；每次打开都从菜单开始。
+ */
+export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, returnFallback }: SafetySheetProps) {
+  const returnFocus = useReturnFocus(open, returnFallback)
+  // 拉黑成功：触发按钮所在的那一行马上（或稍后，等列表重取）就没了，关闭时焦点直接交给兜底目标
+  const blocked = useRef(false)
+  const [view, setView] = useState<View>('menu')
+  const [busy, setBusy] = useState<string | null>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const moved = useRef(false)
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) {
+      setView('menu')
+      setBusy(null)
+    }
+  }
+  useEffect(() => {
+    if (open) blocked.current = false
+  }, [open])
+
+  useEffect(() => {
+    if (!moved.current) return
+    moved.current = false
+    titleRef.current?.focus({ preventScroll: true })
+  }, [view])
+
+  function go(next: View) {
+    moved.current = true
+    setView(next)
+  }
+
+  async function run(key: string, action: () => Promise<boolean>) {
+    if (busy) return
+    setBusy(key)
+    const ok = await action()
+    setBusy(null)
+    if (!ok) return
+    if (key === 'block') blocked.current = true
+    onOpenChange(false)
+  }
+
+  const name = subject?.name ?? ''
+  const isSignal = subject?.kind === 'signal'
+  const title =
+    view === 'menu'
+      ? isSignal
+        ? `「${subject?.message ?? ''}」`
+        : name
+      : view === 'report'
+        ? isSignal
+          ? '举报这条信号'
+          : `举报${name}`
+        : `拉黑${name}？`
+
+  return (
+    <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
+      <Drawer.Portal>
+        <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
+        <Drawer.Content
+          onCloseAutoFocus={(event) => returnFocus(event, { preferFallback: blocked.current })}
+          data-testid="safety-sheet"
+          data-view={view}
+          className={cx(SHEET_POSITION, SHEET_SURFACE)}
+        >
+          <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
+          <header className="flex shrink-0 items-start gap-2 px-4 pt-3 pb-3">
+            {view === 'menu' ? null : (
+              <button
+                type="button"
+                aria-label="返回"
+                disabled={busy !== null}
+                onClick={() => go('menu')}
+                className="focus-ring -ml-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card transition-[transform] duration-press ease-soft active:scale-[0.97] disabled:opacity-40"
+              >
+                <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
+              </button>
+            )}
+            <div className={cx('min-w-0 flex-1', view !== 'menu' && 'pt-2.5')}>
+              <Drawer.Title asChild>
+                <h2 ref={titleRef} tabIndex={-1} className="text-base font-semibold break-words outline-none">
+                  {title}
+                </h2>
+              </Drawer.Title>
+              <Drawer.Description className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-text-secondary">
+                {view === 'menu' && subject ? (
+                  <>
+                    <VisitorAvatar seed={subject.avatarSeed} size={20} />
+                    <span className="min-w-0 truncate">{isSignal ? `发起人 ${name}` : '接头的对方'}</span>
+                    {isSignal && subject.sliceName ? (
+                      <span className="shrink-0">
+                        <span aria-hidden>· </span>
+                        {subject.sliceName}
+                      </span>
+                    ) : null}
+                    {subject.isDemo ? <DemoBadge /> : null}
+                  </>
+                ) : view === 'report' ? (
+                  <span className="text-pretty">选一个原因，点一下就提交。对方不会知道是谁举报的。</span>
+                ) : (
+                  <span className="text-pretty">拉黑之后：</span>
+                )}
+              </Drawer.Description>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(16px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
+            {view === 'menu' ? (
+              <>
+                <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
+                  <li>
+                    <MenuRow
+                      testId="safety-report"
+                      label="举报"
+                      detail={isSignal ? '信号是假的，或者内容不当' : '说话不友善，或者发了不当内容'}
+                      onClick={() => go('report')}
+                    />
+                  </li>
+                  <li>
+                    <MenuRow
+                      testId="safety-block"
+                      label="拉黑"
+                      danger
+                      detail="互相看不到对方，目前不能撤销"
+                      onClick={() => go('block')}
+                    />
+                  </li>
+                </ul>
+                <Button variant="secondary" className="mt-3 w-full" onClick={() => onOpenChange(false)}>
+                  取消
+                </Button>
+              </>
+            ) : view === 'report' ? (
+              <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface" aria-label="举报原因">
+                {REASONS[subject?.kind ?? 'visitor'].map((reason) => (
+                  <li key={reason}>
+                    <button
+                      type="button"
+                      data-testid="safety-reason"
+                      aria-disabled={busy !== null || undefined}
+                      onClick={() => void run(reason, () => onReport(reason))}
+                      className="focus-ring-inset flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm transition-[transform] duration-press ease-soft active:scale-[0.99] aria-disabled:cursor-default aria-disabled:active:scale-100"
+                    >
+                      <span className={cx('flex-1', busy !== null && busy !== reason && 'text-text-secondary')}>{reason}</span>
+                      {busy === reason ? <span className="shrink-0 text-xs text-text-secondary">正在提交…</span> : null}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <>
+                <ul className="flex flex-col gap-2 rounded-card bg-surface px-4 py-3 text-sm" data-testid="safety-block-effects">
+                  <li>你们互相看不到对方的信号和接头房间</li>
+                  <li>如果你们是搭子，会自动解除</li>
+                  <li className="font-medium">目前不能撤销</li>
+                </ul>
+                <div className="mt-3 flex justify-end gap-2">
+                  <Button variant="text" disabled={busy !== null} onClick={() => go('menu')}>
+                    先不
+                  </Button>
+                  <Button
+                    variant="danger"
+                    className="px-6"
+                    disabled={busy !== null}
+                    data-testid="safety-block-confirm"
+                    onClick={() => void run('block', onBlock)}
+                  >
+                    {busy === 'block' ? '正在拉黑…' : '确定拉黑'}
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+        </Drawer.Content>
+      </Drawer.Portal>
+    </Drawer.Root>
+  )
+}
+
+function MenuRow({
+  label,
+  detail,
+  danger = false,
+  testId,
+  onClick,
+}: {
+  label: string
+  detail: string
+  danger?: boolean
+  testId: string
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      onClick={onClick}
+      className="focus-ring-inset flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-[transform] duration-press ease-soft active:scale-[0.99]"
+    >
+      <span className="min-w-0 flex-1">
+        <span className={cx('block text-sm font-medium', danger && 'text-danger')}>{label}</span>
+        <span className="block text-xs text-text-secondary text-pretty">{detail}</span>
+      </span>
+      <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+    </button>
+  )
+}

@@ -37,6 +37,7 @@ export interface SiteApplicationDeps {
   now: () => number
   randomBytes?: (n: number) => Uint8Array
   dev: boolean
+  fetch?: typeof fetch
 }
 export type SiteApplication = (deps: SiteApplicationDeps) => SiteHandler
 
@@ -82,7 +83,12 @@ export interface HarnessOptions {
   /** 覆盖传给 application 的 db（测 db 抛异常用） */
   db?: unknown
   randomBytes?: (n: number) => Uint8Array
+  /** health 的高德探测用；缺省为不触网的假实现（记录在 amapProbes） */
+  fetch?: typeof fetch
 }
+
+/** 假的外网 fetch：测试里绝不能真的请求高德 */
+export const noNetworkFetch: typeof fetch = async () => new Response('{}', { status: 200 })
 
 const START = Date.UTC(2026, 10, 6, 12, 0, 0)
 
@@ -99,6 +105,7 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     now: () => t,
     randomBytes: options.randomBytes,
     dev: options.dev ?? true,
+    fetch: options.fetch ?? noNetworkFetch,
   })
   const identities = new Map<string, Identity>()
 
@@ -258,18 +265,28 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     async sendMeetMessage(visitorId, roomId, text) {
       return (await unwrap(await raw('POST', `/api/rooms/${roomId}/messages`, { identity: need(visitorId), body: { text } }))) as never
     },
-    report: notM3,
-    block: notM3,
+    async report(visitorId, input) {
+      return (await unwrap(await raw('POST', '/api/reports', { identity: need(visitorId), body: input }))) as never
+    },
+    async block(visitorId, targetVisitorId) {
+      return (await unwrap(await raw('POST', '/api/blocks', { identity: need(visitorId), body: { targetVisitorId } }))) as never
+    },
+    async wishBuddy(visitorId, roomId) {
+      return (await unwrap(await raw('POST', `/api/rooms/${roomId}/buddy`, { identity: need(visitorId), body: {} }))) as never
+    },
+    async listBuddies(visitorId) {
+      const out = (await unwrap(await raw('GET', '/api/buddies', { identity: need(visitorId) }))) as { items: Array<{ peer: object }> }
+      return out.items.map((b) => ({ ...b, isDemo: false, peer: { ...b.peer, isDemo: false } })) as never
+    },
+    async removeBuddy(visitorId, peerId) {
+      await unwrap(await raw('DELETE', `/api/buddies/${peerId}`, { identity: need(visitorId) }))
+    },
   }
 
   return {
     fake, handler, now: () => t, advance: (ms) => { t += ms },
     newIdentity, raw, register, newVisitor, api, identities,
   }
-}
-
-async function notM3(): Promise<never> {
-  throw new DataError('这个功能还没开放')
 }
 
 /** 把 handler 包成 fetch：补同源 Origin（Node 不会自动带），其余原样转给 handler */

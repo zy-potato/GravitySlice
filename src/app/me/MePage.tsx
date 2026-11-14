@@ -3,7 +3,7 @@ import { ChevronRight, CloudOff, Radar } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import { DataError, MAX_ACTIVE_SIGNALS, type SignalView } from '@/data'
-import { UpcomingSection } from '@/app/placeholder/PlaceholderPage'
+import { BuddySections } from '@/app/me/BuddySections'
 import { useShell } from '@/app/shell/ShellContext'
 import { SignalResponders } from '@/app/shell/SignalResponders'
 import { responseSummary, responsesFor } from '@/app/shell/useResponses'
@@ -22,7 +22,8 @@ import { VisitorAvatar } from '@/components/VisitorAvatar'
 const NAME_MAX = 20 // DATA §5
 
 /**
- * 我的（`/me`）：身份卡（代号 + 头像 + 改代号）→ 我发起的信号（进行中可结束、历史只读，createdAt 降序）→ 以后会有。
+ * 我的（`/me`）：身份卡（代号 + 头像 + 改代号）→ 我发起的信号（进行中可结束、历史只读，createdAt 降序）
+ * → 搭子 → 碰面记录（DATA §18.8）。
  */
 export function MePage() {
   return (
@@ -31,12 +32,7 @@ export function MePage() {
       <div className="px-4 pt-4">
         <IdentityCard />
         <MySignalsSection />
-        <UpcomingSection
-          items={[
-            { title: '我想加入过的、碰过头的', detail: '碰头上线后会列在这里' },
-            { title: '只放你自己的记录', detail: '不做关注和粉丝，别人看不到这一页' },
-          ]}
-        />
+        <BuddySections />
       </div>
     </div>
   )
@@ -70,7 +66,7 @@ function IdentityCard() {
             ref={editRef}
             type="button"
             onClick={() => setEditing(true)}
-            className="focus-ring flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm transition-[transform] duration-press ease-soft active:scale-[0.99]"
+            className="focus-ring-inset flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm transition-[transform] duration-press ease-soft active:scale-[0.99]"
           >
             <span className="flex-1">改代号</span>
             <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />

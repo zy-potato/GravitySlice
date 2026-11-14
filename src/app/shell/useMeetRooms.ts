@@ -132,6 +132,10 @@ function sameRooms(a: readonly MeetRoomView[], b: readonly MeetRoomView[]): bool
         room.readOnly === other.readOnly &&
         room.readOnlyAt === other.readOnlyAt &&
         room.signalStatus === other.signalStatus &&
+        // 碰面记录、「搭子」徽章与「下次还约」读这三项（DATA §18.8）：解除搭子后只有 isBuddy 变，漏比就不会更新
+        room.met === other.met &&
+        room.isBuddy === other.isBuddy &&
+        room.myWish === other.myWish &&
         room.peer.name === other.peer.name &&
         room.peer.avatarSeed === other.peer.avatarSeed
       )

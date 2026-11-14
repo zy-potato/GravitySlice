@@ -145,9 +145,35 @@ export const SITE_SCHEMA: Record<string, TableSchema> = {
       last_sender_id: 'text',
       last_text: 'text',
       last_at: 'timestamptz',
+      initiator_spoke: 'boolean',
+      responder_spoke: 'boolean',
     },
     primaryKey: ['id'],
     unique: [['response_id']],
+  },
+  blocks: {
+    columns: { blocker_id: 'text', blocked_id: 'text', created_at: 'timestamptz' },
+    unique: [['blocker_id', 'blocked_id']],
+  },
+  reports: {
+    columns: {
+      id: 'uuid',
+      reporter_id: 'text',
+      target_type: 'text',
+      target_id: 'text',
+      reason: 'text',
+      created_at: 'timestamptz',
+    },
+    primaryKey: ['id'],
+    unique: [['reporter_id', 'target_type', 'target_id']],
+  },
+  buddy_wishes: {
+    columns: { wisher_id: 'text', target_id: 'text', room_id: 'uuid', created_at: 'timestamptz' },
+    unique: [['wisher_id', 'target_id']],
+  },
+  buddies: {
+    columns: { a_id: 'text', b_id: 'text', room_id: 'uuid', created_at: 'timestamptz' },
+    unique: [['a_id', 'b_id']],
   },
   room_messages: {
     columns: { id: 'uuid', room_id: 'uuid', sender_id: 'text', text: 'text', created_at: 'timestamptz' },

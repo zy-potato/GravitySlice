@@ -40,7 +40,7 @@ const RECENT_SHOWN_MAX = 5
 const CITY_COLUMNS = 4
 
 const rowClass =
-  'focus-ring flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm transition-[transform] duration-press ease-soft active:scale-[0.99]'
+  'focus-ring-inset flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm transition-[transform] duration-press ease-soft active:scale-[0.99]'
 
 /**
  * 选位置抽屉（DATA §10、DESIGN §8）：顶部搜索；不搜索时依次是 定位｜最近使用（当前地点总在首位）｜按城市推荐。

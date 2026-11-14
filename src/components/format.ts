@@ -78,6 +78,17 @@ export function formatActivityAgo(iso: string, now: number): string {
   return date.getFullYear() === new Date(now).getFullYear() ? md : `${date.getFullYear()}年${md}`
 }
 
+/** 碰面记录与搭子的「哪天」：今天 / 昨天 / 今年「11月8日」/ 往年「2025年11月8日」。按本机时区，不显示时刻 */
+export function formatMeetDay(iso: string, now: number = Date.now()): string {
+  const date = new Date(iso)
+  const today = new Date(now)
+  if (date.toDateString() === today.toDateString()) return '今天'
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
+  if (date.toDateString() === yesterday.toDateString()) return '昨天'
+  const md = `${date.getMonth() + 1}月${date.getDate()}日`
+  return date.getFullYear() === today.getFullYear() ? md : `${date.getFullYear()}年${md}`
+}
+
 /** 接头房间里的时间分隔：今天「14:20」，其余「11月8日 14:20」。按本机时区 */
 export function formatMessageTime(iso: string, now: number = Date.now()): string {
   const date = new Date(iso)

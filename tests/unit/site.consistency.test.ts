@@ -182,7 +182,7 @@ describe('limits.mjs 频控纯函数', () => {
     expect(limits.LIMITS.rename).toMatchObject({ windowMs: 24 * HOUR, perVisitor: 5, reason: '改得太频繁了，明天再试' })
     expect(limits.LIMITS.respond).toMatchObject({ windowMs: 10 * MIN, perVisitor: 30, reason: '回应得太频繁了，稍后再试' })
     expect(limits.LIMITS.message).toMatchObject({ windowMs: MIN, perVisitor: 20, reason: '发得太快了，稍等一下' })
-    expect(limits.RETENTION_MS).toEqual({ origin: HOUR, emit: HOUR, visitor: HOUR, rename: 24 * HOUR, respond: HOUR, message: HOUR })
+    expect(limits.RETENTION_MS).toEqual({ origin: HOUR, emit: HOUR, visitor: HOUR, rename: 24 * HOUR, respond: HOUR, message: HOUR, report: HOUR, block: HOUR, buddy: HOUR })
   })
 
   it('inWindow：窗口左开右闭，未来事件不计', () => {
@@ -253,7 +253,7 @@ describe('limits.mjs 频控纯函数', () => {
 })
 
 describe('建表脚本与假数据库 / 部署限制', () => {
-  const sql = `${read('sites/migrations/001_init.sql')}\n${read('sites/migrations/002_responses_rooms.sql')}`
+  const sql = `${read('sites/migrations/001_init.sql')}\n${read('sites/migrations/002_responses_rooms.sql')}\n${read('sites/migrations/003_buddies_blocks.sql')}`
   const noComments = sql.replace(/--.*$/gm, '')
 
   function parseTables() {
@@ -304,6 +304,7 @@ describe('建表脚本与假数据库 / 部署限制', () => {
       'signals(slice, status, lat_grid)', 'signals(visitor_id, status)', 'rate_events(bucket, key, at)',
       'responses(visitor_id, created_at)', 'rooms(initiator_id)', 'rooms(responder_id)', 'rooms(signal_id)',
       'room_messages(room_id, created_at)',
+      'blocks(blocked_id)', 'reports(target_type, target_id)', 'buddies(b_id)',
     ])
   })
 

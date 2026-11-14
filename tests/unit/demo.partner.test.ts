@@ -426,3 +426,118 @@ describe('短语与平台无关', () => {
     }
   })
 })
+
+describe('演示伙伴：下次还约（DATA §18.3）', () => {
+  /** 访客回应演示信号 → 演示同意并说开场白 → 访客回一句（met）；清掉已排队的任务 */
+  async function metDemoRoom() {
+    const ctx = setup()
+    const { api, sched, demo, store } = ctx
+    await api.respond('me', demo!.signalIds[0]!)
+    sched.flush() // 同意
+    sched.flush() // 开场白
+    const room = store.listMyMeetRooms('me')[0]!
+    await api.sendMeetMessage('me', room.id, '好呀')
+    sched.flush() // 对方回一句
+    return { ...ctx, room }
+  }
+
+  it('访客点后，buddyMs 范围内伙伴也点；执行后成为搭子，列表里带演示标记', async () => {
+    const { api, store, sched, room } = await metDemoRoom()
+    expect(store.getMeetRoomById('me', room.id)?.met).toBe(true)
+    expect(sched.live()).toHaveLength(0)
+    expect(await api.wishBuddy('me', room.id)).toEqual({ wished: true, isBuddy: false })
+    expect(sched.live()).toHaveLength(1)
+    expect(inRange(sched.live()[0]!.delay, DEMO_PARTNER_DELAYS.buddyMs)).toBe(true)
+    expect(DEMO_PARTNER_DELAYS.buddyMs).toEqual([1500, 2500])
+    expect(store.getMeetRoomById('me', room.id)).toMatchObject({ myWish: true, isBuddy: false })
+    sched.flush()
+    expect(store.getMeetRoomById('me', room.id)).toMatchObject({ myWish: true, isBuddy: true })
+    const list = await api.listBuddies('me')
+    expect(list).toHaveLength(1)
+    expect([list[0]!.isDemo, list[0]!.peer.isDemo]).toEqual([true, true])
+    expect(list[0]!.peer.id).toBe(room.peer.id)
+  })
+
+  it('只安排一次：重复点不重复安排；伙伴自己不先点、不在访客没点时动作', async () => {
+    const { api, sched, room } = await metDemoRoom()
+    await api.wishBuddy('me', room.id)
+    await api.wishBuddy('me', room.id)
+    await api.wishBuddy('me', room.id)
+    expect(sched.live()).toHaveLength(1)
+    sched.flush()
+    expect(sched.live()).toHaveLength(0)
+    // 已是搭子再点：不再安排
+    await api.wishBuddy('me', room.id)
+    expect(sched.live()).toHaveLength(0)
+  })
+
+  it('访客没点之前，伙伴不会先点（房间里收发消息都不触发 wish）', async () => {
+    const { api, store, sched, room } = await metDemoRoom()
+    await api.sendMeetMessage('me', room.id, '再聊一句')
+    sched.flush()
+    expect(store.getMeetRoomById('me', room.id)).toMatchObject({ myWish: false, isBuddy: false })
+    expect(store.listBuddies('me')).toEqual([])
+  })
+
+  it('访客解除搭子后再点，伙伴会再点一次（动作执行后放开）', async () => {
+    const { api, store, sched, room } = await metDemoRoom()
+    await api.wishBuddy('me', room.id)
+    sched.flush()
+    await api.removeBuddy('me', room.peer.id)
+    expect(store.listBuddies('me')).toEqual([])
+    expect(sched.live()).toHaveLength(0) // 伙伴不主动解除也不主动点
+    expect(await api.wishBuddy('me', room.id)).toEqual({ wished: true, isBuddy: false })
+    expect(sched.live()).toHaveLength(1)
+    sched.flush()
+    expect(store.listBuddies('me')).toHaveLength(1)
+  })
+
+  it('点了还没执行就清空演示数据：任务取消，不抛，搭子关系与意愿随演示访客一并清掉', async () => {
+    const { api, store, sched, room } = await metDemoRoom()
+    await api.wishBuddy('me', room.id)
+    expect(sched.live()).toHaveLength(1)
+    clearDemoSignals(store)
+    expect(sched.live()).toHaveLength(0)
+    expect(() => sched.flush()).not.toThrow()
+    expect(await api.listBuddies('me')).toEqual([])
+  })
+
+  it('成为搭子之后清空演示数据：搭子关系连带删除，没有悬空记录', async () => {
+    const { api, store, sched, room } = await metDemoRoom()
+    await api.wishBuddy('me', room.id)
+    sched.flush()
+    expect(store.listBuddies('me')).toHaveLength(1)
+    clearDemoSignals(store)
+    expect(store.listBuddies('me')).toEqual([])
+    // 重新生成演示数据后，可以重新建立（旧意愿不残留）
+    const again = generateDemoSignals({ origin: BASE, store })
+    await api.respond('me', again.signalIds[0]!)
+    sched.flush(); sched.flush()
+    const room2 = store.listMyMeetRooms('me').find((r) => !r.readOnly)!
+    await api.sendMeetMessage('me', room2.id, '嗨')
+    sched.flush()
+    expect(await api.wishBuddy('me', room2.id)).toEqual({ wished: true, isBuddy: false })
+  })
+
+  it('disposeDemoPartner 后点「下次还约」：照常转发，不再安排', async () => {
+    const { api, sched, room } = await metDemoRoom()
+    api.disposeDemoPartner()
+    expect(await api.wishBuddy('me', room.id)).toEqual({ wished: true, isBuddy: false })
+    expect(sched.live()).toHaveLength(0)
+  })
+
+  it('演示搭子的信号在附近同档置顶并带 initiatorIsBuddy', async () => {
+    const { api, sched, room, store } = await metDemoRoom()
+    await api.wishBuddy('me', room.id)
+    sched.flush()
+    const list = await api.getNearbySignals('me', { slice: room.slice, origin: BASE, radiusMeters: 5000 })
+    const mine = list.find((s) => s.initiator.id === room.peer.id)
+    expect(mine).toBeDefined()
+    const sameBand = list.filter((s) => s.distanceBand === mine!.distanceBand)
+    expect(sameBand[0]!.id).toBe(mine!.id)
+    expect(mine!.initiatorIsBuddy).toBe(true)
+    // 其余信号都不是搭子
+    expect(list.filter((s) => s.initiatorIsBuddy).every((s) => s.initiator.id === room.peer.id)).toBe(true)
+    expect(store.getMeetRoomById('me', room.id)?.isBuddy).toBe(true)
+  })
+})

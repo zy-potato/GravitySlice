@@ -313,7 +313,7 @@ describe('红线：房间视图不含坐标字段（DATA §15.1）', () => {
     }
     // 视图字段集合精确
     expect(Object.keys(outputs[0]!).sort()).toEqual([
-      'createdAt', 'id', 'isDemo', 'lastActivityAt', 'lastMessage', 'peer', 'placeLabel', 'readOnly', 'readOnlyAt',
+      'createdAt', 'id', 'isBuddy', 'isDemo', 'lastActivityAt', 'lastMessage', 'met', 'myWish', 'peer', 'placeLabel', 'readOnly', 'readOnlyAt',
       'role', 'signalId', 'signalStatus', 'slice',
     ])
   })

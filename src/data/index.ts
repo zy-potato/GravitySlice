@@ -40,4 +40,7 @@ export const data: DataApi = {
   sendMeetMessage: (...a) => current.sendMeetMessage(...a),
   report: (...a) => current.report(...a),
   block: (...a) => current.block(...a),
+  wishBuddy: (...a) => current.wishBuddy(...a),
+  listBuddies: (...a) => current.listBuddies(...a),
+  removeBuddy: (...a) => current.removeBuddy(...a),
 }

@@ -56,6 +56,10 @@ export interface ShellValue {
   refreshMeetRooms: () => Promise<void>
   /** 「去接头」的房间 id：不传 peerId = 回应方；传 peerId = 发起方与这位回应者。找不到为 null，不显示入口 */
   findMeetRoom: (signalId: string, peerId?: string) => string | null
+  /** 每拉黑成功一次加一（DATA §18.10）：附近、搭子列表据此重取；房间列表与我的信号由 notifyBlocked 直接刷新 */
+  blockTick: number
+  /** 拉黑成功后调用 */
+  notifyBlocked: () => void
 }
 
 /** 附近页置顶「我发起的」卡片的标题 id：发出成功、抽屉关闭后焦点交给它 */

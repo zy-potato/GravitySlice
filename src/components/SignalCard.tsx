@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react'
-import { Check } from 'lucide-react'
+import { Check, MoreHorizontal } from 'lucide-react'
 import { clsx as cx } from 'clsx'
-import type { ResponseStatus } from '@/data'
+import type { ResponseStatus, VisitorPublic } from '@/data'
+import { BuddyBadge } from '@/components/BuddyBadge'
 import { DemoBadge } from '@/components/DemoBadge'
 import { formatCountdown } from '@/components/format'
 import { InlineButton, InlineLink } from '@/components/InlineButton'
@@ -9,6 +10,7 @@ import { SliceIcon } from '@/components/SliceIcon'
 import type { SliceMeta } from '@/components/slices'
 import { useMoment } from '@/components/useMoment'
 import { useNow } from '@/components/useNow'
+import { VisitorAvatar } from '@/components/VisitorAvatar'
 
 export interface SignalCardProps {
   slice: SliceMeta
@@ -37,6 +39,12 @@ export interface SignalCardProps {
   onJoin?: () => void
   /** 对方已同意且找得到接头房间时的房间地址：回应区换成「去接头」（DATA §15.3）；找不到不传，不显示入口 */
   meetHref?: string | null
+  /** 发起人是我的搭子（DATA §18.8 initiatorIsBuddy）：一句话上方多一行 20px 头像 + 代号 +「搭子」徽章；不是传 null */
+  buddy?: Pick<VisitorPublic, 'name' | 'avatarSeed'> | null
+  /** 首次加载之后新出现的搭子信号：挂上时「时刻高亮」一次（配合轻提示） */
+  fresh?: boolean
+  /** 「更多」（举报、拉黑，DATA §18.10）：传了才在倒计时右侧放一个省略号按钮；本人的信号不传 */
+  onMore?: () => void
 }
 
 const URGENT_SECONDS = 5 * 60
@@ -75,13 +83,18 @@ export function SignalCard({
   joining = false,
   onJoin,
   meetHref = null,
+  buddy = null,
+  fresh = false,
+  onMore,
 }: SignalCardProps) {
   const showResponse = onJoin !== undefined || myResponse !== null
   const accepted = myResponse === 'accepted' && !joining
   const entry = accepted ? meetHref : null
   const full = remaining === 0
-  /** 被同意的时刻：整行铺一层 subtle 底，停留后淡出（DESIGN §6「时刻高亮」） */
-  const lit = useMoment(accepted)
+  /** 被同意、搭子发了新信号这两个时刻：整行铺一层 subtle 底，停留后淡出（DESIGN §6「时刻高亮」） */
+  const acceptedLit = useMoment(accepted)
+  const freshLit = useMoment(fresh)
+  const lit = acceptedLit || freshLit
   /** 元信息行末尾的状态：婉拒 =「这次没约上」；同意且有房间 =「对方已同意」（回应区那一格让给「去接头」） */
   const stateNote = joining ? null : myResponse === 'declined' ? '这次没约上' : entry ? '对方已同意' : null
   return (
@@ -95,6 +108,15 @@ export function SignalCard({
         className,
       )}
     >
+      {buddy ? (
+        <p className="mb-1 flex min-w-0 items-center gap-1.5" data-testid="buddy-mark">
+          <VisitorAvatar seed={buddy.avatarSeed} size={20} />
+          <span className="min-w-0 truncate text-xs text-text-secondary">{buddy.name}</span>
+          <span className="sr-only">，</span>
+          <BuddyBadge />
+        </p>
+      ) : null}
+
       {showSlice ? (
         <div className="mb-1 flex items-center gap-1.5">
           <SliceIcon slice={slice.key} size={16} />
@@ -102,12 +124,14 @@ export function SignalCard({
           {demo ? <DemoBadge className="ml-1" /> : null}
           <span className="flex-1" />
           <Countdown expiresAt={expiresAt} />
+          {onMore ? <MoreButton message={message} onClick={onMore} /> : null}
         </div>
       ) : null}
 
       <div className="flex items-baseline gap-3">
         <p className="min-w-0 flex-1 text-base [overflow-wrap:anywhere]">{message}</p>
         {showSlice ? null : <Countdown expiresAt={expiresAt} />}
+        {!showSlice && onMore ? <MoreButton message={message} onClick={onMore} /> : null}
       </div>
 
       <div className="mt-1 flex items-center gap-3">
@@ -158,6 +182,29 @@ export function SignalCard({
         ) : null}
       </div>
     </article>
+  )
+}
+
+/**
+ * 「更多」：视觉 24×24 的省略号（次级色，不抢倒计时与「想加入」），命中区用伪元素四周扩到 44×44；
+ * 负外边距抵掉多出来的宽度，倒计时只往左让 24 + 4。
+ */
+function MoreButton({ message, onClick }: { message: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`更多：「${message}」`}
+      aria-haspopup="dialog"
+      data-testid="signal-more"
+      className={cx(
+        'relative -mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center self-center rounded-full text-text-secondary',
+        "after:absolute after:-inset-2.5 after:content-['']",
+        'transition-[transform] duration-press ease-soft active:scale-[0.97] focus-ring',
+      )}
+    >
+      <MoreHorizontal size={18} strokeWidth={1.5} aria-hidden />
+    </button>
   )
 }
 

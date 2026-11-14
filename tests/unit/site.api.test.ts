@@ -402,14 +402,14 @@ describe('按 id 路由（演示信号走本机，其余走站点）', () => {
     expect(seen.at(-1)).toMatchObject({ method: 'POST', url: `/api/signals/${real.id}/collapse` })
   })
 
-  it('listMySignals 只走站点（不含演示）；举报与拉黑（M3-5 前）对站点目标返回 not_implemented，回应不存在的信号 not_found', async () => {
+  it('listMySignals 只走站点（不含演示）；举报与拉黑对站点目标真的发到站点（目标不存在 not_found），回应不存在的信号 not_found', async () => {
     const { api, identity, demoStore, h } = setup()
     await api.ensureVisitor({ id: identity.id, ageConfirmedAt: new Date(h.now()).toISOString() })
     demoStore.ensureVisitor({ id: 'dv', name: '演示人' })
     expect(await api.listMySignals(identity.id)).toEqual([])
     expect((await caught(api.respond(identity.id, newId()))).code).toBe('not_found')
-    expect((await caught(api.report(identity.id, { targetType: 'signal', targetId: newId(), reason: '测试' }))).code).toBe('not_implemented')
-    expect((await caught(api.block(identity.id, newId()))).code).toBe('not_implemented')
+    expect((await caught(api.report(identity.id, { targetType: 'signal', targetId: newId(), reason: '测试' }))).code).toBe('not_found')
+    expect((await caught(api.block(identity.id, newId()))).code).toBe('not_found')
   })
 })
 

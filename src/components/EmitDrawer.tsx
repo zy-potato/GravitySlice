@@ -635,7 +635,7 @@ function SliceStep({
                 aria-current={selected ? 'true' : undefined}
                 data-selected={selected || undefined}
                 onClick={() => onChoose(slice.key)}
-                className="focus-ring flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-[transform] duration-press ease-soft active:scale-[0.99]"
+                className="focus-ring-inset flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-[transform] duration-press ease-soft active:scale-[0.99]"
               >
                 <SliceIcon slice={slice.key} size={20} />
                 <span className={cx('flex-1 text-sm', selected && 'font-medium')}>{slice.name}</span>

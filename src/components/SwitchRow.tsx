@@ -14,7 +14,7 @@ export function SwitchRow({ label, checked, onChange }: SwitchRowProps) {
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className="focus-ring flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left"
+      className="focus-ring-inset flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left"
     >
       <span className="min-w-0 flex-1 text-sm">{label}</span>
       <span

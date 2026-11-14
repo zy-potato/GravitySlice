@@ -184,6 +184,14 @@ export function AppRoot() {
     [endMySignal],
   )
 
+  const [blockTick, setBlockTick] = useState(0)
+  const notifyBlocked = useCallback(() => {
+    setBlockTick((tick) => tick + 1)
+    void refreshMeetRooms()
+    // 被拉黑的人举过的手不再算数：「想加入的人」随「我的信号」一起重取
+    void refreshMySignals()
+  }, [refreshMeetRooms, refreshMySignals])
+
   const renameMe = useCallback(
     async (name: string) => {
       if (!visitorId) return
@@ -222,6 +230,8 @@ export function AppRoot() {
             meetRooms,
             refreshMeetRooms,
             findMeetRoom,
+            blockTick,
+            notifyBlocked,
           }
         : null,
     [
@@ -249,6 +259,8 @@ export function AppRoot() {
       meetRooms,
       refreshMeetRooms,
       findMeetRoom,
+      blockTick,
+      notifyBlocked,
     ],
   )
 

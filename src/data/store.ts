@@ -121,6 +121,8 @@ export interface SignalView {
   responseCount: number
   /** 查看者本人在这条信号上的回应状态；无记录或本人信号为 null（DATA §14.1） */
   myResponse: ResponseStatus | null
+  /** 查看者与发起人互为搭子；本人的信号、没有查看者时恒为 false（DATA §18.2） */
+  initiatorIsBuddy: boolean
   expiresAt: string
   endedAt: string | null
   createdAt: string
@@ -161,12 +163,31 @@ export interface MeetRoomView {
   /** 最后一条消息的 createdAt；没有消息 → 房间 createdAt */
   lastActivityAt: string
   createdAt: string
+  /** 碰过面：双方在这间房里各发过至少一条消息，只读后仍成立（DATA §18.1） */
+  met: boolean
+  /** 查看者本人对这位对方有没有「下次还约」的意愿；红线——永远不反映对方的意愿 */
+  myWish: boolean
+  /** 查看者与对方互为搭子 */
+  isBuddy: boolean
 }
 
 /** 房间页一次拿到房间与消息（DATA §17.1） */
 export interface MeetRoomSnapshot {
   room: MeetRoomView
   messages: MeetMessage[]
+}
+
+/** wishBuddy 的结果（DATA §18.2）：wished 只指调用者本人 */
+export interface BuddyState {
+  wished: boolean
+  isBuddy: boolean
+}
+
+/** 搭子列表的一项；since = 成为搭子的时刻 */
+export interface BuddyView {
+  peer: VisitorPublic
+  since: string
+  isDemo: boolean
 }
 
 type CoordinateField =
@@ -190,6 +211,8 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof MeetRoomView
     | keyof MeetRoomLastMessage
     | keyof MeetRoomSnapshot
+    | keyof BuddyState
+    | keyof BuddyView
     | keyof MeetMessage
     | keyof Visitor
     | keyof Report
@@ -248,11 +271,30 @@ export interface ReportInput {
   reason: string
 }
 
+/**
+ * 附近排序（DATA §18.2 修订 §3）：距离档位升序 → 搭子在前 → 真实在演示之前 → createdAt 降序。
+ * 站点适配器合并本机演示信号时复用。
+ */
+export function compareNearby(a: NearbySignal, b: NearbySignal): number {
+  return (
+    bandOrder[a.distanceBand] - bandOrder[b.distanceBand] ||
+    Number(b.initiatorIsBuddy) - Number(a.initiatorIsBuddy) ||
+    Number(a.isDemo) - Number(b.isDemo) ||
+    b.createdAt.localeCompare(a.createdAt)
+  )
+}
+
 /** 同一访客同时进行中的信号上限（另加每切片 1 条） */
 export const MAX_ACTIVE_SIGNALS = 3
 
 /** 附近列表最多返回多少条（两套实现都截断，DATA §11.4） */
 export const NEARBY_LIMIT = 100
+
+/** 搭子列表最多返回多少条（DATA §18.2；两套实现都截断） */
+export const BUDDIES_LIMIT = 100
+
+/** 举报理由字数上限（DATA §18.4；两套实现一致） */
+export const REPORT_REASON_MAX = 200
 
 /** seed 访客可标记为演示访客；公开的 ensureVisitor 不接受 isDemo */
 export interface SeedVisitorInput extends EnsureVisitorInput {
@@ -309,6 +351,10 @@ export interface DataStore {
 
   report(visitorId: string, input: ReportInput): Report
   block(visitorId: string, targetVisitorId: string): Block
+
+  wishBuddy(visitorId: string, roomId: string): BuddyState
+  listBuddies(visitorId: string): BuddyView[]
+  removeBuddy(visitorId: string, peerId: string): void
 
   /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
   seed(input: SeedInput): SeedResult
@@ -388,6 +434,30 @@ function checkEmitField(field: EmitField, problem: string | null): void {
   if (problem) throw new DataError(problem, 'invalid_input', field)
 }
 
+interface BuddyWish {
+  wisherId: string
+  targetId: string
+  roomId: string
+  createdAt: string
+}
+
+/** aId < bId（按字符串排序），与站点表 app.buddies 一致（DATA §18.4） */
+interface BuddyPair {
+  aId: string
+  bId: string
+  roomId: string
+  createdAt: string
+}
+
+function orderedPair(x: string, y: string): [string, string] {
+  return x < y ? [x, y] : [y, x]
+}
+
+function pairKey(x: string, y: string): string {
+  const [a, b] = orderedPair(x, y)
+  return `${a}|${b}`
+}
+
 export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore & MemoryStorePrune {
   const now = options.now ?? ((): number => Date.now())
   const iso = (): string => new Date(now()).toISOString()
@@ -399,6 +469,10 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
   const messages = new Map<string, MeetMessage>()
   const reports = new Map<string, Report>()
   const blocks = new Map<string, Block>()
+  /** 「下次还约」意愿，按「谁 → 对谁」一条，键 `${wisherId}:${targetId}`（DATA §18.1） */
+  const wishes = new Map<string, BuddyWish>()
+  /** 搭子关系，按无序的一对人一条，键见 pairKey */
+  const buddies = new Map<string, BuddyPair>()
 
   function requireVisitor(visitorId: string): Visitor {
     const visitor = visitors.get(visitorId)
@@ -408,6 +482,31 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
 
   function isBlocked(a: string, b: string): boolean {
     return blocks.has(`${a}:${b}`) || blocks.has(`${b}:${a}`)
+  }
+
+  /** 互为搭子；有拉黑关系时一律不算（终态不变量本就保证两者不并存，这里再挡一次） */
+  function areBuddies(a: string, b: string): boolean {
+    return a !== b && buddies.has(pairKey(a, b)) && !isBlocked(a, b)
+  }
+
+  /** 删掉这对人的搭子关系与双方互相的意愿（removeBuddy、block 共用） */
+  function dropBuddyPair(a: string, b: string): void {
+    buddies.delete(pairKey(a, b))
+    wishes.delete(`${a}:${b}`)
+    wishes.delete(`${b}:${a}`)
+  }
+
+  /** 双方在这间房里各发过至少一条消息 */
+  function isMet(room: MeetRoom): boolean {
+    let initiatorSpoke = false
+    let responderSpoke = false
+    for (const message of messages.values()) {
+      if (message.roomId !== room.id) continue
+      if (message.senderId === room.initiatorId) initiatorSpoke = true
+      else if (message.senderId === room.responderId) responderSpoke = true
+      if (initiatorSpoke && responderSpoke) return true
+    }
+    return false
   }
 
   /** 读取时惰性过期：把到期仍 active 的信号落为 expired */
@@ -470,6 +569,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       isDemo: signal.isDemo,
       responseCount: responseCountOf(signal.id, signal.visitorId),
       myResponse: myResponseOf(signal, viewerId),
+      initiatorIsBuddy: viewerId !== undefined && areBuddies(viewerId, signal.visitorId),
       expiresAt: signal.expiresAt,
       endedAt: signal.endedAt,
       createdAt: signal.createdAt,
@@ -575,6 +675,10 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       lastMessage: last ? { senderId: last.senderId, text: last.text, createdAt: last.createdAt } : null,
       lastActivityAt: last?.createdAt ?? room.createdAt,
       createdAt: room.createdAt,
+      met: isMet(room),
+      // 只看查看者本人的意愿；对方点没点不影响查看者拿到的任何字段（DATA §18.1 红线）
+      myWish: wishes.has(`${viewerId}:${peerId}`),
+      isBuddy: areBuddies(viewerId, peerId),
     }
   }
 
@@ -731,12 +835,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
         if (meters > query.radiusMeters) continue
         result.push({ ...toView(signal, viewerId), distanceBand: distanceBand(meters) })
       }
-      result.sort(
-        (a, b) =>
-          bandOrder[a.distanceBand] - bandOrder[b.distanceBand] ||
-          Number(a.isDemo) - Number(b.isDemo) ||
-          b.createdAt.localeCompare(a.createdAt),
-      )
+      result.sort(compareNearby)
       return result.slice(0, NEARBY_LIMIT)
     },
 
@@ -978,17 +1077,20 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     report(visitorId: string, input: ReportInput): Report {
       expireOverdue()
       requireVisitor(visitorId)
+      // 校验顺序与 code 与站点实现一致（DATA §18.4、§18.6）
       if (input.targetType !== 'signal' && input.targetType !== 'visitor') {
-        throw new DataError('未知的举报目标类型')
+        throw new DataError('未知的举报目标类型', 'invalid_input')
       }
+      const reasonProblem = lengthProblem(input.reason, REPORT_REASON_MAX, '举报理由')
+      if (reasonProblem) throw new DataError(reasonProblem, 'invalid_input')
       if (input.targetType === 'signal' ? !signals.has(input.targetId) : !visitors.has(input.targetId)) {
-        throw new DataError('举报目标不存在')
+        throw new DataError('举报目标不存在', 'not_found')
       }
       if (input.targetType === 'visitor' && input.targetId === visitorId) {
-        throw new DataError('不能举报自己')
+        throw new DataError('不能举报自己', 'forbidden')
       }
       if (input.targetType === 'signal' && signals.get(input.targetId)?.visitorId === visitorId) {
-        throw new DataError('不能举报自己发起的信号')
+        throw new DataError('不能举报自己发起的信号', 'forbidden')
       }
       for (const existing of reports.values()) {
         if (
@@ -1027,13 +1129,57 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     block(visitorId: string, targetVisitorId: string): Block {
       requireVisitor(visitorId)
       requireVisitor(targetVisitorId)
-      if (visitorId === targetVisitorId) throw new DataError('不能拉黑自己')
+      if (visitorId === targetVisitorId) throw new DataError('不能拉黑自己', 'forbidden')
       const key = `${visitorId}:${targetVisitorId}`
       const existing = blocks.get(key)
       if (existing) return { ...existing }
       const record: Block = { blockerId: visitorId, blockedId: targetVisitorId, createdAt: iso() }
       blocks.set(key, record)
+      // 有拉黑关系的两个人之间不存在搭子关系，双方意愿一并删（DATA §18.2）
+      dropBuddyPair(visitorId, targetVisitorId)
       return { ...record }
+    },
+
+    wishBuddy(visitorId: string, roomId: string): BuddyState {
+      expireOverdue()
+      // 可见性同 getMeetRoomById：不存在、非双方、拉黑一律「不存在」
+      const room = rooms.get(roomId)
+      if (!room || !canSeeRoom(room, visitorId)) throw new DataError('接头房间不存在', 'not_found')
+      const peerId = room.initiatorId === visitorId ? room.responderId : room.initiatorId
+      if (areBuddies(visitorId, peerId)) return { wished: true, isBuddy: true }
+      if (!isMet(room)) throw new DataError('双方都说过话后才能约下次', 'conflict')
+      const mine = `${visitorId}:${peerId}`
+      if (!wishes.has(mine)) wishes.set(mine, { wisherId: visitorId, targetId: peerId, roomId, createdAt: iso() })
+      // 对方也有意愿才成立；没有时返回与「对方从没点过」完全相同的结果（单方意愿不暴露）
+      if (!wishes.has(`${peerId}:${visitorId}`)) return { wished: true, isBuddy: false }
+      const [aId, bId] = orderedPair(visitorId, peerId)
+      buddies.set(pairKey(aId, bId), { aId, bId, roomId, createdAt: iso() })
+      return { wished: true, isBuddy: true }
+    },
+
+    listBuddies(visitorId: string): BuddyView[] {
+      requireVisitor(visitorId)
+      const result: BuddyView[] = []
+      for (const pair of buddies.values()) {
+        if (pair.aId !== visitorId && pair.bId !== visitorId) continue
+        const peerId = pair.aId === visitorId ? pair.bId : pair.aId
+        if (isBlocked(visitorId, peerId)) continue
+        const peer = visitors.get(peerId)
+        const peerView = peer ? publicOf(peer) : fallbackPublic(peerId)
+        result.push({ peer: peerView, since: pair.createdAt, isDemo: peerView.isDemo })
+      }
+      result.sort((a, b) => b.since.localeCompare(a.since))
+      return result.slice(0, BUDDIES_LIMIT)
+    },
+
+    removeBuddy(visitorId: string, peerId: string): void {
+      requireVisitor(visitorId)
+      if (buddies.has(pairKey(visitorId, peerId))) {
+        dropBuddyPair(visitorId, peerId)
+        return
+      }
+      // 不是搭子：只清本人对此人的意愿，不动对方的（对方的意愿本人无从知道，也不该被本人改动）
+      wishes.delete(`${visitorId}:${peerId}`)
     },
 
     prune(input: { signalIds?: string[]; visitorIds?: string[] }): void {
@@ -1056,6 +1202,13 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       for (const id of visitorIds) visitors.delete(id)
       for (const [key, record] of blocks) {
         if (visitorIds.has(record.blockerId) || visitorIds.has(record.blockedId)) blocks.delete(key)
+      }
+      // 搭子关系与意愿按人记，房间删了仍保留；涉及被移除访客的才删（DATA §18.2）
+      for (const [key, wish] of wishes) {
+        if (visitorIds.has(wish.wisherId) || visitorIds.has(wish.targetId)) wishes.delete(key)
+      }
+      for (const [key, pair] of buddies) {
+        if (visitorIds.has(pair.aId) || visitorIds.has(pair.bId)) buddies.delete(key)
       }
       for (const [id, report] of reports) {
         const targets = report.targetType === 'signal' ? signalIds : visitorIds

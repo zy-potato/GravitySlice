@@ -572,11 +572,11 @@ export function defineContractSuite(impl: ContractImpl): void {
       })
     })
     // docs/DATA.md §14（M3-1）、§17（M3-4）：回应流转，两种实现都跑。
-    // 站点还没有拉黑与举报（M3-5）：涉及它们的用例对站点明确跳过（不静默通过）。
+    // 拉黑与举报相关用例两种实现都跑（站点自 M3-5 起支持）。
     describe('14. 回应流转（M3-1）', () => {
       const resTest = test
       const blockTest = (title: string, fn: (ctx: ContractCtx) => Promise<void>) =>
-        impl.kind === 'site' ? it.skip(`${title}（站点 M3-5）`, async () => {}) : test(title, fn)
+        test(title, fn)
 
       async function errOf(p: Promise<unknown>): Promise<DataError> {
         try {
@@ -802,11 +802,11 @@ export function defineContractSuite(impl: ContractImpl): void {
       })
     })
 
-    // docs/DATA.md §16.1、§16.2（M3-3）、§17：还缺人数与人满规则，两种实现都跑；拉黑相关对站点跳过（M3-5）。
+    // docs/DATA.md §16.1、§16.2（M3-3）、§17：还缺人数与人满规则，两种实现都跑（含拉黑相关）。
     describe('15. 人满规则与演示标记（M3-3）', () => {
       const fullTest = test
       const blockTest = (title: string, fn: (ctx: ContractCtx) => Promise<void>) =>
-        impl.kind === 'site' ? it.skip(`${title}（站点 M3-5）`, async () => {}) : test(title, fn)
+        test(title, fn)
 
       async function errOf(p: Promise<unknown>): Promise<DataError> {
         try {
@@ -935,11 +935,11 @@ export function defineContractSuite(impl: ContractImpl): void {
       })
     })
 
-    // docs/DATA.md §15、§17.1、§17.2：接头房间视图、消息、合并读取。两种实现都跑；拉黑相关只在内存实现的 store.rooms 里测（站点 M3-5）。
+    // docs/DATA.md §15、§17.1、§17.2：接头房间视图、消息、合并读取。两种实现都跑；拉黑相关另在内存实现的 store.rooms 与站点的 site.buddies 里细测。
     describe('16. 接头房间与合并读取（M3-2、M3-4）', () => {
       const HOUR = 60 * MIN
       const ROOM_KEYS = [
-        'createdAt', 'id', 'isDemo', 'lastActivityAt', 'lastMessage', 'peer', 'placeLabel', 'readOnly', 'readOnlyAt',
+        'createdAt', 'id', 'isBuddy', 'isDemo', 'lastActivityAt', 'lastMessage', 'met', 'myWish', 'peer', 'placeLabel', 'readOnly', 'readOnlyAt',
         'role', 'signalId', 'signalStatus', 'slice',
       ]
 
@@ -1194,6 +1194,266 @@ export function defineContractSuite(impl: ContractImpl): void {
           for (const bad of COORD_FIELDS) expect(keys.has(bad), `不应出现 ${bad}`).toBe(false)
           expect(JSON.stringify(out)).not.toMatch(/\d+\.\d{4,}/)
         }
+      })
+    })
+
+    // docs/DATA.md §18（M3-5）：搭子。两种实现跑同一组用例。
+    describe('17. 搭子（M3-5）', () => {
+      async function errOf(p: Promise<unknown>): Promise<DataError> {
+        try {
+          await p
+        } catch (e) {
+          expect(e).toBeInstanceOf(DataError)
+          return e as DataError
+        }
+        throw new Error('预期 reject')
+      }
+
+      /** owner 发信号，guest 举手，owner 同意 → 房间（还没人说话） */
+      async function makeRoom(ctx: ContractCtx, extra: Partial<EmitSignalInput> = {}) {
+        const { api, makeVisitor } = ctx
+        const owner = await makeVisitor('owner')
+        const guest = await makeVisitor('guest')
+        const signal = await api.emitSignal(owner.id, sig('coffee', { need: 3, ttlMinutes: 120, ...extra }))
+        const room = await api.accept(owner.id, (await api.respond(guest.id, signal.id)).id)
+        return { owner, guest, signal, room }
+      }
+      /** 双方各说一句 → met */
+      async function metRoom(ctx: ContractCtx, extra: Partial<EmitSignalInput> = {}) {
+        const out = await makeRoom(ctx, extra)
+        await ctx.api.sendMeetMessage(out.owner.id, out.room.id, '我到了')
+        ctx.advance(1000)
+        await ctx.api.sendMeetMessage(out.guest.id, out.room.id, '马上')
+        ctx.advance(1000)
+        return out
+      }
+      const NEAR = { slice: 'coffee' as const, origin: BASE, radiusMeters: 500 as const }
+      /** B 能调的全部读接口，序列化后拼起来 */
+      async function readAll(ctx: ContractCtx, viewerId: string, roomId: string, signalId: string, ownerId: string): Promise<string> {
+        const { api } = ctx
+        return JSON.stringify([
+          await api.getMeetRoomById(viewerId, roomId),
+          await api.getMeetRoomSnapshot(viewerId, roomId),
+          await api.getMeetRoom(viewerId, signalId),
+          await api.listMyMeetRooms(viewerId),
+          await api.listMeetMessages(viewerId, roomId),
+          await api.getSignal(viewerId, signalId),
+          await api.listMySignals(viewerId),
+          await api.getNearbySignals(viewerId, NEAR),
+          await api.listBuddies(viewerId),
+          await api.getVisitor(ownerId),
+        ])
+      }
+
+      test('只有一方说过话：met 为 false，wishBuddy 报 conflict「双方都说过话后才能约下次」', async (ctx) => {
+        const { api } = ctx
+        const { owner, guest, room } = await makeRoom(ctx)
+        const e0 = await errOf(api.wishBuddy(owner.id, room.id))
+        expect([e0.code, e0.reason]).toEqual(['conflict', '双方都说过话后才能约下次'])
+        await api.sendMeetMessage(owner.id, room.id, '我到了')
+        for (const who of [owner, guest]) {
+          expect(await api.getMeetRoomById(who.id, room.id)).toMatchObject({ met: false, myWish: false, isBuddy: false })
+        }
+        const e1 = await errOf(api.wishBuddy(guest.id, room.id))
+        expect(e1.code).toBe('conflict')
+        await api.sendMeetMessage(guest.id, room.id, '好')
+        expect((await api.getMeetRoomById(owner.id, room.id))?.met).toBe(true)
+        expect((await api.getMeetRoomById(guest.id, room.id))?.met).toBe(true)
+      })
+
+      test('不存在的房间、非双方：not_found「接头房间不存在」；不存在的访客报错', async (ctx) => {
+        const { api, makeVisitor } = ctx
+        const { owner, room } = await metRoom(ctx)
+        const stranger = await makeVisitor('stranger')
+        const e1 = await errOf(api.wishBuddy(stranger.id, room.id))
+        expect([e1.code, e1.reason]).toEqual(['not_found', '接头房间不存在'])
+        const e2 = await errOf(api.wishBuddy(owner.id, ctx.unknownVisitorId()))
+        expect(e2.code).toBe('not_found')
+        await errOf(api.listBuddies(ctx.unknownVisitorId()))
+        await errOf(api.removeBuddy(ctx.unknownVisitorId(), owner.id))
+      })
+
+      test('互点成立：先点的一方 {wished:true,isBuddy:false}，后点的 {true,true}；重复调用结果一致', async (ctx) => {
+        const { api } = ctx
+        const { owner, guest, room } = await metRoom(ctx)
+        expect(await api.wishBuddy(owner.id, room.id)).toEqual({ wished: true, isBuddy: false })
+        expect(await api.wishBuddy(owner.id, room.id)).toEqual({ wished: true, isBuddy: false })
+        expect(await api.getMeetRoomById(owner.id, room.id)).toMatchObject({ met: true, myWish: true, isBuddy: false })
+        expect(await api.wishBuddy(guest.id, room.id)).toEqual({ wished: true, isBuddy: true })
+        expect(await api.wishBuddy(guest.id, room.id)).toEqual({ wished: true, isBuddy: true })
+        expect(await api.wishBuddy(owner.id, room.id)).toEqual({ wished: true, isBuddy: true })
+        for (const who of [owner, guest]) {
+          expect(await api.getMeetRoomById(who.id, room.id)).toMatchObject({ myWish: true, isBuddy: true, met: true })
+        }
+        const la = await api.listBuddies(owner.id)
+        const lb = await api.listBuddies(guest.id)
+        expect(la.map((b) => b.peer.id)).toEqual([guest.id])
+        expect(lb.map((b) => b.peer.id)).toEqual([owner.id])
+        expect(la[0]?.peer.name).toBe(guest.name)
+        expect(Number.isNaN(Date.parse(la[0]!.since))).toBe(false)
+        expect(Object.keys(la[0]!).sort()).toEqual(['isDemo', 'peer', 'since'])
+      })
+
+      test('红线：A 点之前与之后，B 能调的全部读接口结果序列化后完全相同', async (ctx) => {
+        const { api } = ctx
+        const { owner, guest, signal, room } = await metRoom(ctx)
+        const before = await readAll(ctx, guest.id, room.id, signal.id, owner.id)
+        expect(await api.wishBuddy(owner.id, room.id)).toEqual({ wished: true, isBuddy: false })
+        expect(await readAll(ctx, guest.id, room.id, signal.id, owner.id)).toBe(before)
+        // A 再点、A 对不是搭子的人解除（只清自己的意愿）：B 视角仍不变
+        await api.wishBuddy(owner.id, room.id)
+        expect(await readAll(ctx, guest.id, room.id, signal.id, owner.id)).toBe(before)
+        // 反向：B 点之前 A 的视角，与 B 点之后（成立前）无关——B 点即成立，此处只验证形状与「对方没点」时一致
+        const first = await api.wishBuddy(guest.id, room.id)
+        expect(Object.keys(first).sort()).toEqual(['isBuddy', 'wished'])
+      })
+
+      test('红线：对方没点与对方点过，wishBuddy 的返回形状一致（键相同）', async (ctx) => {
+        const { api } = ctx
+        const a = await metRoom(ctx)
+        const r1 = await api.wishBuddy(a.owner.id, a.room.id)
+        expect(Object.keys(r1).sort()).toEqual(['isBuddy', 'wished'])
+        const r2 = await api.wishBuddy(a.guest.id, a.room.id)
+        expect(Object.keys(r2).sort()).toEqual(Object.keys(r1).sort())
+      })
+
+      test('解除：双方意愿都清空，之后可重新点；重复解除不报错；不是搭子的解除只清自己的意愿', async (ctx) => {
+        const { api, makeVisitor } = ctx
+        const { owner, guest, room } = await metRoom(ctx)
+        await api.wishBuddy(owner.id, room.id)
+        await api.wishBuddy(guest.id, room.id)
+        await api.removeBuddy(guest.id, owner.id)
+        await api.removeBuddy(guest.id, owner.id)
+        expect(await api.listBuddies(owner.id)).toEqual([])
+        expect(await api.listBuddies(guest.id)).toEqual([])
+        for (const who of [owner, guest]) {
+          expect(await api.getMeetRoomById(who.id, room.id)).toMatchObject({ met: true, myWish: false, isBuddy: false })
+        }
+        expect(await api.wishBuddy(owner.id, room.id)).toEqual({ wished: true, isBuddy: false })
+        expect(await api.wishBuddy(guest.id, room.id)).toEqual({ wished: true, isBuddy: true })
+        // 不是搭子的人：removeBuddy 不报错
+        const other = await makeVisitor('other')
+        await api.removeBuddy(owner.id, other.id)
+        expect((await api.listBuddies(owner.id)).map((b) => b.peer.id)).toEqual([guest.id])
+        // 单方意愿时对方解除：清的是「对方」自己的意愿，不动我的
+        await api.removeBuddy(guest.id, owner.id)
+        await api.wishBuddy(owner.id, room.id)
+        await api.removeBuddy(guest.id, owner.id)
+        expect(await api.getMeetRoomById(owner.id, room.id)).toMatchObject({ myWish: true, isBuddy: false })
+        expect(await api.wishBuddy(guest.id, room.id)).toEqual({ wished: true, isBuddy: true })
+      })
+
+      test('listBuddies：since 降序，一对人只有一条', async (ctx) => {
+        const { api } = ctx
+        const first = await metRoom(ctx)
+        const owner = first.owner
+        const guest2 = await ctx.makeVisitor('guest2')
+        const sig2 = await api.emitSignal(owner.id, sig('meal', { need: 2, ttlMinutes: 120 }))
+        const room2 = await api.accept(owner.id, (await api.respond(guest2.id, sig2.id)).id)
+        await api.sendMeetMessage(owner.id, room2.id, '到了')
+        ctx.advance(1000)
+        await api.sendMeetMessage(guest2.id, room2.id, '好')
+        await api.wishBuddy(owner.id, first.room.id)
+        await api.wishBuddy(first.guest.id, first.room.id)
+        ctx.advance(60_000)
+        await api.wishBuddy(owner.id, room2.id)
+        await api.wishBuddy(guest2.id, room2.id)
+        const list = await api.listBuddies(owner.id)
+        expect(list.map((b) => b.peer.id)).toEqual([guest2.id, first.guest.id])
+        expect(Date.parse(list[0]!.since)).toBeGreaterThan(Date.parse(list[1]!.since))
+      })
+
+      test('拉黑联动：搭子消失、之后 wishBuddy not_found、双方意愿清空', async (ctx) => {
+        const { api } = ctx
+        const { owner, guest, room } = await metRoom(ctx)
+        await api.wishBuddy(owner.id, room.id)
+        await api.wishBuddy(guest.id, room.id)
+        await api.block(guest.id, owner.id)
+        expect(await api.listBuddies(owner.id)).toEqual([])
+        expect(await api.listBuddies(guest.id)).toEqual([])
+        const e = await errOf(api.wishBuddy(owner.id, room.id))
+        expect([e.code, e.reason]).toEqual(['not_found', '接头房间不存在'])
+        expect((await errOf(api.wishBuddy(guest.id, room.id))).code).toBe('not_found')
+        expect(await api.getMeetRoomById(owner.id, room.id)).toBeNull()
+      })
+
+      test('拉黑联动：单方意愿也被清掉（拉黑后无残留意愿）', async (ctx) => {
+        const { api } = ctx
+        const { owner, guest, room } = await metRoom(ctx)
+        await api.wishBuddy(owner.id, room.id)
+        await api.block(owner.id, guest.id)
+        // 不能再点：房间对双方不可见
+        expect((await errOf(api.wishBuddy(guest.id, room.id))).code).toBe('not_found')
+        expect(await api.listBuddies(guest.id)).toEqual([])
+      })
+
+      test('拉黑联动：已同意者被拉黑后，信号 remaining 回升', async (ctx) => {
+        const { api } = ctx
+        const { owner, guest, signal, room } = await metRoom(ctx)
+        expect((await api.getSignal(owner.id, signal.id))?.remaining).toBe(2)
+        await api.wishBuddy(owner.id, room.id)
+        await api.wishBuddy(guest.id, room.id)
+        await api.block(owner.id, guest.id)
+        expect((await api.getSignal(owner.id, signal.id))?.remaining).toBe(3)
+        expect(await api.listBuddies(owner.id)).toEqual([])
+      })
+
+      test('附近排序：同档里搭子的信号在最前，即使更早发出', async (ctx) => {
+        const { api, makeVisitor, advance } = ctx
+        const { owner: buddy, guest: me, room } = await metRoom(ctx)
+        await api.wishBuddy(buddy.id, room.id)
+        await api.wishBuddy(me.id, room.id)
+        // 先把搭子的旧信号放掉（metRoom 里的 coffee 信号仍 active，needs 3）
+        const stranger = await makeVisitor('stranger')
+        const nearStranger = await api.emitSignal(stranger.id, sig('coffee', { ttlMinutes: 120 }))
+        advance(5 * MIN)
+        const stranger2 = await makeVisitor('stranger2')
+        const newest = await api.emitSignal(stranger2.id, sig('coffee', { ttlMinutes: 120 }))
+        const list = await api.getNearbySignals(me.id, NEAR)
+        const mine = list.find((s) => s.initiator.id === buddy.id)
+        expect(mine?.initiatorIsBuddy).toBe(true)
+        // 同档：搭子的信号（最早发出）排第一，其余按 createdAt 降序
+        expect(list.map((s) => s.id)).toEqual([mine!.id, newest.id, nearStranger.id])
+        expect(list.map((s) => s.initiatorIsBuddy)).toEqual([true, false, false])
+        // 对非搭子视角：搭子标记为 false
+        const viewer = await makeVisitor('viewer')
+        expect((await api.getNearbySignals(viewer.id, NEAR)).every((s) => !s.initiatorIsBuddy)).toBe(true)
+        expect((await api.getSignal(me.id, mine!.id))?.initiatorIsBuddy).toBe(true)
+        expect((await api.getSignal(viewer.id, mine!.id))?.initiatorIsBuddy).toBe(false)
+      })
+
+      test('本人的信号 initiatorIsBuddy 恒为 false（listMySignals、getSignal、emitSignal 返回）', async (ctx) => {
+        const { api } = ctx
+        const { owner, guest, signal, room } = await metRoom(ctx)
+        await api.wishBuddy(owner.id, room.id)
+        await api.wishBuddy(guest.id, room.id)
+        expect((await api.listMySignals(owner.id))[0]?.initiatorIsBuddy).toBe(false)
+        expect((await api.getSignal(owner.id, signal.id))?.initiatorIsBuddy).toBe(false)
+        const fresh = await api.emitSignal(owner.id, sig('meal'))
+        expect(fresh.initiatorIsBuddy).toBe(false)
+        // 对方（搭子）视角看得到 true
+        expect((await api.getSignal(guest.id, signal.id))?.initiatorIsBuddy).toBe(true)
+      })
+
+      test('红线：搭子相关返回值不含坐标键，值里不含高精度小数', async (ctx) => {
+        const { api } = ctx
+        const { owner, guest, room } = await metRoom(ctx, { lat: 31.234567891, lng: 121.473712345 })
+        await api.wishBuddy(owner.id, room.id)
+        await api.wishBuddy(guest.id, room.id)
+        const outputs: unknown[] = [
+          await api.listBuddies(owner.id),
+          await api.getMeetRoomById(guest.id, room.id),
+          await api.getNearbySignals(guest.id, { ...NEAR, radiusMeters: 2000 }),
+          await api.wishBuddy(owner.id, room.id),
+        ]
+        const keys = new Set<string>()
+        const walk = (v: unknown) => {
+          if (Array.isArray(v)) v.forEach(walk)
+          else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { keys.add(k); walk(x) }
+        }
+        outputs.forEach(walk)
+        for (const bad of COORD_FIELDS) expect(keys.has(bad), `不应出现 ${bad}`).toBe(false)
+        expect(JSON.stringify(outputs)).not.toMatch(/\d+\.\d{4,}/)
       })
     })
   })
