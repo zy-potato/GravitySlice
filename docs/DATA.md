@@ -1237,7 +1237,8 @@ searchPlaces(visitorId: string, query: string): PlaceHit[]
 - **只发给高德**：搜索词和 Key。不发访客 id、访客坐标、访客 IP（不转发任何请求头）。服务端不存、不记录搜索词；日志与错误信息里不出现带 Key 的 URL。
 - 坐标：高德返回 GCJ-02（`"lng,lat"` 字符串），先转 WGS-84（迭代反算，误差 < 2m；放 `sites/functions/geo.mjs`），再吸附 100m。坐标缺失或不合法的条目丢弃。
 - Key：`application` 新增参数 `amapKey`（字符串或空）；`index.ts` 用 `Deno.env.get('AMAP_KEY')` 读取后传入。Key 不写进仓库、不出现在任何响应里。
-- 失败统一为 503，code `unavailable`，文案 `搜索暂时用不了，先从下面的地点里选`：Key 未配置、超时、网络错误、HTTP 非 200、高德 `status !== '1'`（含配额用完）。不把上游的错误内容透给客户端。
+- 失败统一为 503，code `unavailable`，文案 `搜索暂时用不了，先从下面的地点里选`：Key 未配置、超时、网络错误、HTTP 非 200、响应不是 JSON 对象、关键字搜索的 `status !== '1'`。不把上游的错误内容透给客户端。
+- **地理编码兜底例外**（平台验证 2026-11-14：搜「zxqvjk」时关键字 0 条，地理编码回 `status !== '1'`）：这一步的 `status !== '1'` 只在 `infocode` 属于 Key/配额/权限/服务类（`1xxxx`，以及同属配额/服务到期的 `4xxxx`）时报 503；其余 `infocode`（`2xxxx` 请求类、`3xxxx` 引擎类如 30001）或缺失 `infocode` 而响应是合法 JSON 对象 → 按没结果返回 200 `{ items: [] }`。超时、网络错误、HTTP 非 200、不是 JSON 仍是 503。
 - `GET /api/health`（`dev=true` 时）的 `amap` 多一个字段 `keyConfigured: boolean`。
 - 适配器 `src/data/site.ts`：`searchPlaces` 直接走站点（不经本机演示库）；503 → `DataError` code `unavailable`（§13.1 新增此类别）。
 
@@ -1255,6 +1256,6 @@ searchPlaces(visitorId: string, query: string): PlaceHit[]
 - 「第 1 步结果为 0 条」按**过滤后的可用条目**为 0 判定（`pois` 为空，或全是缺名称、坐标不合法的条目），再走地理编码。
 - 关键字结果：`name` = POI 名称；`detail` = `pname`+`cityname`+`adname`+`address` 依次拼接：与已拼某项完全相同则跳过（直辖市省市同名）；以已拼部分的某个后缀开头（地址自带「上海市黄浦区」或「黄浦区」前缀）则去掉最长的那段前缀再接；其余原样接上，不因「包含」丢段（code 审查 M3-6 低-3）。地理编码结果：`detail` = 完整地址（`formatted_address`）；`name` = 去掉省市区前缀后的部分（如「阜通东大街6号」），去不掉时等于完整地址。`id` 为 `p1`…`p10`（内存实现用内置地点 id）。截断按码点。
 - GCJ-02 → WGS-84：`geo.mjs` 的 `gcjToWgs`（正向公式 + 不动点迭代，阈值 1e-7 度，最多 20 轮；中国范围外原样返回）；另导出 `wgsToGcj`、`outOfChina`、`parseAmapLocation` 供测试。吸附后坐标与 `src/lib/grid` 的 `snapToGrid(·,·,100)` 相同。
-- 顺序：身份（401）→ 读体 → 搜索词校验（400）→ Key 未配置（503，不发上游请求）→ 上游。内存实现：访客不存在 → `unauthorized`（文案同站点 401）→ 搜索词校验。上游的任何失败都在 `amapGet` 内捕获后换成 503 `unavailable`，原始错误（可能含带 Key 的 URL）不外传、不进 `console.error`。
+- 顺序：身份（401）→ 读体 → 搜索词校验（400）→ Key 未配置（503，不发上游请求）→ 上游。地理编码兜底的宽松判定在 `amapGet(…, { lenient: true })` 与 `amapServiceFailure(infocode)`（`/^[14]\d{4}$/`，数字或字符串都认）；错误码分段依据 lbs.amap.com/api/webservice/guide/tools/info（10001–10045 Key/权限/配额/QPS/服务状态，20000–20012 与 20800–20803 请求/内容/路线，300xx 引擎，40000–40003 余额/围栏/服务到期）。内存实现：访客不存在 → `unauthorized`（文案同站点 401）→ 搜索词校验。上游的任何失败都在 `amapGet` 内捕获后换成 503 `unavailable`，原始错误（可能含带 Key 的 URL）不外传、不进 `console.error`。
 - `application({ amapKey })` 缺省 `''`；`index.ts` 传 `Deno.env.get('AMAP_KEY') ?? ''`。站点适配器：逐条校验结果（`id`/`name` 非空字符串、`detail` 字符串、`lat`/`lng` 合法），不合格丢弃，合格的再吸附一次 100m（低-4）；`index.ts` 读 `AMAP_KEY` 包 try/catch，抛错按未配置（低-2）；503 的约定形状响应体原样还原为 `code: 'unavailable'`；非约定形状的 503（平台网关页）仍按 §13.1 归 `network`。
 - 新增常量（两种实现一致）：`PLACE_QUERY_MAX = 40`、`PLACE_HITS_MAX = 10`；`store.ts` 另有 `PLACE_NAME_MAX = 40`、`PLACE_DETAIL_MAX = 60`。

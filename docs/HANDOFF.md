@@ -3,15 +3,16 @@
 > 新会话只需读：本文件 + docs/STATUS.md 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
 ## 当前位置（2026-11-14 更新）
-- **M3-6 已完成并提交**（搜索任意地点）。本地四道全绿，code 与 design 审查都可合并。**平台上还没验证**：用户要按 docs/QODER-VERIFY-M3-6.md 配置 `AMAP_KEY`、更新站点并逐项验证。
-- **M3-5 的 Qoder 验证还在进行**（docs/QODER-VERIFY-M3-5.md）。用户已确认第 12 项：站点函数可以访问高德。其余项（DELETE 方法、boolean 列、`dev` 改回等）结果待用户告知。
-- M3 全部小里程碑本地完成。下一个小里程碑：M3.5-1 广场骨架与图文（local），用 `/run-milestone M3.5-1` 启动。站点保持私有，未 push。
+- **M3-6 已完成并提交**（搜索任意地点），含平台验证后的一处修正（地理编码兜底区分「搜不到」与「不可用」）。本地四道全绿，code 与 design 审查及复审都可合并。
+- **M3-5 的 Qoder 验证全部通过**：DELETE 可用（204），boolean 列正常，无 429。房间接口偏慢（2.2–3.4 秒）已并入 M4-1，用户同意不提前。
+- **M3-6 的 Qoder 验证**：`AMAP_KEY` 已配、搜地名与门牌地址、位置准确、Key 未外泄、`dev: false`、站点私有，都已通过。只剩第 5 项（搜乱码应显示「没找到」）：线上还是旧代码，**待用户更新站点函数后复验**。
+- 下一个小里程碑：M3.5-1 广场骨架与图文（local），用 `/run-milestone M3.5-1` 启动。未 push。
 
 ## 已完成（M3-6）
 - 契约 DATA §19（§19.4 是实现登记）；决策在 DECISIONS 2026-11-14 后四条。
 - 后端：`searchPlaces(visitorId, query): PlaceHit[]` 两种实现；站点 `POST /api/places/search`（先高德关键字搜索，无结果再地理编码，各 3 秒超时，失败统一 503 `unavailable`）；`sites/functions/geo.mjs` 加 GCJ-02 转 WGS-84；`application` 新参数 `amapKey`，`index.ts` 用 `readAmapKey()` 读 `AMAP_KEY`；`dev=true` 时 health 的 `amap` 多 `keyConfigured`。没有新表。
 - 前端：`PlacePickerBody` 在 site 模式且有访客身份时多一组「更多地点」（回车或点「搜索更多地点」才发请求）；`useOrigin.chooseSearched`、`Origin.source`；`gs.origin` 存 `label`；发起抽屉「从哪里发出」同样可搜；重开抽屉时「最近使用」首位展示当前搜到的地点（`currentSearchedLabel`）。local 模式界面不变。
-- 测试：单测 1215 过 7 跳过；E2E 344 过 2 跳过（负责人亲自复跑）。报告 reports/test-2026-11-14.md。假后端 `tests/support/fake-site-server.mjs` 已配假 Key 与进程内假高德，要测失败态用 `page.route` 返回 503 `{ error: { code: 'unavailable', reason } }`。
+- 测试：单测 1228 过 7 跳过；E2E 346 过 2 跳过（负责人亲自复跑）。假后端对 `zxqvjk` 模拟高德地理编码返回 30001。报告 reports/test-2026-11-14.md。假后端 `tests/support/fake-site-server.mjs` 已配假 Key 与进程内假高德，要测失败态用 `page.route` 返回 503 `{ error: { code: 'unavailable', reason } }`。
 - 审查：reviews/code-2026-11-14-m3-6.md 可合并（5 低，低-2/3/4 已修）；reviews/design-2026-11-14-m3-6.md 首轮可合并（3 中 5 低）→ 前端返工 1 轮全改 → 复审可合并。
 
 ## 用户已定（本轮）
@@ -24,12 +25,11 @@
 - 搜索历史、拖地图选点、逆地理编码：不做。
 
 ## 下一步（按顺序）
-1. 用户跑完 docs/QODER-VERIFY-M3-5.md，把结果告诉负责人；结论写入 DECISIONS。DELETE 不可用就按 DATA §18.6 改成 POST `/api/buddies/:peerId/remove`（后端改路由与适配器各一处）。
-2. 用户执行 docs/QODER-VERIFY-M3-6.md；重点看第 1 项（`keyConfigured`，填 Key 后是否要重新发布、声明密钥名但未填值是否挡发布）、第 6 项（位置准不准）、第 9 项（`dev` 改回 false）。
-3. M3.5-1 广场骨架与图文（local）。
+1. 用户在 Qoder 里重新部署站点函数（只更新 `sites/functions/`，前端不用重新发布），搜「zxqvjk」应显示「没找到这个地点，换个说法试试」；再搜一次「西湖」确认正常搜索没坏。结果写入 DECISIONS。
+2. M3.5-1 广场骨架与图文（local）。
 
 ## 约定提醒
-- **`sites/functions/index.ts` 的 `dev`**：仓库里提交的是 `dev: false`；用户做平台验证时工作区里是 `dev: true`（未提交）。提交时不要把 `dev: true` 带进去；用户验证完会改回。
+- **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。
 - 性能报告只写当天日期的新文件（`GS_REPORT_DATE=<今天>`），不改旧报告。
 - **同一时间只能有一个 Playwright 在跑**；E2E 占用 5199（local）、5198（站点前端）、5197（假后端）。负责人跑最终四道前先 `pgrep -f "playwright test"`。审查员与前端自起服务用 5175–5177 与自选端口，截图用 `chromium.launch()` 脚本，不用 `playwright test`；本轮 qa 跑 E2E 与 design 用脚本复审并行，没有互相干扰。
 - Playwright/Context7/chrome-devtools MCP 仍连不上（查第三方文档用 WebFetch）。`npx` 被 devEngines 拦，用 `pnpm dlx impeccable detect` / `pnpm exec`。
@@ -43,7 +43,7 @@
 - 线上：无头浏览器被网关拦（`BOT_DETECTED`），冒烟只能由用户用真实浏览器做；函数日志在 Qoder 里查不到。
 
 ## 未决事项
-- Qoder 上 M3-5、M3-6 的平台行为待用户验证（见上）。
+- M3-6 清单第 5 项待用户更新站点函数后复验（见上）。
 - 用户曾把高德 Key 贴在对话里，已建议重新生成后只填在站点设置；仓库里没有这个 Key。
 - 手机视口搭子全流程 E2E 在并跑时 1/40 次不明失败，单独 20/20 通过；再出现要保留 test-results。
 - 本机有与项目流程无关的常驻 vite 进程（5173、5174、5176 等），是否关闭由用户定。

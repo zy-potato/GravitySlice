@@ -715,6 +715,17 @@ function placeHits(candidates) {
   return items
 }
 
+/**
+ * 高德 infocode 是否属于 Key、配额、权限、服务状态类失败（这类要报 503，不能当成「没结果」）。
+ * 错误码表（lbs.amap.com/api/webservice/guide/tools/info，2026-11-14 核对）：10001–10045 为 Key/权限/配额/QPS/服务状态；
+ * 40000–40003 为余额用完、服务到期（负责人口径只列了 1 开头，40000 段同属配额/服务类，一并算失败）；
+ * 20000 段为请求参数/内容类、300xx 为引擎类，不在此列。infocode 缺失或格式不认识 → 不算服务类
+ */
+function amapServiceFailure(infocode) {
+  const code = typeof infocode === 'number' ? String(infocode) : typeof infocode === 'string' ? infocode.trim() : ''
+  return /^[14]\d{4}$/.test(code)
+}
+
 // ---------------------------------------------------------------- 应用
 
 export function application({
@@ -933,10 +944,10 @@ export function application({
 
   /**
    * 请求一次高德（DATA §19.2）：只发搜索参数与 Key，不转发任何请求头、访客 id、坐标、IP。
-   * 超时、网络错误、HTTP 非 200、响应不是 JSON、status 不是 '1'（含配额用完）一律 503 unavailable；
-   * 捕获后不保留原始错误（其中可能带 URL，URL 里有 Key）
+   * 超时、网络错误、HTTP 非 200、响应不是 JSON 对象 → 503 unavailable；捕获后不保留原始错误（其中可能带 URL，URL 里有 Key）。
+   * status 不是 '1'：默认 503；lenient（只给地理编码兜底用）时，除 Key/配额/服务类失败（amapServiceFailure）外按没结果返回 null
    */
-  async function amapGet(base, params) {
+  async function amapGet(base, params, { lenient = false } = {}) {
     const query = new URLSearchParams({ ...params, output: 'JSON', key: amapKeyValue })
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), AMAP_SEARCH_TIMEOUT_MS)
@@ -957,8 +968,10 @@ export function application({
     } finally {
       clearTimeout(timer)
     }
-    if (body === null || typeof body !== 'object' || String(body.status) !== '1') throw unavailable()
-    return body
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) throw unavailable()
+    if (String(body.status) === '1') return body
+    if (lenient && !amapServiceFailure(body.infocode)) return null
+    throw unavailable()
   }
 
   async function searchPlaces(request) {
@@ -969,7 +982,9 @@ export function application({
     let items = placeHits(poiCandidates(text))
     if (items.length === 0) {
       // 关键字搜索没有可用结果（含门牌地址）：再试一次地理编码
-      items = placeHits(geocodeCandidates(await amapGet(AMAP_GEO_URL, { address: q })))
+      // 高德对无意义地址（如「zxqvjk」）回 status 0 + 20000/30000 段 infocode：按没结果处理（DATA §19.2）
+      const geo = await amapGet(AMAP_GEO_URL, { address: q }, { lenient: true })
+      items = geo ? placeHits(geocodeCandidates(geo)) : []
     }
     return json({ items })
   }

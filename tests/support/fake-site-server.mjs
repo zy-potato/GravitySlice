@@ -36,10 +36,16 @@ const fakeAmapFetch = async (input) => {
   amapCalls.push({ path: url.pathname, keywords: url.searchParams.get('keywords'), address: url.searchParams.get('address') })
   const ok = (extra) => new Response(JSON.stringify({ status: '1', info: 'OK', infocode: '10000', ...extra }), { status: 200 })
   if (url.pathname === '/v3/ip') return new Response('{}', { status: 200 })
-  if (url.pathname === '/v3/geocode/geo') return ok({ count: '0', geocodes: [] })
+  if (url.pathname === '/v3/geocode/geo') {
+    // 真实高德对乱码词会在地理编码一步回 status 0 + infocode 30001（平台验证 2026-11-14）；站点应当当作没结果
+    if ((url.searchParams.get('address') ?? '') === 'zxqvjk') {
+      return new Response(JSON.stringify({ status: '0', info: 'ENGINE_RESPONSE_DATA_ERROR', infocode: '30001' }), { status: 200 })
+    }
+    return ok({ count: '0', geocodes: [] })
+  }
   const kw = url.searchParams.get('keywords') ?? ''
   if (kw.includes('故障')) return new Response(JSON.stringify({ status: '0', info: 'INVALID_USER_KEY', infocode: '10001' }), { status: 200 })
-  if (kw.includes('无此地')) return ok({ count: '0', pois: [] })
+  if (kw.includes('无此地') || kw === 'zxqvjk') return ok({ count: '0', pois: [] })
   if (kw.startsWith('慢')) {
     await new Promise((r) => setTimeout(r, 1500))
     return ok({ count: '1', pois: [{ id: 'S1', name: '慢结果', address: '慢路1号', pname: '北京市', cityname: '北京市', adname: '朝阳区', location: '116.482086,39.990496' }] })

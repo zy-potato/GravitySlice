@@ -137,6 +137,14 @@ test('无结果：显示「没找到」与「也可以从下面的地点里选�
   await expect(drawer(page)).toHaveCount(0)
 })
 
+test('搜乱码词（地理编码回 30001）：显示「没找到这个地点，换个说法试试」，不是错误条', async ({ page }) => {
+  await searchFor(page, 'zxqvjk')
+  const empty = page.getByTestId('place-search-empty')
+  await expect(empty).toContainText('没找到这个地点，换个说法试试', { timeout: 10_000 })
+  await expect(page.getByTestId('place-search-error')).toHaveCount(0)
+  await expect(drawer(page)).toBeVisible()
+})
+
 test('搜索词超 40 字：place-search-more 标「最多 40 个字」、不可点、不发请求，也没有错误条', async ({ page }) => {
   const api = recordApi(page)
   const box = await openPicker(page)

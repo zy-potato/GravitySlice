@@ -155,8 +155,8 @@ describe('搜索地点：失败统一 503 unavailable', () => {
     })
   }
 
-  it('地理编码那一步失败同样是 503', async () => {
-    const { search } = await setup({ text: () => json(TEXT_EMPTY), geo: () => json('{"status":"0","info":"INVALID_USER_KEY"}') })
+  it('地理编码那一步 Key 类失败同样是 503', async () => {
+    const { search } = await setup({ text: () => json(TEXT_EMPTY), geo: () => json('{"status":"0","info":"INVALID_USER_KEY","infocode":"10001"}') })
     const res = await search('某地')
     expect(res.status).toBe(503)
     expect((await res.json()).error.code).toBe('unavailable')
@@ -197,6 +197,72 @@ describe('搜索地点：失败统一 503 unavailable', () => {
     const res = await search('  ')
     expect(res.status).toBe(400)
     expect((await res.json()).error).toMatchObject({ code: 'invalid_input', reason: '输入要搜索的地点' })
+  })
+})
+
+describe('搜索地点：地理编码兜底的失败分类（DATA §19.2 地理编码兜底例外）', () => {
+  const KEYWORD_EMPTY = '{"status":"1","count":"0","info":"OK","infocode":"10000","pois":[]}'
+  const emptyCases = [
+    '{"status":"0","info":"ENGINE_RESPONSE_DATA_ERROR","infocode":"30001"}',
+    '{"status":"0","info":"INVALID_PARAMS","infocode":"20000"}',
+    '{"status":"0","info":"X"}',
+    '{"status":"0","infocode":30001}',
+  ]
+  for (const geo of emptyCases) {
+    it(`地理编码 ${geo} → 200 {items: []}，响应不含 Key 与上游 info`, async () => {
+      const { amap, search } = await setup({ text: () => json(KEYWORD_EMPTY), geo: () => json(geo) })
+      const res = await search('zxqvjk')
+      expect(res.status).toBe(200)
+      const text = await res.text()
+      expect(JSON.parse(text)).toEqual({ items: [] })
+      expect(text).not.toContain(KEY)
+      expect(amap.calls.map((c) => c.url.pathname)).toEqual(['/v3/place/text', '/v3/geocode/geo'])
+    })
+  }
+
+  const failCases: Array<[string, () => Response | Promise<Response>]> = [
+    ['DAILY_QUERY_OVER_LIMIT 10003', () => json('{"status":"0","info":"DAILY_QUERY_OVER_LIMIT","infocode":"10003"}')],
+    ['INVALID_USER_KEY 10001', () => json('{"status":"0","info":"INVALID_USER_KEY","infocode":"10001"}')],
+    ['QUOTA_PLAN_RUN_OUT 40000', () => json('{"status":"0","info":"QUOTA_PLAN_RUN_OUT","infocode":"40000"}')],
+    ['响应体是 []', () => json('[]')],
+    ['响应体不是 JSON', () => json('<html>oops</html>')],
+    ['HTTP 500', () => json('x', 500)],
+    ['fetch 抛错', () => { throw new Error(`down key=${KEY}`) }],
+  ]
+  for (const [title, geo] of failCases) {
+    it(`地理编码 ${title} → 503 unavailable，响应不含 Key 与上游 info`, async () => {
+      const { search } = await setup({ text: () => json(KEYWORD_EMPTY), geo })
+      const res = await search('zxqvjk')
+      expect(res.status).toBe(503)
+      const text = await res.text()
+      expect(JSON.parse(text).error).toMatchObject({ code: 'unavailable', reason: UNAVAILABLE })
+      expect(text).not.toContain(KEY)
+      expect(text).not.toMatch(/DAILY_QUERY|INVALID_USER_KEY|QUOTA_PLAN|oops/)
+    })
+  }
+
+  it('地理编码超时 → 503（假定时器）', async () => {
+    let started = false
+    const hang: Responder = ({ init }) => new Promise<Response>((_, reject) => {
+      started = true
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+    })
+    const { search } = await setup({ text: () => json(KEYWORD_EMPTY), geo: hang })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const pending = search('zxqvjk')
+    while (!started) await new Promise((r) => setImmediate(r))
+    await vi.advanceTimersByTimeAsync(3100)
+    const res = await pending
+    expect(res.status).toBe(503)
+    expect((await res.json()).error.reason).toBe(UNAVAILABLE)
+  })
+
+  it('关键字搜索那一步不变：{"status":"0","infocode":"30001"} 仍是 503，且不调地理编码', async () => {
+    const { amap, search } = await setup({ text: () => json('{"status":"0","infocode":"30001"}'), geo: () => json(GEO_HIT) })
+    const res = await search('zxqvjk')
+    expect(res.status).toBe(503)
+    expect((await res.json()).error.code).toBe('unavailable')
+    expect(amap.calls.map((c) => c.url.pathname)).toEqual(['/v3/place/text'])
   })
 })
 
