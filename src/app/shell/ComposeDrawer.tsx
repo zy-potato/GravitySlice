@@ -39,7 +39,10 @@ export function ComposeDrawer({
   const { visitorId, location, slice, setSlice, mySignals, addMySignal, endSignal } = useShell()
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  const localOnly = useDataMode() === 'fallback'
+  const mode = useDataMode()
+  const localOnly = mode === 'fallback'
+  // 「从哪里发出」也能搜索更多地点（DATA §19.3）：仅 site 模式
+  const searchMore = mode === 'site' ? (query: string) => data.searchPlaces(visitorId, query) : undefined
   /** 发出成功后关抽屉，焦点交给附近页置顶卡片（而不是掉到 body） */
   const focusPinned = useRef(false)
 
@@ -52,7 +55,13 @@ export function ComposeDrawer({
 
   const { origin } = location
   const defaultPlace: EmitPlace = origin
-    ? { point: origin.point, label: origin.label, placeId: origin.placeId, cityId: origin.city?.id ?? null }
+    ? {
+        point: origin.point,
+        label: origin.label,
+        placeId: origin.placeId,
+        cityId: origin.city?.id ?? null,
+        searched: origin.source === 'search',
+      }
     : placeToEmitPlace(DEFAULT_PLACE)
 
   async function locate(): Promise<EmitPlace | { error: string }> {
@@ -114,6 +123,7 @@ export function ComposeDrawer({
         return document.getElementById(PINNED_TITLE_ID)
       }}
       localOnly={localOnly}
+      searchMore={searchMore}
       onManageSignals={() => {
         onOpenChange(false)
         navigate('/me')

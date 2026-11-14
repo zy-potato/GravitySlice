@@ -3,11 +3,11 @@ import { Check, ChevronLeft, ChevronRight, MapPin, Minus, Plus } from 'lucide-re
 import { motion, useReducedMotion } from 'motion/react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
-import { TTL_MINUTES, type SliceKey, type TtlMinutes } from '@/data'
+import { TTL_MINUTES, type PlaceHit, type SliceKey, type TtlMinutes } from '@/data'
 import { containsSensitive } from '@/lib/sensitive'
 import { Button } from '@/components/Button'
 import { EMIT_PHRASES, EMIT_PLACE_EXAMPLES, EMIT_PLACE_PHRASES } from '@/components/emit-phrases'
-import { placeToEmitPlace, type EmitPlace } from '@/components/emit-place'
+import { hitToEmitPlace, placeToEmitPlace, type EmitPlace } from '@/components/emit-place'
 import { PlacePickerBody } from '@/components/PlacePickerDrawer'
 import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { SliceIcon } from '@/components/SliceIcon'
@@ -53,6 +53,8 @@ export interface EmitDrawerProps {
   closeFocusTarget?: () => HTMLElement | null
   /** 本机演示中（站点连不上已退回本机）：第 ③ 步说明发出的信号别人看不到 */
   localOnly?: boolean
+  /** 「从哪里发出」里的搜索更多地点（仅 site 模式传入，DATA §19.3） */
+  searchMore?: (query: string) => Promise<PlaceHit[]>
 }
 
 const NOTE_MAX = 40 // DATA §5
@@ -122,6 +124,7 @@ export function EmitDrawer({
   onManageSignals,
   closeFocusTarget,
   localOnly = false,
+  searchMore,
 }: EmitDrawerProps) {
   const returnFocus = useReturnFocus(open)
   const reduceMotion = useReducedMotion()
@@ -360,9 +363,16 @@ export function EmitDrawer({
                 currentCityId={place.cityId}
                 recentPlaceIds={recentPlaceIds}
                 locating={locating}
-                locateSelected={!locating && place.placeId === null}
+                locateSelected={!locating && place.placeId === null && !place.searched}
+                currentSearchedLabel={place.searched ? place.label : undefined}
                 onPick={(picked) => {
                   setPlace(placeToEmitPlace(picked))
+                  setErrors((prev) => ({ ...prev, place: undefined }))
+                  goTo(1)
+                }}
+                searchMore={searchMore}
+                onPickHit={(hit) => {
+                  setPlace(hitToEmitPlace(hit))
                   setErrors((prev) => ({ ...prev, place: undefined }))
                   goTo(1)
                 }}

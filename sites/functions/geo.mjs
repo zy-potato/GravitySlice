@@ -95,6 +95,76 @@ export function latIndexRange(box, meters) {
   return { min: Math.floor(box.minLat / step) - 1, max: Math.ceil(box.maxLat / step) + 1 }
 }
 
+// ---------------------------------------------------------------- GCJ-02 → WGS-84（DATA §19.2）
+// 高德返回 GCJ-02。正向公式是公开的 WGS-84 → GCJ-02 近似算法（克拉索夫斯基椭球）；
+// 反向没有解析式，用不动点迭代：w ← w − (gcj(w) − g)，十余次内误差远小于 2m。国外坐标两系相同，原样返回。
+
+const GCJ_A = 6378245.0
+const GCJ_EE = 0.006693421622965943
+
+/** 粗略的中国范围（与常见实现一致）；范围外不做偏移 */
+export function outOfChina(lat, lng) {
+  return lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271
+}
+
+function transformLat(x, y) {
+  let r = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x))
+  r += ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0
+  r += ((20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin((y / 3.0) * Math.PI)) * 2.0) / 3.0
+  r += ((160.0 * Math.sin((y / 12.0) * Math.PI) + 320 * Math.sin((y * Math.PI) / 30.0)) * 2.0) / 3.0
+  return r
+}
+
+function transformLng(x, y) {
+  let r = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x))
+  r += ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0
+  r += ((20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin((x / 3.0) * Math.PI)) * 2.0) / 3.0
+  r += ((150.0 * Math.sin((x / 12.0) * Math.PI) + 300.0 * Math.sin((x / 30.0) * Math.PI)) * 2.0) / 3.0
+  return r
+}
+
+/** WGS-84 → GCJ-02（正向，只给反算迭代与测试用） */
+export function wgsToGcj(lat, lng) {
+  if (outOfChina(lat, lng)) return { lat, lng }
+  let dLat = transformLat(lng - 105.0, lat - 35.0)
+  let dLng = transformLng(lng - 105.0, lat - 35.0)
+  const radLat = (lat / 180.0) * Math.PI
+  let magic = Math.sin(radLat)
+  magic = 1 - GCJ_EE * magic * magic
+  const sqrtMagic = Math.sqrt(magic)
+  dLat = (dLat * 180.0) / (((GCJ_A * (1 - GCJ_EE)) / (magic * sqrtMagic)) * Math.PI)
+  dLng = (dLng * 180.0) / ((GCJ_A / sqrtMagic) * Math.cos(radLat) * Math.PI)
+  return { lat: lat + dLat, lng: lng + dLng }
+}
+
+/** GCJ-02 → WGS-84：迭代反算，收敛阈值 1e-7 度（约 1cm），最多 20 轮 */
+export function gcjToWgs(lat, lng) {
+  if (outOfChina(lat, lng)) return { lat, lng }
+  let wLat = lat
+  let wLng = lng
+  for (let i = 0; i < 20; i += 1) {
+    const g = wgsToGcj(wLat, wLng)
+    const eLat = g.lat - lat
+    const eLng = g.lng - lng
+    wLat -= eLat
+    wLng -= eLng
+    if (Math.abs(eLat) < 1e-7 && Math.abs(eLng) < 1e-7) break
+  }
+  return { lat: wLat, lng: wLng }
+}
+
+/** 高德的 "lng,lat" 字符串 → { lat, lng }；格式不对或越界返回 null */
+export function parseAmapLocation(value) {
+  if (typeof value !== 'string') return null
+  const parts = value.split(',')
+  if (parts.length !== 2) return null
+  const [lngText, latText] = parts.map((s) => s.trim())
+  if (!/^-?\d+(\.\d+)?$/.test(lngText) || !/^-?\d+(\.\d+)?$/.test(latText)) return null
+  const lng = Number(lngText)
+  const lat = Number(latText)
+  return validLatLng(lat, lng) ? { lat, lng } : null
+}
+
 export function validLatLng(lat, lng) {
   return (
     typeof lat === 'number' && typeof lng === 'number' &&

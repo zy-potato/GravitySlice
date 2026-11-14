@@ -231,11 +231,11 @@ describe('/api/health 的高德探测（dev=true 才有）', () => {
     const okFetch = (async (url: string) => { seen.push(url); return new Response('x', { status: 403 }) }) as unknown as typeof fetch
     const dev = mk({ dev: true, fetch: okFetch })
     const res = await body(await dev.raw('GET', '/api/health'))
-    expect(res.amap).toEqual({ reachable: true, status: 403, ms: expect.any(Number) })
+    expect(res.amap).toEqual({ reachable: true, status: 403, ms: expect.any(Number), keyConfigured: false })
     expect(seen).toEqual(['https://restapi.amap.com/v3/ip'])
     expect(seen[0]).not.toMatch(/key=/i)
     const down = mk({ dev: true, fetch: (async () => { throw new Error('boom') }) as unknown as typeof fetch })
-    expect((await body(await down.raw('GET', '/api/health'))).amap).toEqual({ reachable: false, status: null, ms: expect.any(Number) })
+    expect((await body(await down.raw('GET', '/api/health'))).amap).toEqual({ reachable: false, status: null, ms: expect.any(Number), keyConfigured: false })
   })
 
   it('dev=false：不发探测请求、响应里没有 amap 字段', async () => {

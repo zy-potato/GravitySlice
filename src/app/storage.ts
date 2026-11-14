@@ -6,7 +6,11 @@ import { findPlace } from '@/lib/location'
  * 本地持久化：只用 DATA.md §9.5 列出的 gs.* 键。
  * 禁止存精确坐标、禁止存他人数据。隐私窗口 / 禁用存储时读写静默失败，界面照常可用。
  */
-export type StoredOrigin = { placeId: string } | { lat: number; lng: number; snapped: true }
+/**
+ * 原点记忆（DATA §9.5、§19.3）：内置地点存 id；定位或搜索到的地点存 200m 网格坐标。
+ * label 只有搜索到的地点才有（地点名，恢复时照样显示）；旧数据没有 label，按「上次定位附近」恢复。
+ */
+export type StoredOrigin = { placeId: string } | { lat: number; lng: number; snapped: true; label?: string }
 
 /** 本人资料缓存（DATA §11.2、§11.6）：只存本人，不存他人任何数据 */
 export interface StoredProfile {
@@ -17,6 +21,8 @@ export interface StoredProfile {
 
 /** 代号上限与数据层一致：按码位计 20 字 */
 const NAME_MAX = 20
+/** 原点 label 上限与地点搜索结果的名称一致（DATA §19.1 PLACE_NAME_MAX） */
+const ORIGIN_LABEL_MAX = 40
 
 const KEYS = {
   visitorId: 'gs.visitorId',
@@ -134,13 +140,15 @@ export const storage = {
       Math.abs(lat) <= 90 &&
       Math.abs(lng) <= 180
     ) {
-      return { lat, lng, snapped: true }
+      // label 不合法（非字符串、空、超长）只丢掉 label，坐标照用：按「上次定位附近」恢复
+      const label = typeof v.label === 'string' ? v.label.trim() : ''
+      return label && [...label].length <= ORIGIN_LABEL_MAX ? { lat, lng, snapped: true, label } : { lat, lng, snapped: true }
     }
     // 形状或范围不合法（如手改成 lat 999）：当作没有记忆值，并清掉坏数据
     remove(KEYS.origin)
     return null
   },
-  /** 坐标形式只接受已吸附到 200m 网格的值（§9.2），由调用方保证 */
+  /** 坐标形式只接受已吸附到 200m 网格的值（§9.2），由调用方保证；label 只存地点名，不存地址 */
   setOrigin(origin: StoredOrigin) {
     write(KEYS.origin, origin)
   },

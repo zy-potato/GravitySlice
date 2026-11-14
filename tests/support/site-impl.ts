@@ -38,6 +38,7 @@ export interface SiteApplicationDeps {
   randomBytes?: (n: number) => Uint8Array
   dev: boolean
   fetch?: typeof fetch
+  amapKey?: string
 }
 export type SiteApplication = (deps: SiteApplicationDeps) => SiteHandler
 
@@ -85,10 +86,45 @@ export interface HarnessOptions {
   randomBytes?: (n: number) => Uint8Array
   /** health 的高德探测用；缺省为不触网的假实现（记录在 amapProbes） */
   fetch?: typeof fetch
+  /** 高德 Key（假值）；缺省不配，searchPlaces 返回 503 */
+  amapKey?: string
 }
 
 /** 假的外网 fetch：测试里绝不能真的请求高德 */
 export const noNetworkFetch: typeof fetch = async () => new Response('{}', { status: 200 })
+
+const SITE_PLACE_QUERIES = { some: '人民广场', many: '大', none: 'zzz不存在的地方', dup: '重复' }
+export const FAKE_AMAP_KEY = 'test-amap-key-0000000000000000'
+
+/**
+ * 契约套件用的假高德：关键字「大」返回 14 个不同的 POI（测最多 10 条），含「不存在」返回空，其余返回 2 条；
+ * 地理编码一律为空。记录所有请求 URL，绝不触网。
+ */
+export function createContractAmapFetch(): typeof fetch {
+  return (async (input: unknown) => {
+    const url = new URL(String(input))
+    const ok = (extra: object) => new Response(JSON.stringify({ status: '1', info: 'OK', infocode: '10000', ...extra }), { status: 200 })
+    if (url.pathname === '/v3/geocode/geo') return ok({ count: '0', geocodes: [] })
+    const kw = url.searchParams.get('keywords') ?? ''
+    if (kw === '重复') {
+      // 名称与吸附后坐标都相同的只留一条；名称相同但坐标不同、坐标相同但名称不同的各自保留
+      const poi = (name: string, location: string) => ({ id: name + location, name, address: '', pname: [], cityname: [], adname: [], location })
+      return ok({
+        count: '5',
+        pois: [
+          poi('重复点', '121.475164,31.228816'), poi('重复点', '121.475164,31.228816'), poi('重复点', '121.475170,31.228820'),
+          poi('重复点', '121.575164,31.328816'), poi('另一个名字', '121.475164,31.228816'),
+        ],
+      })
+    }
+    const n = kw === '大' ? 14 : kw.includes('不存在') ? 0 : 2
+    const pois = Array.from({ length: n }, (_, i) => ({
+      id: `B${i}`, name: `${kw}地点${i + 1}`, address: '某路1号', pname: '上海市', cityname: '上海市', adname: '黄浦区',
+      location: `${(121.4 + i * 0.01).toFixed(6)},${(31.2 + i * 0.01).toFixed(6)}`,
+    }))
+    return ok({ count: String(n), pois })
+  }) as unknown as typeof fetch
+}
 
 const START = Date.UTC(2026, 10, 6, 12, 0, 0)
 
@@ -106,6 +142,7 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     randomBytes: options.randomBytes,
     dev: options.dev ?? true,
     fetch: options.fetch ?? noNetworkFetch,
+    amapKey: options.amapKey,
   })
   const identities = new Map<string, Identity>()
 
@@ -167,7 +204,7 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
 
   const need = (id: string): Identity => {
     const identity = identities.get(id)
-    if (!identity) throw new DataError('身份校验失败，请重新进入')
+    if (!identity) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
     return identity
   }
 
@@ -281,6 +318,10 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     async removeBuddy(visitorId, peerId) {
       await unwrap(await raw('DELETE', `/api/buddies/${peerId}`, { identity: need(visitorId) }))
     },
+    async searchPlaces(visitorId, query) {
+      const out = (await unwrap(await raw('POST', '/api/places/search', { identity: need(visitorId), body: { q: query } }))) as { items: never[] }
+      return out.items
+    },
   }
 
   return {
@@ -310,7 +351,7 @@ export function createSiteImpl(options: SiteImplOptions): ContractImpl {
     name: '站点实现（routes.mjs + 假数据库）',
     kind: 'site',
     create(): ContractCtx {
-      const h = createSiteHarness({ application: options.application })
+      const h = createSiteHarness({ application: options.application, fetch: createContractAmapFetch(), amapKey: FAKE_AMAP_KEY })
       const make = async (confirmed: boolean) => {
         const identity = h.newIdentity()
         h.identities.set(identity.id, identity)
@@ -327,6 +368,7 @@ export function createSiteImpl(options: SiteImplOptions): ContractImpl {
         makeVisitor: () => make(true),
         makeUnconfirmedVisitor: () => make(false),
         unknownVisitorId: () => crypto.randomUUID(),
+        placeQueries: SITE_PLACE_QUERIES,
       }
     },
   }
@@ -338,7 +380,7 @@ export function createSiteApiImpl(options: SiteImplOptions): ContractImpl {
     name: '站点适配器（createSiteApi + routes.mjs + 假数据库）',
     kind: 'site',
     create(): ContractCtx {
-      const h = createSiteHarness({ application: options.application })
+      const h = createSiteHarness({ application: options.application, fetch: createContractAmapFetch(), amapKey: FAKE_AMAP_KEY })
       let current: string | null = null
       const api = createSiteApi({
         getKey: (id) => h.identities.get(id)?.key ?? null,
@@ -363,6 +405,7 @@ export function createSiteApiImpl(options: SiteImplOptions): ContractImpl {
         makeVisitor: () => make(true),
         makeUnconfirmedVisitor: () => make(false),
         unknownVisitorId: () => crypto.randomUUID(),
+        placeQueries: SITE_PLACE_QUERIES,
       }
     },
   }

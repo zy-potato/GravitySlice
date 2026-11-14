@@ -1,14 +1,17 @@
-/* global Response, URL, TextEncoder, TextDecoder, crypto, console, fetch, setTimeout, clearTimeout, AbortController */
+/* global Response, URL, TextEncoder, TextDecoder, crypto, console, fetch, setTimeout, clearTimeout, AbortController, URLSearchParams */
 // 引力切片站点后端：全部业务逻辑。数据库对象、BackendError、时钟、随机源都经参数传入，
 // 本文件不 import src/**、不依赖 npm 包，只用 Web 标准 API（DATA.md §12）。
-import { BAND_ORDER, ORIGIN_GRID_METERS, SIGNAL_GRID_METERS, boundingBox, distanceBand, gridCoord, haversineMeters, latIndexRange, snapIndex, validLatLng } from './geo.mjs'
+import {
+  BAND_ORDER, ORIGIN_GRID_METERS, SIGNAL_GRID_METERS, boundingBox, distanceBand, gcjToWgs, gridCoord, haversineMeters, latIndexRange,
+  parseAmapLocation, snapIndex, validLatLng,
+} from './geo.mjs'
 import {
   LIMITS, RETENTION_MS, blockExceeded, blockOver, buddyExceeded, buddyOver, emitExceeded, emitOver, messageExceeded, messageOver,
   originCheck, originOver, registerExceeded, registerOver, renameExceeded, renameOver, reportExceeded, reportOver,
   respondExceeded, respondOver,
 } from './limits.mjs'
 import { PLACES } from './places.mjs'
-import { isAvatarSeed, isUuid, isVisitorId, isVisitorKey, newAvatarSeed, newUuid, newVisitorName, textProblem } from './text.mjs'
+import { charLength, isAvatarSeed, isUuid, isVisitorId, isVisitorKey, newAvatarSeed, newUuid, newVisitorName, textProblem } from './text.mjs'
 
 // ---------------------------------------------------------------- 常量
 
@@ -43,6 +46,14 @@ export const AUTO_REMOVE_REPORTS = 3 // 同一信号被 3 个不同人举报自�
 export const REPORT_REASON_MAX = 200 // 举报理由上限（DATA §18.4）
 const AMAP_PROBE_URL = 'https://restapi.amap.com/v3/ip'
 const AMAP_PROBE_TIMEOUT_MS = 3000
+// 搜索任意地点（DATA §19.2）：关键字搜索无结果时再走地理编码；每次上游请求 3 秒超时
+const AMAP_TEXT_URL = 'https://restapi.amap.com/v3/place/text'
+const AMAP_GEO_URL = 'https://restapi.amap.com/v3/geocode/geo'
+const AMAP_SEARCH_TIMEOUT_MS = 3000
+export const PLACE_QUERY_MAX = 40 // 搜索词上限（去首尾空白后，按码点计）
+export const PLACE_HITS_MAX = 10
+const PLACE_NAME_MAX = 40
+const PLACE_DETAIL_MAX = 60
 const BODY_LIMIT = 8192
 const SLICES = [
   ['fresh-air', '下楼放风'], ['coffee', '咖啡'], ['meal', '饭搭子'],
@@ -60,6 +71,9 @@ const MSG = {
   responseNotFound: '回应记录不存在',
   visitorNotFound: '访客不存在',
   blockedAccept: '双方存在拉黑关系，无法同意加入',
+  placeQueryEmpty: '输入要搜索的地点',
+  placeQueryLong: '搜索词太长了',
+  placesUnavailable: '搜索暂时用不了，先从下面的地点里选',
 }
 
 class Fail extends Error {
@@ -79,6 +93,8 @@ const conflict = (reason, field) => new Fail(409, 'conflict', reason, field)
 const tooMany = (reason) => new Fail(429, 'rate_limited', reason)
 const unauthorized = () => new Fail(401, 'unauthorized', MSG.unauthorized)
 const internal = () => new Fail(500, 'internal', MSG.internal)
+/** 地点搜索的上游失败一律如此（DATA §19.2）：不透出上游内容，也不带 URL（URL 里有 Key） */
+const unavailable = () => new Fail(503, 'unavailable', MSG.placesUnavailable)
 
 // ---------------------------------------------------------------- 小工具
 
@@ -614,14 +630,102 @@ function checkLatLng(lat, lng, field) {
   if (!validLatLng(lat, lng)) throw bad(MSG.badLocation, field)
 }
 
+// ---------------------------------------------------------------- 地点搜索（DATA §19）
+
+/** 搜索词：去首尾空白后 1–PLACE_QUERY_MAX 字；不过敏感词 */
+function placeQuery(value) {
+  const q = typeof value === 'string' ? value.trim() : ''
+  if (q === '') throw bad(MSG.placeQueryEmpty)
+  if (charLength(q) > PLACE_QUERY_MAX) throw bad(MSG.placeQueryLong)
+  return q
+}
+
+/** 高德的字段有值时是字符串，没有值时是空数组 []（官方文档原话），统一成字符串 */
+const amapText = (value) => (typeof value === 'string' ? value.trim() : '')
+
+const clip = (text, max) => (charLength(text) > max ? [...text].slice(0, max).join('') : text)
+
+/**
+ * 省、市、区、地址拼成一行（code 审查 M3-6 低-3）：
+ * - 与已拼的某一项完全相同 → 跳过（直辖市省市同名）；
+ * - 以已拼部分的某个后缀开头（如地址自带「上海市黄浦区」或「黄浦区」前缀）→ 去掉这段前缀再接上，取最长的后缀；
+ * - 其余原样接上（「南山区」之后的「南山」不会被吞掉）
+ */
+function joinPlaceParts(parts) {
+  const kept = []
+  for (const part of parts) {
+    if (!part || kept.includes(part)) continue
+    let rest = part
+    for (let i = 0; i < kept.length; i += 1) {
+      const suffix = kept.slice(i).join('')
+      if (rest.startsWith(suffix)) {
+        rest = rest.slice(suffix.length)
+        break
+      }
+    }
+    if (rest) kept.push(rest)
+  }
+  return kept.join('')
+}
+
+/** 关键字搜索的 pois → 原始条目（GCJ-02） */
+function poiCandidates(body) {
+  const pois = Array.isArray(body.pois) ? body.pois : []
+  return pois.map((poi) => {
+    if (poi === null || typeof poi !== 'object') return null
+    return {
+      name: amapText(poi.name),
+      detail: joinPlaceParts([amapText(poi.pname), amapText(poi.cityname), amapText(poi.adname), amapText(poi.address)]),
+      location: poi.location,
+    }
+  })
+}
+
+/** 地理编码的 geocodes → 原始条目：名称取去掉省市区前缀后的门牌部分，detail 为完整地址 */
+function geocodeCandidates(body) {
+  const geocodes = Array.isArray(body.geocodes) ? body.geocodes : []
+  return geocodes.map((geo) => {
+    if (geo === null || typeof geo !== 'object') return null
+    const region = joinPlaceParts([amapText(geo.province), amapText(geo.city), amapText(geo.district)])
+    const full = amapText(geo.formatted_address) || joinPlaceParts([region, amapText(geo.street), amapText(geo.number)])
+    const name = region && full.startsWith(region) && full.length > region.length ? full.slice(region.length) : full
+    return { name, detail: full, location: geo.location }
+  })
+}
+
+/** GCJ-02 → WGS-84 → 吸附 100m；丢弃名称为空、坐标缺失或不合法的条目；名称与吸附后坐标都相同的去重；最多 10 条 */
+function placeHits(candidates) {
+  const seen = new Set()
+  const items = []
+  for (const candidate of candidates) {
+    if (items.length >= PLACE_HITS_MAX) break
+    if (!candidate || !candidate.name) continue
+    const gcj = parseAmapLocation(candidate.location)
+    if (!gcj) continue
+    const wgs = gcjToWgs(gcj.lat, gcj.lng)
+    if (!validLatLng(wgs.lat, wgs.lng)) continue
+    const { latIdx, lngIdx } = snapIndex(wgs.lat, wgs.lng, ORIGIN_GRID_METERS)
+    const name = clip(candidate.name, PLACE_NAME_MAX)
+    const dedupeKey = `${name}|${latIdx},${lngIdx}`
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    const { lat, lng } = gridCoord(latIdx, lngIdx, ORIGIN_GRID_METERS)
+    items.push({ id: `p${items.length + 1}`, name, detail: clip(candidate.detail, PLACE_DETAIL_MAX), lat, lng })
+  }
+  return items
+}
+
 // ---------------------------------------------------------------- 应用
 
 export function application({
   db, BackendError, now = () => Date.now(), randomBytes = defaultRandomBytes, dev = false,
-  // 只给 dev 的高德连通探测用（DATA §18.6）；测试注入假实现，不触达网络
+  // 高德连通探测（DATA §18.6）与地点搜索（DATA §19.2）用；测试注入假实现，不触达网络
   fetch: fetchImpl = (input, init) => fetch(input, init),
+  // 高德 Web 服务 Key（站点密钥 AMAP_KEY，由 index.ts 读取后传入）；不进响应、日志与错误信息
+  amapKey = '',
 }) {
   const store = createStore(db)
+  const amapKeyValue = typeof amapKey === 'string' ? amapKey.trim() : ''
   let saltCache = null
 
   // ---- 频控支撑
@@ -822,9 +926,52 @@ export function application({
     if (dev) {
       body.trustedIp = trustedIp(request) !== null
       body.originOk = request.headers.get('origin') === null ? null : originAllowed(request) // 无 Origin 时为 null（无从判断）
-      body.amap = await probeAmap()
+      body.amap = { ...(await probeAmap()), keyConfigured: amapKeyValue !== '' }
     }
     return json(body)
+  }
+
+  /**
+   * 请求一次高德（DATA §19.2）：只发搜索参数与 Key，不转发任何请求头、访客 id、坐标、IP。
+   * 超时、网络错误、HTTP 非 200、响应不是 JSON、status 不是 '1'（含配额用完）一律 503 unavailable；
+   * 捕获后不保留原始错误（其中可能带 URL，URL 里有 Key）
+   */
+  async function amapGet(base, params) {
+    const query = new URLSearchParams({ ...params, output: 'JSON', key: amapKeyValue })
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), AMAP_SEARCH_TIMEOUT_MS)
+    let body
+    try {
+      const res = await fetchImpl(`${base}?${query}`, { method: 'GET', signal: controller.signal })
+      if (res.status !== 200) {
+        try {
+          await res.body?.cancel()
+        } catch {
+          // 只看状态码
+        }
+        throw unavailable()
+      }
+      body = await res.json()
+    } catch {
+      throw unavailable()
+    } finally {
+      clearTimeout(timer)
+    }
+    if (body === null || typeof body !== 'object' || String(body.status) !== '1') throw unavailable()
+    return body
+  }
+
+  async function searchPlaces(request) {
+    const body = await readJson(request)
+    const q = placeQuery(body.q)
+    if (!amapKeyValue) throw unavailable()
+    const text = await amapGet(AMAP_TEXT_URL, { keywords: q, offset: String(PLACE_HITS_MAX), page: '1', extensions: 'base' })
+    let items = placeHits(poiCandidates(text))
+    if (items.length === 0) {
+      // 关键字搜索没有可用结果（含门牌地址）：再试一次地理编码
+      items = placeHits(geocodeCandidates(await amapGet(AMAP_GEO_URL, { address: q })))
+    }
+    return json({ items })
   }
 
   async function registerVisitor(request) {
@@ -1733,6 +1880,7 @@ export function application({
       (a === 'signals' && b && b !== 'nearby' && parts.length === 2 && method === 'GET') ||
       (a === 'signals' && b && c === 'collapse' && parts.length === 3 && method === 'POST') ||
       (a === 'me' && b === 'signals' && parts.length === 2 && method === 'GET') ||
+      (a === 'places' && b === 'search' && parts.length === 2 && method === 'POST') ||
       isRoomRoute(method, parts) ||
       isRelationRoute(method, parts)
     if (!known) throw notFound('接口不存在')
@@ -1754,6 +1902,7 @@ export function application({
     if (a === 'reports') return report(me, request)
     if (a === 'blocks') return block(me, request)
     if (a === 'buddies') return parts.length === 1 ? listBuddies(me) : removeBuddy(me, b)
+    if (a === 'places') return searchPlaces(request)
     throw notFound('接口不存在')
   }
 

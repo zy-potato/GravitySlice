@@ -16,8 +16,10 @@ export interface Origin {
   point: GridPoint
   /** 界面展示名：「上海 · 人民广场」或「当前位置附近」，从不显示坐标 */
   label: string
-  /** 手动选的地标 id；浏览器定位时为 null */
+  /** 手动选的地标 id；浏览器定位或搜索到的地点时为 null */
   placeId: string | null
+  /** 原点从哪来：内置地点｜浏览器定位（含上次定位）｜搜索到的地点（site 模式，DATA §19.3）。选位置抽屉据此标对勾 */
+  source: 'place' | 'located' | 'search'
   /** 同城标签用的城市（DATA §10.3）：内置地点取它的城市；定位取 nearestCity(网格点)，80km 内没有内置城市时为 null */
   city: { id: string; name: string } | null
 }
@@ -36,14 +38,22 @@ export function originFromPlace(place: Place): Origin {
     point: snapToGrid(place.lat, place.lng, GRID_METERS),
     label: placeDisplayName(place),
     placeId: place.id,
+    source: 'place',
     city: city ? { id: city.id, name: city.name } : null,
   }
 }
 
-/** 浏览器定位得到的原点：只接收已吸附的网格点，城市按网格点推断 */
-function originFromGrid(point: GridPoint, label: string): Origin {
+/** 浏览器定位或搜索到的原点：只接收已吸附的网格点，城市按网格点推断 */
+function originFromGrid(point: GridPoint, label: string, source: 'located' | 'search'): Origin {
   const city = nearestCity(point.lat, point.lng)
-  return { point, label, placeId: null, city: city ? { id: city.id, name: city.name } : null }
+  return { point, label, placeId: null, source, city: city ? { id: city.id, name: city.name } : null }
+}
+
+/** 搜索到的地点（DATA §19.1 PlaceHit 的子集）：公开地点的坐标，数据层已吸附 100m */
+export interface SearchedPlace {
+  name: string
+  lat: number
+  lng: number
 }
 
 /** 回访者的上次原点；无记忆或记忆无效时为 null */
@@ -56,10 +66,12 @@ export function restoreOrigin(): Origin | null {
   }
   // 存的本就是网格值，再吸附一次是幂等的；若被手改成非网格值，吸附后写回，存储里只留网格值（§9.2.3）
   const point = snapToGrid(stored.lat, stored.lng, GRID_METERS)
+  const { label } = stored
   if (point.lat !== stored.lat || point.lng !== stored.lng) {
-    storage.setOrigin({ lat: point.lat, lng: point.lng, snapped: true })
+    storage.setOrigin(label ? { lat: point.lat, lng: point.lng, snapped: true, label } : { lat: point.lat, lng: point.lng, snapped: true })
   }
-  return originFromGrid(point, '上次定位附近')
+  // 带 label 的是上次搜索到的地点（§19.3），恢复时显示地点名；旧数据没有 label
+  return label ? originFromGrid(point, label, 'search') : originFromGrid(point, '上次定位附近', 'located')
 }
 
 /**
@@ -83,7 +95,7 @@ export function useOrigin(initial: () => Origin | null) {
   const applyGranted = useCallback((lat: number, lng: number) => {
     const point = snapToGrid(lat, lng, GRID_METERS)
     storage.setOrigin({ lat: point.lat, lng: point.lng, snapped: true })
-    setOrigin(originFromGrid(point, '当前位置附近'))
+    setOrigin(originFromGrid(point, '当前位置附近', 'located'))
     setNotice(null)
   }, [])
 
@@ -125,6 +137,19 @@ export function useOrigin(initial: () => Origin | null) {
     setNotice(null)
   }, [])
 
-  // 引用稳定：外壳把它放进 context，只有这五项变化时消费方才重渲染
-  return useMemo(() => ({ origin, locating, notice, locate, choosePlace }), [origin, locating, notice, locate, choosePlace])
+  /** 搜索到的地点（site 模式，DATA §19.3）：与浏览器定位同等对待，吸附到 200m 网格后作为原点；label 用地点名 */
+  const chooseSearched = useCallback((hit: SearchedPlace) => {
+    attemptRef.current += 1
+    setLocating(false)
+    const point = snapToGrid(hit.lat, hit.lng, GRID_METERS)
+    storage.setOrigin({ lat: point.lat, lng: point.lng, snapped: true, label: hit.name })
+    setOrigin(originFromGrid(point, hit.name, 'search'))
+    setNotice(null)
+  }, [])
+
+  // 引用稳定：外壳把它放进 context，只有这几项变化时消费方才重渲染
+  return useMemo(
+    () => ({ origin, locating, notice, locate, choosePlace, chooseSearched }),
+    [origin, locating, notice, locate, choosePlace, chooseSearched],
+  )
 }

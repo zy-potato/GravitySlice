@@ -1200,3 +1200,61 @@ removeBuddy(visitorId: string, peerId: string): void
 
 - code 审查登记（reviews/code-2026-11-13-m3-5.md，可合并）：低-4 已修——站点 `wishBuddy` 要搭子行与双方意愿都在才直接返回，否则走正常流程由 settle 补齐或删掉孤儿行（孤儿行出在未 `met` 的房间时得到 409，等以后在 `met` 的房间里点或解除时清掉）。登记不改：低-1 被拉黑方在 `respond`、消息接口能看到「拉黑」字样（契约如此，赛后考虑统一 404）；低-2 `dev=true` 时匿名 health 每次都探高德（正式部署 `dev=false`）；低-3 拉黑集合查询上限 1000 行，被超过 1000 人拉黑时过滤会漏；低-5 `getSignal`、`accept` 查拉黑集合超过 §18.5 写的「最多 2 次」，只影响性能；低-6 举报接口能确认已下架或已拉黑的信号是否存在。
 - 界面登记（frontend 交付与返工后）：手机布局（<768）成为搭子时不弹轻提示，靠 `buddy-prompt` 高亮、头部徽章与 `aria-live` 表达，电脑宽度仍弹；举报与拉黑抽屉是 `SafetySheet`（展示）+ `SafetyDrawer`（接线），拉黑成功经外壳的 `notifyBlocked`/`blockTick` 通知附近与搭子列表重取；`useMeetRooms` 的房间比较含 `met`/`isBuddy`/`myWish`；新增 `focus-ring-inset` 用于分组列表行。
+
+---
+
+## 19. M3-6 接口契约：搜索任意地点（2026-11-14，负责人）
+
+> 范围：site 模式下输入地名或地址，站点函数代查高德「Web 服务」接口，选中后作为查询原点或发出位置。local 模式的界面不变（只搜内置地点表）。
+> **不做**：拖地图选点、加载地图脚本、逆地理编码、搜索历史与「最近使用」里记搜索结果、访客级搜索频控与输入防抖（用户 2026-11-14 决定不做）、「搜索由高德提供」字样（用户决定不加）；不发布站点、不 push。
+
+### 19.1 类型与接口（backend；同步进 §2 的 `DataStore` 与 §11.1 的 `DataApi`）
+
+```ts
+interface PlaceHit {
+  id: string        // 仅作列表 key，本次结果内唯一；不持久化
+  name: string      // 地点名，最长 40 字，超出截断
+  detail: string    // 省市区 + 地址拼成的一行，最长 60 字，可为 ''
+  lat: number       // WGS-84，已吸附 100m 原点网格
+  lng: number
+}
+searchPlaces(visitorId: string, query: string): PlaceHit[]
+```
+
+- `query` 去首尾空白后 1–40 字；空 → `invalid_input` `输入要搜索的地点`；超长 → `invalid_input` `搜索词太长了`。不过敏感词。
+- 最多返回 10 条；按上游顺序；名称与吸附后坐标都相同的去重。没有结果返回 `[]`，不是错误。
+- 访客不存在：内存实现抛 `unauthorized`，站点 401（同其他接口）。
+- 内存实现：在内置地点表里按名称包含匹配（忽略大小写），`detail` 为城市名，坐标同样吸附 100m。只为两种实现跑同一组契约用例；界面在 local 模式不调用它。
+- **坐标例外登记**：这是唯一返回坐标的视图。返回的是公开地点的坐标（不是任何访客的位置），且已吸附 100m；客户端拿它当自己的查询原点，与浏览器定位得到的原点同等对待。其余视图仍不含坐标。
+
+### 19.2 站点实现（backend，`sites/**`）
+
+- `POST /api/places/search`，体 `{ q }`（搜索词不进 URL 与日志）；200 `{ items: PlaceHit[] }`。需要访客身份头。**不设访客级频控**（用户决定）。
+- 上游调用（URL、参数、返回字段先对照高德开放平台当前文档核实，不凭记忆）：
+  1. 关键字搜索 `https://restapi.amap.com/v3/place/text`：`keywords=q`、`offset=10`、`page=1`、`extensions=base`，不限城市（全国）。
+  2. 第 1 步结果为 0 条时，再调地理编码 `https://restapi.amap.com/v3/geocode/geo`：`address=q`（支持门牌地址）。
+  每次搜索最多 2 次上游请求，各 3 秒超时，用 `application` 已有的注入参数 `fetch`。
+- **只发给高德**：搜索词和 Key。不发访客 id、访客坐标、访客 IP（不转发任何请求头）。服务端不存、不记录搜索词；日志与错误信息里不出现带 Key 的 URL。
+- 坐标：高德返回 GCJ-02（`"lng,lat"` 字符串），先转 WGS-84（迭代反算，误差 < 2m；放 `sites/functions/geo.mjs`），再吸附 100m。坐标缺失或不合法的条目丢弃。
+- Key：`application` 新增参数 `amapKey`（字符串或空）；`index.ts` 用 `Deno.env.get('AMAP_KEY')` 读取后传入。Key 不写进仓库、不出现在任何响应里。
+- 失败统一为 503，code `unavailable`，文案 `搜索暂时用不了，先从下面的地点里选`：Key 未配置、超时、网络错误、HTTP 非 200、高德 `status !== '1'`（含配额用完）。不把上游的错误内容透给客户端。
+- `GET /api/health`（`dev=true` 时）的 `amap` 多一个字段 `keyConfigured: boolean`。
+- 适配器 `src/data/site.ts`：`searchPlaces` 直接走站点（不经本机演示库）；503 → `DataError` code `unavailable`（§13.1 新增此类别）。
+
+### 19.3 界面调用约定（frontend）
+
+- 入口是现有选位置主体 `PlacePickerBody` 的搜索框（选位置抽屉与发起抽屉的「发出位置」共用）。内置地点仍然边输边筛（现状不变）。
+- 仅 site 模式且搜索词非空时，在内置结果下方多一行「搜索更多地点」，点它或按回车才发一次 `searchPlaces`（不边输边发）。结果显示 `name` 与 `detail`，不显示坐标。三步以内：打开抽屉 → 输入并回车 → 点结果。
+- 状态：搜索中、无结果（`没找到这个地点，换个说法试试`）、失败（用错误文案，内置地点仍可选）。新搜索发出后丢弃旧请求的结果。
+- 选中后：原点 label 用 `name`；本机 `gs.origin` 存 `{ lat, lng, snapped: true, label }`（`label` 可缺省，旧数据兼容），恢复时显示该 label。发出位置同理（`placeId: null`）。搜索到的原点不是内置地点，照常计入换位置频控（§11.5，不改）。
+- 还没有访客身份时不显示「搜索更多地点」。
+
+### 19.4 实现登记（backend 交付，2026-11-14）
+
+- 高德文档核对（lbs.amap.com，2026-11-14）：两接口都是 GET；`status` 为字符串 `"1"` 成功、`"0"` 失败（失败原因在 `info`）；`location` 为 `"经度,纬度"` 字符串；字段「有值是字符串、没值是空数组 `[]`」，一律按「不是字符串就当 ''」处理。关键字搜索 `offset` 官方建议 ≤ 25，取 10；地理编码返回 `geocodes[]`（`province` `city` `district` `street` `number` `location` `level`，实际响应还有 `formatted_address`，文档表格里没列，缺失时用省市区街道门牌拼）。两次请求都显式带 `output=JSON`。
+- 「第 1 步结果为 0 条」按**过滤后的可用条目**为 0 判定（`pois` 为空，或全是缺名称、坐标不合法的条目），再走地理编码。
+- 关键字结果：`name` = POI 名称；`detail` = `pname`+`cityname`+`adname`+`address` 依次拼接：与已拼某项完全相同则跳过（直辖市省市同名）；以已拼部分的某个后缀开头（地址自带「上海市黄浦区」或「黄浦区」前缀）则去掉最长的那段前缀再接；其余原样接上，不因「包含」丢段（code 审查 M3-6 低-3）。地理编码结果：`detail` = 完整地址（`formatted_address`）；`name` = 去掉省市区前缀后的部分（如「阜通东大街6号」），去不掉时等于完整地址。`id` 为 `p1`…`p10`（内存实现用内置地点 id）。截断按码点。
+- GCJ-02 → WGS-84：`geo.mjs` 的 `gcjToWgs`（正向公式 + 不动点迭代，阈值 1e-7 度，最多 20 轮；中国范围外原样返回）；另导出 `wgsToGcj`、`outOfChina`、`parseAmapLocation` 供测试。吸附后坐标与 `src/lib/grid` 的 `snapToGrid(·,·,100)` 相同。
+- 顺序：身份（401）→ 读体 → 搜索词校验（400）→ Key 未配置（503，不发上游请求）→ 上游。内存实现：访客不存在 → `unauthorized`（文案同站点 401）→ 搜索词校验。上游的任何失败都在 `amapGet` 内捕获后换成 503 `unavailable`，原始错误（可能含带 Key 的 URL）不外传、不进 `console.error`。
+- `application({ amapKey })` 缺省 `''`；`index.ts` 传 `Deno.env.get('AMAP_KEY') ?? ''`。站点适配器：逐条校验结果（`id`/`name` 非空字符串、`detail` 字符串、`lat`/`lng` 合法），不合格丢弃，合格的再吸附一次 100m（低-4）；`index.ts` 读 `AMAP_KEY` 包 try/catch，抛错按未配置（低-2）；503 的约定形状响应体原样还原为 `code: 'unavailable'`；非约定形状的 503（平台网关页）仍按 §13.1 归 `network`。
+- 新增常量（两种实现一致）：`PLACE_QUERY_MAX = 40`、`PLACE_HITS_MAX = 10`；`store.ts` 另有 `PLACE_NAME_MAX = 40`、`PLACE_DETAIL_MAX = 60`。

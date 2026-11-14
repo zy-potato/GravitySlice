@@ -2,6 +2,7 @@ import { bandOrder, boundingBox, distanceBand, inBoundingBox, type DistanceBand 
 import { snapToGrid } from '@/lib/grid'
 import { haversineMeters } from '@/lib/haversine'
 import { newAvatarSeed, newId } from '@/lib/id'
+import { CITIES, PLACES } from '@/lib/places'
 import { containsSensitive } from '@/lib/sensitive'
 
 export type SliceKey = 'fresh-air' | 'coffee' | 'meal' | 'basketball' | 'badminton' | 'gaming'
@@ -190,6 +191,22 @@ export interface BuddyView {
   isDemo: boolean
 }
 
+/**
+ * 地点搜索的一条结果（DATA §19.1）。坐标例外登记：这是唯一带坐标的视图——公开地点的坐标（不是任何访客的位置），
+ * 已吸附 100m 原点网格；客户端拿它当自己的查询原点。所以不列入下面的 ViewsContainNoCoordinates。
+ */
+export interface PlaceHit {
+  /** 仅作列表 key，本次结果内唯一；不持久化 */
+  id: string
+  /** 最长 PLACE_NAME_MAX 字 */
+  name: string
+  /** 省市区 + 地址拼成的一行，最长 PLACE_DETAIL_MAX 字，可为 '' */
+  detail: string
+  /** WGS-84，已吸附 100m */
+  lat: number
+  lng: number
+}
+
 type CoordinateField =
   | 'lat'
   | 'lng'
@@ -228,7 +245,7 @@ export type EmitField = 'slice' | 'note' | 'placeLabel' | 'need' | 'ttl' | 'plac
 
 export class DataError extends Error {
   readonly reason: string
-  /** 错误类别（DATA §13.1），如 invalid_input、conflict、unauthorized、rate_limited、network */
+  /** 错误类别（DATA §13.1），如 invalid_input、conflict、unauthorized、rate_limited、network、unavailable（地点搜索的上游不可用，§19.2） */
   readonly code?: string
   /** 只有 emitSignal 的拒绝会带 */
   readonly field?: EmitField
@@ -296,6 +313,12 @@ export const BUDDIES_LIMIT = 100
 /** 举报理由字数上限（DATA §18.4；两套实现一致） */
 export const REPORT_REASON_MAX = 200
 
+/** 地点搜索（DATA §19.1；两套实现一致） */
+export const PLACE_QUERY_MAX = 40
+export const PLACE_HITS_MAX = 10
+export const PLACE_NAME_MAX = 40
+export const PLACE_DETAIL_MAX = 60
+
 /** seed 访客可标记为演示访客；公开的 ensureVisitor 不接受 isDemo */
 export interface SeedVisitorInput extends EnsureVisitorInput {
   isDemo?: boolean
@@ -356,6 +379,9 @@ export interface DataStore {
   listBuddies(visitorId: string): BuddyView[]
   removeBuddy(visitorId: string, peerId: string): void
 
+  /** 搜索地点（DATA §19.1）：内存实现只搜内置地点表；站点实现代查高德 */
+  searchPlaces(visitorId: string, query: string): PlaceHit[]
+
   /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
   seed(input: SeedInput): SeedResult
 }
@@ -399,6 +425,12 @@ function textProblem(text: string, max: number, label: string): string | null {
   if (tooLong) return tooLong
   const hit = containsSensitive(text)
   return hit ? `${label}包含敏感词「${hit}」，请修改后重试` : null
+}
+
+/** 按码点截断 */
+function clipChars(text: string, max: number): string {
+  const chars = [...text]
+  return chars.length > max ? chars.slice(0, max).join('') : text
 }
 
 function checkLength(text: string, max: number, label: string): void {
@@ -1180,6 +1212,28 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       }
       // 不是搭子：只清本人对此人的意愿，不动对方的（对方的意愿本人无从知道，也不该被本人改动）
       wishes.delete(`${visitorId}:${peerId}`)
+    },
+
+    searchPlaces(visitorId: string, query: string): PlaceHit[] {
+      if (!visitors.has(visitorId)) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+      const q = typeof query === 'string' ? query.trim() : ''
+      if (q === '') throw new DataError('输入要搜索的地点', 'invalid_input')
+      if ([...q].length > PLACE_QUERY_MAX) throw new DataError('搜索词太长了', 'invalid_input')
+      const needle = q.toLowerCase()
+      const seen = new Set<string>()
+      const hits: PlaceHit[] = []
+      for (const place of PLACES) {
+        if (hits.length >= PLACE_HITS_MAX) break
+        if (!place.name.toLowerCase().includes(needle)) continue
+        const { lat, lng } = snapToGrid(place.lat, place.lng, ORIGIN_GRID_METERS)
+        const name = clipChars(place.name, PLACE_NAME_MAX)
+        const dedupeKey = `${name}|${lat},${lng}`
+        if (seen.has(dedupeKey)) continue
+        seen.add(dedupeKey)
+        const city = CITIES.find((item) => item.id === place.cityId)?.name ?? ''
+        hits.push({ id: place.id, name, detail: clipChars(city, PLACE_DETAIL_MAX), lat, lng })
+      }
+      return hits
     },
 
     prune(input: { signalIds?: string[]; visitorIds?: string[] }): void {

@@ -2,10 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { CloudOff } from 'lucide-react'
 import { toast } from 'sonner'
-import { DataError, type RadiusMeters, type SliceKey } from '@/data'
+import { DataError, data, type PlaceHit, type RadiusMeters, type SliceKey } from '@/data'
 import { DEFAULT_PLACE } from '@/lib/location'
 import { pushRecentPlace } from '@/lib/places'
-import { enterWithFallback, isUnauthorized, onUnauthorized, retireIdentity, type FallbackReason } from '@/app/dataMode'
+import {
+  enterWithFallback,
+  isUnauthorized,
+  onUnauthorized,
+  retireIdentity,
+  useDataMode,
+  type FallbackReason,
+} from '@/app/dataMode'
 import { RECENT_PLACES_MAX, storage } from '@/app/storage'
 import { Welcome } from '@/app/home/Welcome'
 import { originFromPlace, restoreOrigin, useOrigin } from '@/app/nearby/useOrigin'
@@ -308,7 +315,13 @@ export function AppRoot() {
     }
   }
 
-  const { origin, locating, locate, choosePlace } = location
+  const { origin, locating, locate, choosePlace, chooseSearched } = location
+  // 搜索更多地点只在 site 模式、已有访客身份时提供（DATA §19.3）；local 与退回本机演示时界面不变
+  const siteMode = useDataMode() === 'site'
+  const searchMore = useMemo(
+    () => (siteMode && visitorId ? (query: string) => data.searchPlaces(visitorId, query) : undefined),
+    [siteMode, visitorId],
+  )
 
   return (
     <>
@@ -322,6 +335,14 @@ export function AppRoot() {
             currentCityId={origin?.city?.id ?? null}
             recentPlaceIds={recentPlaceIds}
             locating={locating}
+            locateSelected={!locating && origin?.source === 'located'}
+            currentSearchedLabel={origin?.source === 'search' ? origin.label : undefined}
+            searchMore={searchMore}
+            onPickHit={(hit: PlaceHit) => {
+              // 搜索到的地点不记进「最近使用」（DATA §19 不做搜索历史）
+              chooseSearched(hit)
+              setPickerOpen(false)
+            }}
             onPick={(place) => {
               choosePlace(place)
               const next = pushRecentPlace(recentPlaceIds, place.id, RECENT_PLACES_MAX)

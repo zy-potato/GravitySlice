@@ -43,4 +43,5 @@ export const data: DataApi = {
   wishBuddy: (...a) => current.wishBuddy(...a),
   listBuddies: (...a) => current.listBuddies(...a),
   removeBuddy: (...a) => current.removeBuddy(...a),
+  searchPlaces: (...a) => current.searchPlaces(...a),
 }

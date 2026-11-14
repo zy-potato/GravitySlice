@@ -50,6 +50,8 @@ export interface ContractCtx {
   makeUnconfirmedVisitor(label: string): Promise<Visitor>
   /** 一个合法但不存在的访客 id */
   unknownVisitorId(): string
+  /** 搜地点用的搜索词：some 有 1–10 条；many 命中超过 10 条；none 无结果（M3-6 §19） */
+  placeQueries: { some: string; many: string; none: string; dup?: string }
 }
 
 export interface ContractImpl {
@@ -81,6 +83,7 @@ export const memoryImpl: ContractImpl = {
       makeVisitor: (label) => make(label, true),
       makeUnconfirmedVisitor: (label) => make(label, false),
       unknownVisitorId: () => 'ghost',
+      placeQueries: { some: '人民广场', many: '大', none: 'zzz不存在的地方' },
     }
   },
 }
@@ -1454,6 +1457,76 @@ export function defineContractSuite(impl: ContractImpl): void {
         outputs.forEach(walk)
         for (const bad of COORD_FIELDS) expect(keys.has(bad), `不应出现 ${bad}`).toBe(false)
         expect(JSON.stringify(outputs)).not.toMatch(/\d+\.\d{4,}/)
+      })
+    })
+    describe('19. 搜索地点（M3-6，DATA §19.1）', () => {
+      test('空搜索词与纯空白 → invalid_input「输入要搜索的地点」', async ({ api, makeVisitor }) => {
+        const v = await makeVisitor('searcher')
+        for (const q of ['', '   ', '\u3000\n']) {
+          const err = await api.searchPlaces(v.id, q).catch((e: unknown) => e)
+          expect(err).toBeInstanceOf(DataError)
+          expect((err as DataError).code).toBe('invalid_input')
+          expect((err as DataError).reason).toBe('输入要搜索的地点')
+        }
+      })
+
+      test('超过 40 字 → invalid_input「搜索词太长了」；恰好 40 字可以', async ({ api, makeVisitor, placeQueries }) => {
+        const v = await makeVisitor('searcher')
+        const err = await api.searchPlaces(v.id, '地'.repeat(41)).catch((e: unknown) => e)
+        expect(err).toBeInstanceOf(DataError)
+        expect((err as DataError).code).toBe('invalid_input')
+        expect((err as DataError).reason).toBe('搜索词太长了')
+        expect(Array.isArray(await api.searchPlaces(v.id, '地'.repeat(40)))).toBe(true)
+        expect(placeQueries.some.length).toBeGreaterThan(0)
+      })
+
+      test('访客不存在 → unauthorized', async ({ api, unknownVisitorId, placeQueries }) => {
+        const err = await api.searchPlaces(unknownVisitorId(), placeQueries.some).catch((e: unknown) => e)
+        expect(err).toBeInstanceOf(DataError)
+        expect((err as DataError).code).toBe('unauthorized')
+      })
+
+      test('最多 10 条', async ({ api, makeVisitor, placeQueries }) => {
+        const v = await makeVisitor('searcher')
+        const hits = await api.searchPlaces(v.id, placeQueries.many)
+        expect(hits).toHaveLength(10)
+        expect(new Set(hits.map((h) => h.id)).size).toBe(10)
+      })
+
+      test('无结果返回 []，不是错误', async ({ api, makeVisitor, placeQueries }) => {
+        const v = await makeVisitor('searcher')
+        expect(await api.searchPlaces(v.id, placeQueries.none)).toEqual([])
+      })
+
+      test('返回项只有 id/name/detail/lat/lng，坐标在 100m 网格上，名称不超 40 字、detail 不超 60 字', async ({ api, makeVisitor, placeQueries }) => {
+        const v = await makeVisitor('searcher')
+        const hits = await api.searchPlaces(v.id, placeQueries.some)
+        expect(hits.length).toBeGreaterThan(0)
+        for (const h of hits) {
+          expect(Object.keys(h).sort()).toEqual(['detail', 'id', 'lat', 'lng', 'name'])
+          expect(h.name.length).toBeGreaterThan(0)
+          expect([...h.name].length).toBeLessThanOrEqual(40)
+          expect([...h.detail].length).toBeLessThanOrEqual(60)
+          expect(snapToGrid(h.lat, h.lng, 100)).toEqual({ lat: h.lat, lng: h.lng })
+        }
+      })
+
+      // 去重：内存实现的内置地点表里没有同名同坐标的两个地点，去重分支无法经契约触达（dup 缺省），
+      // 内存实现的去重由下面的「dup 缺省时跳过」说明；站点实现用假高德返回重复项验证。
+      test('名称与吸附后坐标都相同的只留一条（有 dup 搜索词的实现）', async ({ api, makeVisitor, placeQueries }) => {
+        if (!placeQueries.dup) return
+        const v = await makeVisitor('searcher')
+        const hits = await api.searchPlaces(v.id, placeQueries.dup)
+        // 5 条上游：两条完全相同 + 一条同名同格（约 1m 偏差，同一 100m 格）→ 合并；同名异格、同格异名各自保留
+        expect(hits.map((h) => h.name)).toEqual(['重复点', '重复点', '另一个名字'])
+        const keys = hits.map((h) => `${h.name}|${h.lat},${h.lng}`)
+        expect(new Set(keys).size).toBe(keys.length)
+      })
+
+      test('搜索不改变访客的任何数据：附近信号照常', async ({ api, makeVisitor, placeQueries }) => {
+        const v = await makeVisitor('searcher')
+        await api.searchPlaces(v.id, placeQueries.some)
+        expect(await api.getNearbySignals(v.id, { slice: 'coffee', origin: BASE, radiusMeters: 500 })).toEqual([])
       })
     })
   })

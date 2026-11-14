@@ -15,7 +15,7 @@ const app = application as SiteApplication
 const mk = (opts: Partial<Parameters<typeof createSiteHarness>[0]> = {}): SiteHarness =>
   createSiteHarness({ application: app, ...opts })
 
-const AMAP_OK = { reachable: true, status: 200, ms: expect.any(Number) }
+const AMAP_OK = { reachable: true, status: 200, ms: expect.any(Number), keyConfigured: false }
 const BASE = { lat: 31.2304, lng: 121.4737 }
 const MIN = 60_000
 const HOUR = 60 * MIN

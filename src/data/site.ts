@@ -14,6 +14,7 @@ import {
   type MeetRoomSnapshot,
   type MeetRoomView,
   type NearbySignal,
+  type PlaceHit,
   type Response as SignalResponse,
   type ResponseView,
   type SignalView,
@@ -478,6 +479,23 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         return demo.removeBuddy(visitorId, peerId)
       }
       await call<undefined>('DELETE', `/buddies/${seg(peerId)}`, { as: visitorId, empty: true })
+    },
+
+    // ---- 地点搜索（DATA §19）：直接走站点，不经本机演示库；搜索词只进 POST 体，不进 URL。
+    // 站点 503 的响应体是约定形状 { code: 'unavailable' }，经 errorFromResponse 原样还原成 code unavailable
+    async searchPlaces(visitorId, query) {
+      const { items } = await call<{ items: unknown }>('POST', '/places/search', { as: visitorId, body: { q: query } })
+      if (!Array.isArray(items)) throw new DataError(REASON.network, 'network')
+      // 逐条校验（code 审查 M3-6 低-4）：坐标会进本机存储当查询原点，形状不对的条目丢弃；再吸附一次 100m 作纵深防御
+      const hits: PlaceHit[] = []
+      for (const item of items as unknown[]) {
+        if (typeof item !== 'object' || item === null) continue
+        const { id, name, detail, lat, lng } = item as Record<string, unknown>
+        if (typeof id !== 'string' || !id || typeof name !== 'string' || !name || typeof detail !== 'string') continue
+        if (typeof lat !== 'number' || typeof lng !== 'number' || !validLatLng(lat, lng)) continue
+        hits.push({ id, name, detail, ...snapToGrid(lat, lng, ORIGIN_GRID_METERS) })
+      }
+      return hits
     },
   }
 }

@@ -256,6 +256,7 @@ export function withDemoPartner(
     },
     listBuddies: (...a) => api.listBuddies(...a),
     removeBuddy: (...a) => api.removeBuddy(...a),
+    searchPlaces: (...a) => api.searchPlaces(...a),
     disposeDemoPartner() {
       if (disposed) return
       cancelAll()
