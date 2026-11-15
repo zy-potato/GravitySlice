@@ -1441,7 +1441,7 @@ interface CreatePostInput { /* 原有字段 */ title?: string | null }
 - **规整**：标题里连续的空白（含换行、制表符）并成一个空格，再去首尾空白；结果为空串按没填处理（`null`）。
 - **校验**：规整后按 `[...title].length` 计数（与正文同一口径），超过 20 → `invalid_input`（`标题最多 20 字`）；不是字符串也不是 `null`/`undefined` → `invalid_input`（`内容有误，换一个再试`）。
 - **能不能发**（用户 2026-11-15 定）：标题、正文、图片三者有其一就能发，只有标题也可以。三者都没有 → `invalid_input`（文案沿用 `写点什么，或者加一张图`）。只有标题的帖子 `text` 为空串、`images` 为空、`aspect` 为 `'3:4'`。
-- **恢复与种子**：`seed` 按上面的规整与校验处理；`restoreLocalPosts` 遇到不合规的标题（类型不对或超长）不丢整条，按没有标题处理。旧本机记录没有 `title` 字段，恢复后 `title` 为 `null`。只有标题的记录要能恢复。
+- **恢复与种子**：`seed` 按上面的规整与校验处理；`restoreLocalPosts` 遇到不合规的标题（类型不对或超长）不丢整条，按没有标题处理。旧本机记录没有 `title` 字段，恢复后 `title` 为 `null`。只有标题的记录要能恢复。标题不合规、同时又没有正文和图片的记录整条丢弃（三者都为空；正常写入不会产生这种记录）。
 - **导出**：`src/data` 导出 `POST_TITLE_MAX`。站点适配器原样转发 `title`。标题不过敏感词、不频控（M3.5-3 与正文一起加）。
 - `title` 不含坐标，`ViewsContainNoCoordinates` 不受影响。
 
@@ -1457,3 +1457,12 @@ interface CreatePostInput { /* 原有字段 */ title?: string | null }
 - **详情**：图片帖是轮播，文字帖是文字封面（宽度规则与 3:4 轮播一致）；下面有标题时标题加粗在正文上方，再接完整正文。只有标题的帖子没有正文段。
 - **发帖**：抽屉里加标题输入（单行，可不填），超过 20 字输不进去，旁边有「n/20」计数；计数口径与数据层一致（`[...title].length`），中文输入法组字过程中不截断、组字结束后再裁到 20。标题、正文、图片有其一即可点「发布」。`createPost` 传 `title`；本机记录（`StoredPost`）带 `title`。
 - **旧本机帖**：没有标题照常显示；旧的纯文字帖换成文字封面，字取正文开头。
+
+### 22.4 实现登记（2026-11-15，交付后负责人确认）
+
+- **数据层**：规整与校验在 `src/data/store.ts` 的 `normalizePost`，`createPost` 与 `seed` 共用；`restoreLocalPosts`（`src/data/index.ts`）另有一份同样的标题判断（code L-2，M3.5-3 加敏感词时合成一个导出函数，并一并去掉零宽与双向控制字符，code L-1）。站点适配器把 `input` 原样交给本机实现。
+- **演示帖**：8 条带标题；纯文字 3 条（1 条标题加正文，2 条只有正文）。
+- **前端文件**（`src/app/plaza/`）：新增 `TextCover.tsx`；`postLayout.ts` 新增 `coverTextOf`；令牌 `--paper`（浅 #ECEBE6 / 深 #232325）。
+- **文字封面排版**：容器查询单位 cqi。标题字号按 `[...title].length` 分三档（≤4 字 18cqi、5–10 字 15cqi、11–20 字 12cqi，design A-1），最多 5 行；正文 9cqi，保留换行，最多 7 行；放不下省略。封面整块 `aria-hidden`。
+- **标题输入**：不用 `maxLength`（它按 UTF-16 计数），按码点截断；组字结束后再裁；满 20 字时计数变主文字色加粗，sr-only 播报区出现「标题最多 20 字」。界面计数按原始输入算，可能比规整后的字数多（code L-4，已接受，留 M4-1）。
+- **新增 `data-testid`**：`post-text-cover`（`data-source="title"|"text"`）、`post-card-caption`、`post-title`、`composer-title`、`composer-title-count`、`composer-title-limit`；删除 `post-card-text`。

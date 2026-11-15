@@ -4,7 +4,7 @@
 import type { Page } from '@playwright/test'
 
 import { enter, expect, shot, test } from './helpers'
-import { IMAGES, allCities, cards, composer, mineCards, narrow, noOverflow, openComposer, openPlaza } from './plaza-helpers'
+import { allCities, cards, composer, mineCards, narrow, noOverflow, openComposer, openPlaza } from './plaza-helpers'
 
 test.beforeEach(async ({ page }) => {
   await enter(page)
@@ -13,6 +13,8 @@ test.beforeEach(async ({ page }) => {
 })
 
 const cover = (page: Page) => page.getByTestId('post-text-cover')
+/** 详情里的封面：不在卡片内（桌面详情下列表可能仍在） */
+const detailCoverOf = (page: Page) => page.locator("xpath=//*[@data-testid='post-text-cover'][not(ancestor::*[@data-testid='post-card'])]")
 
 /** 逐字取每个字所在行，返回每行首字的下标（只看 data-post-id 对应卡片里的封面） */
 async function lineStarts(page: Page, postId: string): Promise<number[]> {
@@ -126,7 +128,7 @@ test('T4. 只有标题发帖成功，详情没有 post-text；只有正文发帖
   await t.click()
   await expect(page.getByTestId('post-title')).toHaveText('只写标题的一条')
   await expect(page.getByTestId('post-text')).toHaveCount(0)
-  await expect(cover(page)).toBeVisible()
+  await expect(detailCoverOf(page)).toBeVisible()
   await shot(page, testInfo, 'title-only-detail')
   await page.goBack()
   await openPlaza(page)
@@ -205,7 +207,28 @@ test('T6. 旧本机纯文字帖（记录没有 title）显示为文字封面，�
   await shot(page, testInfo, 'title-legacy-text')
   await card.click()
   await expect(page.getByTestId('post-title')).toHaveCount(0)
-  await expect(cover(page)).toBeVisible()
+  // 桌面详情下列表仍在底下：只取不在卡片里的封面
+  const detailCover = page.locator("xpath=//*[@data-testid='post-text-cover'][not(ancestor::*[@data-testid='post-card'])]")
+  await expect(detailCover).toBeVisible()
+  await expect(detailCover).toHaveAttribute('data-source', 'text')
   await expect(page.getByTestId('post-text')).toContainText('旧版本发的纯文字')
-  void IMAGES
+})
+
+test('T7. 标题满 20 字后再打字：值与计数不变，composer-title-limit 出现「标题最多 20 字」；删到 19 字提示清空', async ({ page }) => {
+  const c = await openComposer(page)
+  const input = c.getByTestId('composer-title')
+  const count = c.getByTestId('composer-title-count')
+  const limit = c.getByTestId('composer-title-limit')
+  await input.fill('一二三四五六七八九十一二三四五六七八九十')
+  await expect(count).toHaveText('20 / 20')
+  await input.press('End')
+  await page.keyboard.type('多')
+  await page.keyboard.type('余')
+  expect([...(await input.inputValue())].length).toBe(20)
+  expect(await input.inputValue()).toBe('一二三四五六七八九十一二三四五六七八九十')
+  await expect(count).toHaveText('20 / 20')
+  await expect(limit).toHaveText('标题最多 20 字')
+  await page.keyboard.press('Backspace')
+  await expect(count).toHaveText('19 / 20')
+  await expect(limit).toHaveText('')
 })

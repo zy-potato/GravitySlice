@@ -93,7 +93,7 @@
     --glass: rgba(11, 11, 12, 0.72);
     --focus-ring: #fb8c3c; /* 焦点环＝深色强调色，对 --bg 实测 8.36:1 ≥ 3:1 */
     --float-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
-  --paper: #232325; /* 比 --surface 亮一档，对 --text 14.4:1、对 --text-secondary 5.7:1 */
+    --paper: #232325; /* 比 --surface 亮一档，对 --text 14.4:1、对 --text-secondary 5.7:1 */
     /* 切片图标色（深色）：原低饱和色值，对 --surface ≥ 4.8:1 */
     --slice-fresh-air: #7fa3a0;
     --slice-coffee: #9c7f63;

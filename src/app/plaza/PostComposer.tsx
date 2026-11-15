@@ -91,7 +91,6 @@ export function PostComposer({
   const ids = { images: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId() }
   const titleRef = useRef<HTMLHeadingElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
-  const titleInputRef = useRef<HTMLInputElement>(null)
   /** 输入法组字中：不截断，组字结束后再裁到上限（DATA §22.3） */
   const composingTitle = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -608,7 +607,12 @@ export function PostComposer({
                   htmlFor={ids.title}
                   className="mt-6"
                   aside={
-                    <span id={ids.titleCount} data-testid="composer-title-count">
+                    <span
+                      id={ids.titleCount}
+                      data-testid="composer-title-count"
+                      // 满了：计数变主文字色并加粗（不算错误，不用危险色）
+                      className={cx(titleLength >= POST_TITLE_MAX && 'font-medium text-text')}
+                    >
                       {titleLength} / {POST_TITLE_MAX}
                     </span>
                   }
@@ -616,7 +620,6 @@ export function PostComposer({
                   标题（选填）
                 </FieldLabel>
                 <input
-                  ref={titleInputRef}
                   id={ids.title}
                   type="text"
                   data-testid="composer-title"
@@ -644,6 +647,10 @@ export function PostComposer({
                   aria-describedby={error ? `${ids.titleCount} ${ids.error}` : ids.titleCount}
                   className="focus-ring block h-11 w-full rounded-card bg-subtle px-3 text-base outline-none placeholder:text-text-secondary"
                 />
+                {/* 到上限时给读屏播报一次；之后再打字内容不变，不重复播报 */}
+                <span className="sr-only" aria-live="polite" data-testid="composer-title-limit">
+                  {titleLength >= POST_TITLE_MAX ? `标题最多 ${POST_TITLE_MAX} 字` : ''}
+                </span>
 
                 <FieldLabel
                   id={ids.textCount}
