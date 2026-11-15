@@ -245,6 +245,8 @@ export function isPostAspect(value: unknown): value is PostAspect {
 export interface PostView {
   id: string
   author: VisitorPublic
+  /** 可选标题（DATA §22.1）；null = 没填 */
+  title: string | null
   text: string
   images: PostImage[]
   slice: SliceKey | null
@@ -261,6 +263,7 @@ export interface PostView {
 }
 
 export interface CreatePostInput {
+  title?: string | null
   text?: string
   images?: PostImage[]
   slice?: SliceKey | null
@@ -283,6 +286,7 @@ export interface PostPage {
 
 /** 本机保留的帖子记录（DATA §20.2），由前端存进 IndexedDB，刷新后经 restoreLocalPosts 恢复 */
 export type StoredPost = Pick<PostView, 'id' | 'text' | 'images' | 'slice' | 'cityId' | 'placeId' | 'createdAt'> & {
+  title?: string | null
   aspect?: PostAspect
 }
 
@@ -402,6 +406,7 @@ export const PLACE_NAME_MAX = 40
 export const PLACE_DETAIL_MAX = 60
 export const POSTS_PAGE_SIZE = 60
 export const POST_TEXT_MAX = 1000
+export const POST_TITLE_MAX = 20
 export const POST_IMAGES_MAX = 9
 export const POST_IMAGE_SIDE_MAX = 4096
 export const POST_REF_MAX = 200
@@ -430,6 +435,7 @@ export interface SeedSignalInput {
 export interface SeedPostInput {
   id?: string
   visitorId: string
+  title?: string | null
   text?: string
   images?: PostImage[]
   slice?: SliceKey | null
@@ -505,6 +511,7 @@ export interface MemoryStorePrune {
 interface Post {
   id: string
   authorId: string
+  title: string | null
   text: string
   images: PostImage[]
   slice: SliceKey | null
@@ -532,6 +539,7 @@ function isPostImageRef(ref: unknown): ref is string {
 
 /** 帖子结构校验（createPost 与 seed 共用，restoreLocalPosts 经 seed 也走这里）；返回规整后的字段 */
 function normalizePost(input: CreatePostInput): {
+  title: string | null
   text: string
   images: PostImage[]
   slice: SliceKey | null
@@ -539,12 +547,16 @@ function normalizePost(input: CreatePostInput): {
   placeId: string | null
   aspect: PostAspect
 } {
+  const rawTitle = input.title ?? null
+  if (rawTitle !== null && typeof rawTitle !== 'string') throw new DataError(POST_INVALID, 'invalid_input')
+  const title = rawTitle === null ? '' : rawTitle.replace(/\s+/g, ' ').trim()
+  if ([...title].length > POST_TITLE_MAX) throw new DataError(`标题最多 ${POST_TITLE_MAX} 字`, 'invalid_input')
   const text = (input.text ?? '').trim()
   if ([...text].length > POST_TEXT_MAX) throw new DataError(`最多 ${POST_TEXT_MAX} 字`, 'invalid_input')
   const rawImages = input.images ?? []
   if (!Array.isArray(rawImages)) throw new DataError(POST_INVALID, 'invalid_input')
   if (rawImages.length > POST_IMAGES_MAX) throw new DataError(`最多 ${POST_IMAGES_MAX} 张图`, 'invalid_input')
-  if (text === '' && rawImages.length === 0) throw new DataError('写点什么，或者加一张图', 'invalid_input')
+  if (title === '' && text === '' && rawImages.length === 0) throw new DataError('写点什么，或者加一张图', 'invalid_input')
   const images: PostImage[] = rawImages.map((image) => {
     const ref = image?.ref
     const sideOk = (n: unknown): n is number =>
@@ -567,7 +579,7 @@ function normalizePost(input: CreatePostInput): {
   if (input.aspect !== undefined && !isPostAspect(input.aspect)) throw new DataError(POST_INVALID, 'invalid_input')
   const first = images[0]
   const aspect = input.aspect ?? (first ? closestPostAspect(first.width, first.height) : POST_ASPECT_DEFAULT)
-  return { text, images, slice, cityId, placeId, aspect }
+  return { title: title === '' ? null : title, text, images, slice, cityId, placeId, aspect }
 }
 
 export interface MemoryStoreOptions {
@@ -748,6 +760,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     return {
       id: post.id,
       author: author ? publicOf(author) : fallbackPublic(post.authorId),
+      title: post.title,
       text: post.text,
       images: post.images.map((image) => ({ ...image })),
       slice: post.slice,

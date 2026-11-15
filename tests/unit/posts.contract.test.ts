@@ -445,6 +445,69 @@ for (const impl of [memoryImpl(), siteImpl()]) {
       })
     })
 
+    describe('title（DATA §22.1）', () => {
+      it('规整：连续空白与换行并成一个空格、去首尾；空串与全空白变 null', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const a = await api.createPost(me, { title: '  今天 \n\n 想喝\t\t咖啡  ', text: 'x' })
+        expect(a.title).toBe('今天 想喝 咖啡')
+        for (const empty of ['', '   ', '\n\t ']) {
+          const b = await api.createPost(me, { title: empty, text: 'x' })
+          expect(b.title, JSON.stringify(empty)).toBeNull()
+        }
+        expect((await api.createPost(me, { text: 'x' })).title).toBeNull()
+        expect((await api.createPost(me, { text: 'x', title: null })).title).toBeNull()
+      })
+
+      it('按 [...title].length 计 20 字上限：恰好 20 通过，21 报「标题最多 20 字」；表情按一个字', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        expect((await api.createPost(me, { title: '字'.repeat(20) })).title).toBe('字'.repeat(20))
+        expect((await api.createPost(me, { title: '😀'.repeat(20) })).title).toBe('😀'.repeat(20))
+        for (const bad of ['字'.repeat(21), '😀'.repeat(21), `${'a'.repeat(19)}😀😀`]) {
+          const r = await reasonOf(api.createPost(me, { title: bad, text: 'x' }))
+          expect(r, bad).toEqual({ reason: '标题最多 20 字', code: 'invalid_input' })
+        }
+        // 规整后才计数：首尾空白与重复空白不占名额
+        expect((await api.createPost(me, { title: `  ${'字'.repeat(20)}  ` })).title).toBe('字'.repeat(20))
+      })
+
+      it('类型不对：invalid_input「内容有误，换一个再试」', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        for (const bad of [1, 0, true, {}, [], ['a']]) {
+          const r = await reasonOf(api.createPost(me, { title: bad as never, text: 'x' }))
+          expect(r, JSON.stringify(bad)).toEqual({ reason: '内容有误，换一个再试', code: 'invalid_input' })
+        }
+        expect((await api.listPosts(me)).items).toHaveLength(0)
+      })
+
+      it('只有标题能发：text 为空串、images 为空、aspect 3:4；getPost、listPosts 的 title 一致', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const p = await api.createPost(me, { title: '只有标题' })
+        expect(p).toMatchObject({ title: '只有标题', text: '', images: [], aspect: '3:4' })
+        expect((await api.getPost(me, p.id))?.title).toBe('只有标题')
+        const q = await api.createPost(me, { title: '带正文', text: '正文' })
+        const items = (await api.listPosts(me)).items
+        expect(items.find((x) => x.id === p.id)?.title).toBe('只有标题')
+        expect(items.find((x) => x.id === q.id)?.title).toBe('带正文')
+        const none = await api.createPost(me, { text: '无标题' })
+        expect((await api.getPost(me, none.id))?.title).toBeNull()
+        expect(items.every((x) => 'title' in x)).toBe(true)
+      })
+
+      it('标题、正文、图片都没有：invalid_input「写点什么，或者加一张图」（标题只有空白也算没有）', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        for (const input of [{}, { title: '' }, { title: '  \n ' }, { title: null, text: '  ' }, { title: '  ', text: '', images: [] }]) {
+          const r = await reasonOf(api.createPost(me, input))
+          expect(r, JSON.stringify(input)).toEqual({ reason: '写点什么，或者加一张图', code: 'invalid_input' })
+        }
+        expect((await api.listPosts(me)).items).toHaveLength(0)
+      })
+    })
+
     describe('红线：视图里没有任何坐标字段', () => {
       it('PostView、PostImage、PostPage 递归键名不含坐标类字段；地点只有 id 与名称', async () => {
         const { api, mk } = impl.create()
@@ -457,7 +520,7 @@ for (const impl of [memoryImpl(), siteImpl()]) {
           for (const k of COORD_KEYS) expect(keys.has(k), `出现字段 ${k}`).toBe(false)
         }
         expect(Object.keys(created).sort()).toEqual(
-          ['aspect', 'author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text'].sort(),
+          ['aspect', 'author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text', 'title'].sort(),
         )
         expect(Object.keys(page).sort()).toEqual(['items', 'nextCursor'])
         expect(Object.keys(created.author).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])

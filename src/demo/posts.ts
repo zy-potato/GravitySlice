@@ -24,6 +24,7 @@ const AUTHOR_COUNT = 12
 
 /** where：'here' 在当前城市，'other' 在别的城市；withPlace 表示附内置地点（只对 here 生效） */
 interface Draft {
+  title?: string
   text: string
   slice: SliceKey | null
   images: PostImage[]
@@ -44,6 +45,7 @@ interface Draft {
  */
 const DRAFTS: readonly Draft[] = [
   {
+    title: '下班后的咖啡店',
     text: '下班绕路去了那家新开的咖啡店，拿铁的拉花很好看，又忍不住加了一杯手冲，埃塞的酸像柠檬茶。坐了一个小时没人催。',
     slice: 'coffee',
     images: [M.coffee2, M.coffee1],
@@ -54,6 +56,7 @@ const DRAFTS: readonly Draft[] = [
     likeCount: 126,
   },
   {
+    title: '糖浆减半真的更好喝',
     text: '有人试过把燕麦奶拿铁的糖浆减半吗？我今天试了，居然更好喝，之前一直嫌太甜。',
     slice: 'coffee',
     images: [],
@@ -64,6 +67,7 @@ const DRAFTS: readonly Draft[] = [
     likeCount: 8,
   },
   {
+    title: '深夜面馆续命',
     text: '加班后的深夜面馆，二十八块一碗酸汤面加个荷包蛋，老板还多给了一勺辣油，隔壁桌的红油小锅香得我又加了一份。吃完整个人活过来了。',
     slice: 'meal',
     images: [M.meal1, M.meal3],
@@ -84,6 +88,7 @@ const DRAFTS: readonly Draft[] = [
     likeCount: 27,
   },
   {
+    title: '老球场与灯光场',
     text: '傍晚在老球场投了会儿篮，铁链篮筐一进球就哗啦响。天黑后转去公园的灯光球场，三个人打了半场，散场时人都走光了。',
     slice: 'basketball',
     images: [M.basketball1, M.basketball2],
@@ -114,6 +119,7 @@ const DRAFTS: readonly Draft[] = [
     likeCount: 59,
   },
   {
+    title: '天桥上的银杏',
     text: '去地铁站要过的那座人行天桥，往下看银杏全黄了。每年就这一周最好看，今天特意早出门十分钟。',
     slice: 'fresh-air',
     images: [M.walk3],
@@ -134,6 +140,7 @@ const DRAFTS: readonly Draft[] = [
     likeCount: 3,
   },
   {
+    title: 'AI 学习第 12 天',
     text: '系统学 AI 的第 12 天，今天啃注意力机制。顺手把概念做成了 30 张卡片，RAG 是第 7 张，贴出来监督自己。',
     slice: null,
     images: [M.aiStudy1],
@@ -144,6 +151,7 @@ const DRAFTS: readonly Draft[] = [
     likeCount: 93,
   },
   {
+    title: '十分钟的记账工具',
     text: '第一次用 vibe coding 做了个记账小工具，需求只说了三句话，十分钟就在手机上跑起来了。不过改细节还是得自己看代码。',
     slice: null,
     images: [M.vibecoding2],
@@ -184,6 +192,7 @@ const DRAFTS: readonly Draft[] = [
     likeCount: 74,
   },
   {
+    title: '手柄漂移修好了',
     text: '手柄终于修好了。摇杆漂移是因为里面进灰，拆开拿棉签擦了一圈，省了两百块。',
     slice: 'gaming',
     images: [M.gaming2],
@@ -263,6 +272,7 @@ export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = de
     return {
       id: postIds[i]!,
       visitorId: visitorIds[i % AUTHOR_COUNT]!,
+      title: draft.title ?? null,
       text: draft.text,
       images: draft.images,
       aspect: draft.aspect,

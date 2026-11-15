@@ -5,6 +5,7 @@ import { clsx as cx } from 'clsx'
 import type { PostView } from '@/data'
 import { ASPECT_CSS, firstLine, postPath, useWideLayout } from '@/app/plaza/postLayout'
 import { PostPicture } from '@/app/plaza/PostPicture'
+import { TextCover } from '@/app/plaza/TextCover'
 import { DemoBadge } from '@/components/DemoBadge'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
@@ -27,12 +28,13 @@ const press = 'transition-transform duration-press ease-soft active:scale-[0.97]
 export type FeedLayout = 'masonry' | 'grid'
 
 /**
- * 帖子卡片（DESIGN §8 广场）：整张是去详情的链接。
- * - 有图：封面（masonry 按帖子比例 3:4 / 1:1 / 4:3、grid 统一 3:4，一律 cover）+ 首行文字（最多两行）+ 头像代号 + 同感数（只展示）
- * - 纯文字：直接显示正文，不放假封面。瀑布流 17px、最多 6 行；网格里行高由有图的卡决定，
- *   改用 22px、最多 8 行，在剩余空间里垂直居中，像一张引文卡，不留大块空白
- * 「演示」徽章固定在卡片左上角：有图时叠在封面上，纯文字时在正文上方。
- * 读屏名自己拼（演示、首行前 40 字、作者、张数、同感数），不让长帖整篇念出来。
+ * 帖子卡片（DESIGN §8 广场，卡片统一标准）：整张是去详情的链接，结构固定为
+ * 封面 → 标题或正文首行（最多两行）→ 头像代号 + 同感数（只展示）。
+ * - 封面：有图时是第一张图（masonry 按帖子比例 3:4 / 1:1 / 4:3、grid 统一 3:4，一律 cover）；
+ *   没有图时是固定 3:4 的文字封面（TextCover），和图片卡同宽同高
+ * - 封面下那行：有标题显示标题，没有就用正文首行；只有图时这一行在 masonry 里不占位
+ * 「演示」固定在封面左上角：图片封面上是深色 MediaBadge，文字封面上是描边 DemoBadge（纸色底上更安静）。
+ * 读屏名自己拼（演示、标题或首行前 40 字、作者、张数、同感数），不让长帖整篇念出来；封面本身 aria-hidden。
  */
 export const PostCard = memo(function PostCard({
   post,
@@ -50,12 +52,12 @@ export const PostCard = memo(function PostCard({
   onOpen?: (postId: string) => void
 }) {
   const cover = post.images[0]
-  const title = firstLine(post.text)
+  const caption = post.title ?? firstLine(post.text)
   const grid = layout === 'grid'
   const label = [
     post.isDemo ? '演示' : null,
     // 截断处的标点去掉，免得后面接分隔符读成「。，」
-    [...title].slice(0, 40).join('').replace(/[，。！？、；：,.!?;:\s]+$/u, '') || '图片帖子',
+    [...caption].slice(0, 40).join('').replace(/[，。！？、；：,.!?;:\s]+$/u, '') || '图片帖子',
     post.author.name,
     post.images.length > 1 ? `共 ${post.images.length} 张图` : null,
     post.likeCount > 0 ? `${post.likeCount} 人有同感` : null,
@@ -96,25 +98,19 @@ export const PostCard = memo(function PostCard({
           ) : null}
         </span>
       ) : (
-        <span className={cx('relative flex flex-col px-3 pt-3', grid && 'flex-1 justify-center pt-11 pb-2')}>
-          {post.isDemo ? <DemoBadge className={cx('self-start', grid ? 'absolute top-3 left-3' : 'mb-2')} /> : null}
-          <span
-            data-testid="post-card-text"
-            className={cx(
-              'font-medium break-words whitespace-pre-line text-pretty',
-              grid ? 'line-clamp-8 text-lg' : 'line-clamp-6 text-base',
-            )}
-          >
-            {post.text}
-          </span>
-        </span>
+        <TextCover post={post} badge={post.isDemo ? <DemoBadge /> : null} />
       )}
-      <span className={cx('flex flex-col px-3 pb-3', cover ? 'pt-2' : 'pt-3', grid && cover && 'flex-1')}>
-        {cover && (title || grid) ? (
+      <span className={cx('flex flex-col px-3 pt-2 pb-3', grid && 'flex-1')}>
+        {caption || grid ? (
           // grid 里固定两行高，同一行的卡片底边对齐
-          <span className={cx('line-clamp-2 text-sm font-medium break-words', grid && 'min-h-11')}>{title}</span>
+          <span
+            data-testid="post-card-caption"
+            className={cx('line-clamp-2 text-sm font-medium break-words', grid && 'min-h-11')}
+          >
+            {caption}
+          </span>
         ) : null}
-        <span className={cx('flex items-center gap-1.5 text-xs text-text-secondary', cover ? 'mt-2' : '', grid && 'mt-auto pt-2')}>
+        <span className={cx('flex items-center gap-1.5 text-xs text-text-secondary', grid ? 'mt-auto pt-2' : 'mt-2')}>
           <VisitorAvatar seed={post.author.avatarSeed} size={20} />
           <span className="min-w-0 flex-1 truncate">{post.author.name}</span>
           {post.likeCount > 0 ? (

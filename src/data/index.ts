@@ -1,5 +1,5 @@
 import { createLocalApi, type DataApi } from './api'
-import { createMemoryStore, isPostAspect, type PostView, type StoredPost } from './store'
+import { createMemoryStore, isPostAspect, POST_TITLE_MAX, type PostView, type StoredPost } from './store'
 
 export * from './store'
 export * from './api'
@@ -82,10 +82,13 @@ export function restoreLocalPosts(visitorId: string, records: StoredPost[]): Pos
     if (!isRestorableId(record.id) || !isRestorableCreatedAt(record.createdAt)) continue
     try {
       const { id, text, images, slice, cityId, placeId, createdAt } = record
+      // 标题类型不对或超长不丢整条，按没有标题处理；旧记录没有该字段（DATA §22.1）
+      const rawTitle = (record as { title?: unknown }).title
+      const title = typeof rawTitle === 'string' && [...rawTitle.replace(/\s+/g, ' ').trim()].length <= POST_TITLE_MAX ? rawTitle : null
       // 旧记录没有 aspect，不合规的也按缺省规则重算（DATA §21.1）
       const aspect = isPostAspect(record.aspect) ? record.aspect : undefined
       const result = store.seed({
-        posts: [{ id, visitorId, text, images, slice, cityId, placeId, createdAt, aspect, isDemo: false }],
+        posts: [{ id, visitorId, title, text, images, slice, cityId, placeId, createdAt, aspect, isDemo: false }],
       })
       restored.push(...result.posts)
     } catch {

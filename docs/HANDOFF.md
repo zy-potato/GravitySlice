@@ -2,29 +2,33 @@
 
 > 新会话只需读：本文件 + docs/STATUS.md 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
-## 当前位置（2026-11-15 更新）
-- **M3.5-2a 已完成并提交**（统一比例与裁剪，local）。四道全绿（负责人亲自跑：单测 1348 过 7 跳过；E2E 424 过 4 跳过）。code、design 各返工 1 轮后复审可合并。未 push。
-- M3-6 清单第 5 项（搜乱码显示「没找到」）仍待用户更新站点函数后复验。
-- 下一个小里程碑：**M3.5-2a2 文字封面与标题**（CHANGES 变更 9，用户 2026-11-15 提出并定了四条），用 `/run-milestone M3.5-2a2` 启动；之后才是 M3.5-2b 视频发布。
+## 当前位置（2026-11-15 更新，额度中断前写）
+- **M3.5-2a2 文字封面与标题：进行中，未验收**。契约 DATA §22，任务表在 STATUS.md 顶部。本次提交是中途存档：负责人还没有亲自跑四道，两份审查报告还没回来。
+- 用户已定（已写入 DATA §22.1、DECISIONS）：标题、正文、图片有其一就能发，只有标题也行；文字封面有标题用标题、没有用正文开头；标题超 20 字输不进去。
 
-## 已完成（M3.5-2a）
-- 契约 DATA §21（§21.4 是实现登记）；决策在 DECISIONS 2026-11-15 最后四条。
-- 后端：`PostAspect`、`POST_ASPECTS`、`POST_ASPECT_DEFAULT`、`closestPostAspect`、`isPostAspect`；`aspect` 进 `PostView`（必有）、`CreatePostInput`、`StoredPost`、`SeedPostInput`；缺失或不合规时按第一张图最接近的比例补（`restoreLocalPosts` 不丢记录）。演示帖 16 条都带比例。
-- 前端：`src/app/plaza/crop.ts`（纯计算）、`CropEditor.tsx`（裁剪框、比例切换、按裁剪显示的缩略图）；`compress.ts` 改为 `prepareImage` + `renderCrop`，输出宽 1080；瀑布流按帖子比例、网格统一 3:4、详情轮播按帖子比例限宽居中，全部 cover；旧收窄规则已删。重裁 `coffee-1.webp`、`basketball-2.webp`。
-- 测试：tests/unit 的 posts.aspect、crop，posts.contract 与 demo.posts 补了用例；tests/e2e/plaza.spec.ts 用例 12–18 与 F1、F2、D1、D2。报告 reports/test-2026-11-15.md。
-- 审查：reviews/code-2026-11-15-m3.5-2a.md、reviews/design-2026-11-15-m3.5-2a.md（各含「复审」一节）。
+## 已完成
+- 任务 1 文档：DATA §22、STATUS 任务表、DECISIONS 两条。
+- 任务 2 后端（完成）：`POST_TITLE_MAX`、`title` 进 `PostView`/`CreatePostInput`/`StoredPost`/`SeedPostInput`，规整与校验在 `src/data/store.ts` 的 `normalizePost`；`restoreLocalPosts` 坏标题按 null；演示帖 8 条带标题（DRAFTS 第 0、1、2、4、7、9、10、14 条），纯文字 3 条（第 1 条标题加正文，第 12、13 条只有正文）。返工过一次（seed 记录漏了 `title`）。
+- 任务 3 前端（已交付，typecheck/lint 绿，未审查）：新增 `src/app/plaza/TextCover.tsx`；改 `PostCard.tsx`、`PostDetailPage.tsx`、`PostComposer.tsx`、`postLayout.ts`（`coverTextOf`）、`localPosts.ts`、`src/styles/index.css`（`--paper`）、docs/DESIGN.md（TextCover 行、§8.2 卡片统一标准）。
+  - `data-testid`：新增 `post-text-cover`（带 `data-source="title"|"text"`）、`post-card-caption`、`post-title`、`composer-title`、`composer-title-count`（文字「n / 20」）；删除 `post-card-text`。
+- 任务 4 qa 单测部分（已交付）：`tests/unit/posts.contract.test.ts`、`posts.store.test.ts`、`demo.posts.test.ts`；reports/test-2026-11-15.md 追加了「M3.5-2a2 单测」。当时全量单测 1360 过 7 跳过 1 失败，那 1 条在后端返工后已过（只重跑了相关三个文件，105 条通过）。
 
-## 本轮没做的（已记进 STATUS 的 M4-1 行）
-- design B4（换比例清空已调好的裁剪）、C2（手机切比例时控件跳动）、D-2（发布多图没有逐张进度）。
-- code F8：五个演示素材（约 455KB）没有帖子引用，M3.5-2c 定演示视频额度时决定留或删；F7 比例数值在 `src/data/store.ts` 与 `crop.ts` 各一份。
-- 长截图、全景图的工作副本缩放只核过公式和单测，没有用真实长图在浏览器里发过一篇。
-- 本轮没有站点改动，所以没有 Qoder 验证清单；用户想在线上看，只需重新发布前端（帖子仍只在本机）。
-- M3.5-1 记下的事项不变：M3.5-3a 前必须改 `clearDemoPosts` 连带清拉黑；M3.5-4b 的 `ref` 白名单与补本机访客入口。
+## 未完成与卡点
+- **任务 4 的 E2E**：qa 正在跑旧用例基线并新写 `tests/e2e/plaza-title.spec.ts`，中断时没有结果。旧的 plaza.spec.ts 里依赖 `post-card-text`、纯文字卡高度、卡片读屏名（首行前 40 字）、发帖抽屉输入框顺序的断言预计会失败，工作区里的 tests/e2e 可能是改到一半的状态。
+- **任务 5 审查**：design-reviewer、code-reviewer 已派出（都是 Opus），报告 reviews/design-2026-11-15-m3.5-2a2.md、reviews/code-2026-11-15-m3.5-2a2.md 可能不存在或没写完。
+- 前端提的待判断点（已交给 design 审查）：文字帖封面与封面下那行字内容重复；375 下标题框写满 20 字会横向滚动；详情页文字封面字号手机约 45px、电脑约 52px。如果审查认为重复那一行要改，先问用户（卡片结构是用户定的）。
 
 ## 下一步（按顺序）
-1. 用户本地试一下发帖裁剪（`pnpm dev`，打开 /plaza → 发帖 → 选图 → 点缩略图），对手感、比例控件、演示帖有意见就提。
-2. M3.5-2a2 文字封面与标题：先在 DATA 加 §22（`title` 契约）；现有纯文字卡（PostCard 的 `post-card-text`、网格引文卡）整体换成文字封面，相关 E2E 断言会失效。
-3. M3.5-2b 视频发布（契约里加 `durationMs`、`posterRef`、`focalX/focalY`；展示框复用 `aspect` 与 `AspectSwitch`）→ 2c 播放体验与演示视频（演示媒体总额 15MB，图片已用约 1.9MB）。
+1. `git status` 与 `git diff HEAD --stat` 看 tests/e2e 改到哪；`ls reviews/ | grep 2a2` 看审查报告在不在。
+2. 派 qa（Sonnet）接着做任务 4 的 E2E：要补的用例清单见 STATUS 任务 4 那一行；前端给的 `data-testid` 与失效断言清单见上面「已完成」。先 `pgrep -f "playwright test"`。
+3. 审查报告缺哪份就重派哪份（范围：`git diff <本次提交的上一个提交> -- src docs/DESIGN.md`，即 f7bd01b 之后的改动）；有必改项按目录退回前端或后端，返工最多两轮。
+4. 负责人亲自跑 `pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`，全绿后在 DATA §22 末尾补「22.4 实现登记」，STATUS 把 M3.5-2a2 标完成，重写本文件，提交「M3.5-2a2：…」。
+5. 之后才是 M3.5-2b 视频发布（「能不能发」的规则到时加上视频；卡片沿用 DESIGN §8.2）。
+
+## 上一轮（M3.5-2a）留下的事项
+- design B4、C2、D-2 与 code F7、F8 已记进 STATUS 的 M4-1 行。
+- M3.5-3a 前必须改 `clearDemoPosts` 连带清拉黑；M3.5-4b 的 `ref` 白名单与补本机访客入口。
+- 本轮没有站点改动，没有 Qoder 验证清单。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。

@@ -9,6 +9,7 @@ import { removeLocalPost, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { PostCarousel } from '@/app/plaza/PostCarousel'
 import { carouselWidth } from '@/app/plaza/postLayout'
 import { plazaSession, syncDemoPosts } from '@/app/plaza/plazaSession'
+import { TextCover } from '@/app/plaza/TextCover'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
@@ -34,7 +35,7 @@ const press = 'transition-transform duration-press ease-soft active:scale-[0.97]
 /**
  * 帖子详情（`/plaza/:postId`，DATA §20.5）：普通页面而不是覆盖层，地址能直接打开和分享；
  * 从广场点进来，返回键回到列表原来的位置（plazaSession.returnTo）。
- * 图片轮播 → 正文 → 话题、地点、时间 → 自己的帖子底部有「删除」（原地二次确认）。本轮没有任何互动按钮。
+ * 图片轮播（没有图时是同尺寸的文字封面）→ 标题 → 正文 → 话题、地点、时间 → 自己的帖子底部有「删除」（原地二次确认）。本轮没有任何互动按钮。
  */
 export function PostDetailPage() {
   const { postId = '' } = useParams()
@@ -167,19 +168,27 @@ function PostTime({ iso }: { iso: string }) {
 function PostBody({ post, onDeleted }: { post: PostView; onDeleted: () => void }) {
   return (
     <>
-      {post.images.length > 0 ? (
-        <div className="md:px-4 md:pt-4">
+      <div className="md:px-4 md:pt-4">
+        {post.images.length > 0 ? (
           <PostCarousel
             images={post.images}
             aspect={post.aspect}
             label={`${post.author.name}的图片，共 ${post.images.length} 张`}
           />
-        </div>
-      ) : null}
+        ) : (
+          // 文字帖：同尺寸的文字封面，宽度规则与 3:4 轮播一致；字在下面的标题与正文里都有，封面不进读屏
+          <TextCover post={post} className="mx-auto md:rounded-card" style={{ width: carouselWidth('3:4') }} />
+        )}
+      </div>
 
       <div className="px-4 pt-4">
+        {post.title ? (
+          <h2 data-testid="post-title" className="text-lg font-semibold break-words text-pretty">
+            {post.title}
+          </h2>
+        ) : null}
         {post.text ? (
-          <p data-testid="post-text" className="text-base break-words whitespace-pre-wrap">
+          <p data-testid="post-text" className={cx('text-base break-words whitespace-pre-wrap', post.title && 'mt-2')}>
             {post.text}
           </p>
         ) : null}

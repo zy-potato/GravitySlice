@@ -7,6 +7,7 @@ import {
   POST_ASPECT_DEFAULT,
   POST_IMAGES_MAX,
   POST_TEXT_MAX,
+  POST_TITLE_MAX,
   closestPostAspect,
   data,
   type PostAspect,
@@ -49,6 +50,11 @@ function textLength(text: string) {
   return [...text].length
 }
 
+/** 标题按字（码点）截到上限，与数据层同一口径；不切开代理对 */
+function clipTitle(value: string) {
+  return [...value].slice(0, POST_TITLE_MAX).join('')
+}
+
 function reasonOf(error: unknown, fallback: string): string {
   if (error instanceof DataError) return error.reason
   if (error instanceof ImagePickError) return error.reason
@@ -82,15 +88,19 @@ export function PostComposer({
   closeFocusTarget?: () => HTMLElement | null
 }) {
   const returnFocus = useReturnFocus(open)
-  const ids = { images: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId() }
+  const ids = { images: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId() }
   const titleRef = useRef<HTMLHeadingElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
+  const titleInputRef = useRef<HTMLInputElement>(null)
+  /** 输入法组字中：不截断，组字结束后再裁到上限（DATA §22.3） */
+  const composingTitle = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const addRef = useRef<HTMLButtonElement>(null)
   const thumbRefs = useRef(new Map<string, HTMLButtonElement>())
   const moveNextRef = useRef<HTMLButtonElement>(null)
 
   const [images, setImages] = useState<DraftImage[]>([])
+  const [postTitle, setPostTitle] = useState('')
   const [text, setText] = useState('')
   const [slice, setSlice] = useState<SliceKey | null>(null)
   /** null = 还没动过地点，跟着缺省城市走 */
@@ -137,6 +147,7 @@ export function PostComposer({
     }
   }, [open, persist])
 
+  const titleLength = textLength(postTitle)
   const length = textLength(text)
   const tooLong = length > POST_TEXT_MAX
   const viewIndex = viewing ? images.findIndex((image) => image.key === viewing) : -1
@@ -205,6 +216,14 @@ export function PostComposer({
     setPickNote(notes.length > 0 ? notes.join('。') : null)
   }
 
+  /** 超过上限输不进去：已经满了再打字整个不收；粘贴进来的长文字截到上限。组字中先放行 */
+  function changeTitle(value: string) {
+    if (submitting) return
+    if (error) setError(null)
+    if (composingTitle.current || textLength(value) <= POST_TITLE_MAX) setPostTitle(value)
+    else setPostTitle((prev) => (textLength(prev) === POST_TITLE_MAX ? prev : clipTitle(value)))
+  }
+
   function onPick(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? [])
     // 清空，同一张图删掉后还能再选
@@ -258,6 +277,7 @@ export function PostComposer({
     setImages([])
     setAspectChoice(null)
     setCrops({})
+    setPostTitle('')
     setText('')
     setSlice(null)
     setPlaceChoice(null)
@@ -273,7 +293,8 @@ export function PostComposer({
       return
     }
     const body = text.trim()
-    if (!body && images.length === 0) {
+    const heading = postTitle.trim()
+    if (!heading && !body && images.length === 0) {
       setError('写点什么，或者加一张图')
       textRef.current?.focus()
       return
@@ -295,6 +316,7 @@ export function PostComposer({
       }
       // 先建帖，成功后图片和记录一个事务落盘（localPosts.commitLocalPost）：失败了没有要回删的东西
       const post = await data.createPost(visitorId, {
+        title: heading || null,
         text: body,
         images: rendered.map(({ key, width, height }) => ({ ref: idbRef(key), width, height })),
         aspect: ready.length > 0 ? aspect : POST_ASPECT_DEFAULT,
@@ -580,6 +602,48 @@ export function PostComposer({
                     {pickNote}
                   </p>
                 ) : null}
+
+                <FieldLabel
+                  id={`${ids.title}-label`}
+                  htmlFor={ids.title}
+                  className="mt-6"
+                  aside={
+                    <span id={ids.titleCount} data-testid="composer-title-count">
+                      {titleLength} / {POST_TITLE_MAX}
+                    </span>
+                  }
+                >
+                  标题（选填）
+                </FieldLabel>
+                <input
+                  ref={titleInputRef}
+                  id={ids.title}
+                  type="text"
+                  data-testid="composer-title"
+                  value={postTitle}
+                  readOnly={submitting}
+                  enterKeyHint="next"
+                  autoComplete="off"
+                  onCompositionStart={() => {
+                    composingTitle.current = true
+                  }}
+                  onCompositionEnd={(event) => {
+                    composingTitle.current = false
+                    // 有的浏览器组字结束后不再补发 input，这里自己裁一次
+                    if (!submitting) setPostTitle(clipTitle(event.currentTarget.value))
+                  }}
+                  onChange={(event) => changeTitle(event.target.value)}
+                  onKeyDown={(event) => {
+                    // 单行：回车（不在组字中）跳到正文
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && !composingTitle.current) {
+                      event.preventDefault()
+                      textRef.current?.focus()
+                    }
+                  }}
+                  placeholder="给这篇起个名字"
+                  aria-describedby={error ? `${ids.titleCount} ${ids.error}` : ids.titleCount}
+                  className="focus-ring block h-11 w-full rounded-card bg-subtle px-3 text-base outline-none placeholder:text-text-secondary"
+                />
 
                 <FieldLabel
                   id={ids.textCount}

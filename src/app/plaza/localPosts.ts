@@ -19,8 +19,8 @@ interface PostRecord {
 }
 
 function toStoredPost(post: PostView): StoredPost {
-  const { id, text, images, slice, cityId, placeId, createdAt, aspect } = post
-  return { id, text, images, slice, cityId, placeId, createdAt, aspect }
+  const { id, title, text, images, slice, cityId, placeId, createdAt, aspect } = post
+  return { id, title, text, images, slice, cityId, placeId, createdAt, aspect }
 }
 
 function imageKeysOf(post: Pick<PostView, 'images'>): string[] {

@@ -186,6 +186,35 @@ describe('restoreLocalPosts（@/data 单例）', () => {
     expect(out.map((p) => p.id).sort()).toEqual(['x'.repeat(64), 'rl-near', 'rl-ok'].sort())
   })
 
+  it('title（DATA §22.1）：旧记录无 title 为 null；坏标题按 null 不丢整条；只有标题的记录能恢复；合规标题保留并规整', () => {
+    const me = visitor('rl-me-t')
+    const out = restoreLocalPosts(me, [
+      stored({ id: 'rl-t1' }),
+      stored({ id: 'rl-t2', title: 1 as never }),
+      stored({ id: 'rl-t3', title: '字'.repeat(21) }),
+      stored({ id: 'rl-t4', title: {} as never }),
+      stored({ id: 'rl-t5', title: '只有标题', text: '', images: [] }),
+      stored({ id: 'rl-t6', title: '  有  标题 ' }),
+      stored({ id: 'rl-t7', title: '   ' }),
+    ])
+    const byId = Object.fromEntries(out.map((p) => [p.id, p]))
+    expect(out.map((p) => p.id)).toEqual(['rl-t1', 'rl-t2', 'rl-t3', 'rl-t4', 'rl-t5', 'rl-t6', 'rl-t7'])
+    expect(byId['rl-t1']!.title).toBeNull()
+    expect(byId['rl-t2']!.title).toBeNull()
+    expect(byId['rl-t3']!.title).toBeNull()
+    expect(byId['rl-t4']!.title).toBeNull()
+    expect(byId['rl-t5']).toMatchObject({ title: '只有标题', text: '', images: [], aspect: '3:4' })
+    expect(byId['rl-t6']!.title).toBe('有 标题')
+    expect(byId['rl-t7']!.title).toBeNull()
+    expect(singleton.getPost(me, 'rl-t5')?.title).toBe('只有标题')
+  })
+
+  it('坏标题且没有正文与图片：这条才丢（三者都没有）', () => {
+    const me = visitor('rl-me-t2')
+    const out = restoreLocalPosts(me, [stored({ id: 'rl-u1', title: 1 as never, text: '', images: [] }), stored({ id: 'rl-u2', title: '好', text: '', images: [] })])
+    expect(out.map((p) => p.id)).toEqual(['rl-u2'])
+  })
+
   it('空数组返回 []', () => {
     expect(restoreLocalPosts(visitor('rl-me-7'), [])).toEqual([])
   })

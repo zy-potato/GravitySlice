@@ -114,6 +114,27 @@ describe('ensureDemoPosts（DATA §20.3）', () => {
     expect(posts.every((p) => p.text.length > 0 || p.images.length > 0)).toBe(true)
   })
 
+  it('标题（DATA §22.2）：带标题 7–9 条，每条 ≤20 字且不等于正文第一句；纯文字帖至少 2 条（一条标题加正文、一条只有正文）', () => {
+    const { store, list } = setup()
+    ensureDemoPosts({ cityId: 'sh', now: T0 }, store)
+    const posts = list()
+    expect(posts.every((p) => p.title === null || typeof p.title === 'string')).toBe(true)
+    const titled = posts.filter((p) => p.title !== null)
+    expect(titled.length).toBeGreaterThanOrEqual(7)
+    expect(titled.length).toBeLessThanOrEqual(9)
+    for (const p of titled) {
+      expect([...p.title!].length, p.title!).toBeLessThanOrEqual(20)
+      expect(p.title, p.title!).toBe(p.title!.trim())
+      const first = p.text.split(/[。！？!?\n]/)[0]!.trim()
+      expect(p.title, `${p.id} 标题不应等于正文第一句`).not.toBe(first)
+      expect(p.title, `${p.id} 标题不应等于正文`).not.toBe(p.text)
+    }
+    const textOnly = posts.filter((p) => p.images.length === 0)
+    expect(textOnly.length).toBeGreaterThanOrEqual(2)
+    expect(textOnly.some((p) => p.title !== null && p.text.length > 0), '有标题加正文').toBe(true)
+    expect(textOnly.some((p) => p.title === null && p.text.length > 0), '只有正文').toBe(true)
+  })
+
   it('素材：每张图最多用一次，且都在 DEMO_POST_MEDIA 清单里（ref、宽、高完全一致）', () => {
     const { store, list } = setup()
     ensureDemoPosts({ cityId: 'sh', now: T0 }, store)

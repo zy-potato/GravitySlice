@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react'
-import type { PostAspect } from '@/data'
+import type { PostAspect, PostView } from '@/data'
 import { ASPECT_RATIO } from '@/app/plaza/crop'
 
 /** 帖子详情的地址（DATA §20.5） */
@@ -27,6 +27,12 @@ export function firstLine(text: string): string {
       .map((line) => line.trim())
       .find(Boolean) ?? ''
   )
+}
+
+/** 文字封面上放什么字（DATA §22.3）：有标题用标题，没有用正文开头（连续空行并成一个换行） */
+export function coverTextOf(post: Pick<PostView, 'title' | 'text'>): { source: 'title' | 'text'; text: string } {
+  if (post.title) return { source: 'title', text: post.title }
+  return { source: 'text', text: post.text.trim().replace(/\n\s*\n+/g, '\n') }
 }
 
 const WIDE_QUERY = '(min-width: 768px)'
