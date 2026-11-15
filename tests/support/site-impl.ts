@@ -322,6 +322,11 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
       const out = (await unwrap(await raw('POST', '/api/places/search', { identity: need(visitorId), body: { q: query } }))) as { items: never[] }
       return out.items
     },
+    // 帖子本轮不上站点（DATA §20，M3.5-4 才做）：线束没有对应路由，调用即报错，防止误用
+    async createPost() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
+    async listPosts() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
+    async getPost() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
+    async deletePost() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
   }
 
   return {

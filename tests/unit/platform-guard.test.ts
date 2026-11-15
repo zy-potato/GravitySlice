@@ -92,6 +92,9 @@ describe('平台无关守卫：src/data、src/lib、src/demo', () => {
   it('扫描范围非空，且包含适配文件', () => {
     expect(files.length).toBeGreaterThan(5)
     expect(files).toContain('src/lib/geolocation.ts')
+    // M3.5-1：演示帖与素材清单也在守卫范围内
+    expect(files).toContain('src/demo/posts.ts')
+    expect(files).toContain('src/demo/post-media.ts')
   })
 
   it('除 src/lib/geolocation.ts 外不引用 react / window / document / navigator / localStorage 等', () => {

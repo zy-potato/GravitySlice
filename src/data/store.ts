@@ -207,6 +207,54 @@ export interface PlaceHit {
   lng: number
 }
 
+/** 广场帖子的一张图（DATA §20.1）。ref 是不透明引用：演示图是静态路径，本机图是 'idb:<key>'，站点以后是存储地址 */
+export interface PostImage {
+  ref: string
+  /** 压缩后的像素宽高，整数 1–4096；界面据此预留占位 */
+  width: number
+  height: number
+}
+
+/** 对外帖子视图：红线——不含任何坐标字段，地点只有内置城市与内置地点的 id 和名称 */
+export interface PostView {
+  id: string
+  author: VisitorPublic
+  text: string
+  images: PostImage[]
+  slice: SliceKey | null
+  cityId: string | null
+  placeId: string | null
+  /** 展示用：'上海 · 人民广场' 或 '上海'；null = 没附地点 */
+  placeLabel: string | null
+  likeCount: number
+  isDemo: boolean
+  isMine: boolean
+  createdAt: string
+}
+
+export interface CreatePostInput {
+  text?: string
+  images?: PostImage[]
+  slice?: SliceKey | null
+  cityId?: string | null
+  placeId?: string | null
+}
+
+export interface PostQuery {
+  cityId?: string | null
+  slice?: SliceKey | null
+  sort?: 'latest' | 'hot'
+  cursor?: string | null
+}
+
+export interface PostPage {
+  items: PostView[]
+  nextCursor: string | null
+}
+
+/** 本机保留的帖子记录（DATA §20.2），由前端存进 IndexedDB，刷新后经 restoreLocalPosts 恢复 */
+export type StoredPost = Pick<PostView, 'id' | 'text' | 'images' | 'slice' | 'cityId' | 'placeId' | 'createdAt'>
+
 type CoordinateField =
   | 'lat'
   | 'lng'
@@ -233,7 +281,10 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof MeetMessage
     | keyof Visitor
     | keyof Report
-    | keyof Block,
+    | keyof Block
+    | keyof PostView
+    | keyof PostImage
+    | keyof PostPage,
     CoordinateField
   > extends never
     ? true
@@ -318,6 +369,11 @@ export const PLACE_QUERY_MAX = 40
 export const PLACE_HITS_MAX = 10
 export const PLACE_NAME_MAX = 40
 export const PLACE_DETAIL_MAX = 60
+export const POSTS_PAGE_SIZE = 60
+export const POST_TEXT_MAX = 1000
+export const POST_IMAGES_MAX = 9
+export const POST_IMAGE_SIDE_MAX = 4096
+export const POST_REF_MAX = 200
 
 /** seed 访客可标记为演示访客；公开的 ensureVisitor 不接受 isDemo */
 export interface SeedVisitorInput extends EnsureVisitorInput {
@@ -339,14 +395,31 @@ export interface SeedSignalInput {
   expiresAt?: string
 }
 
+/** 同 id 已存在则跳过；保留结构校验（图片、切片、地点），不做频控与敏感词（DATA §20.2） */
+export interface SeedPostInput {
+  id?: string
+  visitorId: string
+  text?: string
+  images?: PostImage[]
+  slice?: SliceKey | null
+  cityId?: string | null
+  placeId?: string | null
+  likeCount?: number
+  isDemo?: boolean
+  createdAt?: string
+}
+
 export interface SeedInput {
   visitors?: SeedVisitorInput[]
   signals?: SeedSignalInput[]
+  posts?: SeedPostInput[]
 }
 
 export interface SeedResult {
   visitors: Visitor[]
   signals: SignalView[]
+  /** 本次 seed 涉及的帖子（已存在的同 id 帖子也在其中，便于幂等恢复） */
+  posts: PostView[]
 }
 
 export interface DataStore {
@@ -382,13 +455,82 @@ export interface DataStore {
   /** 搜索地点（DATA §19.1）：内存实现只搜内置地点表；站点实现代查高德 */
   searchPlaces(visitorId: string, query: string): PlaceHit[]
 
+  /** 广场帖子（DATA §20.1） */
+  createPost(visitorId: string, input: CreatePostInput): PostView
+  listPosts(viewerId: string, query?: PostQuery): PostPage
+  getPost(viewerId: string, postId: string): PostView | null
+  deletePost(visitorId: string, postId: string): void
+
   /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
   seed(input: SeedInput): SeedResult
 }
 
 /** 内存实现专属能力：按 id 移除数据。站点实现不提供（演示数据不得进公共库）。 */
 export interface MemoryStorePrune {
-  prune(input: { signalIds?: string[]; visitorIds?: string[] }): void
+  prune(input: { signalIds?: string[]; visitorIds?: string[]; postIds?: string[] }): void
+}
+
+interface Post {
+  id: string
+  authorId: string
+  text: string
+  images: PostImage[]
+  slice: SliceKey | null
+  cityId: string | null
+  placeId: string | null
+  likeCount: number
+  isDemo: boolean
+  createdAt: string
+}
+
+const POST_INVALID = '内容有误，换一个再试'
+
+/**
+ * 图片引用白名单（DATA §20.1 红线）：只认本机图 'idb:<key>' 与内置演示图路径，整串匹配。
+ * 用白名单而不是拦 data:/blob:，因为 URL 解析会吞掉控制字符和协议名里的空白，黑名单拦不住；
+ * 也挡住第三方地址（查看者的浏览器会去请求，等于跟踪像素）。站点存储的前缀到 M3.5-4 再加。
+ */
+const IDB_REF = /^idb:[A-Za-z0-9_-]{1,64}$/
+const DEMO_REF = /^\/demo\/plaza\/[a-z0-9-]+\.(webp|svg)$/
+
+function isPostImageRef(ref: unknown): ref is string {
+  return typeof ref === 'string' && ref.length <= POST_REF_MAX && (IDB_REF.test(ref) || DEMO_REF.test(ref))
+}
+
+/** 帖子结构校验（createPost 与 seed 共用，restoreLocalPosts 经 seed 也走这里）；返回规整后的字段 */
+function normalizePost(input: CreatePostInput): {
+  text: string
+  images: PostImage[]
+  slice: SliceKey | null
+  cityId: string | null
+  placeId: string | null
+} {
+  const text = (input.text ?? '').trim()
+  if ([...text].length > POST_TEXT_MAX) throw new DataError(`最多 ${POST_TEXT_MAX} 字`, 'invalid_input')
+  const rawImages = input.images ?? []
+  if (!Array.isArray(rawImages)) throw new DataError(POST_INVALID, 'invalid_input')
+  if (rawImages.length > POST_IMAGES_MAX) throw new DataError(`最多 ${POST_IMAGES_MAX} 张图`, 'invalid_input')
+  if (text === '' && rawImages.length === 0) throw new DataError('写点什么，或者加一张图', 'invalid_input')
+  const images: PostImage[] = rawImages.map((image) => {
+    const ref = image?.ref
+    const sideOk = (n: unknown): n is number =>
+      typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= POST_IMAGE_SIDE_MAX
+    if (!isPostImageRef(ref) || !sideOk(image.width) || !sideOk(image.height)) {
+      throw new DataError(POST_INVALID, 'invalid_input')
+    }
+    return { ref, width: image.width, height: image.height }
+  })
+  const slice = input.slice ?? null
+  if (slice !== null && !SLICES.some((item) => item.key === slice)) throw new DataError(POST_INVALID, 'invalid_input')
+  let cityId = input.cityId ?? null
+  const placeId = input.placeId ?? null
+  if (cityId !== null && !CITIES.some((city) => city.id === cityId)) throw new DataError(POST_INVALID, 'invalid_input')
+  if (placeId !== null) {
+    const place = PLACES.find((item) => item.id === placeId)
+    if (!place) throw new DataError(POST_INVALID, 'invalid_input')
+    cityId = place.cityId // 两者矛盾按 placeId 为准
+  }
+  return { text, images, slice, cityId, placeId }
 }
 
 export interface MemoryStoreOptions {
@@ -501,6 +643,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
   const messages = new Map<string, MeetMessage>()
   const reports = new Map<string, Report>()
   const blocks = new Map<string, Block>()
+  const posts = new Map<string, Post>()
   /** 「下次还约」意愿，按「谁 → 对谁」一条，键 `${wisherId}:${targetId}`（DATA §18.1） */
   const wishes = new Map<string, BuddyWish>()
   /** 搭子关系，按无序的一对人一条，键见 pairKey */
@@ -554,6 +697,31 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
 
   function publicOf(visitor: Visitor): VisitorPublic {
     return { id: visitor.id, name: visitor.name, avatarSeed: visitor.avatarSeed, isDemo: visitor.isDemo }
+  }
+
+  function requirePostVisitor(visitorId: string): void {
+    if (!visitors.has(visitorId)) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+  }
+
+  function postView(post: Post, viewerId: string): PostView {
+    const author = visitors.get(post.authorId)
+    const city = post.cityId ? CITIES.find((item) => item.id === post.cityId) : undefined
+    const place = post.placeId ? PLACES.find((item) => item.id === post.placeId) : undefined
+    const placeLabel = city ? (place ? `${city.name} · ${place.name}` : city.name) : null
+    return {
+      id: post.id,
+      author: author ? publicOf(author) : fallbackPublic(post.authorId),
+      text: post.text,
+      images: post.images.map((image) => ({ ...image })),
+      slice: post.slice,
+      cityId: post.cityId,
+      placeId: post.placeId,
+      placeLabel,
+      likeCount: post.likeCount,
+      isDemo: post.isDemo,
+      isMine: post.authorId === viewerId,
+      createdAt: post.createdAt,
+    }
   }
 
   function fallbackPublic(visitorId: string): VisitorPublic {
@@ -1236,7 +1404,57 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       return hits
     },
 
-    prune(input: { signalIds?: string[]; visitorIds?: string[] }): void {
+    createPost(visitorId: string, input: CreatePostInput): PostView {
+      requirePostVisitor(visitorId)
+      const fields = normalizePost(input)
+      const post: Post = {
+        id: newId(),
+        authorId: visitorId,
+        ...fields,
+        likeCount: 0,
+        isDemo: false,
+        createdAt: iso(),
+      }
+      posts.set(post.id, post)
+      return postView(post, visitorId)
+    },
+
+    listPosts(viewerId: string, query: PostQuery = {}): PostPage {
+      requirePostVisitor(viewerId)
+      const cityId = query.cityId ?? null
+      const slice = query.slice ?? null
+      const items: Post[] = []
+      for (const post of posts.values()) {
+        if (cityId !== null && post.cityId !== cityId) continue
+        if (slice !== null && post.slice !== slice) continue
+        if (isBlocked(viewerId, post.authorId)) continue
+        items.push(post)
+      }
+      const byLatest = (a: Post, b: Post): number => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)
+      if (query.sort === 'hot') {
+        items.sort((a, b) => b.likeCount - a.likeCount || byLatest(a, b))
+      } else {
+        items.sort(byLatest)
+      }
+      return { items: items.slice(0, POSTS_PAGE_SIZE).map((post) => postView(post, viewerId)), nextCursor: null }
+    },
+
+    getPost(viewerId: string, postId: string): PostView | null {
+      requirePostVisitor(viewerId)
+      const post = posts.get(postId)
+      if (!post || isBlocked(viewerId, post.authorId)) return null
+      return postView(post, viewerId)
+    },
+
+    deletePost(visitorId: string, postId: string): void {
+      requirePostVisitor(visitorId)
+      const post = posts.get(postId)
+      if (!post || post.authorId !== visitorId || post.isDemo) throw new DataError('帖子不存在', 'not_found')
+      posts.delete(postId)
+    },
+
+    prune(input: { signalIds?: string[]; visitorIds?: string[]; postIds?: string[] }): void {
+      const postIds = new Set(input.postIds ?? [])
       const signalIds = new Set(input.signalIds ?? [])
       const visitorIds = new Set(input.visitorIds ?? [])
       for (const id of signalIds) signals.delete(id)
@@ -1252,6 +1470,9 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       }
       for (const [id, message] of messages) {
         if (roomIds.has(message.roomId)) messages.delete(id)
+      }
+      for (const [id, post] of posts) {
+        if (postIds.has(id) || visitorIds.has(post.authorId)) posts.delete(id)
       }
       for (const id of visitorIds) visitors.delete(id)
       for (const [key, record] of blocks) {
@@ -1301,7 +1522,31 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
         signals.set(signal.id, signal)
         createdSignals.push(toView(signal))
       }
-      return { visitors: createdVisitors, signals: createdSignals }
+      const createdPosts: PostView[] = []
+      for (const seedPost of input.posts ?? []) {
+        if (!visitors.has(seedPost.visitorId)) throw new DataError('帖子作者不存在', 'unauthorized')
+        const existing = seedPost.id ? posts.get(seedPost.id) : undefined
+        if (existing) {
+          createdPosts.push(postView(existing, seedPost.visitorId))
+          continue
+        }
+        const fields = normalizePost(seedPost)
+        const createdAt = seedPost.createdAt ?? iso()
+        if (Number.isNaN(Date.parse(createdAt))) throw new DataError('createdAt 时间无效', 'invalid_input')
+        const likeCount = seedPost.likeCount ?? 0
+        if (!Number.isInteger(likeCount) || likeCount < 0) throw new DataError(POST_INVALID, 'invalid_input')
+        const post: Post = {
+          id: seedPost.id ?? newId(),
+          authorId: seedPost.visitorId,
+          ...fields,
+          likeCount,
+          isDemo: seedPost.isDemo ?? false,
+          createdAt,
+        }
+        posts.set(post.id, post)
+        createdPosts.push(postView(post, seedPost.visitorId))
+      }
+      return { visitors: createdVisitors, signals: createdSignals, posts: createdPosts }
     },
   }
 }

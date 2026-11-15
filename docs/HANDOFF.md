@@ -2,31 +2,27 @@
 
 > 新会话只需读：本文件 + docs/STATUS.md 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
-## 当前位置（2026-11-14 更新）
-- **M3-6 已完成并提交**（搜索任意地点），含平台验证后的一处修正（地理编码兜底区分「搜不到」与「不可用」）。本地四道全绿，code 与 design 审查及复审都可合并。
-- **M3-5 的 Qoder 验证全部通过**：DELETE 可用（204），boolean 列正常，无 429。房间接口偏慢（2.2–3.4 秒）已并入 M4-1，用户同意不提前。
-- **M3-6 的 Qoder 验证**：`AMAP_KEY` 已配、搜地名与门牌地址、位置准确、Key 未外泄、`dev: false`、站点私有，都已通过。只剩第 5 项（搜乱码应显示「没找到」）：线上还是旧代码，**待用户更新站点函数后复验**。
-- 下一个小里程碑：M3.5-1 广场骨架与图文（local），用 `/run-milestone M3.5-1` 启动。未 push。
+## 当前位置（2026-11-15 更新）
+- **M3.5-1 已完成并提交**（广场骨架与图文，local）。四道全绿（负责人亲自跑：单测 1312 过 7 跳过；E2E 397 过 3 跳过）。code 复审可合并；design 返工 2 轮，第 2 轮只修封面比例一处，审查员事先说明改完可直接合并，没有再派复审。未 push。
+- M3-6 清单第 5 项（搜乱码显示「没找到」）仍待用户更新站点函数后复验。
+- 下一个小里程碑：M3.5-2 视频帖，用 `/run-milestone M3.5-2` 启动。
 
-## 已完成（M3-6）
-- 契约 DATA §19（§19.4 是实现登记）；决策在 DECISIONS 2026-11-14 后四条。
-- 后端：`searchPlaces(visitorId, query): PlaceHit[]` 两种实现；站点 `POST /api/places/search`（先高德关键字搜索，无结果再地理编码，各 3 秒超时，失败统一 503 `unavailable`）；`sites/functions/geo.mjs` 加 GCJ-02 转 WGS-84；`application` 新参数 `amapKey`，`index.ts` 用 `readAmapKey()` 读 `AMAP_KEY`；`dev=true` 时 health 的 `amap` 多 `keyConfigured`。没有新表。
-- 前端：`PlacePickerBody` 在 site 模式且有访客身份时多一组「更多地点」（回车或点「搜索更多地点」才发请求）；`useOrigin.chooseSearched`、`Origin.source`；`gs.origin` 存 `label`；发起抽屉「从哪里发出」同样可搜；重开抽屉时「最近使用」首位展示当前搜到的地点（`currentSearchedLabel`）。local 模式界面不变。
-- 测试：单测 1228 过 7 跳过；E2E 346 过 2 跳过（负责人亲自复跑）。假后端对 `zxqvjk` 模拟高德地理编码返回 30001。报告 reports/test-2026-11-14.md。假后端 `tests/support/fake-site-server.mjs` 已配假 Key 与进程内假高德，要测失败态用 `page.route` 返回 503 `{ error: { code: 'unavailable', reason } }`。
-- 审查：reviews/code-2026-11-14-m3-6.md 可合并（5 低，低-2/3/4 已修）；reviews/design-2026-11-14-m3-6.md 首轮可合并（3 中 5 低）→ 前端返工 1 轮全改 → 复审可合并。
+## 已完成（M3.5-1）
+- 契约 DATA §20（§20.6 是实现登记）；决策在 DECISIONS 2026-11-14 最后七条。用户定：演示素材用可商用照片加代码插画混合，学 AI、vibe coding 帖用鲜明插画。
+- 后端：`createPost / listPosts / getPost / deletePost`（内存实现）、`seed` 支持帖子、`restoreLocalPosts`、站点适配器把帖子接口转到本机、`ensureDemoPosts(options, store?)`、`clearDemoPosts`、`DEMO_POST_MEDIA`；图片 `ref` 白名单（`idb:<key>` 与 `/demo/plaza/<名>.(webp|svg)`）。
+- 前端：`src/app/plaza/`（列表、筛选、详情轮播、发帖抽屉、压缩、IndexedDB 库 `gs-plaza`）；`/plaza` 与 `/plaza/:postId`；「发帖」是广场标题行的中性按钮，「发起」仍是唯一的橙色主操作；≥768 轻提示按页面取顶距（AppToaster）。素材 22 个在 `public/demo/plaza/`，来源 design/plaza-demo/SOURCES.md。
+- 测试：tests/unit 的 posts.contract、posts.store、demo.posts；tests/e2e/plaza.spec.ts（注意 plaza-controls、plaza-entry 等旧文件测的是「附近」页，名字是历史遗留）、site/site-plaza.spec.ts；素材在 tests/fixtures/plaza/。报告 reports/test-2026-11-14.md 的 M3.5-1 一节。
+- 审查：reviews/code-2026-11-14-m3.5-1.md、reviews/design-2026-11-14-m3.5-1.md（各含「复审」一节）。
 
-## 用户已定（本轮）
-- 不加「搜索由高德提供」字样；不设访客级搜索频控与防抖；全国搜索并支持门牌地址。
-- 风险已告知：没有频控，每次搜索消耗 1–2 次高德配额，配额用完后搜索返回 503，内置地点不受影响。
-
-## 本轮没做的
-- 境外地点坐标偏 170–600m（code 低-1）、内存实现去重分支没有用例（低-5）、design 复审两条遗留：已并入 STATUS 的 M4-1 行。
-- docs/DEPLOY-QODER.md 还不存在（M4-2 由 launch-manager 写），届时要写明「配 `AMAP_KEY` 并冒烟一次搜索」。
-- 搜索历史、拖地图选点、逆地理编码：不做。
+## 本轮没做的（已记进 STATUS 对应行）
+- M3.5-3 前必须改：换城市时对演示帖作者的拉黑会被 `clearDemoPosts` 连带清掉。
+- M3.5-4：`ref` 白名单加站点存储固定前缀；恢复帖子前补本机访客要有明确入口。
+- M4-1：`gaming-2` 换图、城市帖照片是陆家嘴、本机库打开超时时删除误报、读不出尺寸时像素上限不生效、广场没有 `?simulate=error`、删除本机记录失败没有重试。
+- 本轮没有站点改动，所以没有 Qoder 验证清单；用户想在线上看广场，只需重新发布前端（帖子仍只在本机）。
 
 ## 下一步（按顺序）
-1. 用户在 Qoder 里重新部署站点函数（只更新 `sites/functions/`，前端不用重新发布），搜「zxqvjk」应显示「没找到这个地点，换个说法试试」；再搜一次「西湖」确认正常搜索没坏。结果写入 DECISIONS。
-2. M3.5-1 广场骨架与图文（local）。
+1. 用户本地看一眼广场（`pnpm dev`，打开 /plaza），对演示帖的照片、插画、文案有意见就提。
+2. M3.5-2 视频帖（≤60 秒、≤50MB、首帧封面、播放器、演示视频素材；演示媒体总额 15MB，图片已用约 1.9MB）。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。
@@ -36,6 +32,8 @@
 - 成员返工：续接用 SendMessage；升级模型要重开成员并附审查报告路径。成员交付后会再发一条重复的完成通知，核对内容相同即可忽略。
 - 后端改 `application` 的参数或表结构要同步通知 qa（harness `tests/support/site-impl.ts`、假库 `SITE_SCHEMA`）。测试 harness 必须给 `application` 传假 `fetch`，不能真的请求高德。
 - 前端改界面期间不让 qa 跑 E2E；qa 的单测可以与前端并行，code 审查可以在后端交付后就开始。qa 移除断言时要追问原因。
+- 成员改了行为后又补改（字段名、文案）时，要把最终版本同步给 qa 与审查员；中途追加给返工成员的要求，交付时逐条核对有没有做（M3.5-1 漏过一次 webkit 存图）。
+- webkit 的 IndexedDB 存 Blob 会失败：本机二进制一律存 ArrayBuffer 加类型。
 - 派 qa 时写明「命令跑完就收结果，不要挂监视器」。派前端时要它列出 `data-testid` 与会让断言失效的行为变化。
 - 无事务的并发逻辑：让后端交付时附随机调度脚本并做变异检查。
 - 界面范围要先核对入口是否存在。

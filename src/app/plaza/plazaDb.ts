@@ -1,0 +1,105 @@
+/**
+ * 广场本机库（DATA §20.2）：浏览器专属适配文件，以后做 App 时整个替换。
+ * IndexedDB 库 gs-plaza，两张表：
+ * - images：压缩后的图片 { bytes: ArrayBuffer, type }（不存 Blob，见 localMedia.ts），键 = ref 里 'idb:' 之后那段
+ * - posts：自己发的帖子记录 { id, visitorId, post: StoredPost }，按 visitorId 建索引（同一台设备换过身份时互不相干）
+ * 打不开（无痕窗口、被禁用、超时）时一律返回 null，调用方照常可用，只是刷新后不保留。
+ */
+const DB_NAME = 'gs-plaza'
+const DB_VERSION = 1
+const OPEN_TIMEOUT_MS = 3000
+
+export const IMAGES = 'images'
+export const POSTS = 'posts'
+export const BY_VISITOR = 'visitorId'
+
+let opening: Promise<IDBDatabase | null> | null = null
+
+export function openPlazaDb(): Promise<IDBDatabase | null> {
+  if (!opening) {
+    const attempt: Promise<IDBDatabase | null> = new Promise((resolve) => {
+      if (typeof indexedDB === 'undefined') {
+        resolve(null)
+        return
+      }
+      let request: IDBOpenDBRequest
+      try {
+        request = indexedDB.open(DB_NAME, DB_VERSION)
+      } catch {
+        resolve(null)
+        return
+      }
+      // 打不开或超时：这次当作不可用，但不记住失败，下次调用重新打开
+      const forget = () => {
+        if (opening === attempt) opening = null
+      }
+      let timedOut = false
+      const timer = setTimeout(() => {
+        timedOut = true
+        forget()
+        resolve(null)
+      }, OPEN_TIMEOUT_MS)
+      request.onupgradeneeded = () => {
+        const db = request.result
+        if (!db.objectStoreNames.contains(IMAGES)) db.createObjectStore(IMAGES)
+        if (!db.objectStoreNames.contains(POSTS)) {
+          db.createObjectStore(POSTS, { keyPath: 'id' }).createIndex(BY_VISITOR, BY_VISITOR)
+        }
+      }
+      request.onsuccess = () => {
+        clearTimeout(timer)
+        const db = request.result
+        // 超时之后才打开的连接没人用，关掉
+        if (timedOut) {
+          db.close()
+          return
+        }
+        // 连接关了（别的标签页升级库时让路、浏览器自己收回）就忘掉它，下次调用重新打开
+        db.onversionchange = () => {
+          db.close()
+          forget()
+        }
+        db.onclose = forget
+        resolve(db)
+      }
+      request.onerror = () => {
+        clearTimeout(timer)
+        forget()
+        resolve(null)
+      }
+    })
+    opening = attempt
+  }
+  return opening
+}
+
+/**
+ * 一次事务：body 里发出请求，事务完成后 resolve 最后一个请求的结果；任何失败都 reject（调用方决定是否当作不可用）。
+ */
+export function runTx<T>(
+  db: IDBDatabase,
+  stores: string | string[],
+  mode: IDBTransactionMode,
+  body: (tx: IDBTransaction) => IDBRequest<T> | void,
+): Promise<T | undefined> {
+  return new Promise((resolve, reject) => {
+    let tx: IDBTransaction
+    try {
+      tx = db.transaction(stores, mode)
+    } catch (error) {
+      reject(error)
+      return
+    }
+    let request: IDBRequest<T> | void
+    try {
+      request = body(tx)
+    } catch (error) {
+      tx.abort()
+      reject(error)
+      return
+    }
+    tx.oncomplete = () => resolve(request ? request.result : undefined)
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error)
+  })
+}

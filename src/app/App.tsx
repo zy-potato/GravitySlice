@@ -4,11 +4,13 @@ import { NearbyPage } from '@/app/nearby/NearbyPage'
 import { MePage } from '@/app/me/MePage'
 import { MeetRoomRoute } from '@/app/meet/MeetRoomPage'
 import { MessagesPage } from '@/app/messages/MessagesPage'
-import { PlazaPlaceholder } from '@/app/placeholder/PlaceholderPage'
+import { PlazaPage } from '@/app/plaza/PlazaPage'
+import { PostDetailPage } from '@/app/plaza/PostDetailPage'
 import { AppRoot } from '@/app/shell/AppRoot'
 
 /**
- * 路由（PRODUCT §7）：`/` 附近、`/plaza` 广场、`/messages` 消息、`/me` 我的、`/meet/:roomId` 接头房间（DATA §15.3）；
+ * 路由（PRODUCT §7）：`/` 附近、`/plaza` 广场、`/plaza/:postId` 帖子详情（DATA §20.5）、`/messages` 消息、`/me` 我的、
+ * `/meet/:roomId` 接头房间（DATA §15.3）；
  * `/design` 内部规范页不走外壳。
  * 新访客打开四个页面中的任何一页都先看到首屏，进入后停在原本要去的那一页；未知路径不论有没有访客都立即回到 `/`。
  */
@@ -21,7 +23,8 @@ export function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
         <Route element={<AppRoot />}>
           <Route index element={<NearbyPage />} />
-          <Route path="plaza" element={<PlazaPlaceholder />} />
+          <Route path="plaza" element={<PlazaPage />} />
+          <Route path="plaza/:postId" element={<PostDetailPage />} />
           <Route path="messages" element={<MessagesPage />} />
           <Route path="meet/:roomId" element={<MeetRoomRoute />} />
           <Route path="me" element={<MePage />} />

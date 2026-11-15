@@ -67,7 +67,7 @@ export function RightRail() {
 
       <RailSection id="rail-demo" title="演示模式">
         <p className="rounded-card bg-surface px-4 py-3 text-xs text-text-secondary text-pretty">
-          标着「演示」的信号是为这台设备生成的示例，别人看不到。不想看的话，在附近页最下面关掉。
+          标着「演示」的信号和帖子是为这台设备生成的示例，别人看不到。不想看的话，在附近页或广场最下面关掉。
         </p>
       </RailSection>
     </aside>

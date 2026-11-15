@@ -245,6 +245,17 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     if (visitor) await syncDemoVisitor(visitor)
   }
 
+  /** 帖子只在本机：本机 store 不认得这位站点访客时，先从站点补资料，仍不行就按同一 id 在本机建一条 */
+  async function ensureLocalAuthor(visitorId: string): Promise<void> {
+    if ((await demo.getVisitor(visitorId)) !== null) return
+    try {
+      await ensureDemoViewer(visitorId)
+    } catch {
+      // 站点取不到也不挡发帖
+    }
+    if ((await demo.getVisitor(visitorId)) === null) await demo.ensureVisitor({ id: visitorId })
+  }
+
   /** 把服务端的本人资料同步进 demo（演示信号查询与演示伙伴要用）；失败不影响结果 */
   async function syncDemoVisitor(visitor: Visitor): Promise<void> {
     try {
@@ -483,6 +494,24 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
 
     // ---- 地点搜索（DATA §19）：直接走站点，不经本机演示库；搜索词只进 POST 体，不进 URL。
     // 站点 503 的响应体是约定形状 { code: 'unavailable' }，经 errorFromResponse 原样还原成 code unavailable
+    // ---- 广场帖子（DATA §20，M3.5-1）：本轮全部走本机实现；site 模式的访客先补进本机 store
+    async createPost(visitorId, input) {
+      await ensureLocalAuthor(visitorId)
+      return demo.createPost(visitorId, input)
+    },
+    async listPosts(viewerId, query) {
+      await ensureLocalAuthor(viewerId)
+      return demo.listPosts(viewerId, query)
+    },
+    async getPost(viewerId, postId) {
+      await ensureLocalAuthor(viewerId)
+      return demo.getPost(viewerId, postId)
+    },
+    async deletePost(visitorId, postId) {
+      await ensureLocalAuthor(visitorId)
+      return demo.deletePost(visitorId, postId)
+    },
+
     async searchPlaces(visitorId, query) {
       const { items } = await call<{ items: unknown }>('POST', '/places/search', { as: visitorId, body: { q: query } })
       if (!Array.isArray(items)) throw new DataError(REASON.network, 'network')

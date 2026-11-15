@@ -1259,3 +1259,118 @@ searchPlaces(visitorId: string, query: string): PlaceHit[]
 - 顺序：身份（401）→ 读体 → 搜索词校验（400）→ Key 未配置（503，不发上游请求）→ 上游。地理编码兜底的宽松判定在 `amapGet(…, { lenient: true })` 与 `amapServiceFailure(infocode)`（`/^[14]\d{4}$/`，数字或字符串都认）；错误码分段依据 lbs.amap.com/api/webservice/guide/tools/info（10001–10045 Key/权限/配额/QPS/服务状态，20000–20012 与 20800–20803 请求/内容/路线，300xx 引擎，40000–40003 余额/围栏/服务到期）。内存实现：访客不存在 → `unauthorized`（文案同站点 401）→ 搜索词校验。上游的任何失败都在 `amapGet` 内捕获后换成 503 `unavailable`，原始错误（可能含带 Key 的 URL）不外传、不进 `console.error`。
 - `application({ amapKey })` 缺省 `''`；`index.ts` 传 `Deno.env.get('AMAP_KEY') ?? ''`。站点适配器：逐条校验结果（`id`/`name` 非空字符串、`detail` 字符串、`lat`/`lng` 合法），不合格丢弃，合格的再吸附一次 100m（低-4）；`index.ts` 读 `AMAP_KEY` 包 try/catch，抛错按未配置（低-2）；503 的约定形状响应体原样还原为 `code: 'unavailable'`；非约定形状的 503（平台网关页）仍按 §13.1 归 `network`。
 - 新增常量（两种实现一致）：`PLACE_QUERY_MAX = 40`、`PLACE_HITS_MAX = 10`；`store.ts` 另有 `PLACE_NAME_MAX = 40`、`PLACE_DETAIL_MAX = 60`。
+
+## 20. M3.5-1 接口契约：广场帖子（图文，local）（2026-11-14，负责人）
+
+> 范围：CHANGES 变更 4 的图文部分，只做本机实现。帖子接口进 `DataStore` 与 `DataApi`；site 模式下这组接口本轮全部走本机实现（M3.5-4 换成站点）。
+> **不做**：视频（M3.5-2）；同感、评论、收藏、分享、举报帖子、转成信号、发帖频控、敏感词（M3.5-3）；站点表与媒体上传（M3.5-4）；不发布站点、不 push。
+
+### 20.1 类型与接口（backend；同步进 §2 的 `DataStore` 与 §11.1 的 `DataApi`）
+
+```ts
+interface PostImage {
+  ref: string      // 不透明引用，1–200 字。演示图是静态路径（'/demo/plaza/…'）；本机图是 'idb:<key>'；站点以后是存储地址
+  width: number    // 压缩后的像素宽高，整数 1–4096；界面用它预留占位，瀑布流不跳动
+  height: number
+}
+interface PostView {
+  id: string
+  author: VisitorPublic
+  text: string               // 去首尾空白后 0–1000 字
+  images: PostImage[]        // 0–9 张，顺序即展示顺序，第一张是封面
+  slice: SliceKey | null
+  cityId: string | null      // 内置城市 id；null = 没附地点
+  placeId: string | null     // 内置地点 id（给 M3.5-3 转成信号预填用）；有它时 cityId 必为该地点的城市
+  placeLabel: string | null  // 展示用：'上海 · 人民广场' 或 '上海'；null = 没附地点
+  likeCount: number          // 本轮只读：演示帖带预置值，自己发的为 0（同感在 M3.5-3）
+  isDemo: boolean
+  isMine: boolean
+  createdAt: string
+}
+interface CreatePostInput {
+  text?: string
+  images?: PostImage[]
+  slice?: SliceKey | null
+  cityId?: string | null
+  placeId?: string | null
+}
+interface PostQuery {
+  cityId?: string | null     // 缺省或 null = 全部城市
+  slice?: SliceKey | null    // 缺省或 null = 全部切片
+  sort?: 'latest' | 'hot'    // 缺省 'latest'
+  cursor?: string | null
+}
+interface PostPage { items: PostView[]; nextCursor: string | null }
+
+createPost(visitorId: string, input: CreatePostInput): PostView
+listPosts(viewerId: string, query?: PostQuery): PostPage
+getPost(viewerId: string, postId: string): PostView | null
+deletePost(visitorId: string, postId: string): void
+```
+
+- **校验**（`invalid_input`，文案括号内）：文字与图片都没有（`写点什么，或者加一张图`）；文字超 1000 字（`最多 1000 字`）；图片超 9 张（`最多 9 张图`）；`ref`、宽高不合规或 `slice`、`cityId`、`placeId` 不存在（`内容有误，换一个再试`）。给了 `placeId` 而没给 `cityId` 时自动补上；两者矛盾按 `placeId` 为准。访客不存在 → `unauthorized`。
+- **排序**：`latest` 按 `createdAt` 降序，再按 `id`；`hot` 按 `likeCount` 降序，再按 `createdAt` 降序。排序不区分演示与真实。
+- **分页**：每页 `POSTS_PAGE_SIZE = 60`。内存实现本轮一页放完，`nextCursor` 恒为 `null`；保留字段是为站点实现不改契约。
+- **可见性**：与作者之间存在拉黑（任一方向）的帖子不出现在 `listPosts`，`getPost` 返回 `null`。`getPost` 找不到返回 `null`，不抛错。
+- **删除**：只能删自己的；别人的或不存在的一律 `not_found`（不泄露是否存在）。演示帖不能删。
+- **红线**：帖子不存、不返回任何坐标；地点只有内置城市与内置地点的 id 和名称。`PostView`、`PostImage`、`PostPage` 加进 `ViewsContainNoCoordinates`。`ref` 走白名单（code 审查 M-1，2026-11-14）：整串匹配 `/^idb:[A-Za-z0-9_-]{1,64}$/` 或 `/^\/demo\/plaza\/[a-z0-9-]+\.(webp|svg)$/`，且不超过 200 字；`data:`、`blob:`、`javascript:`、任何第三方地址都不收，不合规按上面的 `内容有误` 处理。M3.5-4 接站点存储时在白名单里加站点存储的固定前缀，不放开成任意地址。
+- **不过敏感词、不频控**：M3.5-3 一起加。
+
+### 20.2 本机保留（backend 提供恢复入口，frontend 负责存取）
+
+- 自己发的帖子刷新后保留。`src/data` 不碰 IndexedDB：
+  - backend：`SeedInput` 增加 `posts?: SeedPostInput[]`（`id?`、`visitorId`、`text`、`images`、`slice`、`cityId`、`placeId`、`likeCount?`、`isDemo?`、`createdAt?`；同 id 已存在则跳过，绕过文字以外的业务限制但保留结构校验），`SeedResult` 增加 `posts: PostView[]`。`src/data/index.ts` 导出 `restoreLocalPosts(visitorId: string, records: StoredPost[]): PostView[]`，内部调本机 store 的 `seed`，只接受 `isDemo` 为假、作者是 `visitorId` 的记录，其余丢弃。`StoredPost` = `Pick<PostView, 'id' | 'text' | 'images' | 'slice' | 'cityId' | 'placeId' | 'createdAt'>`。
+  - frontend：适配文件（放 `src/app/plaza/`）用 IndexedDB 存两样东西：压缩后的图片（键即 `ref` 里的 key）与 `StoredPost` 记录（按访客 id 分开）。`createPost` 成功后写入；访客就绪后读出并调 `restoreLocalPosts`；`deletePost` 成功后删记录与图片。IndexedDB 不可用（无痕窗口等）时照常发帖，只是刷新后不保留，界面给一句说明，不报错。
+- 图片只存在访客本机，只有自己看得到。发帖界面要有一句大白话说明（沿用 `LocalOnlyNote` 的口径）。
+
+### 20.3 演示帖（backend，`src/demo/posts.ts`，平台无关）
+
+- `ensureDemoPosts({ cityId, now? }, store?)`（界面不能直接拿 store，所以 store 在后且有缺省）：幂等，同一 `cityId` 重复调用结果一致；换城市时先清掉旧的演示帖再建。生成 16 条，全部 `isDemo: true`，作者是带 `isDemo` 的演示访客（可复用演示信号的代号生成，不要求是同一批人）。
+- 分布：12 条在 `cityId` 所在城市（`cityId` 为 `null` 时用上海），其中约一半附内置地点、一半只附城市；4 条在其他城市。六个切片各至少 2 条，另有 4 条不关联切片（学 AI、vibecoding 等）。`createdAt` 分布在过去 72 小时内，`likeCount` 3–480 且不与时间同序（让「最新」「最热」排出来明显不同）。纯文字或单图合计至少 3 条，其中至少 1 条纯文字；至少 4 条多图（2–4 张）。「最新」与「最热」在本城筛选和全部城市下首条都不同。
+- 文案要像真人随手发的，口语、具体、不带营销腔；不出现真实人名、联系方式、门牌。
+- 图片只引用 §20.4 的清单，常量放 `src/demo/post-media.ts`，每张图最多用一次。
+- 「隐藏演示数据」开关（`gs.demoHidden`）同样管帖子：backend 提供 `clearDemoPosts(store)`，由前端调用。
+
+### 20.4 演示素材清单（frontend 产出文件，backend 按此引用；合计 ≤4MB，单张 ≤220KB）
+
+目录 `public/demo/plaza/`。照片为 WebP（质量约 78），插画为 SVG（代码绘制，色彩鲜明，深浅色下都能看）。尺寸必须与下表一致：竖 960×1280，方 1080×1080，横 1280×960。
+
+| 文件 | 尺寸 | 内容 |
+| --- | --- | --- |
+| coffee-1.webp、coffee-2.webp | 竖、方 | 咖啡馆、手冲或拿铁 |
+| coffee-3.webp | 横 | 窗边座位 |
+| meal-1.webp、meal-2.webp、meal-3.webp | 竖、方、竖 | 家常馆子、火锅或面 |
+| basketball-1.webp、basketball-2.webp | 竖、横 | 街头球场 |
+| badminton-1.webp、badminton-2.webp | 方、竖 | 羽毛球馆、球拍与球 |
+| walk-1.webp、walk-2.webp、walk-3.webp | 竖、竖、横 | 小区、公园、傍晚街道 |
+| gaming-1.webp、gaming-2.webp | 横、方 | 手机或桌面游戏、手柄 |
+| city-1.webp、city-2.webp | 竖、方 | 城市街景、夜景 |
+| ai-study-1.svg、ai-study-2.svg | 竖、方 | 插画：学 AI 的笔记、卡片 |
+| vibecoding-1.svg、vibecoding-2.svg | 竖、横 | 插画：vibe coding、终端与编辑器 |
+| weekend-1.svg | 方 | 插画：周末计划清单 |
+
+- 照片来源只用明确可商用且不要求署名的（Unsplash、Pexels 许可）；照片里不出现可辨认的人脸正面特写、车牌、商标特写。逐张来源（地址、作者、下载日期、许可）记在 `design/plaza-demo/SOURCES.md`。
+- 下载不到合适照片的条目，用同名 `.webp` 的插画风图片顶上并在 SOURCES.md 注明；文件名与尺寸不变。
+
+### 20.5 界面调用约定（frontend）
+
+- 路由：`/plaza` 列表；`/plaza/:postId` 详情（电脑宽度可以是覆盖层，但地址要能直接打开和分享）。
+- 筛选：城市默认是当前原点所在城市（按 §10.3 的同城判定；没有则「全部」），切片默认全部，排序默认最新。换筛选即重新 `listPosts`。
+- 发帖：入口在广场页；选图 → 浏览器内压缩（长边 ≤1600px，WebP，不支持时 JPEG；只收 `image/jpeg`、`image/png`、`image/webp`、`image/heic` 能解码的，单张原图 ≤20MB）→ 预览、删除、调整顺序 → 配文、可选切片与地点（内置城市或内置地点）→ 发布。从点「发帖」到在列表里看到自己的帖子不超过 3 步。压缩与 IndexedDB 是浏览器专属，放 `src/app/plaza/` 的适配文件里，不进 `src/data`、`src/lib`。
+- `ref` 的解析集中在一处：`idb:` 开头的从 IndexedDB 取出转成对象地址（用完释放），其余当作普通地址。取不到时显示占位，不报错。
+- 卡片：封面（按 `width/height` 预留比例，极端比例裁到 3:4–4:3 之间）、首行文字、头像与代号、`likeCount`（只展示，不可点）、「演示」徽章。纯文字帖用文字卡片，不放假封面。
+- 详情：图片轮播（手势、键盘左右键、页码）、正文、作者、切片与地点、时间；自己的帖子有「删除」（二次确认）。互动按钮本轮不出现，不放不能点的占位。
+- 演示帖：访客进入且未隐藏演示数据时调 `ensureDemoPosts`；「显示演示信号」开关的文案如需改成同时涵盖帖子，由前端在 DESIGN.md 定。
+- site 模式：广场照常可用，帖子只在本机；页面上说明「广场内容暂时只存在这台设备上」。
+
+### 20.6 实现登记（2026-11-14，交付后负责人确认）
+
+- **导出**：`src/data` 导出 §20.1 的类型、`StoredPost`、`SeedPostInput`，常量 `POSTS_PAGE_SIZE=60`、`POST_TEXT_MAX=1000`、`POST_IMAGES_MAX=9`、`POST_IMAGE_SIDE_MAX=4096`、`POST_REF_MAX=200`，函数 `restoreLocalPosts`。`src/demo` 导出 `ensureDemoPosts`、`clearDemoPosts(store?)`、`DEMO_POST_MEDIA`。
+- **演示帖**：`ensureDemoPosts` 返回 `{ cityId, postIds, visitorIds }`；帖子 id 形如 `demo-p-<cityId>-<i>`，作者 id 形如 `demo-pv-<cityId>-<i>`（12 位作者）。`cityId` 为 `null` 或不认识时用上海。
+- **`prune`**：入参加 `postIds?: string[]`；传 `visitorIds` 时连带删这些访客的帖子。
+- **`seed` 的帖子**：保留图片、切片、地点、文字长度、`likeCount`、`createdAt` 的结构校验，作者必须已存在；同 id 已存在不重建，但其视图仍放进 `SeedResult.posts`（让 `restoreLocalPosts` 重复调用结果不变）。
+- **`restoreLocalPosts`**：丢弃演示记录、作者不是传入者的记录、`id` 不合规的（非字符串、空、超 64 位、以 `demo-` 开头）、`createdAt` 不合规的（非严格 ISO、晚于当前 24 小时以上）；单条不合规只丢那条；访客在本机不存在时返回 `[]`。
+- **site 模式**：四个帖子接口全部转到本机实现。本机 store 里没有这位访客时，适配器先向站点读一次 `GET /visitors/:id` 把代号与头像补进本机（只读、不带帖子内容，读不到就用同一 id 兜底建一条），本机已有时零请求。前端恢复前先调一次帖子接口触发这一步（`src/app/plaza/localPosts.ts` 的 `ensureLocalAuthor`）；M3.5-4 给一个明确入口。
+- **本机存储**（frontend，`src/app/plaza/`）：IndexedDB 库 `gs-plaza`，图片存 `{ bytes: ArrayBuffer, type }`（webkit 存 Blob 会失败），读取兼容旧的 Blob。发帖先 `createPost`，成功后图片与记录在同一个读写事务里落盘，失败则整体不保留并提示；删除时记录与图片同一事务；孤儿图片清理的读与删在同一事务，有任何一条记录读不懂就整轮跳过。解码前超过 5000 万像素的图直接挡掉。
+- **界面与契约的出入（已接受）**：调整顺序不做拖拽，用「往前挪 / 往后挪 / 设为封面」；≥768 的列数是平板 3 列、1024–1279 两列、≥1280 三列。
+- **演示素材**：22 个文件（17 张 Unsplash 照片 + 5 张 SVG），约 1.9MB。

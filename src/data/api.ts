@@ -32,5 +32,9 @@ export function createLocalApi(store: DataStore): DataApi {
     listBuddies: async (...a) => store.listBuddies(...a),
     removeBuddy: async (...a) => store.removeBuddy(...a),
     searchPlaces: async (...a) => store.searchPlaces(...a),
+    createPost: async (...a) => store.createPost(...a),
+    listPosts: async (...a) => store.listPosts(...a),
+    getPost: async (...a) => store.getPost(...a),
+    deletePost: async (...a) => store.deletePost(...a),
   }
 }

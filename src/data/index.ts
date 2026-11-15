@@ -1,5 +1,5 @@
 import { createLocalApi, type DataApi } from './api'
-import { createMemoryStore } from './store'
+import { createMemoryStore, type PostView, type StoredPost } from './store'
 
 export * from './store'
 export * from './api'
@@ -44,4 +44,49 @@ export const data: DataApi = {
   listBuddies: (...a) => current.listBuddies(...a),
   removeBuddy: (...a) => current.removeBuddy(...a),
   searchPlaces: (...a) => current.searchPlaces(...a),
+  createPost: (...a) => current.createPost(...a),
+  listPosts: (...a) => current.listPosts(...a),
+  getPost: (...a) => current.getPost(...a),
+  deletePost: (...a) => current.deletePost(...a),
+}
+
+const RESTORED_ID_MAX = 64
+/** 本机时钟回拨、跨设备时差的容忍度；再往后的 createdAt 视为写坏 */
+const RESTORED_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000
+
+/** id：非空字符串、有长度上限、不冒充演示帖（demo- 开头会顶掉演示帖，换城市时又被当演示帖清掉） */
+function isRestorableId(id: unknown): id is string {
+  return typeof id === 'string' && id.length >= 1 && id.length <= RESTORED_ID_MAX && !id.startsWith('demo-')
+}
+
+/** createdAt：必须是 store 自己写出的 ISO 形式（与 toISOString 往返一致，排序按字符串才对），且不在太远的未来 */
+function isRestorableCreatedAt(createdAt: unknown): createdAt is string {
+  if (typeof createdAt !== 'string') return false
+  const ms = Date.parse(createdAt)
+  if (Number.isNaN(ms) || new Date(ms).toISOString() !== createdAt) return false
+  return ms <= Date.now() + RESTORED_FUTURE_SKEW_MS
+}
+
+/**
+ * 刷新后把本机保留的帖子恢复进本机 store（DATA §20.2）。只接受 isDemo 为假、作者是 visitorId 的记录；
+ * 访客在本机 store 里不存在时返回空数组；单条结构不合规（含 id、createdAt 格式）则丢弃，不影响其余。
+ */
+export function restoreLocalPosts(visitorId: string, records: StoredPost[]): PostView[] {
+  if (store.getVisitor(visitorId) === null) return []
+  const restored: PostView[] = []
+  for (const record of records) {
+    if (typeof record !== 'object' || record === null) continue
+    if ((record as { isDemo?: unknown }).isDemo === true) continue
+    const author = (record as { visitorId?: unknown }).visitorId
+    if (author !== undefined && author !== visitorId) continue
+    if (!isRestorableId(record.id) || !isRestorableCreatedAt(record.createdAt)) continue
+    try {
+      const { id, text, images, slice, cityId, placeId, createdAt } = record
+      const result = store.seed({ posts: [{ id, visitorId, text, images, slice, cityId, placeId, createdAt, isDemo: false }] })
+      restored.push(...result.posts)
+    } catch {
+      // 坏记录丢弃
+    }
+  }
+  return restored
 }

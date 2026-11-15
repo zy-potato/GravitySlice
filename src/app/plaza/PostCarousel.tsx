@@ -1,0 +1,130 @@
+import { useRef, useState, type KeyboardEvent } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { useReducedMotion } from 'motion/react'
+import { clsx as cx } from 'clsx'
+import type { PostImage } from '@/data'
+import { MediaBadge } from '@/app/plaza/PostCard'
+import { coverRatio } from '@/app/plaza/postLayout'
+import { PostPicture } from '@/app/plaza/PostPicture'
+
+/**
+ * 详情页图片轮播（DATA §20.5）：原生横向滚动 + scroll-snap，手势、惯性、回弹都交给浏览器。
+ * - 容器比例按第一张图（收进 3:4–4:3），最高 70dvh；其余图完整显示（contain）在 `--subtle` 底上
+ * - 键盘：轮播本身可聚焦，←/→ 翻页；有鼠标的设备两侧有翻页按钮
+ * - 页码：右上角「2/4」+ 图下圆点；读屏由一个 sr-only 状态播报「第 2 / 4 张」
+ */
+export function PostCarousel({ images, label }: { images: readonly PostImage[]; label: string }) {
+  const reduceMotion = useReducedMotion()
+  const scroller = useRef<HTMLDivElement>(null)
+  const [index, setIndex] = useState(0)
+  const count = images.length
+  const first = images[0]
+  if (!first) return null
+
+  function go(next: number) {
+    const el = scroller.current
+    if (!el) return
+    const target = Math.max(0, Math.min(count - 1, next))
+    el.scrollTo({ left: target * el.clientWidth, behavior: reduceMotion ? 'auto' : 'smooth' })
+  }
+
+  function onScroll() {
+    const el = scroller.current
+    if (!el || el.clientWidth === 0) return
+    const next = Math.round(el.scrollLeft / el.clientWidth)
+    if (next !== index) setIndex(Math.max(0, Math.min(count - 1, next)))
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'ArrowRight') go(index + 1)
+    else if (event.key === 'ArrowLeft') go(index - 1)
+    else if (event.key === 'Home') go(0)
+    else if (event.key === 'End') go(count - 1)
+    else return
+    event.preventDefault()
+  }
+
+  const multi = count > 1
+  const navButton =
+    'focus-ring absolute top-1/2 hidden size-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/45 text-white transition-[opacity,transform] duration-micro ease-soft active:scale-[0.97] [@media(hover:hover)]:flex'
+
+  return (
+    <section aria-roledescription="轮播" aria-label={label} data-testid="post-carousel" className="relative">
+      <div className="relative overflow-hidden bg-subtle md:rounded-card">
+        <div
+          ref={scroller}
+          // 通用 div 起不了名字，给个 group 角色，读屏才会念出「左右方向键翻页」
+          role={multi ? 'group' : undefined}
+          tabIndex={multi ? 0 : undefined}
+          aria-label={multi ? `图片，共 ${count} 张，左右方向键翻页` : undefined}
+          onScroll={multi ? onScroll : undefined}
+          onKeyDown={multi ? onKeyDown : undefined}
+          className={cx(
+            'flex max-h-[70dvh] w-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain outline-none',
+            '[-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+            'focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-inset',
+          )}
+          style={{ aspectRatio: String(coverRatio(first)) }}
+        >
+          {images.map((image, i) => (
+            <div
+              key={`${image.ref}-${i}`}
+              role="group"
+              aria-roledescription="图片"
+              aria-label={`第 ${i + 1} / ${count} 张`}
+              data-testid="post-slide"
+              className="h-full w-full shrink-0 snap-center snap-always"
+            >
+              <PostPicture image={image} alt={`图片 ${i + 1} / ${count}`} fit="contain" eager={i === 0} />
+            </div>
+          ))}
+        </div>
+        {multi ? (
+          <>
+            <MediaBadge className="pointer-events-none absolute top-3 right-3 tnum">
+              <span aria-hidden data-testid="post-carousel-page">
+                {index + 1}/{count}
+              </span>
+            </MediaBadge>
+            <button
+              type="button"
+              aria-label="上一张"
+              tabIndex={-1}
+              onClick={() => go(index - 1)}
+              className={cx(navButton, 'left-3', index === 0 && 'pointer-events-none opacity-0!')}
+            >
+              <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
+            </button>
+            <button
+              type="button"
+              aria-label="下一张"
+              tabIndex={-1}
+              onClick={() => go(index + 1)}
+              className={cx(navButton, 'right-3', index === count - 1 && 'pointer-events-none opacity-0!')}
+            >
+              <ChevronRight size={20} strokeWidth={1.5} aria-hidden />
+            </button>
+          </>
+        ) : null}
+      </div>
+      {multi ? (
+        <>
+          <div aria-hidden className="mt-3 flex justify-center gap-1.5">
+            {images.map((image, i) => (
+              <span
+                key={`${image.ref}-${i}`}
+                className={cx(
+                  'size-1.5 rounded-full transition-colors duration-micro',
+                  i === index ? 'bg-text' : 'bg-line-strong',
+                )}
+              />
+            ))}
+          </div>
+          <p role="status" className="sr-only">
+            第 {index + 1} / {count} 张
+          </p>
+        </>
+      ) : null}
+    </section>
+  )
+}

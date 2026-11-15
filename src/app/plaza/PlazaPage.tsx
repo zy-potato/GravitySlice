@@ -1,0 +1,273 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { CloudOff, ImagePlus, Images } from 'lucide-react'
+import { toast } from 'sonner'
+import { DataError, data, type PostView } from '@/data'
+import { findCity } from '@/lib/places'
+import { useDataMode } from '@/app/dataMode'
+import { storage } from '@/app/storage'
+import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import { PlazaFilters } from '@/app/plaza/PlazaFilters'
+import { PostComposer } from '@/app/plaza/PostComposer'
+import { PostFeed, PostFeedSkeleton } from '@/app/plaza/PostCard'
+import { listKey, plazaSession, syncDemoPosts, type PlazaFilters as Filters } from '@/app/plaza/plazaSession'
+import { useShell } from '@/app/shell/ShellContext'
+import { Button } from '@/components/Button'
+import { EmptyState } from '@/components/EmptyState'
+import { PageHeader } from '@/components/PageHeader'
+import { SwitchRow } from '@/components/SwitchRow'
+import { sliceMeta } from '@/components/slices'
+
+type Feed = { status: 'loading' } | { status: 'error'; reason: string } | { status: 'ready'; items: PostView[] }
+
+/** 换筛选后约 300ms 新结果还没到，才把旧列表换成骨架（本机几乎同步，不闪） */
+const SLOW_MS = 300
+
+function reasonOf(error: unknown): string {
+  return error instanceof DataError ? error.reason : '网络开小差了，请稍后重试'
+}
+
+function cardOf(postId: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-testid="post-card"][data-post-id="${CSS.escape(postId)}"]`)
+}
+
+/**
+ * 广场（`/plaza`，DATA §20.5）：图文帖子列表。手机双列瀑布流、≥768 卡片网格（PostFeed）；
+ * 城市 / 话题 / 最新最热筛选；「发帖」在标题行右侧（中性按钮，和外壳的「发起」信号分开，见 DESIGN §8.1）。
+ * 帖子与图片本轮只在本机（local 与 site 模式都是），site 模式页面上说明一句。
+ */
+export function PlazaPage() {
+  const { visitorId, location } = useShell()
+  const mode = useDataMode()
+  const originCityId = location.origin?.city?.id ?? null
+
+  const [filters, setFilters] = useState<Filters>(
+    () => plazaSession.filters ?? { cityId: originCityId, slice: null, sort: 'latest' },
+  )
+  const [cityTouched, setCityTouched] = useState(plazaSession.cityTouched)
+  // 城市默认跟着原点走（原点晚到、或在别处换了位置）；用户自己选过城市就不再跟
+  const [seenOriginCity, setSeenOriginCity] = useState(originCityId)
+  if (seenOriginCity !== originCityId) {
+    setSeenOriginCity(originCityId)
+    if (!cityTouched) setFilters((prev) => ({ ...prev, cityId: originCityId }))
+  }
+  useEffect(() => {
+    plazaSession.filters = filters
+    plazaSession.cityTouched = cityTouched
+  }, [filters, cityTouched])
+
+  const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
+  const key = listKey(filters, demoHidden)
+  const [feed, setFeed] = useState<Feed>(() =>
+    plazaSession.lastList?.key === key ? { status: 'ready', items: plazaSession.lastList.items } : { status: 'loading' },
+  )
+  const [reloadTick, setReloadTick] = useState(0)
+  const [freshId, setFreshId] = useState<string | null>(null)
+  const [composeOpen, setComposeOpen] = useState(false)
+  /** 发布成功后关抽屉，焦点交给新帖子的卡片 */
+  const focusAfterPublish = useRef<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    const slow = setTimeout(() => {
+      if (alive) setFeed({ status: 'loading' })
+    }, SLOW_MS)
+    restoreLocalPostsOnce(visitorId)
+      .then(() => {
+        syncDemoPosts(originCityId, demoHidden)
+        return data.listPosts(visitorId, { cityId: filters.cityId, slice: filters.slice, sort: filters.sort })
+      })
+      .then(
+        (page) => {
+          if (!alive) return
+          plazaSession.lastList = { key, items: page.items }
+          setFeed({ status: 'ready', items: page.items })
+        },
+        (error: unknown) => {
+          if (alive) setFeed({ status: 'error', reason: reasonOf(error) })
+        },
+      )
+      .finally(() => clearTimeout(slow))
+    return () => {
+      alive = false
+      clearTimeout(slow)
+    }
+  }, [visitorId, originCityId, demoHidden, filters.cityId, filters.slice, filters.sort, key, reloadTick])
+
+  // 从详情回来：滚回原来的位置，焦点回到点开的那张卡片（等外壳「换页回顶部」之后再做）
+  const ready = feed.status === 'ready'
+  useEffect(() => {
+    if (!ready || !plazaSession.returnTo) return
+    const frame = requestAnimationFrame(() => {
+      const target = plazaSession.returnTo
+      plazaSession.returnTo = null
+      if (!target) return
+      window.scrollTo(0, target.scrollY)
+      cardOf(target.postId)?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [ready])
+
+  const updateFilters = useCallback((next: Partial<Filters>) => {
+    if ('cityId' in next) setCityTouched(true)
+    setFreshId(null)
+    setFilters((prev) => ({ ...prev, ...next }))
+  }, [])
+
+  function changeDemoShown(shown: boolean) {
+    setDemoHidden(!shown)
+    storage.setDemoHidden(!shown)
+  }
+
+  function openComposer() {
+    // 手机上轻提示浮在底部，会盖住抽屉按钮
+    toast.dismiss()
+    setComposeOpen(true)
+  }
+
+  const rememberOpened = useCallback((postId: string) => {
+    plazaSession.returnTo = { postId, scrollY: window.scrollY }
+  }, [])
+
+  function handlePublished(post: PostView, { savedLocally }: { savedLocally: boolean }) {
+    // 自己的帖子要马上看得到：筛选挡住它就放宽，排序回到最新，回到顶部
+    const next: Filters = { ...filters, sort: 'latest' }
+    if (next.cityId !== null && post.cityId !== next.cityId) {
+      next.cityId = post.cityId
+      setCityTouched(true)
+    }
+    if (next.slice !== null && post.slice !== next.slice) next.slice = null
+    setFilters(next)
+    setFreshId(post.id)
+    setReloadTick((tick) => tick + 1)
+    focusAfterPublish.current = post.id
+    setComposeOpen(false)
+    window.scrollTo(0, 0)
+    toast(savedLocally ? '帖子发好了' : '帖子发好了，但这台设备没存下来，刷新后就没了', { id: 'post-published' })
+  }
+
+  const scopeName = [filters.cityId ? findCity(filters.cityId)?.name : null, filters.slice ? `「${sliceMeta(filters.slice).name}」` : null]
+    .filter(Boolean)
+    .join('的')
+
+  return (
+    <div>
+      <PageHeader title="广场">
+        <Button variant="secondary" className="gap-1.5 px-4" data-testid="plaza-compose" onClick={openComposer}>
+          <ImagePlus size={18} strokeWidth={1.5} aria-hidden />
+          发帖
+        </Button>
+      </PageHeader>
+
+      <div className="px-4 pt-2">
+        {mode === 'site' ? (
+          <p
+            role="note"
+            data-testid="plaza-local-note"
+            className="mb-3 flex items-center gap-2 rounded-card bg-subtle px-3 py-2 text-xs text-text-secondary"
+          >
+            <CloudOff size={16} strokeWidth={1.5} className="shrink-0" aria-hidden />
+            广场内容暂时只存在这台设备上，别人看不到
+          </p>
+        ) : (
+          <p data-testid="plaza-intro" className="mb-4 text-xs text-text-secondary text-pretty">
+            附近的人在分享什么。想一起做，就去「附近」发信号。
+          </p>
+        )}
+
+        <PlazaFilters value={filters} onChange={updateFilters} />
+
+        <p role="status" className="sr-only">
+          {feed.status === 'ready' ? (feed.items.length > 0 ? `共 ${feed.items.length} 篇帖子` : '没有帖子') : ''}
+        </p>
+        <div className="mt-3" aria-busy={feed.status === 'loading'}>
+          {feed.status === 'loading' ? (
+            <PostFeedSkeleton />
+          ) : feed.status === 'error' ? (
+            <div className="rounded-card bg-surface" data-testid="plaza-error">
+              <EmptyState
+                icon={CloudOff}
+                title="广场没加载出来"
+                description={feed.reason}
+                action={
+                  <Button
+                    variant="secondary"
+                    className="px-6"
+                    onClick={() => {
+                      setFeed({ status: 'loading' })
+                      setReloadTick((tick) => tick + 1)
+                    }}
+                  >
+                    重试
+                  </Button>
+                }
+              />
+            </div>
+          ) : feed.items.length === 0 ? (
+            <div className="rounded-card bg-surface" data-testid="plaza-empty">
+              <EmptyState
+                icon={Images}
+                titleClassName="break-keep"
+                title={demoHidden ? '还没有真实的帖子' : scopeName ? `${scopeName}还没有帖子` : '广场还是空的'}
+                description={
+                  demoHidden
+                    ? '演示帖子已隐藏。打开它看看广场长什么样，或者自己发第一篇。'
+                    : scopeName
+                      ? '换个城市或话题看看，或者自己发第一篇。'
+                      : '发第一篇，说说现在在做什么。'
+                }
+                action={
+                  <div className="flex flex-col items-center gap-2">
+                    {demoHidden ? (
+                      <Button variant="secondary" className="px-6" onClick={() => changeDemoShown(true)}>
+                        显示演示帖子
+                      </Button>
+                    ) : scopeName ? (
+                      <Button
+                        variant="secondary"
+                        className="px-6"
+                        onClick={() => updateFilters({ cityId: null, slice: null })}
+                      >
+                        看全部城市和话题
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant={demoHidden || scopeName ? 'text' : 'secondary'}
+                      className="px-6"
+                      onClick={openComposer}
+                    >
+                      发一篇
+                    </Button>
+                  </div>
+                }
+              />
+            </div>
+          ) : (
+            <PostFeed posts={feed.items} freshId={freshId} onOpen={rememberOpened} />
+          )}
+        </div>
+      </div>
+
+      <section className="mt-8 px-4">
+        <div className="overflow-hidden rounded-card bg-surface">
+          <SwitchRow label="显示演示帖子" checked={!demoHidden} onChange={changeDemoShown} />
+        </div>
+        <p className="mt-2 px-4 text-xs text-text-secondary text-pretty">
+          演示帖子只在这台设备上生成，别人看不到。和附近页的「显示演示信号」是同一个开关。
+        </p>
+      </section>
+
+      <PostComposer
+        open={composeOpen}
+        onOpenChange={setComposeOpen}
+        visitorId={visitorId}
+        defaultCityId={originCityId}
+        onPublished={handlePublished}
+        closeFocusTarget={() => {
+          const id = focusAfterPublish.current
+          focusAfterPublish.current = null
+          return id ? cardOf(id) : null
+        }}
+      />
+    </div>
+  )
+}

@@ -15,6 +15,7 @@ import {
 } from '@/app/dataMode'
 import { RECENT_PLACES_MAX, storage } from '@/app/storage'
 import { Welcome } from '@/app/home/Welcome'
+import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { originFromPlace, restoreOrigin, useOrigin } from '@/app/nearby/useOrigin'
 import { AppShell } from '@/app/shell/AppShell'
 import { ComposeDrawer } from '@/app/shell/ComposeDrawer'
@@ -136,6 +137,10 @@ export function AppRoot() {
 
   const me = phase.kind === 'entered' ? phase.me : null
   const visitorId = me?.id ?? null
+  // 自己发过的广场帖子（存在本机 IndexedDB）：访客就绪就开始恢复，广场页取列表前会再等它（DATA §20.2）
+  useEffect(() => {
+    if (visitorId) void restoreLocalPostsOnce(visitorId)
+  }, [visitorId])
   const { state: mySignals, refresh: refreshMySignals, added: addMySignal, end: endMySignal } = useMySignals(visitorId)
   const { state: meetRooms, refresh: refreshMeetRooms, remember: rememberRoom, findRoom: findMeetRoom } = useMeetRooms(visitorId)
   const navigate = useNavigate()

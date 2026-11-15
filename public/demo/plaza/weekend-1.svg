@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080">
+  <title>周末计划清单</title>
+  <rect width="1080" height="1080" fill="#7CC6F2"/>
+  <g stroke="#1D1B19" stroke-width="7" stroke-linecap="round">
+    <line x1="930" y1="70" x2="930" y2="110"/>
+    <line x1="930" y1="290" x2="930" y2="330"/>
+    <line x1="820" y1="200" x2="860" y2="200"/>
+    <line x1="1000" y1="200" x2="1040" y2="200"/>
+    <line x1="852" y1="122" x2="878" y2="148"/>
+    <line x1="982" y1="252" x2="1008" y2="278"/>
+    <line x1="1008" y1="122" x2="982" y2="148"/>
+    <line x1="878" y1="252" x2="852" y2="278"/>
+  </g>
+  <circle cx="930" cy="200" r="62" fill="#FFD23F" stroke="#1D1B19" stroke-width="7"/>
+  <g transform="rotate(-3 540 560)">
+    <rect x="244" y="166" width="620" height="840" rx="44" fill="#1D1B19"/>
+    <rect x="230" y="152" width="620" height="840" rx="44" fill="#E8590C" stroke="#1D1B19" stroke-width="8"/>
+    <rect x="270" y="212" width="540" height="740" rx="24" fill="#FFFFFF" stroke="#1D1B19" stroke-width="6"/>
+    <rect x="420" y="120" width="240" height="90" rx="24" fill="#FFD23F" stroke="#1D1B19" stroke-width="8"/>
+    <circle cx="540" cy="150" r="14" fill="#1D1B19"/>
+    <text x="316" y="318" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="56" font-weight="700" fill="#1D1B19">WEEKEND</text>
+    <rect x="316" y="340" width="150" height="40" rx="20" fill="#5ED3B0" stroke="#1D1B19" stroke-width="5"/>
+    <text x="336" y="370" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="24" font-weight="700" fill="#1D1B19">SAT</text>
+    <rect x="482" y="340" width="150" height="40" rx="20" fill="#FFFFFF" stroke="#1D1B19" stroke-width="5"/>
+    <text x="502" y="370" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="24" font-weight="700" fill="#1D1B19">SUN</text>
+    <g stroke="#1D1B19" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="316" y="430" width="48" height="48" rx="12" fill="#5ED3B0"/>
+      <path d="M328 454 l12 12 l22 -26" fill="none"/>
+      <rect x="316" y="530" width="48" height="48" rx="12" fill="#5ED3B0"/>
+      <path d="M328 554 l12 12 l22 -26" fill="none"/>
+      <rect x="316" y="630" width="48" height="48" rx="12" fill="#FFFFFF"/>
+      <rect x="316" y="730" width="48" height="48" rx="12" fill="#FFFFFF"/>
+      <rect x="316" y="830" width="48" height="48" rx="12" fill="#FFFFFF"/>
+    </g>
+    <g fill="#1D1B19">
+      <rect x="392" y="442" width="230" height="24" rx="12" opacity="0.3"/>
+      <rect x="392" y="542" width="190" height="24" rx="12" opacity="0.3"/>
+      <rect x="392" y="642" width="260" height="24" rx="12"/>
+      <rect x="392" y="742" width="210" height="24" rx="12"/>
+      <rect x="392" y="842" width="160" height="24" rx="12"/>
+    </g>
+    <g stroke="#1D1B19" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M690 436 h44 v26 a22 22 0 0 1 -44 0 Z" fill="#FFF6E8"/>
+      <path d="M734 444 a10 10 0 0 1 0 20" fill="none"/>
+      <circle cx="714" cy="556" r="26" fill="#FB8C3C"/>
+      <path d="M688 556 h52 M714 530 v52" fill="none"/>
+      <path d="M692 650 l22 -8 l22 8 l-10 30 h-24 Z" fill="#FFFFFF"/>
+      <circle cx="714" cy="686" r="9" fill="#FF6B5B"/>
+      <path d="M688 744 h52 a26 26 0 0 1 -52 0 Z" fill="#FFD23F"/>
+      <path d="M700 738 l28 -22 M712 740 l26 -20" fill="none"/>
+      <rect x="690" y="836" width="48" height="36" rx="12" fill="#7CC6F2"/>
+      <path d="M704 854 h10 M709 849 v10" fill="none"/>
+      <circle cx="726" cy="852" r="3" fill="#1D1B19"/>
+    </g>
+  </g>
+</svg>

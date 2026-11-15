@@ -14,13 +14,15 @@ interface NavItem {
   label: string
   /** null =「我的」：图标位放本人头像（DESIGN §5.3），三种宽度一致 */
   icon: LucideIcon | null
+  /** 只在路径完全相同时算当前项；「广场」不是：帖子详情 `/plaza/:postId` 也属于广场 */
+  end: boolean
 }
 
 const NAV: readonly NavItem[] = [
-  { to: '/', label: '附近', icon: Radar },
-  { to: '/plaza', label: '广场', icon: Images },
-  { to: '/messages', label: '消息', icon: MessageCircle },
-  { to: '/me', label: '我的', icon: null },
+  { to: '/', label: '附近', icon: Radar, end: true },
+  { to: '/plaza', label: '广场', icon: Images, end: false },
+  { to: '/messages', label: '消息', icon: MessageCircle, end: true },
+  { to: '/me', label: '我的', icon: null, end: true },
 ]
 
 /** 导航图标位：普通项为 20px lucide 图标；「我的」为 20px 头像，选中时外圈 1.5px 主文字色描边（box-shadow，不占布局） */
@@ -42,6 +44,7 @@ function NavIcon({ icon: Icon, active }: { icon: LucideIcon | null; active: bool
 
 interface RailLinkProps {
   to: string
+  end: boolean
   /** 接头房间里：房间属于「消息」分区，「消息」项算当前项（DESIGN §4） */
   inRoom: boolean
   className: (active: boolean) => string
@@ -52,8 +55,8 @@ interface RailLinkProps {
  * 侧栏导航项（平板、电脑）。不用 NavLink：它只在路径完全匹配时给 aria-current，
  * 而房间页 `/meet/:id` 要把「消息」标为当前项。
  */
-function RailLink({ to, inRoom, className, children }: RailLinkProps) {
-  const matched = useMatch({ path: to, end: true }) !== null
+function RailLink({ to, end, inRoom, className, children }: RailLinkProps) {
+  const matched = useMatch({ path: to, end }) !== null
   const active = matched || (inRoom && to === '/messages')
   return (
     <Link to={to} aria-current={active ? 'page' : undefined} className={className(active)}>
@@ -151,11 +154,11 @@ function MobileTabBar() {
         className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve))]"
       >
         <ul className="flex h-(--tabbar-h)">
-          {NAV.map(({ to, label, icon }) => (
+          {NAV.map(({ to, label, icon, end }) => (
             <li key={to} className="flex-1">
               <NavLink
                 to={to}
-                end
+                end={end}
                 className={({ isActive }) =>
                   cx(
                     'focus-ring flex h-full flex-col items-center justify-center gap-0.5 rounded-card text-xs',
@@ -194,10 +197,11 @@ function TabletRail({ inRoom }: { inRoom: boolean }) {
       </Link>
       <nav aria-label="主导航" className="mt-6">
         <ul className="flex flex-col gap-1">
-          {NAV.map(({ to, label, icon }) => (
+          {NAV.map(({ to, label, icon, end }) => (
             <li key={to}>
               <RailLink
                 to={to}
+                end={end}
                 inRoom={inRoom}
                 className={(active) =>
                   cx(
@@ -251,10 +255,11 @@ function DesktopRail({ localOnly, inRoom }: { localOnly: boolean; inRoom: boolea
       </Link>
       <nav aria-label="主导航" className="mt-6">
         <ul className="flex flex-col gap-1">
-          {NAV.map(({ to, label, icon }) => (
+          {NAV.map(({ to, label, icon, end }) => (
             <li key={to}>
               <RailLink
                 to={to}
+                end={end}
                 inRoom={inRoom}
                 className={(active) =>
                   cx(

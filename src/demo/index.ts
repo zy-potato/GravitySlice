@@ -15,6 +15,8 @@ import { notifyDemoCleared, recordDemo, takeDemo, type DemoStore } from './regis
 
 export type { DemoStore } from './registry'
 export * from './partner'
+export * from './posts'
+export * from './post-media'
 
 export interface DemoOptions {
   origin: { lat: number; lng: number }

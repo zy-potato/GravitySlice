@@ -1,0 +1,250 @@
+import { memo, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { Heart } from 'lucide-react'
+import { clsx as cx } from 'clsx'
+import type { PostView } from '@/data'
+import { coverRatio, firstLine, postPath, useWideLayout } from '@/app/plaza/postLayout'
+import { PostPicture } from '@/app/plaza/PostPicture'
+import { DemoBadge } from '@/components/DemoBadge'
+import { VisitorAvatar } from '@/components/VisitorAvatar'
+
+/** 叠在图片上的小标签（演示、张数）：深色半透明实底 + 白字，任何照片上都读得清，不用毛玻璃 */
+export function MediaBadge({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <span
+      className={cx(
+        'inline-flex h-5 items-center rounded-full bg-black/55 px-2 text-xs leading-none text-white',
+        className,
+      )}
+    >
+      {children}
+    </span>
+  )
+}
+
+const press = 'transition-transform duration-press ease-soft active:scale-[0.97]'
+
+export type FeedLayout = 'masonry' | 'grid'
+
+/**
+ * 帖子卡片（DESIGN §8 广场）：整张是去详情的链接。
+ * - 有图：封面（masonry 按原图比例、grid 统一 4:5）+ 首行文字（最多两行）+ 头像代号 + 同感数（只展示）
+ * - 纯文字：直接显示正文，不放假封面。瀑布流 17px、最多 6 行；网格里行高由有图的卡决定，
+ *   改用 22px、最多 8 行，在剩余空间里垂直居中，像一张引文卡，不留大块空白
+ * 「演示」徽章固定在卡片左上角：有图时叠在封面上，纯文字时在正文上方。
+ * 读屏名自己拼（演示、首行前 40 字、作者、张数、同感数），不让长帖整篇念出来。
+ */
+export const PostCard = memo(function PostCard({
+  post,
+  layout,
+  fresh = false,
+  eager = false,
+  onOpen,
+}: {
+  post: PostView
+  layout: FeedLayout
+  /** 刚发出的那一张：挂上时 200ms 淡入放大 */
+  fresh?: boolean
+  /** 首屏的封面：不懒加载 */
+  eager?: boolean
+  onOpen?: (postId: string) => void
+}) {
+  const cover = post.images[0]
+  const title = firstLine(post.text)
+  const grid = layout === 'grid'
+  const label = [
+    post.isDemo ? '演示' : null,
+    // 截断处的标点去掉，免得后面接分隔符读成「。，」
+    [...title].slice(0, 40).join('').replace(/[，。！？、；：,.!?;:\s]+$/u, '') || '图片帖子',
+    post.author.name,
+    post.images.length > 1 ? `共 ${post.images.length} 张图` : null,
+    post.likeCount > 0 ? `${post.likeCount} 人有同感` : null,
+  ]
+    .filter(Boolean)
+    .join('，')
+  return (
+    <Link
+      to={postPath(post.id)}
+      state={{ fromPlaza: true }}
+      onClick={() => onOpen?.(post.id)}
+      aria-label={label}
+      data-testid="post-card"
+      data-post-id={post.id}
+      data-demo={post.isDemo ? 'true' : undefined}
+      data-mine={post.isMine ? 'true' : undefined}
+      className={cx(
+        'focus-ring flex flex-col overflow-hidden rounded-card bg-surface',
+        press,
+        grid && 'h-full',
+        fresh && 'state-in',
+      )}
+    >
+      {cover ? (
+        <span
+          // overflow-hidden 不能省：否则带 width/height 的 <img> 会按原图比例把这个 aspect-ratio 盒子撑开（长截图撑到几百 px 高）
+          className="relative block shrink-0 overflow-hidden bg-subtle"
+          style={{ aspectRatio: grid ? '4 / 5' : String(coverRatio(cover)) }}
+        >
+          <PostPicture image={cover} alt="" eager={eager} />
+          {post.isDemo ? <MediaBadge className="absolute top-2 left-2">演示</MediaBadge> : null}
+          {post.images.length > 1 ? (
+            <MediaBadge className="absolute top-2 right-2 tnum">
+              <span aria-hidden>{post.images.length}</span>
+              <span className="sr-only">共 {post.images.length} 张图</span>
+            </MediaBadge>
+          ) : null}
+        </span>
+      ) : (
+        <span className={cx('relative flex flex-col px-3 pt-3', grid && 'flex-1 justify-center pt-11 pb-2')}>
+          {post.isDemo ? <DemoBadge className={cx('self-start', grid ? 'absolute top-3 left-3' : 'mb-2')} /> : null}
+          <span
+            data-testid="post-card-text"
+            className={cx(
+              'font-medium break-words whitespace-pre-line text-pretty',
+              grid ? 'line-clamp-8 text-lg' : 'line-clamp-6 text-base',
+            )}
+          >
+            {post.text}
+          </span>
+        </span>
+      )}
+      <span className={cx('flex flex-col px-3 pb-3', cover ? 'pt-2' : 'pt-3', grid && cover && 'flex-1')}>
+        {cover && (title || grid) ? (
+          // grid 里固定两行高，同一行的卡片底边对齐
+          <span className={cx('line-clamp-2 text-sm font-medium break-words', grid && 'min-h-11')}>{title}</span>
+        ) : null}
+        <span className={cx('flex items-center gap-1.5 text-xs text-text-secondary', cover ? 'mt-2' : '', grid && 'mt-auto pt-2')}>
+          <VisitorAvatar seed={post.author.avatarSeed} size={20} />
+          <span className="min-w-0 flex-1 truncate">{post.author.name}</span>
+          {post.likeCount > 0 ? (
+            <span className="flex shrink-0 items-center gap-1" data-testid="post-likes">
+              <Heart size={16} strokeWidth={1.5} aria-hidden />
+              <span className="tnum">{post.likeCount}</span>
+              <span className="sr-only">人有同感</span>
+            </span>
+          ) : null}
+        </span>
+      </span>
+    </Link>
+  )
+})
+
+/** 首屏的前几张封面不懒加载（对最大内容绘制有帮助） */
+const EAGER_COVERS = 4
+
+/** 瀑布流的行单位：每个格子按实测高度跨若干行，dense 排布让每张卡落进当时最矮的那一列 */
+const ROW_PX = 2
+
+/**
+ * 瀑布流：量出每张卡片的实际高度（含下方 8px 间距）后直接写 grid-row-end，不经过 state，首帧绘制前就排好。
+ * 整个列表共用一个 ResizeObserver，先读完所有高度再统一写，不让读写交替触发反复重排。
+ * 用 offsetHeight（布局尺寸）而不是 getBoundingClientRect：按压缩放和入场放大不该改变占位。
+ */
+function fitCells(bodies: readonly Element[]) {
+  const spans = bodies.map((body) => Math.max(1, Math.ceil((body as HTMLElement).offsetHeight / ROW_PX)))
+  bodies.forEach((body, i) => {
+    const cell = body.parentElement
+    if (cell) cell.style.gridRowEnd = `span ${spans[i]}`
+  })
+}
+
+function MasonryFeed({ posts, freshId, onOpen }: FeedProps) {
+  const listRef = useRef<HTMLUListElement>(null)
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const bodies = Array.from(list.querySelectorAll(':scope > li > div'))
+    fitCells(bodies)
+    const observer = new ResizeObserver((entries) => fitCells(entries.map((entry) => entry.target)))
+    for (const body of bodies) observer.observe(body)
+    return () => observer.disconnect()
+  }, [posts])
+  return (
+    <ul
+      ref={listRef}
+      data-testid="post-feed"
+      data-layout="masonry"
+      className="grid grid-flow-row-dense auto-rows-[2px] grid-cols-2 gap-x-2"
+    >
+      {posts.map((post, i) => (
+        <li key={post.id} className="min-w-0">
+          <div className="pb-2">
+            <PostCard post={post} layout="masonry" fresh={post.id === freshId} eager={i < EAGER_COVERS} onOpen={onOpen} />
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+interface FeedProps {
+  posts: readonly PostView[]
+  freshId?: string | null
+  /** 传稳定的函数（useCallback）：卡片是 memo 的，开关发帖抽屉时不必整列表重渲染 */
+  onOpen?: (postId: string) => void
+}
+
+/**
+ * 帖子列表（DESIGN §8.1 广场）：
+ * - 手机 <768：双列瀑布流（小红书式），列间距 8，DOM 顺序 = 列表顺序（读屏与 Tab 顺序同排序）
+ * - ≥768：卡片网格，平板 3 列、电脑 1024–1279 2 列、≥1280 3 列，封面统一 4:5，同一行底边对齐
+ */
+export function PostFeed({ posts, freshId, onOpen }: FeedProps) {
+  const wide = useWideLayout()
+  if (!wide) return <MasonryFeed posts={posts} freshId={freshId} onOpen={onOpen} />
+  return (
+    <ul data-testid="post-feed" data-layout="grid" className="grid grid-cols-3 gap-3 lg:grid-cols-2 xl:grid-cols-3">
+      {posts.map((post, i) => (
+        <li key={post.id} className="min-w-0">
+          <PostCard post={post} layout="grid" fresh={post.id === freshId} eager={i < EAGER_COVERS} onOpen={onOpen} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+const SKELETON_COLUMNS: readonly (readonly number[])[] = [
+  [3 / 4, 4 / 3, 1],
+  [1, 3 / 4, 4 / 3],
+]
+
+function SkeletonCard({ ratio }: { ratio: number }) {
+  return (
+    <div className="overflow-hidden rounded-card bg-surface">
+      <div className="bg-subtle" style={{ aspectRatio: String(ratio) }} />
+      <div className="flex flex-col gap-2 px-3 pt-3 pb-3">
+        <span className="h-3 w-4/5 rounded-full bg-subtle" />
+        <span className="flex items-center gap-1.5">
+          <span className="size-5 rounded-full bg-subtle" />
+          <span className="h-3 w-1/3 rounded-full bg-subtle" />
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/** 加载骨架：与卡片同结构；手机两列错落，≥768 与网格同列数 */
+export function PostFeedSkeleton() {
+  const wide = useWideLayout()
+  return (
+    <div role="status" aria-label="正在加载广场" data-testid="post-feed-skeleton" className="animate-pulse">
+      {wide ? (
+        <div className="grid grid-cols-3 gap-3 lg:grid-cols-2 xl:grid-cols-3">
+          {Array.from({ length: 6 }, (_, i) => (
+            <SkeletonCard key={i} ratio={4 / 5} />
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          {SKELETON_COLUMNS.map((column, c) => (
+            <div key={c} className="flex flex-col gap-2">
+              {column.map((ratio, i) => (
+                <SkeletonCard key={i} ratio={ratio} />
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
