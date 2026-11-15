@@ -3,27 +3,27 @@
 > 新会话只需读：本文件 + docs/STATUS.md 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
 ## 当前位置（2026-11-15 更新）
-- **M3.5-1 已完成并提交**（广场骨架与图文，local）。四道全绿（负责人亲自跑：单测 1312 过 7 跳过；E2E 397 过 3 跳过）。code 复审可合并；design 返工 2 轮，第 2 轮只修封面比例一处，审查员事先说明改完可直接合并，没有再派复审。未 push。
+- **M3.5-2a 已完成并提交**（统一比例与裁剪，local）。四道全绿（负责人亲自跑：单测 1348 过 7 跳过；E2E 424 过 4 跳过）。code、design 各返工 1 轮后复审可合并。未 push。
 - M3-6 清单第 5 项（搜乱码显示「没找到」）仍待用户更新站点函数后复验。
-- 下一个小里程碑：**M3.5-2a 统一比例与裁剪**，用 `/run-milestone M3.5-2a` 启动。
-- 2026-11-15 用户决定：发帖统一比例并裁剪（CHANGES 变更 8）；原 M3.5-2/3/4 拆成 2a/2b/2c、3a/3b/3c、4a/4b/4c 九个小里程碑，每个控制在一个 5 小时额度的八成以内（见 STATUS.md）。
+- 下一个小里程碑：**M3.5-2b 视频发布**，用 `/run-milestone M3.5-2b` 启动。
 
-## 已完成（M3.5-1）
-- 契约 DATA §20（§20.6 是实现登记）；决策在 DECISIONS 2026-11-14 最后七条。用户定：演示素材用可商用照片加代码插画混合，学 AI、vibe coding 帖用鲜明插画。
-- 后端：`createPost / listPosts / getPost / deletePost`（内存实现）、`seed` 支持帖子、`restoreLocalPosts`、站点适配器把帖子接口转到本机、`ensureDemoPosts(options, store?)`、`clearDemoPosts`、`DEMO_POST_MEDIA`；图片 `ref` 白名单（`idb:<key>` 与 `/demo/plaza/<名>.(webp|svg)`）。
-- 前端：`src/app/plaza/`（列表、筛选、详情轮播、发帖抽屉、压缩、IndexedDB 库 `gs-plaza`）；`/plaza` 与 `/plaza/:postId`；「发帖」是广场标题行的中性按钮，「发起」仍是唯一的橙色主操作；≥768 轻提示按页面取顶距（AppToaster）。素材 22 个在 `public/demo/plaza/`，来源 design/plaza-demo/SOURCES.md。
-- 测试：tests/unit 的 posts.contract、posts.store、demo.posts；tests/e2e/plaza.spec.ts（注意 plaza-controls、plaza-entry 等旧文件测的是「附近」页，名字是历史遗留）、site/site-plaza.spec.ts；素材在 tests/fixtures/plaza/。报告 reports/test-2026-11-14.md 的 M3.5-1 一节。
-- 审查：reviews/code-2026-11-14-m3.5-1.md、reviews/design-2026-11-14-m3.5-1.md（各含「复审」一节）。
+## 已完成（M3.5-2a）
+- 契约 DATA §21（§21.4 是实现登记）；决策在 DECISIONS 2026-11-15 最后四条。
+- 后端：`PostAspect`、`POST_ASPECTS`、`POST_ASPECT_DEFAULT`、`closestPostAspect`、`isPostAspect`；`aspect` 进 `PostView`（必有）、`CreatePostInput`、`StoredPost`、`SeedPostInput`；缺失或不合规时按第一张图最接近的比例补（`restoreLocalPosts` 不丢记录）。演示帖 16 条都带比例。
+- 前端：`src/app/plaza/crop.ts`（纯计算）、`CropEditor.tsx`（裁剪框、比例切换、按裁剪显示的缩略图）；`compress.ts` 改为 `prepareImage` + `renderCrop`，输出宽 1080；瀑布流按帖子比例、网格统一 3:4、详情轮播按帖子比例限宽居中，全部 cover；旧收窄规则已删。重裁 `coffee-1.webp`、`basketball-2.webp`。
+- 测试：tests/unit 的 posts.aspect、crop，posts.contract 与 demo.posts 补了用例；tests/e2e/plaza.spec.ts 用例 12–18 与 F1、F2、D1、D2。报告 reports/test-2026-11-15.md。
+- 审查：reviews/code-2026-11-15-m3.5-2a.md、reviews/design-2026-11-15-m3.5-2a.md（各含「复审」一节）。
 
-## 本轮没做的（已记进 STATUS 对应行）
-- M3.5-3 前必须改：换城市时对演示帖作者的拉黑会被 `clearDemoPosts` 连带清掉。
-- M3.5-4：`ref` 白名单加站点存储固定前缀；恢复帖子前补本机访客要有明确入口。
-- M4-1：`gaming-2` 换图、城市帖照片是陆家嘴、本机库打开超时时删除误报、读不出尺寸时像素上限不生效、广场没有 `?simulate=error`、删除本机记录失败没有重试。
-- 本轮没有站点改动，所以没有 Qoder 验证清单；用户想在线上看广场，只需重新发布前端（帖子仍只在本机）。
+## 本轮没做的（已记进 STATUS 的 M4-1 行）
+- design B4（换比例清空已调好的裁剪）、C2（手机切比例时控件跳动）、D-2（发布多图没有逐张进度）。
+- code F8：五个演示素材（约 455KB）没有帖子引用，M3.5-2c 定演示视频额度时决定留或删；F7 比例数值在 `src/data/store.ts` 与 `crop.ts` 各一份。
+- 长截图、全景图的工作副本缩放只核过公式和单测，没有用真实长图在浏览器里发过一篇。
+- 本轮没有站点改动，所以没有 Qoder 验证清单；用户想在线上看，只需重新发布前端（帖子仍只在本机）。
+- M3.5-1 记下的事项不变：M3.5-3a 前必须改 `clearDemoPosts` 连带清拉黑；M3.5-4b 的 `ref` 白名单与补本机访客入口。
 
 ## 下一步（按顺序）
-1. 用户本地看一眼广场（`pnpm dev`，打开 /plaza），对演示帖的照片、插画、文案有意见就提。
-2. M3.5-2a 统一比例与裁剪 → 2b 视频发布 → 2c 播放体验与演示视频（演示媒体总额 15MB，图片已用约 1.9MB）。
+1. 用户本地试一下发帖裁剪（`pnpm dev`，打开 /plaza → 发帖 → 选图 → 点缩略图），对手感、比例控件、演示帖有意见就提。
+2. M3.5-2b 视频发布（契约里加 `durationMs`、`posterRef`、`focalX/focalY`；展示框复用 `aspect` 与 `AspectSwitch`）→ 2c 播放体验与演示视频（演示媒体总额 15MB，图片已用约 1.9MB）。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。
@@ -38,6 +38,9 @@
 - 派 qa 时写明「命令跑完就收结果，不要挂监视器」。派前端时要它列出 `data-testid` 与会让断言失效的行为变化。
 - 无事务的并发逻辑：让后端交付时附随机调度脚本并做变异检查。
 - 界面范围要先核对入口是否存在。
+- 前端自测截图不要放 reports/（M3.5-2a 放了 25MB，已移出仓库）；派活时写明放 scratchpad。
+- 额度中断的成员用 SendMessage 续接即可，先让它 `git diff` 核对自己改到哪一步。
+- 发布中表单是 `inert`：E2E 里对 `composer-form` 内元素的 click/fill 会等到超时。mobile WebKit 不支持 `mouse.wheel`，裁剪用例在 mobile 上派发 `WheelEvent`。
 - E2E 里要让演示访客举手，必须经发起抽屉发信号；改 `DEMO_PARTNER_DELAYS` 或 `QUICK_POLL` 后要回看 demo-partner.spec.ts 与 buddy.spec.ts 的计时断言。
 - 线上：无头浏览器被网关拦（`BOT_DETECTED`），冒烟只能由用户用真实浏览器做；函数日志在 Qoder 里查不到。
 

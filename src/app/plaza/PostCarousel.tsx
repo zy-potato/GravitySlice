@@ -2,18 +2,27 @@ import { useRef, useState, type KeyboardEvent } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useReducedMotion } from 'motion/react'
 import { clsx as cx } from 'clsx'
-import type { PostImage } from '@/data'
+import type { PostAspect, PostImage } from '@/data'
 import { MediaBadge } from '@/app/plaza/PostCard'
-import { coverRatio } from '@/app/plaza/postLayout'
+import { ASPECT_CSS, carouselWidth } from '@/app/plaza/postLayout'
 import { PostPicture } from '@/app/plaza/PostPicture'
 
 /**
  * 详情页图片轮播（DATA §20.5）：原生横向滚动 + scroll-snap，手势、惯性、回弹都交给浏览器。
- * - 容器比例按第一张图（收进 3:4–4:3），最高 70dvh；其余图完整显示（contain）在 `--subtle` 底上
+ * - 容器比例 = 帖子比例（DATA §21.3），每张一律 cover，不出现黑边或留白底；旧本机帖的原比例图居中裁切
+ * - 高度不超过视口：限宽（宽 ≤ min(72dvh, 760px) × 比例）并居中，而不是在框里留边
  * - 键盘：轮播本身可聚焦，←/→ 翻页；有鼠标的设备两侧有翻页按钮
  * - 页码：右上角「2/4」+ 图下圆点；读屏由一个 sr-only 状态播报「第 2 / 4 张」
  */
-export function PostCarousel({ images, label }: { images: readonly PostImage[]; label: string }) {
+export function PostCarousel({
+  images,
+  aspect,
+  label,
+}: {
+  images: readonly PostImage[]
+  aspect: PostAspect
+  label: string
+}) {
   const reduceMotion = useReducedMotion()
   const scroller = useRef<HTMLDivElement>(null)
   const [index, setIndex] = useState(0)
@@ -49,7 +58,14 @@ export function PostCarousel({ images, label }: { images: readonly PostImage[]; 
     'focus-ring absolute top-1/2 hidden size-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/45 text-white transition-[opacity,transform] duration-micro ease-soft active:scale-[0.97] [@media(hover:hover)]:flex'
 
   return (
-    <section aria-roledescription="轮播" aria-label={label} data-testid="post-carousel" className="relative">
+    <section
+      aria-roledescription="轮播"
+      aria-label={label}
+      data-testid="post-carousel"
+      data-aspect={aspect}
+      className="relative mx-auto"
+      style={{ width: carouselWidth(aspect) }}
+    >
       <div className="relative overflow-hidden bg-subtle md:rounded-card">
         <div
           ref={scroller}
@@ -60,11 +76,11 @@ export function PostCarousel({ images, label }: { images: readonly PostImage[]; 
           onScroll={multi ? onScroll : undefined}
           onKeyDown={multi ? onKeyDown : undefined}
           className={cx(
-            'flex max-h-[70dvh] w-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain outline-none',
+            'flex w-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain outline-none',
             '[-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
             'focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-inset',
           )}
-          style={{ aspectRatio: String(coverRatio(first)) }}
+          style={{ aspectRatio: ASPECT_CSS[aspect] }}
         >
           {images.map((image, i) => (
             <div
@@ -75,7 +91,7 @@ export function PostCarousel({ images, label }: { images: readonly PostImage[]; 
               data-testid="post-slide"
               className="h-full w-full shrink-0 snap-center snap-always"
             >
-              <PostPicture image={image} alt={`图片 ${i + 1} / ${count}`} fit="contain" eager={i === 0} />
+              <PostPicture image={image} alt={`图片 ${i + 1} / ${count}`} eager={i === 0} />
             </div>
           ))}
         </div>

@@ -3,6 +3,8 @@
  * mobile（webkit 375）与 desktop（chromium 1280）各跑一遍；零 console error 由 helpers 的自动 fixture 断言。
  * 定位用「拒绝」进入，原点 = 默认地标人民广场 → 广场默认城市 = 上海。
  */
+import fs from 'node:fs'
+
 import { assertPrivacy, enter, expect, readLocalStorage, recordTiming, shot, test } from './helpers'
 import {
   IMAGES, allCities, cards, composer, demoCards, mineCards, narrow, noOverflow, openComposer, openPlaza, plazaDbCounts, publish, slideSizes,
@@ -13,6 +15,9 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await openPlaza(page)
 })
+
+const OUT = { '3:4': { w: 1080, h: 1440 }, '1:1': { w: 1080, h: 1080 }, '4:3': { w: 1080, h: 810 } } as const
+const RATIO = { '3:4': 0.75, '1:1': 1, '4:3': 4 / 3 } as const
 
 const postId = async (card: ReturnType<typeof cards>) => (await card.getAttribute('data-post-id')) ?? ''
 
@@ -51,7 +56,7 @@ test('1b. 首屏计时：点「广场」到看到第一张帖子 < 2 秒（本�
   expect(ms).toBeLessThan(2000)
 })
 
-test('2. 发图文 3 步：点发帖 → 选 2 张图 → 发布；新帖排第一且 data-mine；长边 >1600 的图被压到 ≤1600', async ({ page }, testInfo) => {
+test('2. 发图文 3 步：点发帖 → 选 2 张图 → 发布；新帖排第一且 data-mine；输出统一宽 1080（默认 4:3 → 1080×810，大小图都一样）', async ({ page }, testInfo) => {
   const c = await openComposer(page, [IMAGES.huge.file, IMAGES.land.file])
   await expect(c.getByTestId('composer-note')).toContainText('只存在这台设备上')
   await c.getByTestId('composer-publish').click()
@@ -63,10 +68,9 @@ test('2. 发图文 3 步：点发帖 → 选 2 张图 → 发布；新帖排第�
   await first.click()
   await expect(page).toHaveURL(/\/plaza\/[^/]+$/)
   const sizes = await slideSizes(page, 2)
-  for (const s of sizes) expect(Math.max(s.w, s.h), '压缩后长边').toBeLessThanOrEqual(1600)
-  // 原图 2400×1200 按比例压成 1600×800；小图不放大
-  expect(sizes[0]).toEqual({ w: 1600, h: 800 })
-  expect(sizes[1]).toEqual({ w: IMAGES.land.width, h: IMAGES.land.height })
+  // DATA §21.3：第一张 2400×1200 → 默认 4:3；输出宽固定 1080，小图（800×600）也放大
+  await expect(page.getByTestId('post-carousel')).toHaveAttribute('data-aspect', '4:3')
+  expect(sizes).toEqual([{ w: 1080, h: 810 }, { w: 1080, h: 810 }])
   await shot(page, testInfo, 'post-detail-mine')
 })
 
@@ -127,11 +131,10 @@ test('3d. 预览里往前挪、设为封面、删除一张：发布后顺序生�
   await c.getByTestId('composer-publish').click()
   await expect(composer(page)).toHaveCount(0, { timeout: 15_000 })
   await cards(page).first().click()
+  // 契约变了（§21.3）：输出一律宽 1080、统一比例，不再保留各图原尺寸；顺序用像素宽高无法区分，改成断言两张同尺寸且与 data-aspect 一致
   const sizes = await slideSizes(page, 2)
-  expect(sizes).toEqual([
-    { w: IMAGES.square.width, h: IMAGES.square.height },
-    { w: IMAGES.land.width, h: IMAGES.land.height },
-  ])
+  const aspect = (await page.getByTestId('post-carousel').getAttribute('data-aspect')) as '3:4' | '1:1' | '4:3'
+  expect(sizes).toEqual([OUT[aspect], OUT[aspect]])
   await expect(page.getByTestId('post-slide')).toHaveCount(2)
 })
 
@@ -374,7 +377,7 @@ test('10. ≥768：发帖成功的轻提示不与「发帖」按钮相交', asyn
   expect(overlap, `轻提示 ${JSON.stringify(a)} 与发帖按钮 ${JSON.stringify(b)} 相交`).toBe(false)
 })
 
-test('11. 极端比例封面：1:4 竖长图与 4:1 横幅不撑开卡片；手机瀑布流 3:4–4:3，≥768 网格 4:5 且同一行等高', async ({ page }, testInfo) => {
+test('11. 极端比例封面：1:4 竖长图与 4:1 横幅不撑开卡片；手机瀑布流按帖子 aspect（竖长→3:4、横幅→4:3），≥768 网格 3:4 且同一行等高', async ({ page }, testInfo) => {
   await publish(page, { files: [IMAGES.tall.file], text: '竖长图' })
   await publish(page, { files: [IMAGES.wide.file], text: '横幅图' })
   await expect(mineCards(page)).toHaveCount(2)
@@ -394,7 +397,7 @@ test('11. 极端比例封面：1:4 竖长图与 4:1 横幅不撑开卡片；手�
       expect(ratio, `${text} 封面宽高比 ${ratio.toFixed(3)}`).toBeLessThanOrEqual(4 / 3 + 0.02)
       expect(box.height, `${text} 封面高度不应被原图撑开`).toBeLessThanOrEqual(box.width * (4 / 3) + 2)
     } else {
-      expect(Math.abs(ratio - 4 / 5), `${text} 网格封面应为 4:5，实际 ${ratio.toFixed(3)}`).toBeLessThan(0.02)
+      expect(Math.abs(ratio - 3 / 4), `${text} 网格封面应为 3:4，实际 ${ratio.toFixed(3)}`).toBeLessThan(0.02)
     }
   }
   const tall = boxes.find((b) => b.text.includes('竖长图'))!.box
@@ -414,4 +417,379 @@ test('11. 极端比例封面：1:4 竖长图与 4:1 横幅不撑开卡片；手�
   }
   await noOverflow(page)
   await shot(page, testInfo, 'plaza-extreme-covers')
+})
+
+// ───────────────────────── M3.5-2a：统一比例与裁剪（DATA §21.3） ─────────────────────────
+
+const ASPECTS = ['3:4', '1:1', '4:3'] as const
+
+/** 详情页第一张图的内容摘要（SHA-256），用来比较「裁与不裁」输出是否不同 */
+async function firstSlideDigest(page: import('@playwright/test').Page): Promise<string> {
+  const img = page.getByTestId('post-slide').first().locator('img')
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0), { timeout: 10_000 }).toBe(true)
+  return img.evaluate(async (el: HTMLImageElement) => {
+    const buf = await (await fetch(el.currentSrc || el.src)).arrayBuffer()
+    const hash = await crypto.subtle.digest('SHA-256', buf)
+    return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  })
+}
+
+for (const aspect of ASPECTS) {
+  test(`12. 比例切换为 ${aspect} 后发布：详情图实际像素 ${OUT[aspect].w}×${OUT[aspect].h}，post-carousel data-aspect=${aspect}`, async ({ page }, testInfo) => {
+    const c = await openComposer(page, [IMAGES.land.file, IMAGES.port.file])
+    const radios = c.getByTestId('composer-aspect')
+    await expect(radios).toHaveCount(1)
+    await expect(radios.getByRole('radio')).toHaveCount(3)
+    await radios.locator(`[data-aspect="${aspect}"]`).click()
+    await expect(radios.locator(`[data-aspect="${aspect}"]`)).toHaveAttribute('aria-checked', 'true')
+    await expect(radios.locator('[aria-checked="true"]')).toHaveCount(1)
+    await c.getByTestId('composer-publish').click()
+    await expect(composer(page)).toHaveCount(0, { timeout: 15_000 })
+    // 列表封面按帖子 aspect（手机瀑布流）或 3:4（≥768 网格）
+    const cover = mineCards(page).first().locator(':scope > span:has(img)').first()
+    const box = (await cover.boundingBox())!
+    expect(Math.abs(box.width / box.height - (narrow(page) ? RATIO[aspect] : 0.75))).toBeLessThan(0.03)
+    await mineCards(page).first().click()
+    await expect(page.getByTestId('post-carousel')).toHaveAttribute('data-aspect', aspect)
+    expect(await slideSizes(page, 2)).toEqual([OUT[aspect], OUT[aspect]])
+    // 详情容器的实际比例也是帖子比例
+    const slide = (await page.getByTestId('post-slide').first().boundingBox())!
+    expect(Math.abs(slide.width / slide.height - RATIO[aspect])).toBeLessThan(0.03)
+    await noOverflow(page)
+    await shot(page, testInfo, `post-detail-aspect-${aspect.replace(':', 'x')}`)
+  })
+}
+
+test('12b. 默认比例取第一张图最接近的：300×1200 → 3:4，1200×300 → 4:3，500×500 → 1:1', async ({ page }) => {
+  for (const [file, expected] of [[IMAGES.tall.file, '3:4'], [IMAGES.wide.file, '4:3'], [IMAGES.square.file, '1:1']] as const) {
+    const c = await openComposer(page, [file])
+    await expect(c.getByTestId('composer-aspect').locator('[aria-checked="true"]')).toHaveAttribute('data-aspect', expected)
+    await page.reload() // 抽屉关闭后草稿可能保留，换一张图前整页重来，保证每轮都是「第一张图」
+    await expect(cards(page).first()).toBeVisible()
+  }
+})
+
+test('13. 滚轮放大 + 拖动后发布：输出仍是 1080×1440，且内容与不裁时不同', async ({ page }, testInfo) => {
+  // 基准：不动裁剪直接发
+  await publish(page, { files: [IMAGES.port.file], text: '基准不裁' })
+  // 对照：进裁剪框，滚轮放大 + 拖动
+  const c = await openComposer(page, [IMAGES.port.file])
+  await c.getByTestId('composer-text').fill('放大并拖动')
+  await c.getByTestId('composer-thumb').first().click()
+  const crop = page.getByTestId('composer-crop')
+  await expect(crop).toBeVisible()
+  await expect(crop).toHaveAttribute('data-aspect', '3:4')
+  await expect(page.getByTestId('composer-crop-reset')).toHaveAttribute('aria-disabled', 'true')
+  const box = (await crop.boundingBox())!
+  const cx = box.x + box.width / 2
+  const cy = box.y + box.height / 2
+  await page.mouse.move(cx, cy)
+  if (narrow(page)) {
+    // mobile WebKit 不支持 mouse.wheel：在裁剪框上派发同样的 WheelEvent（组件自己挂的 wheel 监听）
+    await crop.evaluate((el, pos) => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -600, clientX: pos.x, clientY: pos.y, bubbles: true, cancelable: true })), { x: cx, y: cy })
+  } else {
+    await page.mouse.wheel(0, -600)
+  }
+  await expect(page.getByTestId('composer-crop-reset')).not.toHaveAttribute('aria-disabled', 'true', { timeout: 5000 })
+  await page.mouse.move(cx, cy)
+  await page.mouse.down()
+  await page.mouse.move(cx - box.width * 0.2, cy + box.height * 0.1, { steps: 8 })
+  await page.mouse.up()
+  await shot(page, testInfo, 'composer-crop-zoomed')
+  await page.getByRole('button', { name: '完成' }).click()
+  await c.getByTestId('composer-publish').click()
+  await expect(composer(page)).toHaveCount(0, { timeout: 15_000 })
+  // 最新在前：第一张是放大的，第二张是基准
+  const cropped = mineCards(page).first()
+  const base = mineCards(page).nth(1)
+  await expect(cropped).toContainText('放大并拖动')
+  await base.click()
+  expect(await slideSizes(page, 1)).toEqual([OUT['3:4']])
+  const baseDigest = await firstSlideDigest(page)
+  await page.getByTestId('post-back').click()
+  await mineCards(page).first().click()
+  await expect(page.getByTestId('post-text')).toHaveText('放大并拖动')
+  expect(await slideSizes(page, 1)).toEqual([OUT['3:4']])
+  await expect(page.getByTestId('post-carousel')).toHaveAttribute('data-aspect', '3:4')
+  const croppedDigest = await firstSlideDigest(page)
+  expect(croppedDigest, '放大并拖动后的图应与不裁的图内容不同').not.toBe(baseDigest)
+})
+
+test('14. 键盘操作裁剪框：+ 放大后复位可用；0 复位后 aria-disabled 恢复；点复位按钮同样恢复', async ({ page }) => {
+  const c = await openComposer(page, [IMAGES.port.file])
+  await c.getByTestId('composer-thumb').first().click()
+  const crop = page.getByTestId('composer-crop')
+  const reset = page.getByTestId('composer-crop-reset')
+  await expect(crop).toBeVisible()
+  await expect(reset).toHaveAttribute('aria-disabled', 'true')
+  await crop.focus()
+  await expect(crop).toBeFocused()
+  await page.keyboard.press('+')
+  await expect(reset).not.toHaveAttribute('aria-disabled', 'true')
+  await page.keyboard.press('0')
+  await expect(reset).toHaveAttribute('aria-disabled', 'true')
+  // 放大后方向键移动、-、再用按钮复位
+  await page.keyboard.press('+')
+  await page.keyboard.press('+')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowDown')
+  await expect(reset).not.toHaveAttribute('aria-disabled', 'true')
+  await reset.click()
+  await expect(reset).toHaveAttribute('aria-disabled', 'true')
+  // 只放大再缩回 1 倍：回到默认（居中铺满）
+  await crop.focus()
+  await page.keyboard.press('+')
+  await expect(reset).not.toHaveAttribute('aria-disabled', 'true')
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press('-')
+  await expect(reset).toHaveAttribute('aria-disabled', 'true')
+})
+
+test('15. 不动裁剪直接发仍是 3 步：主表单没有裁剪框，选图 → 发布即出帖，输出尺寸正确', async ({ page }) => {
+  const c = await openComposer(page, [IMAGES.port.file]) // 步骤 1 点发帖、2 选图
+  await expect(page.getByTestId('composer-crop')).toHaveCount(0)
+  await c.getByTestId('composer-publish').click() // 步骤 3
+  await expect(composer(page)).toHaveCount(0, { timeout: 15_000 })
+  await expect(mineCards(page)).toHaveCount(1)
+  await mineCards(page).first().click()
+  expect(await slideSizes(page, 1)).toEqual([OUT['3:4']])
+})
+
+/** 往 IndexedDB 注入一条旧记录（没有 aspect，图片 1200×300）。webkit 存不了 Blob，用 { bytes, type } */
+async function injectLegacyPost(page: import('@playwright/test').Page, id: string): Promise<void> {
+  const bytes = [...fs.readFileSync(IMAGES.wide.file)]
+  await page.evaluate(
+    ({ id: postId, bytes: raw, width, height }) =>
+      new Promise<void>((resolve, reject) => {
+        const visitorId = localStorage.getItem('gs.visitorId') ?? ''
+        const open = indexedDB.open('gs-plaza', 1)
+        open.onupgradeneeded = () => {
+          const db = open.result
+          if (!db.objectStoreNames.contains('images')) db.createObjectStore('images')
+          if (!db.objectStoreNames.contains('posts')) db.createObjectStore('posts', { keyPath: 'id' }).createIndex('visitorId', 'visitorId')
+        }
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => {
+          const db = open.result
+          const tx = db.transaction(['images', 'posts'], 'readwrite')
+          tx.objectStore('images').put({ bytes: new Uint8Array(raw).buffer, type: 'image/png' }, `${postId}-0`)
+          tx.objectStore('posts').put({
+            id: postId,
+            visitorId,
+            post: {
+              id: postId, text: '旧版本发的横幅图', images: [{ ref: `idb:${postId}-0`, width, height }],
+              slice: null, cityId: 'sh', placeId: null, createdAt: new Date(Date.now() - 60_000).toISOString(),
+            },
+          })
+          tx.oncomplete = () => { db.close(); resolve() }
+          tx.onerror = () => reject(tx.error)
+        }
+      }),
+    { id, bytes, width: IMAGES.wide.width, height: IMAGES.wide.height },
+  )
+}
+
+test('16. 旧本机帖（没有 aspect，图 1200×300）：刷新后按 4:3 显示，封面容器比例正确、图片 cover', async ({ page }, testInfo) => {
+  await injectLegacyPost(page, 'legacy-e2e-1')
+  await page.reload()
+  await expect(page.getByRole('heading', { level: 1, name: '广场' })).toBeVisible()
+  const card = mineCards(page).first()
+  await expect(card).toContainText('旧版本发的横幅图', { timeout: 10_000 })
+  const img = card.locator('img').first()
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0), { timeout: 10_000 }).toBe(true)
+  await expect(page.getByTestId('post-image-missing')).toHaveCount(0)
+  const cover = (await card.locator(':scope > span:has(img)').first().boundingBox())!
+  const ratio = cover.width / cover.height
+  // 手机瀑布流按帖子 aspect = 4:3；≥768 网格统一 3:4
+  expect(Math.abs(ratio - (narrow(page) ? 4 / 3 : 3 / 4)), `封面比例 ${ratio.toFixed(3)}`).toBeLessThan(0.03)
+  expect(await img.evaluate((el) => getComputedStyle(el).objectFit)).toBe('cover')
+  const imgBox = (await img.boundingBox())!
+  expect(imgBox.width, '图片不应超出封面容器').toBeLessThanOrEqual(cover.width + 1)
+  expect(imgBox.height, '图片不应超出封面容器').toBeLessThanOrEqual(cover.height + 1)
+  await noOverflow(page)
+  await shot(page, testInfo, 'plaza-legacy-post')
+  await card.click()
+  const carousel = page.getByTestId('post-carousel')
+  await expect(carousel).toHaveAttribute('data-aspect', '4:3')
+  const slide = (await page.getByTestId('post-slide').first().boundingBox())!
+  expect(Math.abs(slide.width / slide.height - 4 / 3)).toBeLessThan(0.03)
+  const detailImg = page.getByTestId('post-slide').first().locator('img')
+  await expect.poll(() => detailImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true)
+  expect(await detailImg.evaluate((el) => getComputedStyle(el).objectFit)).toBe('cover')
+  await shot(page, testInfo, 'post-detail-legacy')
+})
+
+test('17. 封面比例：手机瀑布流宽高比只出现 3:4 / 1:1 / 4:3 三种；≥768 网格封面全是 3:4', async ({ page }) => {
+  await allCities(page)
+  await publish(page, { files: [IMAGES.tall.file], text: '竖' })
+  await publish(page, { files: [IMAGES.square.file], text: '方' })
+  await publish(page, { files: [IMAGES.wide.file], text: '横' })
+  await expect(cards(page)).toHaveCount(19)
+  const ratios = await cards(page).evaluateAll((els) =>
+    els
+      .map((el) => {
+        const cover = el.querySelector(':scope > span:has(img)') as HTMLElement | null
+        if (!cover) return null
+        const r = cover.getBoundingClientRect()
+        return Math.round((r.width / r.height) * 100) / 100
+      })
+      .filter((v): v is number => v !== null),
+  )
+  expect(ratios.length).toBeGreaterThanOrEqual(19 - 3) // 演示帖里可能有纯文字
+  const unique = [...new Set(ratios)]
+  if (narrow(page)) {
+    for (const r of unique) {
+      const ok = [0.75, 1, 1.33].some((t) => Math.abs(r - t) <= 0.02)
+      expect(ok, `出现了三种以外的封面宽高比 ${r}（全部：${unique.join(',')}）`).toBe(true)
+    }
+    expect(unique.length, '三种比例都应出现').toBe(3)
+  } else {
+    for (const r of unique) expect(Math.abs(r - 0.75), `网格封面应全是 3:4，出现 ${r}`).toBeLessThanOrEqual(0.02)
+  }
+})
+
+test('18. 刷新后自己发的帖子 aspect 保留（IndexedDB 记录、封面比例、详情 data-aspect）', async ({ page }) => {
+  const c = await openComposer(page, [IMAGES.land.file]) // 默认 4:3
+  await c.getByTestId('composer-aspect').locator('[data-aspect="1:1"]').click()
+  await c.getByTestId('composer-text').fill('方形保留')
+  await c.getByTestId('composer-publish').click()
+  await expect(composer(page)).toHaveCount(0, { timeout: 15_000 })
+  await page.reload()
+  await expect(page.getByRole('heading', { level: 1, name: '广场' })).toBeVisible()
+  const card = mineCards(page).first()
+  await expect(card).toContainText('方形保留', { timeout: 10_000 })
+  const stored = await page.evaluate(
+    () =>
+      new Promise<unknown[]>((resolve) => {
+        const open = indexedDB.open('gs-plaza')
+        open.onsuccess = () => {
+          const req = open.result.transaction('posts', 'readonly').objectStore('posts').getAll()
+          req.onsuccess = () => { open.result.close(); resolve(req.result as unknown[]) }
+        }
+      }),
+  )
+  expect((stored[0] as { post: { aspect?: string } }).post.aspect).toBe('1:1')
+  if (narrow(page)) {
+    const cover = (await card.locator(':scope > span:has(img)').first().boundingBox())!
+    expect(Math.abs(cover.width / cover.height - 1)).toBeLessThan(0.03)
+  }
+  await card.click()
+  await expect(page.getByTestId('post-carousel')).toHaveAttribute('data-aspect', '1:1')
+  expect(await slideSizes(page, 1)).toEqual([OUT['1:1']])
+})
+
+// ───────────────────────── M3.5-2a 返工复测 ─────────────────────────
+
+test('F1. 发布过程中表单 inert：脚本删图、塞文件、改文字都不影响已发出的帖子（张数、比例、正文与点发布时一致）', async ({ page }) => {
+  const c = await openComposer(page, [IMAGES.land.file, IMAGES.port.file]) // 默认 4:3
+  await c.getByTestId('composer-text').fill('发布时的正文')
+  await page.evaluate(() => {
+    const orig = HTMLCanvasElement.prototype.toBlob
+    HTMLCanvasElement.prototype.toBlob = function (this: HTMLCanvasElement, ...args: Parameters<typeof orig>) {
+      setTimeout(() => orig.apply(this, args), 1500)
+    }
+  })
+  const bytes = [...fs.readFileSync(IMAGES.square.file)]
+  await c.getByTestId('composer-publish').click()
+  const form = page.getByTestId('composer-form')
+  await expect(form).toHaveAttribute('inert', '', { timeout: 3000 })
+  await expect(form).toHaveAttribute('aria-busy', 'true')
+  // 发布中：用脚本强行操作
+  await page.evaluate((raw) => {
+    const root = document.querySelector('[data-testid="composer-form"]')!
+    ;(root.querySelector('[data-testid="composer-thumb-remove"]') as HTMLElement | null)?.click()
+    const input = document.querySelector('[data-testid="composer-file"]') as HTMLInputElement
+    const dt = new DataTransfer()
+    dt.items.add(new File([new Uint8Array(raw)], 'late.webp', { type: 'image/webp' }))
+    input.files = dt.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    const area = root.querySelector('[data-testid="composer-text"]') as HTMLTextAreaElement
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, '被改掉的正文')
+    area.dispatchEvent(new Event('input', { bubbles: true }))
+  }, bytes)
+  await expect(composer(page)).toHaveCount(0, { timeout: 20_000 })
+  const first = mineCards(page).first()
+  await expect(mineCards(page)).toHaveCount(1)
+  await expect(first).toContainText('发布时的正文')
+  await expect(first).not.toContainText('被改掉的正文')
+  await first.click()
+  await expect(page.getByTestId('post-carousel')).toHaveAttribute('data-aspect', '4:3')
+  await expect(page.getByTestId('post-slide')).toHaveCount(2)
+  await expect(page.getByTestId('post-text')).toHaveText('发布时的正文')
+  expect(await slideSizes(page, 2)).toEqual([OUT['4:3'], OUT['4:3']])
+})
+
+test('F2. 调过裁剪后比例定下来：横图设为封面仍是 3:4；没调过时设为封面变 4:3', async ({ page }) => {
+  const files = [IMAGES.tall.file, IMAGES.tall.file, IMAGES.wide.file]
+  const setWideCover = async (c: ReturnType<typeof composer>) => {
+    await c.getByTestId('composer-thumb').nth(2).click()
+    await page.getByTestId('composer-set-cover').click()
+    await page.getByRole('button', { name: '完成' }).click()
+  }
+  const checked = (c: ReturnType<typeof composer>) => c.getByTestId('composer-aspect').locator('[aria-checked="true"]')
+
+  // 没调过：设横图为封面 → 比例跟着变 4:3
+  let c = await openComposer(page, files)
+  await expect(checked(c)).toHaveAttribute('data-aspect', '3:4')
+  await setWideCover(c)
+  await expect(checked(c)).toHaveAttribute('data-aspect', '4:3')
+  await page.reload()
+  await expect(cards(page).first()).toBeVisible()
+
+  // 调过第一张的裁剪：比例定在 3:4
+  c = await openComposer(page, files)
+  await c.getByTestId('composer-thumb').first().click()
+  const crop = page.getByTestId('composer-crop')
+  await crop.focus()
+  await page.keyboard.press('+')
+  await expect(page.getByTestId('composer-crop-reset')).not.toHaveAttribute('aria-disabled', 'true')
+  await page.getByRole('button', { name: '完成' }).click()
+  await setWideCover(c)
+  await expect(checked(c)).toHaveAttribute('data-aspect', '3:4')
+  await c.getByTestId('composer-publish').click()
+  await expect(composer(page)).toHaveCount(0, { timeout: 20_000 })
+  await mineCards(page).first().click()
+  await expect(page.getByTestId('post-carousel')).toHaveAttribute('data-aspect', '3:4')
+  await expect(page.getByTestId('post-slide')).toHaveCount(3)
+})
+
+test('D1. 单张视图不需要滚动：composer-single-scroll 内容不溢出，「设为封面」在视口内', async ({ page }, testInfo) => {
+  const c = await openComposer(page, [IMAGES.port.file, IMAGES.land.file, IMAGES.square.file])
+  for (const index of [1, 2]) { // 第 1 张本身是封面，没有「设为封面」
+    await c.getByTestId('composer-thumb').nth(index).click()
+    const scroll = page.getByTestId('composer-single-scroll')
+    await expect(scroll).toBeVisible()
+    await expect(page.getByTestId('composer-crop')).toBeVisible()
+    const m = await scroll.evaluate((el) => ({ sh: el.scrollHeight, ch: el.clientHeight }))
+    expect(m.sh, `scrollHeight ${m.sh} > clientHeight ${m.ch}`).toBeLessThanOrEqual(m.ch + 1)
+    await expect(page.getByTestId('composer-set-cover')).toBeInViewport()
+    await expect(page.getByTestId('composer-move-prev')).toBeInViewport()
+    await expect(page.getByTestId('composer-move-next')).toBeInViewport()
+    await shot(page, testInfo, `composer-single-${index}`)
+    await page.getByRole('button', { name: '完成' }).click()
+  }
+})
+
+test('D2. 视口很矮、单张视图能滚动时：1 倍且 scrollTop>0，画框上向上滚轮不放大，改为向上滚动', async ({ page }) => {
+  test.skip(narrow(page), '滚轮只在桌面有意义')
+  await page.setViewportSize({ width: 1280, height: 480 })
+  const c = await openComposer(page, [IMAGES.port.file])
+  await c.getByTestId('composer-thumb').first().click()
+  const scroll = page.getByTestId('composer-single-scroll')
+  await expect(page.getByTestId('composer-crop')).toBeVisible()
+  const scrollable = await scroll.evaluate((el) => el.scrollHeight - el.clientHeight)
+  expect(scrollable, '视口压矮后单张视图应可滚动').toBeGreaterThan(8)
+  await scroll.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  const top0 = await scroll.evaluate((el) => el.scrollTop)
+  expect(top0).toBeGreaterThan(0)
+  const img = page.getByTestId('composer-preview')
+  const width0 = (await img.boundingBox())!.width
+  const crop = page.getByTestId('composer-crop')
+  const box = (await crop.boundingBox())!
+  // 画框可能被滚到可视区外：用可见部分的中点
+  const vis = { x: box.x + box.width / 2, y: Math.min(Math.max(box.y + box.height / 2, 100), 420) }
+  await page.mouse.move(vis.x, vis.y)
+  await page.mouse.wheel(0, -120)
+  await expect.poll(() => scroll.evaluate((el) => el.scrollTop), { timeout: 3000 }).toBeLessThan(top0)
+  await expect(page.getByTestId('composer-crop-reset')).toHaveAttribute('aria-disabled', 'true')
+  expect((await img.boundingBox())!.width).toBeCloseTo(width0, 0)
 })

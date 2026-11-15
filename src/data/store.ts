@@ -215,6 +215,32 @@ export interface PostImage {
   height: number
 }
 
+/** 帖子统一展示比例（DATA §21.1），宽:高；展示的唯一依据，图片一律 cover 进这个比例 */
+export type PostAspect = '3:4' | '1:1' | '4:3'
+export const POST_ASPECTS: readonly PostAspect[] = ['3:4', '1:1', '4:3']
+export const POST_ASPECT_DEFAULT: PostAspect = '3:4'
+const POST_ASPECT_RATIO: Record<PostAspect, number> = { '3:4': 3 / 4, '1:1': 1, '4:3': 4 / 3 }
+
+/** 取与宽高对数距离最近的比例；相等取 POST_ASPECTS 中靠前的；宽高非正有限数返回默认 */
+export function closestPostAspect(width: number, height: number): PostAspect {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return POST_ASPECT_DEFAULT
+  const target = Math.log(width / height)
+  let best: PostAspect = POST_ASPECT_DEFAULT
+  let bestDiff = Infinity
+  for (const aspect of POST_ASPECTS) {
+    const diff = Math.abs(target - Math.log(POST_ASPECT_RATIO[aspect]))
+    if (diff < bestDiff - 1e-12) {
+      best = aspect
+      bestDiff = diff
+    }
+  }
+  return best
+}
+
+export function isPostAspect(value: unknown): value is PostAspect {
+  return typeof value === 'string' && (POST_ASPECTS as readonly string[]).includes(value)
+}
+
 /** 对外帖子视图：红线——不含任何坐标字段，地点只有内置城市与内置地点的 id 和名称 */
 export interface PostView {
   id: string
@@ -230,6 +256,8 @@ export interface PostView {
   isDemo: boolean
   isMine: boolean
   createdAt: string
+  /** 统一展示比例（DATA §21.1）；纯文字帖恒 '3:4' */
+  aspect: PostAspect
 }
 
 export interface CreatePostInput {
@@ -238,6 +266,7 @@ export interface CreatePostInput {
   slice?: SliceKey | null
   cityId?: string | null
   placeId?: string | null
+  aspect?: PostAspect
 }
 
 export interface PostQuery {
@@ -253,7 +282,9 @@ export interface PostPage {
 }
 
 /** 本机保留的帖子记录（DATA §20.2），由前端存进 IndexedDB，刷新后经 restoreLocalPosts 恢复 */
-export type StoredPost = Pick<PostView, 'id' | 'text' | 'images' | 'slice' | 'cityId' | 'placeId' | 'createdAt'>
+export type StoredPost = Pick<PostView, 'id' | 'text' | 'images' | 'slice' | 'cityId' | 'placeId' | 'createdAt'> & {
+  aspect?: PostAspect
+}
 
 type CoordinateField =
   | 'lat'
@@ -404,6 +435,7 @@ export interface SeedPostInput {
   slice?: SliceKey | null
   cityId?: string | null
   placeId?: string | null
+  aspect?: PostAspect
   likeCount?: number
   isDemo?: boolean
   createdAt?: string
@@ -481,6 +513,7 @@ interface Post {
   likeCount: number
   isDemo: boolean
   createdAt: string
+  aspect: PostAspect
 }
 
 const POST_INVALID = '内容有误，换一个再试'
@@ -504,6 +537,7 @@ function normalizePost(input: CreatePostInput): {
   slice: SliceKey | null
   cityId: string | null
   placeId: string | null
+  aspect: PostAspect
 } {
   const text = (input.text ?? '').trim()
   if ([...text].length > POST_TEXT_MAX) throw new DataError(`最多 ${POST_TEXT_MAX} 字`, 'invalid_input')
@@ -530,7 +564,10 @@ function normalizePost(input: CreatePostInput): {
     if (!place) throw new DataError(POST_INVALID, 'invalid_input')
     cityId = place.cityId // 两者矛盾按 placeId 为准
   }
-  return { text, images, slice, cityId, placeId }
+  if (input.aspect !== undefined && !isPostAspect(input.aspect)) throw new DataError(POST_INVALID, 'invalid_input')
+  const first = images[0]
+  const aspect = input.aspect ?? (first ? closestPostAspect(first.width, first.height) : POST_ASPECT_DEFAULT)
+  return { text, images, slice, cityId, placeId, aspect }
 }
 
 export interface MemoryStoreOptions {
@@ -721,6 +758,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       isDemo: post.isDemo,
       isMine: post.authorId === viewerId,
       createdAt: post.createdAt,
+      aspect: post.aspect,
     }
   }
 

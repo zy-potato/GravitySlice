@@ -1,14 +1,22 @@
 import { useCallback, useSyncExternalStore } from 'react'
-import type { PostImage } from '@/data'
+import type { PostAspect } from '@/data'
+import { ASPECT_RATIO } from '@/app/plaza/crop'
 
 /** 帖子详情的地址（DATA §20.5） */
 export function postPath(postId: string): string {
   return `/plaza/${encodeURIComponent(postId)}`
 }
 
-/** 卡片封面的宽高比（宽 / 高）：按原图比例预留，极端比例收进 3:4–4:3（DATA §20.5） */
-export function coverRatio(image: PostImage): number {
-  return Math.min(4 / 3, Math.max(3 / 4, image.width / image.height))
+/**
+ * 帖子比例（DATA §21）：宽 / 高。一篇帖子只用一种，展示一律 object-fit: cover 进这个比例，
+ * 不再按图片宽高收窄。手机瀑布流与详情轮播按帖子比例；≥768 网格统一 3:4。
+ * 数值只有一份，在纯计算的 crop.ts；这里只放 CSS 写法。
+ */
+export const ASPECT_CSS: Record<PostAspect, string> = { '3:4': '3 / 4', '1:1': '1 / 1', '4:3': '4 / 3' }
+
+/** 详情轮播的宽：不超过所在列，也不让高超过 min(72dvh, 760px)（电脑上竖图不至于高出屏幕；限宽而不是留边） */
+export function carouselWidth(aspect: PostAspect): string {
+  return `min(100%, calc(min(72dvh, 760px) * ${ASPECT_RATIO[aspect]}))`
 }
 
 /** 卡片标题：正文第一个非空行 */
@@ -32,4 +40,3 @@ export function useWideLayout(): boolean {
   }, [])
   return useSyncExternalStore(subscribe, () => window.matchMedia(WIDE_QUERY).matches, () => false)
 }
-

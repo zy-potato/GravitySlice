@@ -2,10 +2,23 @@ import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } 
 import { ChevronDown, ChevronLeft, ChevronRight, ImagePlus, LoaderCircle, X } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
-import { DataError, POST_IMAGES_MAX, POST_TEXT_MAX, data, type PostView, type SliceKey } from '@/data'
+import {
+  DataError,
+  POST_ASPECT_DEFAULT,
+  POST_IMAGES_MAX,
+  POST_TEXT_MAX,
+  closestPostAspect,
+  data,
+  type PostAspect,
+  type PostView,
+  type SliceKey,
+} from '@/data'
 import { newId } from '@/lib/id'
 import { CITIES, findCity, placesInCity, type PlaceKind } from '@/lib/places'
-import { IMAGE_ACCEPT, ImagePickError, compressImage } from '@/app/plaza/compress'
+import { IMAGE_ACCEPT, ImagePickError, prepareImage, renderCrop, type RenderedImage } from '@/app/plaza/compress'
+import { CROP_DEFAULT, isDefaultCrop, sameCrop, type Crop } from '@/app/plaza/crop'
+import { AspectSwitch, CropEditor, CroppedImage } from '@/app/plaza/CropEditor'
+import { ASPECT_CSS } from '@/app/plaza/postLayout'
 import { canPersistLocally, idbRef } from '@/app/plaza/localMedia'
 import { commitLocalPost } from '@/app/plaza/localPosts'
 import { MediaBadge } from '@/app/plaza/PostCard'
@@ -14,10 +27,20 @@ import { Button } from '@/components/Button'
 import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { useReturnFocus } from '@/components/useReturnFocus'
 
+/**
+ * 草稿里的一张图。ready 后有两份本地地址：url 是工作副本（裁剪框与发布用），
+ * thumbUrl 是缩略图（网格用），尺寸规则见 compress.ts。width / height 是工作副本的像素。
+ */
 type DraftImage =
   | { key: string; status: 'processing' }
-  | { key: string; status: 'ready'; blob: Blob; width: number; height: number; url: string }
+  | { key: string; status: 'ready'; blob: Blob; width: number; height: number; url: string; thumbUrl: string }
 type ReadyImage = Extract<DraftImage, { status: 'ready' }>
+
+function revokeDraft(image: DraftImage) {
+  if (image.status !== 'ready') return
+  URL.revokeObjectURL(image.url)
+  URL.revokeObjectURL(image.thumbUrl)
+}
 
 const KIND_LABEL: Record<PlaceKind, string> = { district: '商圈', campus: '高校', landmark: '地标' }
 const KINDS: readonly PlaceKind[] = ['district', 'campus', 'landmark']
@@ -38,6 +61,7 @@ const press = 'transition-transform duration-press ease-soft active:scale-[0.97]
  * 发帖抽屉（DATA §20.5，DESIGN §8 发帖）：点「发帖」→ 加图 → 发布，三步上墙；纯文字也能发。
  * 图片在浏览器里压缩（compress.ts），点缩略图进单张视图调整顺序或删除；配文、话题、地点都在同一屏。
  * 写了一半被下滑 / 点遮罩 / 点「收起」关掉的，草稿留着（本页面挂着期间），再打开原样回来；发布成功才清空。
+ * 发布中整张表单上锁（内容区 inert + 各处理函数提前返回）：发出去的就是点「发布」那一刻看到的。
  */
 export function PostComposer({
   open,
@@ -77,6 +101,13 @@ export function PostComposer({
   const [submitting, setSubmitting] = useState(false)
   const [persist, setPersist] = useState<boolean | null>(null)
   const [moveNote, setMoveNote] = useState('')
+  /**
+   * null = 还没定，跟着第一张图走（closestPostAspect）。两种情况会定下来：用户在比例控件上选了；
+   * 或者调过任何一张的裁剪（之后设为封面、挪动、删除第一张都不再改变整篇比例，调好的裁剪不丢）。图删光了回到 null。
+   */
+  const [aspectChoice, setAspectChoice] = useState<PostAspect | null>(null)
+  /** 每张图的裁剪，记下是在哪个比例下调的：比例变了就不算数（回到居中铺满） */
+  const [crops, setCrops] = useState<Record<string, { aspect: PostAspect; crop: Crop }>>({})
 
   const cityId = placeChoice ? placeChoice.cityId : defaultCityId
   const placeId = placeChoice ? placeChoice.placeId : null
@@ -91,7 +122,7 @@ export function PostComposer({
     mounted.current = true
     return () => {
       mounted.current = false
-      for (const image of imagesRef.current) if (image.status === 'ready') URL.revokeObjectURL(image.url)
+      for (const image of imagesRef.current) revokeDraft(image)
     }
   }, [])
 
@@ -110,9 +141,35 @@ export function PostComposer({
   const tooLong = length > POST_TEXT_MAX
   const viewIndex = viewing ? images.findIndex((image) => image.key === viewing) : -1
   const viewed = viewIndex >= 0 ? images[viewIndex] : undefined
+  const firstReady = images.find((image): image is ReadyImage => image.status === 'ready')
+  const aspect: PostAspect =
+    aspectChoice ?? (firstReady ? closestPostAspect(firstReady.width, firstReady.height) : POST_ASPECT_DEFAULT)
+
+  function cropOf(key: string): Crop {
+    const entry = crops[key]
+    return entry && entry.aspect === aspect ? entry.crop : CROP_DEFAULT
+  }
+
+  /** 换比例作用于整篇：所有图回到居中铺满 */
+  function changeAspect(next: PostAspect) {
+    if (submitting) return
+    setAspectChoice(next)
+    setCrops({})
+  }
+
+  /** 记下一张图的裁剪。真的和原来不一样（拖过、缩放过、复位过）才算「调过」，这时把整篇比例定下来 */
+  function commitCrop(key: string, crop: Crop) {
+    if (submitting) return
+    // 图已经删了（滚轮缩放后 400ms 内点「删除这张」，裁剪框卸载时的补交会晚到）：不记，也不把比例定下来
+    if (!imagesRef.current.some((image) => image.key === key)) return
+    const changed = !sameCrop(crop, cropOf(key))
+    setCrops((prev) => ({ ...prev, [key]: { aspect, crop } }))
+    // 函数式更新：滚轮缩放的提交可能晚到，不能盖掉用户刚选的比例
+    if (changed) setAspectChoice((prev) => prev ?? aspect)
+  }
 
   async function addFiles(files: File[]) {
-    if (files.length === 0) return
+    if (files.length === 0 || submitting) return
     setError(null)
     const room = POST_IMAGES_MAX - images.length
     const picked = files.slice(0, Math.max(0, room))
@@ -123,12 +180,20 @@ export function PostComposer({
     for (const [i, file] of picked.entries()) {
       const slot = slots[i]!
       try {
-        const compressed = await compressImage(file)
+        const prepared = await prepareImage(file)
         if (!mounted.current) return
-        const url = URL.createObjectURL(compressed.blob)
-        setImages((prev) =>
-          prev.map((image) => (image.key === slot.key ? { key: slot.key, status: 'ready', url, ...compressed } : image)),
-        )
+        // 格子已经不在草稿里了（草稿被清空）：不生成地址，免得没人释放
+        if (!imagesRef.current.some((image) => image.key === slot.key)) continue
+        const ready: DraftImage = {
+          key: slot.key,
+          status: 'ready',
+          blob: prepared.blob,
+          width: prepared.width,
+          height: prepared.height,
+          url: URL.createObjectURL(prepared.blob),
+          thumbUrl: URL.createObjectURL(prepared.thumb),
+        }
+        setImages((prev) => prev.map((image) => (image.key === slot.key ? ready : image)))
       } catch (failure) {
         failures.push(reasonOf(failure, '有一张图没处理好，换一张试试'))
         setImages((prev) => prev.filter((image) => image.key !== slot.key))
@@ -148,15 +213,24 @@ export function PostComposer({
   }
 
   function removeImage(key: string) {
+    if (submitting) return
+    // 同步从 ref 里拿掉：紧跟着卸载的裁剪框补交时就能看到这张已经不在了
+    imagesRef.current = imagesRef.current.filter((image) => image.key !== key)
+    // 删到一张不剩：比例回到「跟着第一张走」，下一批图重新判断
+    if (images.length === 1 && images[0]!.key === key) {
+      setAspectChoice(null)
+      setCrops({})
+    }
     setImages((prev) => {
       const target = prev.find((image) => image.key === key)
-      if (target?.status === 'ready') URL.revokeObjectURL(target.url)
+      if (target) revokeDraft(target)
       return prev.filter((image) => image.key !== key)
     })
     setPickNote(null)
   }
 
   function moveImage(key: string, to: number) {
+    if (submitting) return
     setImages((prev) => {
       const from = prev.findIndex((image) => image.key === key)
       if (from < 0 || to < 0 || to >= prev.length || from === to) return prev
@@ -178,8 +252,12 @@ export function PostComposer({
   }
 
   function resetDraft() {
-    for (const image of images) if (image.status === 'ready') URL.revokeObjectURL(image.url)
+    // 用 ref 里最新的那份：闭包里的 images 是点「发布」那一刻的，之后进来的图也要释放
+    for (const image of imagesRef.current) revokeDraft(image)
+    imagesRef.current = []
     setImages([])
+    setAspectChoice(null)
+    setCrops({})
     setText('')
     setSlice(null)
     setPlaceChoice(null)
@@ -209,10 +287,17 @@ export function PostComposer({
     setSubmitting(true)
     const ready = images as ReadyImage[]
     try {
+      // 按裁剪结果逐张输出（一次只解一张，内存不叠加）；只保存裁剪后的图
+      const rendered: (RenderedImage & { key: string })[] = []
+      for (const image of ready) {
+        rendered.push({ key: image.key, ...(await renderCrop(image.blob, cropOf(image.key), aspect)) })
+        if (!mounted.current) return
+      }
       // 先建帖，成功后图片和记录一个事务落盘（localPosts.commitLocalPost）：失败了没有要回删的东西
       const post = await data.createPost(visitorId, {
         text: body,
-        images: ready.map(({ key, width, height }) => ({ ref: idbRef(key), width, height })),
+        images: rendered.map(({ key, width, height }) => ({ ref: idbRef(key), width, height })),
+        aspect: ready.length > 0 ? aspect : POST_ASPECT_DEFAULT,
         slice,
         cityId,
         placeId,
@@ -220,7 +305,7 @@ export function PostComposer({
       const saved = await commitLocalPost(
         visitorId,
         post,
-        ready.map(({ key, blob }) => ({ key, blob })),
+        rendered.map(({ key, blob }) => ({ key, blob })),
       )
       resetDraft()
       // 抽屉里已经说过「存不下来」的（persist === false）不再提示第二遍
@@ -281,26 +366,42 @@ export function PostComposer({
                   <Drawer.Title ref={titleRef} tabIndex={-1} className="text-base font-semibold outline-none tnum">
                     第 {viewIndex + 1} / {images.length} 张
                   </Drawer.Title>
-                  <Drawer.Description className="mt-1 text-xs text-text-secondary">
-                    {viewIndex === 0 ? '这张是封面，会显示在广场的卡片上。' : '调整这张图的位置，或者删掉它。'}
+                  <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty">
+                    {viewIndex === 0 ? '这张是封面。' : ''}拖动调整位置，双指或滚轮缩放。框里的部分就是发出去的样子。
                   </Drawer.Description>
                 </div>
               </header>
-              <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-                <div className="flex h-[min(48dvh,360px)] items-center justify-center overflow-hidden rounded-card bg-subtle">
-                  <img
-                    src={viewed.url}
-                    alt={`第 ${viewIndex + 1} 张图的预览`}
-                    data-testid="composer-preview"
-                    className="max-h-full max-w-full object-contain"
-                  />
+              {/* pt-1：给裁剪框的键盘焦点环（2px 偏移 + 2px 环）留出上边，不被滚动容器裁掉 */}
+              <div data-scroll-root="" data-testid="composer-single-scroll" className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4">
+                <CropEditor
+                  key={viewed.key}
+                  src={viewed.url}
+                  imageWidth={viewed.width}
+                  imageHeight={viewed.height}
+                  aspect={aspect}
+                  crop={cropOf(viewed.key)}
+                  onChange={(crop) => commitCrop(viewed.key, crop)}
+                  label={`第 ${viewIndex + 1} 张图的裁剪`}
+                />
+                <div className="mt-3 flex items-center justify-between gap-3">
+                  <AspectSwitch value={aspect} onChange={changeAspect} />
+                  <Button
+                    variant="text"
+                    data-testid="composer-crop-reset"
+                    aria-disabled={isDefaultCrop(cropOf(viewed.key), viewed.width, viewed.height, aspect) || undefined}
+                    className="aria-disabled:opacity-40"
+                    onClick={() => commitCrop(viewed.key, CROP_DEFAULT)}
+                  >
+                    复位
+                  </Button>
                 </div>
-                <div className="mt-4 grid grid-cols-2 gap-2">
+                {/* 挪动与设为封面排成一行：375×812、1280×800 下不用滚动就看得到 */}
+                <div className={cx('mt-4 grid gap-2', viewIndex > 0 ? 'grid-cols-3' : 'grid-cols-2')}>
                   <Button
                     variant="secondary"
                     aria-disabled={viewIndex === 0}
                     data-testid="composer-move-prev"
-                    className="gap-1 aria-disabled:opacity-40"
+                    className="gap-1 px-2! aria-disabled:opacity-40"
                     onClick={() => viewIndex > 0 && moveImage(viewed.key, viewIndex - 1)}
                   >
                     <ChevronLeft size={18} strokeWidth={1.5} aria-hidden />
@@ -311,27 +412,27 @@ export function PostComposer({
                     variant="secondary"
                     aria-disabled={viewIndex === images.length - 1}
                     data-testid="composer-move-next"
-                    className="gap-1 aria-disabled:opacity-40"
+                    className="gap-1 px-2! aria-disabled:opacity-40"
                     onClick={() => viewIndex < images.length - 1 && moveImage(viewed.key, viewIndex + 1)}
                   >
                     往后挪
                     <ChevronRight size={18} strokeWidth={1.5} aria-hidden />
                   </Button>
+                  {viewIndex > 0 ? (
+                    <Button
+                      variant="secondary"
+                      data-testid="composer-set-cover"
+                      className="px-2!"
+                      onClick={() => {
+                        // 这个按钮在第一张时不显示，焦点先交给相邻的「往后挪」
+                        moveImage(viewed.key, 0)
+                        requestAnimationFrame(() => moveNextRef.current?.focus())
+                      }}
+                    >
+                      设为封面
+                    </Button>
+                  ) : null}
                 </div>
-                {viewIndex > 0 ? (
-                  <Button
-                    variant="secondary"
-                    data-testid="composer-set-cover"
-                    className="mt-2 w-full"
-                    onClick={() => {
-                      // 这个按钮在第一张时不显示，焦点先交给相邻的「往后挪」
-                      moveImage(viewed.key, 0)
-                      requestAnimationFrame(() => moveNextRef.current?.focus())
-                    }}
-                  >
-                    设为封面
-                  </Button>
-                ) : null}
                 <p role="status" className="sr-only">
                   {moveNote}
                 </p>
@@ -365,13 +466,22 @@ export function PostComposer({
                 </Drawer.Description>
               </header>
 
-              <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+              {/* 发布中整张表单上锁：删图、换比例、加图、进单张视图、打字都不行，发出去的就是点「发布」那一刻看到的 */}
+              <div
+                inert={submitting}
+                aria-busy={submitting || undefined}
+                data-testid="composer-form"
+                className={cx(
+                  'min-h-0 flex-1 overflow-y-auto px-4 pb-4 transition-opacity duration-micro ease-soft',
+                  submitting && 'opacity-60',
+                )}
+              >
                 <FieldLabel id={ids.images} aside={`${images.length} / ${POST_IMAGES_MAX}`}>
                   图片
                 </FieldLabel>
                 <ul aria-labelledby={ids.images} data-testid="composer-images" className="grid grid-cols-4 gap-2 md:grid-cols-6">
                   {images.map((image, index) => (
-                    <li key={image.key} className="relative aspect-square">
+                    <li key={image.key} className="relative" style={{ aspectRatio: ASPECT_CSS[aspect] }}>
                       {image.status === 'processing' ? (
                         <span
                           role="img"
@@ -390,13 +500,20 @@ export function PostComposer({
                             type="button"
                             data-testid="composer-thumb"
                             onClick={() => {
+                              if (submitting) return
                               setMoveNote('')
                               setViewing(image.key)
                             }}
-                            aria-label={`第 ${index + 1} 张${index === 0 ? '（封面）' : ''}，调整顺序或删除`}
+                            aria-label={`第 ${index + 1} 张${index === 0 ? '（封面）' : ''}，裁剪、调整顺序或删除`}
                             className={cx('focus-ring relative block size-full cursor-pointer overflow-hidden rounded-card bg-subtle', press)}
                           >
-                            <img src={image.url} alt="" draggable={false} className="size-full object-cover" />
+                            <CroppedImage
+                              src={image.thumbUrl}
+                              imageWidth={image.width}
+                              imageHeight={image.height}
+                              aspect={aspect}
+                              crop={cropOf(image.key)}
+                            />
                             {index === 0 ? <MediaBadge className="absolute bottom-1.5 left-1.5">封面</MediaBadge> : null}
                           </button>
                           <button
@@ -422,12 +539,14 @@ export function PostComposer({
                     </li>
                   ))}
                   {images.length < POST_IMAGES_MAX ? (
-                    <li className="aspect-square">
+                    <li style={{ aspectRatio: ASPECT_CSS[aspect] }}>
                       <button
                         ref={addRef}
                         type="button"
                         data-testid="composer-add-image"
-                        onClick={() => inputRef.current?.click()}
+                        onClick={() => {
+                          if (!submitting) inputRef.current?.click()
+                        }}
                         className={cx(
                           'focus-ring flex size-full cursor-pointer flex-col items-center justify-center gap-1 rounded-card border border-dashed border-line-strong text-text-secondary hover:text-text',
                           press,
@@ -450,6 +569,12 @@ export function PostComposer({
                   onChange={onPick}
                   className="sr-only"
                 />
+                {firstReady ? (
+                  <div className="mt-3 flex items-center justify-between gap-3">
+                    <AspectSwitch value={aspect} onChange={changeAspect} />
+                    <p className="min-w-0 text-xs text-text-secondary text-pretty">点图片可以裁剪、排序</p>
+                  </div>
+                ) : null}
                 {pickNote ? (
                   <p role="status" data-testid="composer-pick-note" className="mt-2 px-1 text-xs text-text-secondary text-pretty">
                     {pickNote}
@@ -476,7 +601,9 @@ export function PostComposer({
                   data-testid="composer-text"
                   value={text}
                   rows={5}
+                  readOnly={submitting}
                   onChange={(event) => {
+                    if (submitting) return
                     setText(event.target.value)
                     if (error) setError(null)
                   }}

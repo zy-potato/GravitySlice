@@ -406,6 +406,45 @@ for (const impl of [memoryImpl(), siteImpl()]) {
       })
     })
 
+    describe('aspect（DATA §21.1）', () => {
+      it('缺省：有图按第一张图的比例，无图 3:4；listPosts 与 getPost 都带 aspect', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const wide = await api.createPost(me, { images: [{ ref: 'idb:w', width: 1600, height: 900 }, IMG] })
+        const sq = await api.createPost(me, { images: [{ ref: 'idb:s', width: 500, height: 500 }] })
+        const tall = await api.createPost(me, { images: [IMG] })
+        const text = await api.createPost(me, { text: '纯文字' })
+        expect([wide.aspect, sq.aspect, tall.aspect, text.aspect]).toEqual(['4:3', '1:1', '3:4', '3:4'])
+        const byId = new Map((await api.listPosts(me)).items.map((p) => [p.id, p.aspect]))
+        expect(byId.get(wide.id)).toBe('4:3')
+        expect(byId.get(sq.id)).toBe('1:1')
+        expect(byId.get(text.id)).toBe('3:4')
+        expect((await api.getPost(me, wide.id))?.aspect).toBe('4:3')
+        expect((await api.getPost(me, sq.id))?.aspect).toBe('1:1')
+      })
+
+      it('显式值保留（即使与图片宽高不一致，也不校验一致性）；转发时不丢', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const a = await api.createPost(me, { images: [IMG], aspect: '4:3' })
+        const b = await api.createPost(me, { text: '文字也可带', aspect: '1:1' })
+        expect(a.aspect).toBe('4:3')
+        expect(b.aspect).toBe('1:1')
+        expect((await api.getPost(me, a.id))?.aspect).toBe('4:3')
+        expect((await api.getPost(me, b.id))?.aspect).toBe('1:1')
+      })
+
+      it('非法 aspect：invalid_input「内容有误，换一个再试」', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        for (const bad of ['16:9', '', '3:4 ', null, 1, {}, '1:2']) {
+          const r = await reasonOf(api.createPost(me, { text: 'x', aspect: bad as never }))
+          expect(r, String(bad)).toEqual({ reason: '内容有误，换一个再试', code: 'invalid_input' })
+        }
+        expect((await api.listPosts(me)).items).toHaveLength(0)
+      })
+    })
+
     describe('红线：视图里没有任何坐标字段', () => {
       it('PostView、PostImage、PostPage 递归键名不含坐标类字段；地点只有 id 与名称', async () => {
         const { api, mk } = impl.create()
@@ -418,7 +457,7 @@ for (const impl of [memoryImpl(), siteImpl()]) {
           for (const k of COORD_KEYS) expect(keys.has(k), `出现字段 ${k}`).toBe(false)
         }
         expect(Object.keys(created).sort()).toEqual(
-          ['author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text'].sort(),
+          ['aspect', 'author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text'].sort(),
         )
         expect(Object.keys(page).sort()).toEqual(['items', 'nextCursor'])
         expect(Object.keys(created.author).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])

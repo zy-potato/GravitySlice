@@ -1,5 +1,5 @@
 import { createLocalApi, type DataApi } from './api'
-import { createMemoryStore, type PostView, type StoredPost } from './store'
+import { createMemoryStore, isPostAspect, type PostView, type StoredPost } from './store'
 
 export * from './store'
 export * from './api'
@@ -82,7 +82,11 @@ export function restoreLocalPosts(visitorId: string, records: StoredPost[]): Pos
     if (!isRestorableId(record.id) || !isRestorableCreatedAt(record.createdAt)) continue
     try {
       const { id, text, images, slice, cityId, placeId, createdAt } = record
-      const result = store.seed({ posts: [{ id, visitorId, text, images, slice, cityId, placeId, createdAt, isDemo: false }] })
+      // 旧记录没有 aspect，不合规的也按缺省规则重算（DATA §21.1）
+      const aspect = isPostAspect(record.aspect) ? record.aspect : undefined
+      const result = store.seed({
+        posts: [{ id, visitorId, text, images, slice, cityId, placeId, createdAt, aspect, isDemo: false }],
+      })
       restored.push(...result.posts)
     } catch {
       // 坏记录丢弃

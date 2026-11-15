@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Heart } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import type { PostView } from '@/data'
-import { coverRatio, firstLine, postPath, useWideLayout } from '@/app/plaza/postLayout'
+import { ASPECT_CSS, firstLine, postPath, useWideLayout } from '@/app/plaza/postLayout'
 import { PostPicture } from '@/app/plaza/PostPicture'
 import { DemoBadge } from '@/components/DemoBadge'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
@@ -28,7 +28,7 @@ export type FeedLayout = 'masonry' | 'grid'
 
 /**
  * 帖子卡片（DESIGN §8 广场）：整张是去详情的链接。
- * - 有图：封面（masonry 按原图比例、grid 统一 4:5）+ 首行文字（最多两行）+ 头像代号 + 同感数（只展示）
+ * - 有图：封面（masonry 按帖子比例 3:4 / 1:1 / 4:3、grid 统一 3:4，一律 cover）+ 首行文字（最多两行）+ 头像代号 + 同感数（只展示）
  * - 纯文字：直接显示正文，不放假封面。瀑布流 17px、最多 6 行；网格里行高由有图的卡决定，
  *   改用 22px、最多 8 行，在剩余空间里垂直居中，像一张引文卡，不留大块空白
  * 「演示」徽章固定在卡片左上角：有图时叠在封面上，纯文字时在正文上方。
@@ -81,9 +81,10 @@ export const PostCard = memo(function PostCard({
     >
       {cover ? (
         <span
-          // overflow-hidden 不能省：否则带 width/height 的 <img> 会按原图比例把这个 aspect-ratio 盒子撑开（长截图撑到几百 px 高）
+          // 比例只看帖子的 aspect（DATA §21.3），不看图片宽高；旧本机帖的原比例图靠 cover 居中裁切。
+          // overflow-hidden 不能省：否则带 width/height 的 <img> 会按图片比例把这个 aspect-ratio 盒子撑开
           className="relative block shrink-0 overflow-hidden bg-subtle"
-          style={{ aspectRatio: grid ? '4 / 5' : String(coverRatio(cover)) }}
+          style={{ aspectRatio: grid ? ASPECT_CSS['3:4'] : ASPECT_CSS[post.aspect] }}
         >
           <PostPicture image={cover} alt="" eager={eager} />
           {post.isDemo ? <MediaBadge className="absolute top-2 left-2">演示</MediaBadge> : null}
@@ -187,7 +188,7 @@ interface FeedProps {
 /**
  * 帖子列表（DESIGN §8.1 广场）：
  * - 手机 <768：双列瀑布流（小红书式），列间距 8，DOM 顺序 = 列表顺序（读屏与 Tab 顺序同排序）
- * - ≥768：卡片网格，平板 3 列、电脑 1024–1279 2 列、≥1280 3 列，封面统一 4:5，同一行底边对齐
+ * - ≥768：卡片网格，平板 3 列、电脑 1024–1279 2 列、≥1280 3 列，封面统一 3:4，同一行底边对齐
  */
 export function PostFeed({ posts, freshId, onOpen }: FeedProps) {
   const wide = useWideLayout()
@@ -203,17 +204,18 @@ export function PostFeed({ posts, freshId, onOpen }: FeedProps) {
   )
 }
 
-const SKELETON_COLUMNS: readonly (readonly number[])[] = [
-  [3 / 4, 4 / 3, 1],
-  [1, 3 / 4, 4 / 3],
+/** 骨架一律 3:4（最常见的比例），两列用不同的标题长度错开一点，不假装知道真实高度 */
+const SKELETON_COLUMNS: readonly (readonly string[])[] = [
+  ['w-4/5', 'w-3/5', 'w-2/3'],
+  ['w-3/5', 'w-4/5', 'w-1/2'],
 ]
 
-function SkeletonCard({ ratio }: { ratio: number }) {
+function SkeletonCard({ line = 'w-4/5' }: { line?: string }) {
   return (
     <div className="overflow-hidden rounded-card bg-surface">
-      <div className="bg-subtle" style={{ aspectRatio: String(ratio) }} />
+      <div className="aspect-[3/4] bg-subtle" />
       <div className="flex flex-col gap-2 px-3 pt-3 pb-3">
-        <span className="h-3 w-4/5 rounded-full bg-subtle" />
+        <span className={cx('h-3 rounded-full bg-subtle', line)} />
         <span className="flex items-center gap-1.5">
           <span className="size-5 rounded-full bg-subtle" />
           <span className="h-3 w-1/3 rounded-full bg-subtle" />
@@ -231,15 +233,15 @@ export function PostFeedSkeleton() {
       {wide ? (
         <div className="grid grid-cols-3 gap-3 lg:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 6 }, (_, i) => (
-            <SkeletonCard key={i} ratio={4 / 5} />
+            <SkeletonCard key={i} />
           ))}
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-2">
           {SKELETON_COLUMNS.map((column, c) => (
             <div key={c} className="flex flex-col gap-2">
-              {column.map((ratio, i) => (
-                <SkeletonCard key={i} ratio={ratio} />
+              {column.map((line, i) => (
+                <SkeletonCard key={i} line={line} />
               ))}
             </div>
           ))}

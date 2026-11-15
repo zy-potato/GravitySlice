@@ -7,6 +7,7 @@ import { DataError, data, type PostView } from '@/data'
 import { storage } from '@/app/storage'
 import { removeLocalPost, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { PostCarousel } from '@/app/plaza/PostCarousel'
+import { carouselWidth } from '@/app/plaza/postLayout'
 import { plazaSession, syncDemoPosts } from '@/app/plaza/plazaSession'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
@@ -43,6 +44,11 @@ export function PostDetailPage() {
   const routeState = useLocation().state as { fromPlaza?: boolean } | null
   const [detail, setDetail] = useState<Detail>({ status: 'loading' })
   const [reloadTick, setReloadTick] = useState(0)
+
+  // 刚发完就点进自己的帖子：收起「帖子发好了」，不盖住轮播右上角的页码
+  useEffect(() => {
+    toast.dismiss('post-published')
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -163,7 +169,11 @@ function PostBody({ post, onDeleted }: { post: PostView; onDeleted: () => void }
     <>
       {post.images.length > 0 ? (
         <div className="md:px-4 md:pt-4">
-          <PostCarousel images={post.images} label={`${post.author.name}的图片，共 ${post.images.length} 张`} />
+          <PostCarousel
+            images={post.images}
+            aspect={post.aspect}
+            label={`${post.author.name}的图片，共 ${post.images.length} 张`}
+          />
         </div>
       ) : null}
 
@@ -279,7 +289,7 @@ function DetailSkeleton() {
   return (
     <div role="status" aria-label="正在打开帖子" className="animate-pulse">
       <div className="md:px-4 md:pt-4">
-        <div className="aspect-[3/4] max-h-[70dvh] w-full bg-subtle md:rounded-card" />
+        <div className="mx-auto aspect-[3/4] bg-subtle md:rounded-card" style={{ width: carouselWidth('3:4') }} />
       </div>
       <div className="flex flex-col gap-2 px-4 pt-4">
         <span className="h-4 w-4/5 rounded-full bg-subtle" />

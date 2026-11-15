@@ -129,6 +129,31 @@ describe('ensureDemoPosts（DATA §20.3）', () => {
     expect(new Set(manifest.map((m) => m.ref)).size).toBe(manifest.length)
   })
 
+  it('aspect（DATA §21.2）：每条都带合法 aspect；同一条帖子的图宽高比都等于它；带图帖三种比例各至少 3 条', () => {
+    const { store, list } = setup()
+    ensureDemoPosts({ cityId: 'sh', now: T0 }, store)
+    const posts = list()
+    const RATIO = { '3:4': 3 / 4, '1:1': 1, '4:3': 4 / 3 } as const
+    for (const p of posts) {
+      expect(['3:4', '1:1', '4:3'], p.id).toContain(p.aspect)
+      for (const image of p.images) {
+        const m = Object.values(DEMO_POST_MEDIA).find((x) => x.ref === image.ref)!
+        expect(m.width / m.height, `${p.id} ${image.ref}`).toBeCloseTo(RATIO[p.aspect], 6)
+        expect(image.width / image.height, `${p.id} ${image.ref}`).toBeCloseTo(RATIO[p.aspect], 6)
+      }
+      if (p.images.length === 0) expect(p.aspect, `${p.id} 纯文字`).toBe('3:4')
+    }
+    const withImages = posts.filter((p) => p.images.length > 0)
+    for (const a of ['3:4', '1:1', '4:3'] as const) {
+      expect(withImages.filter((p) => p.aspect === a).length, `带图 ${a}`).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('素材尺寸只有三种：960×1280、1080×1080、1280×960', () => {
+    const sizes = new Set(Object.values(DEMO_POST_MEDIA).map((m) => `${m.width}x${m.height}`))
+    expect([...sizes].sort()).toEqual(['1080x1080', '1280x960', '960x1280'])
+  })
+
   it('文案：非空、不含手机号或网址式联系方式、不超 1000 字', () => {
     const { store, list } = setup()
     ensureDemoPosts({ cityId: 'sh', now: T0 }, store)

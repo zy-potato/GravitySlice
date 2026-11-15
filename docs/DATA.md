@@ -1337,10 +1337,10 @@ deletePost(visitorId: string, postId: string): void
 
 | 文件 | 尺寸 | 内容 |
 | --- | --- | --- |
-| coffee-1.webp、coffee-2.webp | 竖、方 | 咖啡馆、手冲或拿铁 |
+| coffee-1.webp、coffee-2.webp | 方、方（coffee-1 在 M3.5-2a 由竖改方） | 咖啡馆、手冲或拿铁 |
 | coffee-3.webp | 横 | 窗边座位 |
 | meal-1.webp、meal-2.webp、meal-3.webp | 竖、方、竖 | 家常馆子、火锅或面 |
-| basketball-1.webp、basketball-2.webp | 竖、横 | 街头球场 |
+| basketball-1.webp、basketball-2.webp | 竖、竖（basketball-2 在 M3.5-2a 由横改竖） | 街头球场 |
 | badminton-1.webp、badminton-2.webp | 方、竖 | 羽毛球馆、球拍与球 |
 | walk-1.webp、walk-2.webp、walk-3.webp | 竖、竖、横 | 小区、公园、傍晚街道 |
 | gaming-1.webp、gaming-2.webp | 横、方 | 手机或桌面游戏、手柄 |
@@ -1374,3 +1374,51 @@ deletePost(visitorId: string, postId: string): void
 - **本机存储**（frontend，`src/app/plaza/`）：IndexedDB 库 `gs-plaza`，图片存 `{ bytes: ArrayBuffer, type }`（webkit 存 Blob 会失败），读取兼容旧的 Blob。发帖先 `createPost`，成功后图片与记录在同一个读写事务里落盘，失败则整体不保留并提示；删除时记录与图片同一事务；孤儿图片清理的读与删在同一事务，有任何一条记录读不懂就整轮跳过。解码前超过 5000 万像素的图直接挡掉。
 - **界面与契约的出入（已接受）**：调整顺序不做拖拽，用「往前挪 / 往后挪 / 设为封面」；≥768 的列数是平板 3 列、1024–1279 两列、≥1280 三列。
 - **演示素材**：22 个文件（17 张 Unsplash 照片 + 5 张 SVG），约 1.9MB。
+
+## 21. M3.5-2a 接口契约：帖子统一比例与裁剪（2026-11-15，负责人）
+
+> 范围：CHANGES 变更 8 的图片部分，只做本机实现。§20 中与本节冲突的条款以本节为准（§20.5 卡片「极端比例裁到 3:4–4:3」、§20.5 压缩「长边 ≤1600」、DESIGN 里网格 4:5 与轮播收窄规则作废）。
+> **不做**：视频及其字段（`durationMs`、`posterRef`、`focalX/focalY`，M3.5-2b）；互动（M3.5-3）；站点（M3.5-4）；不发布站点、不 push。
+
+### 21.1 类型与接口（backend）
+
+```ts
+type PostAspect = '3:4' | '1:1' | '4:3'          // 宽:高
+const POST_ASPECTS: readonly PostAspect[]         // 顺序 ['3:4', '1:1', '4:3']
+const POST_ASPECT_DEFAULT: PostAspect = '3:4'
+closestPostAspect(width: number, height: number): PostAspect
+
+interface PostView        { /* §20.1 原有字段 */ aspect: PostAspect }   // 必有
+interface CreatePostInput { /* §20.1 原有字段 */ aspect?: PostAspect }
+// StoredPost、SeedPostInput 各增加 aspect?: PostAspect
+```
+
+- **`closestPostAspect`**：纯函数，放 `src/data` 并导出（前端选图后用它定默认比例，两边口径一致）。比较 `|ln(width/height) − ln(比例)|`，取最小；相等时按 `POST_ASPECTS` 的顺序取靠前的；宽高不是正的有限数时返回 `'3:4'`。
+- **缺省**：`createPost`、`seed`、`restoreLocalPosts` 没给 `aspect` 时，有图取 `closestPostAspect(第一张图的宽, 高)`，没图取 `'3:4'`。纯文字帖也带 `aspect`（恒 `'3:4'`，界面不用它）。
+- **校验**：`aspect` 给了但不是三个值之一 → `invalid_input`（`内容有误，换一个再试`）。`restoreLocalPosts` 遇到不合规的 `aspect` 不丢整条，按缺省规则重算（旧记录没有这个字段）。
+- **不校验图片宽高与 `aspect` 是否一致**：`aspect` 是展示的唯一依据，图片一律 `object-fit: cover` 进这个比例。旧本机帖存的是原比例图，不重裁，显示时居中裁切。
+- `PostImage` 不变。`PostAspect` 不含坐标，`ViewsContainNoCoordinates` 不受影响。
+
+### 21.2 演示帖（backend 定比例与配图，frontend 重裁文件）
+
+- 每条演示帖显式带 `aspect`；**同一条帖子里所有图片的文件比例都等于帖子的 `aspect`**。素材尺寸仍只有三种：3:4 为 960×1280，1:1 为 1080×1080，4:3 为 1280×960。
+- 带图的演示帖里三种比例各至少 3 条；§20.3 的其余分布要求不变（每张图最多用一次、图文对应、「最新」「最热」首条不同）。
+- backend 先调整：优先靠重新搭配现有同比例的图满足，不够的列出「文件名 → 新尺寸」交给负责人；负责人更新 §20.4 的表，frontend 从 `design/plaza-demo/` 的原图重裁（SVG 重画画布）并覆盖 `public/demo/plaza/` 同名文件。`DEMO_POST_MEDIA` 里的宽高与文件保持一致。合计仍 ≤4MB、单张 ≤220KB。
+
+### 21.3 界面调用约定（frontend）
+
+- **发帖**：选图后默认比例 = `closestPostAspect(第一张图)`；比例切换（三选一）作用于整篇，切换后各图裁剪回到居中铺满。每张图一个裁剪框：拖动调位置、双指或滚轮缩放 1–3 倍、一键复位；键盘可操作（方向键移动、加减键缩放）。**不动裁剪框也能直接发**（默认居中铺满），发图文仍 ≤3 步。
+- **输出**：发布时逐张用 canvas 按裁剪结果输出，宽固定 1080（3:4 → 1080×1440，1:1 → 1080×1080，4:3 → 1080×810），WebP 质量 0.82，不支持时 JPEG；只保存裁剪后的图，`PostImage.width/height` 写输出尺寸。原图的类型与 20MB、5000 万像素限制沿用 §20.5。`createPost` 必须显式传 `aspect`。
+- **展示**：手机瀑布流封面按帖子 `aspect`（只有三种高度）；≥768 网格封面统一 3:4；详情轮播容器用帖子 `aspect`；三处图片一律 `object-fit: cover`，不出现黑边或留白底。骨架改 3:4。删掉按图片宽高收窄比例的旧代码。
+- `PostImage.width/height` 只用于 `<img>` 的宽高属性，不再决定容器比例。
+
+### 21.4 实现登记（2026-11-15，交付后负责人确认）
+
+- **导出**：`src/data` 导出 `PostAspect`、`POST_ASPECTS`、`POST_ASPECT_DEFAULT`、`closestPostAspect`、`isPostAspect`。站点适配器原样转发 `aspect`。
+- **演示帖**：16 条都带 `aspect`；带图 13 条，3:4 五条、1:1 五条、4:3 三条；多图帖 4 条。重裁两张：`coffee-1.webp` → 1080×1080，`basketball-2.webp` → 960×1280（按 SOURCES.md 的来源重新下载原图后裁）。`coffee-3`、`badminton-2`、`city-2`、`ai-study-2`、`vibecoding-1` 本轮没有帖子引用，文件保留。目录合计约 1.9MB。
+- **前端文件**（`src/app/plaza/`）：`crop.ts`（纯计算，无 React、无 DOM：`ASPECT_RATIO`、`outputSize`、`visibleFraction`、`clampCrop`、`sameCrop`、`isDefaultCrop`、`sourceRect`、`cropBoxStyle`、`fitSize`）、`CropEditor.tsx`（`CropEditor`、`CroppedImage`、`AspectSwitch`）；`compress.ts` 的导出改为 `prepareImage` 与 `renderCrop`（`compressImage` 已删）。
+- **工作副本**：选图时解码一次，生成工作副本（短边目标 1440、长边目标 2160、长边上限 8192）与缩略图（短边 320、长边 640、上限 2048），原图位图随即释放；发布时逐张输出，一次只解一张。
+- **比例何时定下来**：用户点过比例控件，或真的调过任意一张的裁剪（拖动、缩放、复位改变了结果），比例就定下来，之后设为封面、挪动、删除第一张都不再改变；否则跟第一张走。图删光后回到自动。换比例会让各图回到居中铺满。
+- **发布中**：表单整体 `inert`（`composer-form`），发出的内容以点「发布」那一刻为准。
+- **界面与契约的出入（已接受）**：裁剪框上限 `min(44dvh, 400px)`，为的是单张视图在 375×812 与 1280×800 下不用滚动；1 倍且内容区没滚到顶时，向上滚轮先滚内容区。详情轮播宽度 `min(100%, min(72dvh, 760px) × 比例)`。
+- **新增 `data-testid`**：`composer-aspect`、`composer-crop`、`composer-crop-reset`、`composer-form`、`composer-single-scroll`；`post-carousel` 带 `data-aspect`。

@@ -10,14 +10,14 @@
 
 | 文件 | 尺寸 | 内容 | 作者 | 原图页面 |
 | --- | --- | --- | --- | --- |
-| coffee-1.webp | 960×1280 | 手冲咖啡壶与滤杯 | Nadia Valko | https://unsplash.com/photos/pouring-hot-water-over-coffee-grounds-in-a-pour-over-brewer-F0XGFD9Z1Uk |
+| coffee-1.webp | 1080×1080（M3.5-2a 由竖改方） | 手冲咖啡壶与滤杯 | Nadia Valko | https://unsplash.com/photos/pouring-hot-water-over-coffee-grounds-in-a-pour-over-brewer-F0XGFD9Z1Uk |
 | coffee-2.webp | 1080×1080 | 拉花拿铁 | tabitha turner | https://unsplash.com/photos/3n3mPoGko8g |
 | coffee-3.webp | 1280×960 | 咖啡馆窗边座位与绿植（2026-11-14 返工：左下角桌上有一块带红色标识的台卡，改从成品右上 980×735 区域裁出、放大回 1280×960、WebP 质量 80 重导出） | Azimbek Assarov | https://unsplash.com/photos/green-plant-on-brown-wooden-table-xmIPGDOG_Bg |
 | meal-1.webp | 960×1280 | 一碗汤面 | Mae Mu | https://unsplash.com/photos/noddle-dish-on-white-ceramic-bowl-H5Hj8QV2Tx4 |
 | meal-2.webp | 1080×1080 | 鸳鸯锅 | Xiong Gordon | https://unsplash.com/photos/vegetable-dish-on-brown-ceramic-bowl-kpC36hIsODQ |
 | meal-3.webp | 960×1280 | 红汤火锅一桌 | Leongsan | https://unsplash.com/photos/spicy-hot-pot-broth-with-various-ingredients-on-a-table-U_jfjAxoD4g |
 | basketball-1.webp | 960×1280 | 户外篮球架 | Nimble Essence | https://unsplash.com/photos/zjGsG9-ncps |
-| basketball-2.webp | 1280×960 | 夜里的街头球场 | Dmitriy Zarivniy | https://unsplash.com/photos/onveVR4hHgs |
+| basketball-2.webp | 960×1280（M3.5-2a 由横改竖） | 夜里的街头球场 | Dmitriy Zarivniy | https://unsplash.com/photos/onveVR4hHgs |
 | badminton-1.webp | 1080×1080 | 球拍与羽毛球 | Allison Saeng | https://unsplash.com/photos/VRqmHMYMq1c |
 | badminton-2.webp | 960×1280 | 球拍与一地羽毛球 | Irish83 | https://unsplash.com/photos/aFZ1F3y-ZtU |
 | walk-1.webp | 960×1280 | 老小区巷子 | tommao wang | https://unsplash.com/photos/p_T_Rd4tHjY |
@@ -41,3 +41,12 @@
 | weekend-1.svg | 1080×1080 | 周末计划清单夹板，每行末尾一个小图（咖啡、篮球、羽毛球、饭碗、手柄） |
 
 清单里所有条目都下载到了合适的照片，没有用插画顶替照片。
+
+## M3.5-2a 重裁（2026-11-15，DATA §21.2）
+
+一条演示帖里所有图的文件比例都等于帖子比例，两张图换了比例。两张都从原图页面重新下载（`https://unsplash.com/photos/<id>/download?w=2000`，同一 Unsplash License），没有从现有成品二次裁：
+
+- coffee-1.webp → 1080×1080：原图 2000×3000，取 x 0–2000、y 700–2700 的正方形（壶嘴、滤杯、分享壶都在框内），缩到 1080×1080，WebP 质量 78，约 24KB。
+- basketball-2.webp → 960×1280：原图 2000×1333，取 x 980–1980 的 1000×1333 竖条（中间与右侧两个篮板、灯杆），缩到 960×1280，WebP 质量 78，约 57KB。
+
+裁后目检：没有人脸、车牌、商标特写。目录合计约 1.9MB（上限 4MB），单张最大仍是 walk-3.webp 210KB。

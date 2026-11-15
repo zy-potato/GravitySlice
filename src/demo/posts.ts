@@ -1,5 +1,5 @@
 import { CITIES, PLACES } from '@/lib/places'
-import { store as defaultStore, type PostImage, type SeedPostInput, type SeedVisitorInput, type SliceKey } from '@/data'
+import { store as defaultStore, type PostAspect, type PostImage, type SeedPostInput, type SeedVisitorInput, type SliceKey } from '@/data'
 import { DEMO_POST_MEDIA as M } from './post-media'
 import { NAME_ADJECTIVES, NAME_ANIMALS } from './phrases'
 import { createRng, hashString } from './random'
@@ -27,6 +27,8 @@ interface Draft {
   text: string
   slice: SliceKey | null
   images: PostImage[]
+  /** 显式比例（DATA §21.2）：同一条帖子里的图文件比例都等于它 */
+  aspect: PostAspect
   where: 'here' | 'other'
   withPlace: boolean
   minutesAgo: number
@@ -35,15 +37,17 @@ interface Draft {
 
 /**
  * 16 条：六个切片各 2 条，另 4 条不关联切片；点赞数与时间故意不同序，让「最新」「最热」排出明显不同。
+ * 每条的图都与帖子 aspect 同比例（竖 3:4 五条、方 1:1 五条、横 4:3 三条），有图的帖子最多 3 张图。
  * 文字只写图里看得到的东西。当前城市的 12 条按「最新」排时，封面比例竖、方、横与纯文字错开，
  * 手机两列瀑布流第一屏就能看出高低错落。
  * 「最新」与「最热」前三条互不重合（本城与全部城市都是），最热第一是两天前的球场帖。
  */
 const DRAFTS: readonly Draft[] = [
   {
-    text: '下班绕路去了那家新开的咖啡店，拿铁的拉花很好看，又忍不住加了一杯手冲，埃塞的酸像柠檬茶。窗边能看到江，坐了一个小时没人催。',
+    text: '下班绕路去了那家新开的咖啡店，拿铁的拉花很好看，又忍不住加了一杯手冲，埃塞的酸像柠檬茶。坐了一个小时没人催。',
     slice: 'coffee',
-    images: [M.coffee2, M.coffee1, M.coffee3],
+    images: [M.coffee2, M.coffee1],
+    aspect: '1:1',
     where: 'here',
     withPlace: true,
     minutesAgo: 55,
@@ -53,15 +57,17 @@ const DRAFTS: readonly Draft[] = [
     text: '有人试过把燕麦奶拿铁的糖浆减半吗？我今天试了，居然更好喝，之前一直嫌太甜。',
     slice: 'coffee',
     images: [],
+    aspect: '3:4',
     where: 'here',
     withPlace: false,
     minutesAgo: 210,
     likeCount: 8,
   },
   {
-    text: '加班后的深夜面馆，二十八块一碗酸汤面加个荷包蛋，老板还多给了一勺辣油。吃完整个人活过来了。',
+    text: '加班后的深夜面馆，二十八块一碗酸汤面加个荷包蛋，老板还多给了一勺辣油，隔壁桌的红油小锅香得我又加了一份。吃完整个人活过来了。',
     slice: 'meal',
-    images: [M.meal1],
+    images: [M.meal1, M.meal3],
+    aspect: '3:4',
     where: 'here',
     withPlace: true,
     minutesAgo: 600,
@@ -70,7 +76,8 @@ const DRAFTS: readonly Draft[] = [
   {
     text: '周末想吃火锅，但一个人又点不了几样。有没有人和我一样，宁愿等朋友也不想吃一人份的小锅？',
     slice: 'meal',
-    images: [M.meal2, M.meal3],
+    images: [M.meal2],
+    aspect: '1:1',
     where: 'here',
     withPlace: false,
     minutesAgo: 330,
@@ -80,6 +87,7 @@ const DRAFTS: readonly Draft[] = [
     text: '傍晚在老球场投了会儿篮，铁链篮筐一进球就哗啦响。天黑后转去公园的灯光球场，三个人打了半场，散场时人都走光了。',
     slice: 'basketball',
     images: [M.basketball1, M.basketball2],
+    aspect: '3:4',
     where: 'here',
     withPlace: true,
     minutesAgo: 2650,
@@ -88,7 +96,8 @@ const DRAFTS: readonly Draft[] = [
   {
     text: '新买的拍子穿了 24 磅，第一次打还控不住，十个球有三个出界。下午场的馆便宜不少，上班族可以考虑。',
     slice: 'badminton',
-    images: [M.badminton1, M.badminton2],
+    images: [M.badminton1],
+    aspect: '1:1',
     where: 'here',
     withPlace: false,
     minutesAgo: 780,
@@ -98,6 +107,7 @@ const DRAFTS: readonly Draft[] = [
     text: '午饭后从老巷子一路走到江边步道，四十分钟，太阳晒得人想睡午觉。',
     slice: 'fresh-air',
     images: [M.walk1, M.walk2],
+    aspect: '3:4',
     where: 'here',
     withPlace: true,
     minutesAgo: 95,
@@ -107,6 +117,7 @@ const DRAFTS: readonly Draft[] = [
     text: '去地铁站要过的那座人行天桥，往下看银杏全黄了。每年就这一周最好看，今天特意早出门十分钟。',
     slice: 'fresh-air',
     images: [M.walk3],
+    aspect: '4:3',
     where: 'here',
     withPlace: false,
     minutesAgo: 1500,
@@ -116,6 +127,7 @@ const DRAFTS: readonly Draft[] = [
     text: '昨晚连输五把，朋友说我的问题是太想赢。今天换了个稳一点的打法，居然上了一个小段，开心。',
     slice: 'gaming',
     images: [M.gaming1],
+    aspect: '4:3',
     where: 'here',
     withPlace: true,
     minutesAgo: 140,
@@ -124,7 +136,8 @@ const DRAFTS: readonly Draft[] = [
   {
     text: '系统学 AI 的第 12 天，今天啃注意力机制。顺手把概念做成了 30 张卡片，RAG 是第 7 张，贴出来监督自己。',
     slice: null,
-    images: [M.aiStudy1, M.aiStudy2],
+    images: [M.aiStudy1],
+    aspect: '3:4',
     where: 'here',
     withPlace: false,
     minutesAgo: 260,
@@ -133,16 +146,18 @@ const DRAFTS: readonly Draft[] = [
   {
     text: '第一次用 vibe coding 做了个记账小工具，需求只说了三句话，十分钟就在手机上跑起来了。不过改细节还是得自己看代码。',
     slice: null,
-    images: [M.vibecoding1, M.vibecoding2],
+    images: [M.vibecoding2],
+    aspect: '4:3',
     where: 'here',
     withPlace: true,
     minutesAgo: 4120,
     likeCount: 168,
   },
   {
-    text: '站在天桥上看下班的车流，太阳刚好落在两栋楼中间。住了几年才发现这个角度。晚上又跟朋友上了趟观景台，灯全亮了。',
+    text: '站在天桥上看下班的车流，太阳刚好落在两栋楼中间。住了几年才发现这个角度，今天特意多站了十分钟。',
     slice: null,
-    images: [M.city1, M.city2],
+    images: [M.city1],
+    aspect: '3:4',
     where: 'here',
     withPlace: false,
     minutesAgo: 1040,
@@ -152,6 +167,7 @@ const DRAFTS: readonly Draft[] = [
     text: '出差一周没碰球，回来手感全无。晚上八点后有人在室外场打一局吗？不打也行，我在旁边投篮。',
     slice: 'basketball',
     images: [],
+    aspect: '3:4',
     where: 'other',
     withPlace: false,
     minutesAgo: 620,
@@ -161,6 +177,7 @@ const DRAFTS: readonly Draft[] = [
     text: '双打老是配合不上，我改成每次发球前先喊一声。试了两周，失误确实少了。',
     slice: 'badminton',
     images: [],
+    aspect: '3:4',
     where: 'other',
     withPlace: false,
     minutesAgo: 2230,
@@ -170,6 +187,7 @@ const DRAFTS: readonly Draft[] = [
     text: '手柄终于修好了。摇杆漂移是因为里面进灰，拆开拿棉签擦了一圈，省了两百块。',
     slice: 'gaming',
     images: [M.gaming2],
+    aspect: '1:1',
     where: 'other',
     withPlace: false,
     minutesAgo: 900,
@@ -179,6 +197,7 @@ const DRAFTS: readonly Draft[] = [
     text: '周末清单：咖啡、投篮、羽毛球、约饭、开黑。周六已经勾掉两样，写完才发现全是想约人一起的事。',
     slice: null,
     images: [M.weekend1],
+    aspect: '1:1',
     where: 'other',
     withPlace: false,
     minutesAgo: 3870,
@@ -246,6 +265,7 @@ export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = de
       visitorId: visitorIds[i % AUTHOR_COUNT]!,
       text: draft.text,
       images: draft.images,
+      aspect: draft.aspect,
       slice: draft.slice,
       cityId: postCity,
       placeId,

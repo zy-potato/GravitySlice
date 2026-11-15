@@ -5,18 +5,16 @@ import type { PostImage } from '@/data'
 import { usePostImageSrc } from '@/app/plaza/localMedia'
 
 /**
- * 帖子里的一张图：外层容器负责比例与 `--subtle` 占位底，这里只铺图片。
+ * 帖子里的一张图：外层容器负责比例（帖子 aspect）与 `--subtle` 占位底，这里只铺图片（object-fit: cover）。
  * 加载完 200ms 淡入；本机图取不到（被清掉、换了设备）显示 20px ImageOff 占位，不报错。
  */
 export function PostPicture({
   image,
   alt,
-  fit = 'cover',
   eager = false,
 }: {
   image: PostImage
   alt: string
-  fit?: 'cover' | 'contain'
   /** 首屏与详情第一张：不懒加载 */
   eager?: boolean
 }) {
@@ -45,8 +43,8 @@ export function PostPicture({
       onLoad={() => setLoaded(src)}
       onError={() => setFailed(src)}
       className={cx(
-        'block size-full transition-opacity duration-enter ease-soft select-none',
-        fit === 'cover' ? 'object-cover' : 'object-contain',
+        // 一律 cover（DATA §21.3）：容器比例由帖子 aspect 定，图片宽高只用于 width / height 属性
+        'block size-full object-cover transition-opacity duration-enter ease-soft select-none',
         loaded === src ? 'opacity-100' : 'opacity-0',
       )}
     />
