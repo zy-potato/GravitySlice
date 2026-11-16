@@ -11,6 +11,9 @@ import { BY_VISITOR, IMAGES, POSTS, openPlazaDb, runTx } from '@/app/plaza/plaza
  * 1. 图片和引用它的记录永远在同一个读写事务里写入或删除，库里不会出现「有图没记录」的中间状态；
  * 2. 孤儿清理的读记录、读图片键、删除也在同一个读写事务里。IndexedDB 让范围重叠的读写事务排队执行，
  *    别的标签页的发帖只会整个落在清理之前或之后，插不进中间。
+ *
+ * 视频帖（DATA §23.2）：视频文件与封面帧和图片一样存进 images 表（ArrayBuffer + 类型，键是 ref 里的 key），
+ * 同样和记录同一个事务。「被引用」的口径包括 video.ref 与 video.posterRef，孤儿清理不会误删。
  */
 interface PostRecord {
   id: string
@@ -19,39 +22,59 @@ interface PostRecord {
 }
 
 function toStoredPost(post: PostView): StoredPost {
-  const { id, title, text, images, slice, cityId, placeId, createdAt, aspect } = post
-  return { id, title, text, images, slice, cityId, placeId, createdAt, aspect }
+  const { id, title, text, images, video, slice, cityId, placeId, createdAt, aspect } = post
+  return { id, title, text, images, video, slice, cityId, placeId, createdAt, aspect }
 }
 
-function imageKeysOf(post: Pick<PostView, 'images'>): string[] {
-  return post.images.map((image) => idbKeyOf(image.ref)).filter((key): key is string => key !== null)
+/** 帖子在本机库里占的所有 key：图片、视频文件、视频封面帧 */
+function mediaKeysOf(post: Pick<PostView, 'images' | 'video'>): string[] {
+  const refs = post.images.map((image) => image.ref)
+  if (post.video) refs.push(post.video.ref, post.video.posterRef)
+  return refs.map(idbKeyOf).filter((key): key is string => key !== null)
 }
+
+/**
+ * 仅开发环境：?simulate=quota 让发帖落盘的事务在写完之后自己中止，走一遍「写不下」的真实回滚路径（E2E 与截图自查用）。
+ * 生产构建中恒为 false。
+ */
+function simulateQuota(): boolean {
+  if (!import.meta.env.DEV) return false
+  return new URLSearchParams(window.location.search).get('simulate') === 'quota'
+}
+
+/**
+ * 落盘结果：saved 写进去了；unavailable 本机库整个用不了（无痕窗口等，本来就说过刷新后不保留）；
+ * failed 库能用但这次没写进去（配额满等），事务已整体回滚，库里没有这篇的任何东西。
+ */
+export type CommitResult = 'saved' | 'unavailable' | 'failed'
 
 /**
  * 发帖落盘（数据层 createPost 成功之后调用）：图片和记录一个事务写入，要么都在要么都不在。
  * 任何一步失败（转换、写图、写记录）就整体不保留，不会留下有记录没图的帖子。
- * 图片先放进内存缓存，落盘失败这次打开期间也照常能看。写进去了返回 true。
+ * 图片、视频先放进内存缓存，落盘失败这次打开期间也照常能看（视频帖写不下时由发帖抽屉删帖并 forgetImages）。
  */
 export async function commitLocalPost(
   visitorId: string,
   post: PostView,
-  images: readonly { key: string; blob: Blob }[],
-): Promise<boolean> {
-  rememberImages(images)
+  media: readonly { key: string; blob: Blob }[],
+): Promise<CommitResult> {
+  rememberImages(media)
   const db = await openPlazaDb()
-  if (!db) return false
+  if (!db) return 'unavailable'
   const record: PostRecord = { id: post.id, visitorId, post: toStoredPost(post) }
+  const abort = simulateQuota()
   try {
-    // 事务里不能等别的异步操作，先把图片都转成可存的形式
-    const stored = await Promise.all(images.map(async ({ key, blob }) => ({ key, value: await toStoredImage(blob) })))
+    // 事务里不能等别的异步操作，先把文件都转成可存的形式
+    const stored = await Promise.all(media.map(async ({ key, blob }) => ({ key, value: await toStoredImage(blob) })))
     await runTx(db, [IMAGES, POSTS], 'readwrite', (tx) => {
       const table = tx.objectStore(IMAGES)
       for (const { key, value } of stored) table.put(value, key)
       tx.objectStore(POSTS).put(record)
+      if (abort) tx.abort()
     })
-    return true
+    return 'saved'
   } catch {
-    return false
+    return 'failed'
   }
 }
 
@@ -60,7 +83,7 @@ export async function commitLocalPost(
  * 库不可用（本来就没存）或删干净了返回 true；返回 false = 本机副本还在，刷新后这篇会回来。
  */
 export async function removeLocalPost(post: PostView): Promise<boolean> {
-  const keys = imageKeysOf(post)
+  const keys = mediaKeysOf(post)
   forgetImages(keys)
   const db = await openPlazaDb()
   if (!db) return true
@@ -97,20 +120,30 @@ async function readRecords(visitorId: string): Promise<StoredPost[]> {
 }
 
 /**
- * 本机所有帖子记录（不分访客）引用的图片 key：同一台设备换过身份，旧身份的图片也还被它的记录引用着。
- * 只要有一条记录看不懂（格式升级、被改坏）就返回 null：这时说不清哪些图还在用，整轮不清。
+ * 本机所有帖子记录（不分访客）引用的 key（图片、视频、封面帧）：同一台设备换过身份，旧身份的文件也还被它的记录引用着。
+ * 只要有一条记录看不懂（格式升级、被改坏）就返回 null：这时说不清哪些文件还在用，整轮不清。
  */
 function referencedImageKeys(rows: readonly unknown[]): Set<string> | null {
   const keys = new Set<string>()
+  const add = (ref: unknown): boolean => {
+    if (typeof ref !== 'string') return false
+    const key = idbKeyOf(ref)
+    if (key) keys.add(key)
+    return true
+  }
   for (const row of rows) {
-    const images = (row as Partial<PostRecord> | null)?.post?.images as unknown
+    const post = (row as Partial<PostRecord> | null)?.post as { images?: unknown; video?: unknown } | undefined
+    const images = post?.images
     if (!Array.isArray(images)) return null
     for (const image of images as unknown[]) {
-      const ref = (image as { ref?: unknown } | null)?.ref
-      if (typeof ref !== 'string') return null
-      const key = idbKeyOf(ref)
-      if (key) keys.add(key)
+      if (!add((image as { ref?: unknown } | null)?.ref)) return null
     }
+    // 旧记录没有 video 字段；有就必须两个引用都读得懂
+    const video = post?.video
+    if (video === undefined || video === null) continue
+    if (typeof video !== 'object') return null
+    const { ref, posterRef } = video as { ref?: unknown; posterRef?: unknown }
+    if (!add(ref) || !add(posterRef)) return null
   }
   return keys
 }

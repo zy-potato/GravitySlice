@@ -2,28 +2,30 @@
 
 > 新会话只需读：本文件 + docs/STATUS.md 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
-## 当前位置（2026-11-15 更新）
-- **M3.5-2a2 已完成并提交**（文字封面与标题，local）。四道全绿（负责人亲自跑：单测 1361 过 7 跳过；E2E 438 过 4 跳过）。code 首轮可合并；design 返工 1 轮后复审可合并。未 push。
+## 当前位置（2026-11-16 更新）
+- **M3.5-2b 已完成并提交**（视频发布，local）。四道全绿（负责人亲自跑：单测 1391 过 7 跳过；E2E 466 过 4 跳过）。design 返工 2 轮后可合并；code 首轮的必改项是文档登记，已登记。未 push。
 - M3-6 清单第 5 项（搜乱码显示「没找到」）仍待用户更新站点函数后复验。
-- 下一个小里程碑：**M3.5-2b 视频发布**，用 `/run-milestone M3.5-2b` 启动。
+- 下一个小里程碑：**M3.5-2c 播放体验与演示视频**，用 `/run-milestone M3.5-2c` 启动。
 
-## 已完成（M3.5-2a2）
-- 契约 DATA §22（§22.4 是实现登记）；决策在 DECISIONS 2026-11-15 最后三条。用户定：标题、正文、图片有其一就能发（只有标题也行）；文字封面有标题用标题、没有用正文开头；标题超 20 字输不进去。
-- 后端：`POST_TITLE_MAX`、`title` 进 `PostView`（必有，可为 null）、`CreatePostInput`、`StoredPost`、`SeedPostInput`；规整与校验在 `normalizePost`；演示帖 8 条带标题、3 条纯文字。
-- 前端：`src/app/plaza/TextCover.tsx`（固定 3:4、`--paper` 底、cqi 等比缩放、标题字号按字数三档）；卡片结构 封面 → 标题或首行 → 头像代号同感数；详情顶部文字封面加 h2 标题；发帖抽屉标题输入与「n / 20」计数、满 20 字反馈。DESIGN.md 新增 §8.2「卡片统一标准」（视频卡片沿用）。
-- 测试：tests/unit 的 posts.contract、posts.store、demo.posts 补了标题用例；tests/e2e/plaza-title.spec.ts 14 条（T1–T7，两个项目）。报告 reports/test-2026-11-15.md「M3.5-2a2」各节。
-- 审查：reviews/code-2026-11-15-m3.5-2a2.md、reviews/design-2026-11-15-m3.5-2a2.md（后者含「复审」）。
+## 已完成（M3.5-2b）
+- 契约 DATA §23（§23.3 是实现登记）；决策在 DECISIONS 2026-11-16 三条。用户定：图片与视频二选一；只收 MP4、MOV、WebM 且以本浏览器能解码为准；本机写不下时发布失败、草稿保留。
+- 后端：`PostVideo`（`ref`、`posterRef`、宽高、`durationMs`、`focalX/focalY`）、`video` 进帖子四处类型；白名单、时长上限 60 秒加 1 秒容差、四者有其一可发；`restoreLocalPosts` 遇到坏视频整条丢弃。
+- 前端：`src/app/plaza/` 新增 `video.ts`、`VideoEditor.tsx`、`PostVideoPlayer.tsx`；发帖抽屉「加图 / 加视频」互斥、单个视频视图（比例、拖焦点、封面帧滑杆）、同一事务存 IndexedDB 与写不下回滚、卡片封面帧加时长、详情原生播放器。DESIGN.md 已补视频条目。
+- 测试：tests/unit 的 posts.video、post-layout、posts.contract 视频一节；tests/e2e/plaza-video.spec.ts 14 条 × 2 项目。报告 reports/test-2026-11-16.md。
+- 审查：reviews/code-2026-11-16-m3.5-2b.md、reviews/design-2026-11-16-m3.5-2b.md（后者含「复审」「再复审」）。
 
 ## 本轮没做的
-- 记进 STATUS 的 M4-1 行：design A-2、B-2、B-3、TextCover 注释位置；code L-4、L-5、L-6。
-- 留给 M3.5-3（与敏感词一起）：code L-1 零宽与双向控制字符能绕过「不能为空」（正文也有）；L-2 标题规整在 `store.ts` 与 `index.ts` 各写一份，要合成一个导出函数。
-- 本轮没有站点改动，所以没有 Qoder 验证清单；用户想在线上看，只需重新发布前端（帖子仍只在本机）。
-- 上一轮留下的不变：M3.5-3a 前必须改 `clearDemoPosts` 连带清拉黑；M3.5-4b 的 `ref` 白名单与补本机访客入口；长截图、全景图没有用真实长图在浏览器里发过。
+- **留给 M3.5-2c 先定**：design D1，详情播放时画面一直按展示框裁切，竖拍视频进 4:3 只看得到约四成；审查员建议开始播放后改成完整显示（要改 §23.2）。
+- **留给 M3.5-4 的硬约束**（DATA §23.1、STATUS M3.5-4a 行）：站点上传视频前必须去掉容器元数据里的位置信息并有测试验证，做不到就不开放视频上传；媒体引用由服务端生成。
+- 记进 STATUS 的 M4-1 行：design A2、A3、A4、B3、R2；code C-4、D-5。
+- **MP4/H.264 与 MOV 没有自动化覆盖**（测试素材都是 WebM）；iOS 真机取封面帧没验证。等用户用手机拍的视频本地试。
+- 本轮没有站点改动，所以没有 Qoder 验证清单；用户想在线上看，只需重新发布前端（帖子与视频仍只在本机）。
+- 上一轮留下的不变：M3.5-3 的零宽字符与标题规整函数合并；M3.5-3a 前必须改 `clearDemoPosts` 连带清拉黑；M3.5-4b 的 `ref` 白名单与补本机访客入口；长截图、全景图没有用真实长图在浏览器里发过。
 
 ## 下一步（按顺序）
-1. 用户本地看一下文字封面与标题（`pnpm dev`，打开 /plaza；发帖里只填标题发一篇），对观感有意见就提。
-2. M3.5-2b 视频发布：契约里加 `durationMs`、`posterRef`、`focalX/focalY`；展示框复用 `aspect` 与 `AspectSwitch`；「能不能发」的规则加上视频（标题、正文、图片、视频有其一）；视频卡片沿用 DESIGN §8.2。
-3. M3.5-2c 播放体验与演示视频（演示媒体总额 15MB，图片已用约 1.9MB）。
+1. 用户本地试发视频（`pnpm dev`，打开 /plaza → 发帖 → 加视频），最好用手机拍的 MP4/MOV 各一条；对 D1（播放时裁切）给意见。
+2. M3.5-2c 播放体验与演示视频（演示媒体总额 15MB，图片已用约 1.9MB；`video.ref` 白名单已预留 `/demo/plaza/*.mp4|webm`；五个没被引用的演示图留或删也在这轮定）。
+3. M3.5-3a 同感、收藏与帖子安全。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。
@@ -45,6 +47,9 @@
 - 发布中表单是 `inert`：E2E 里对 `composer-form` 内元素的 click/fill 会等到超时。mobile WebKit 不支持 `mouse.wheel`，裁剪用例在 mobile 上派发 `WheelEvent`。
 - E2E 里要让演示访客举手，必须经发起抽屉发信号；改 `DEMO_PARTNER_DELAYS` 或 `QUICK_POLL` 后要回看 demo-partner.spec.ts 与 buddy.spec.ts 的计时断言。
 - 线上：无头浏览器被网关拦（`BOT_DETECTED`），冒烟只能由用户用真实浏览器做；函数日志在 Qoder 里查不到。
+- 返工带进新问题的教训（M3.5-2b）：给 React 管的 `<video>` 手动清 `src` 会在开发态 StrictMode 重挂时丢地址；媒体元素的 `src` 用 effect 挂、同一个 effect 清。E2E 要断言「画面真的在」（有 src、readyState ≥ 2），只断言元素存在会漏。
+- 全量 E2E 会在 reports/e2e-<日期>/ 生成约 57MB 截图：提交前移到 scratchpad，不入库（本轮 qa 与负责人各移了一次）。
+- 首轮审查不过的返工按规则升一级模型并重开成员（本轮前端 Opus → Fable）；第二轮可以用 SendMessage 续接同一个成员。
 
 ## 未决事项
 - M3-6 清单第 5 项待用户更新站点函数后复验（见上）。

@@ -1,9 +1,17 @@
 import { memo, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Heart } from 'lucide-react'
+import { Heart, Play } from 'lucide-react'
 import { clsx as cx } from 'clsx'
-import type { PostView } from '@/data'
-import { ASPECT_CSS, firstLine, postPath, useWideLayout } from '@/app/plaza/postLayout'
+import type { PostImage, PostView } from '@/data'
+import {
+  ASPECT_CSS,
+  firstLine,
+  focalPosition,
+  formatDuration,
+  postPath,
+  spokenDuration,
+  useWideLayout,
+} from '@/app/plaza/postLayout'
 import { PostPicture } from '@/app/plaza/PostPicture'
 import { TextCover } from '@/app/plaza/TextCover'
 import { DemoBadge } from '@/components/DemoBadge'
@@ -31,7 +39,8 @@ export type FeedLayout = 'masonry' | 'grid'
  * 帖子卡片（DESIGN §8 广场，卡片统一标准）：整张是去详情的链接，结构固定为
  * 封面 → 标题或正文首行（最多两行）→ 头像代号 + 同感数（只展示）。
  * - 封面：有图时是第一张图（masonry 按帖子比例 3:4 / 1:1 / 4:3、grid 统一 3:4，一律 cover）；
- *   没有图时是固定 3:4 的文字封面（TextCover），和图片卡同宽同高
+ *   视频帖是封面帧（同样按比例 cover，再按焦点摆），右上角是时长，卡片上不播放；
+ *   都没有时是固定 3:4 的文字封面（TextCover），和图片卡同宽同高
  * - 封面下那行：有标题显示标题，没有就用正文首行；只有图时这一行在 masonry 里不占位
  * 「演示」固定在封面左上角：图片封面上是深色 MediaBadge，文字封面上是描边 DemoBadge（纸色底上更安静）。
  * 读屏名自己拼（演示、标题或首行前 40 字、作者、张数、同感数），不让长帖整篇念出来；封面本身 aria-hidden。
@@ -51,14 +60,19 @@ export const PostCard = memo(function PostCard({
   eager?: boolean
   onOpen?: (postId: string) => void
 }) {
-  const cover = post.images[0]
+  const video = post.video
+  // 视频帖的封面帧没有单独记宽高，与视频画面同比例，借视频的宽高给 <img>
+  const cover: PostImage | undefined = video
+    ? { ref: video.posterRef, width: video.width, height: video.height }
+    : post.images[0]
   const caption = post.title ?? firstLine(post.text)
   const grid = layout === 'grid'
   const label = [
     post.isDemo ? '演示' : null,
     // 截断处的标点去掉，免得后面接分隔符读成「。，」
-    [...caption].slice(0, 40).join('').replace(/[，。！？、；：,.!?;:\s]+$/u, '') || '图片帖子',
+    [...caption].slice(0, 40).join('').replace(/[，。！？、；：,.!?;:\s]+$/u, '') || (video ? '视频帖子' : '图片帖子'),
     post.author.name,
+    video ? `视频 ${spokenDuration(video.durationMs)}` : null,
     post.images.length > 1 ? `共 ${post.images.length} 张图` : null,
     post.likeCount > 0 ? `${post.likeCount} 人有同感` : null,
   ]
@@ -88,9 +102,21 @@ export const PostCard = memo(function PostCard({
           className="relative block shrink-0 overflow-hidden bg-subtle"
           style={{ aspectRatio: grid ? ASPECT_CSS['3:4'] : ASPECT_CSS[post.aspect] }}
         >
-          <PostPicture image={cover} alt="" eager={eager} />
+          <PostPicture
+            image={cover}
+            alt=""
+            eager={eager}
+            objectPosition={video ? focalPosition(video.focalX, video.focalY) : undefined}
+          />
           {post.isDemo ? <MediaBadge className="absolute top-2 left-2">演示</MediaBadge> : null}
-          {post.images.length > 1 ? (
+          {video ? (
+            <MediaBadge className="absolute top-2 right-2 gap-1 pl-1.5 tnum">
+              <Play size={10} strokeWidth={0} fill="currentColor" aria-hidden />
+              <span aria-hidden data-testid="post-video-duration">
+                {formatDuration(video.durationMs)}
+              </span>
+            </MediaBadge>
+          ) : post.images.length > 1 ? (
             <MediaBadge className="absolute top-2 right-2 tnum">
               <span aria-hidden>{post.images.length}</span>
               <span className="sr-only">共 {post.images.length} 张图</span>

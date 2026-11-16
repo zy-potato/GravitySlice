@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react'
-import type { PostAspect, PostView } from '@/data'
+import { POST_VIDEO_MAX_MS, type PostAspect, type PostView } from '@/data'
 import { ASPECT_RATIO } from '@/app/plaza/crop'
 
 /** 帖子详情的地址（DATA §20.5） */
@@ -17,6 +17,43 @@ export const ASPECT_CSS: Record<PostAspect, string> = { '3:4': '3 / 4', '1:1': '
 /** 详情轮播的宽：不超过所在列，也不让高超过 min(72dvh, 760px)（电脑上竖图不至于高出屏幕；限宽而不是留边） */
 export function carouselWidth(aspect: PostAspect): string {
   return `min(100%, calc(min(72dvh, 760px) * ${ASPECT_RATIO[aspect]}))`
+}
+
+/** 画面在这个比例的框里有没有可拖的方向：画面比例和框一样（差不到半个像素）就没有 */
+export function canPanVideo(videoWidth: number, videoHeight: number, aspect: PostAspect): boolean {
+  return Math.abs(videoWidth / videoHeight / ASPECT_RATIO[aspect] - 1) > 0.002
+}
+
+/** 展示用的整秒：按秒四舍五入，不到半秒也记 1 秒；上限 60 秒（容差内的 60–61 秒不显示成 1:01） */
+function displaySeconds(durationMs: number): number {
+  return Math.min(POST_VIDEO_MAX_MS / 1000, Math.max(1, Math.round(durationMs / 1000)))
+}
+
+/** 视频时长「m:ss」（卡片右上角，DATA §23.2），封顶 1:00 */
+export function formatDuration(durationMs: number): string {
+  const seconds = displaySeconds(durationMs)
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+/** 读屏念的时长：「45 秒」「1 分 5 秒」 */
+export function spokenDuration(durationMs: number): string {
+  const seconds = displaySeconds(durationMs)
+  const minutes = Math.floor(seconds / 60)
+  const rest = seconds % 60
+  if (minutes === 0) return `${rest} 秒`
+  return rest === 0 ? `${minutes} 分钟` : `${minutes} 分 ${rest} 秒`
+}
+
+/** 封面帧时刻「0:03.2」（发帖抽屉的滑杆旁，精确到 0.1 秒） */
+export function formatFrameTime(ms: number): string {
+  const tenths = Math.max(0, Math.floor(ms / 100))
+  const seconds = Math.floor(tenths / 10)
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}.${tenths % 10}`
+}
+
+/** 焦点 → object-position（DATA §23.1：focalX*100% focalY*100%） */
+export function focalPosition(focalX: number, focalY: number): string {
+  return `${focalX * 100}% ${focalY * 100}%`
 }
 
 /** 卡片标题：正文第一个非空行 */

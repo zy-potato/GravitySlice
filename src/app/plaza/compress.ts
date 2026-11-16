@@ -110,7 +110,7 @@ async function decode(source: Blob): Promise<Decoded> {
   }
 }
 
-function makeCanvas(width: number, height: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+export function makeCanvas(width: number, height: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
@@ -122,7 +122,7 @@ function makeCanvas(width: number, height: number): { canvas: HTMLCanvasElement;
 }
 
 /** 画布用完立刻缩成 0×0：iOS Safari 给所有画布的总内存有上限，不释放的话发到第几张就会画不出来 */
-function releaseCanvas(canvas: HTMLCanvasElement) {
+export function releaseCanvas(canvas: HTMLCanvasElement) {
   canvas.width = 0
   canvas.height = 0
 }
@@ -134,7 +134,7 @@ function toBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promi
 /** 浏览器能不能编 WebP：试过一次就记住，不支持的浏览器（Safari）不必每张都先白编一份 PNG */
 let webpEncodes: boolean | null = null
 
-async function encode(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, quality: number): Promise<Blob> {
+export async function encode(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, quality: number): Promise<Blob> {
   if (webpEncodes !== false) {
     const blob = await toBlob(canvas, 'image/webp', quality)
     // 不支持 WebP 编码的浏览器会悄悄给回 PNG

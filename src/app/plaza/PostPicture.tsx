@@ -12,11 +12,14 @@ export function PostPicture({
   image,
   alt,
   eager = false,
+  objectPosition,
 }: {
   image: PostImage
   alt: string
   /** 首屏与详情第一张：不懒加载 */
   eager?: boolean
+  /** 视频封面帧按焦点摆（DATA §23.2）；缺省居中 */
+  objectPosition?: string
 }) {
   const { src, missing } = usePostImageSrc(image.ref)
   const [loaded, setLoaded] = useState<string | null>(null)
@@ -42,6 +45,7 @@ export function PostPicture({
       draggable={false}
       onLoad={() => setLoaded(src)}
       onError={() => setFailed(src)}
+      style={objectPosition ? { objectPosition } : undefined}
       className={cx(
         // 一律 cover（DATA §21.3）：容器比例由帖子 aspect 定，图片宽高只用于 width / height 属性
         'block size-full object-cover transition-opacity duration-enter ease-soft select-none',

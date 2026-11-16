@@ -421,10 +421,12 @@ export function AspectSwitch({
   value,
   onChange,
   className,
+  label = '图片比例，整篇帖子统一',
 }: {
   value: PostAspect
   onChange: (aspect: PostAspect) => void
   className?: string
+  label?: string
 }) {
   const reduceMotion = useReducedMotion()
   const refs = useRef(new Map<PostAspect, HTMLButtonElement>())
@@ -444,7 +446,7 @@ export function AspectSwitch({
   return (
     <div
       role="radiogroup"
-      aria-label="图片比例，整篇帖子统一"
+      aria-label={label}
       data-testid="composer-aspect"
       onKeyDown={handleKeyDown}
       className={cx('relative flex h-11 w-44 shrink-0 rounded-card bg-subtle px-0.5', className)}

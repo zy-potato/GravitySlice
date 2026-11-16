@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, ImagePlus, LoaderCircle, X } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode, type Ref } from 'react'
+import { ChevronDown, ChevronLeft, ChevronRight, ImagePlus, LoaderCircle, Video, X, type LucideIcon } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
 import {
@@ -19,9 +19,23 @@ import { CITIES, findCity, placesInCity, type PlaceKind } from '@/lib/places'
 import { IMAGE_ACCEPT, ImagePickError, prepareImage, renderCrop, type RenderedImage } from '@/app/plaza/compress'
 import { CROP_DEFAULT, isDefaultCrop, sameCrop, type Crop } from '@/app/plaza/crop'
 import { AspectSwitch, CropEditor, CroppedImage } from '@/app/plaza/CropEditor'
-import { ASPECT_CSS } from '@/app/plaza/postLayout'
-import { canPersistLocally, idbRef } from '@/app/plaza/localMedia'
+import { ASPECT_CSS, canPanVideo, focalPosition, formatDuration, spokenDuration } from '@/app/plaza/postLayout'
+import { canPersistLocally, forgetImages, idbRef } from '@/app/plaza/localMedia'
 import { commitLocalPost } from '@/app/plaza/localPosts'
+import {
+  POSTER_WIDTH_MAX,
+  THUMB_WIDTH_MAX,
+  UNPLAYABLE,
+  FOCAL_CENTER,
+  VIDEO_ACCEPT,
+  VideoPickError,
+  captureFrame,
+  defaultPosterMs,
+  posterMaxMs,
+  prepareVideo,
+  type Focal,
+} from '@/app/plaza/video'
+import { PosterSlider, VideoFrameEditor } from '@/app/plaza/VideoEditor'
 import { MediaBadge } from '@/app/plaza/PostCard'
 import { SliceChips } from '@/app/plaza/PlazaFilters'
 import { Button } from '@/components/Button'
@@ -43,6 +57,35 @@ function revokeDraft(image: DraftImage) {
   URL.revokeObjectURL(image.thumbUrl)
 }
 
+/**
+ * 草稿里的视频（DATA §23.2），一篇最多一段。ready 后 url 是原文件的对象地址（展示框与发布取帧都用它），
+ * thumb 是 posterMs 那一帧的小图（网格用），ms 记下它是哪一刻取的：封面帧换了，离开单个视频视图时重取。
+ */
+type DraftVideo =
+  | { key: string; status: 'processing' }
+  | {
+      key: string
+      status: 'ready'
+      blob: Blob
+      url: string
+      width: number
+      height: number
+      durationMs: number
+      posterMs: number
+      focal: Focal
+      thumb: { url: string; ms: number }
+    }
+type ReadyVideo = Extract<DraftVideo, { status: 'ready' }>
+
+function revokeVideo(video: DraftVideo | null) {
+  if (!video || video.status !== 'ready') return
+  URL.revokeObjectURL(video.url)
+  URL.revokeObjectURL(video.thumb.url)
+}
+
+/** 视频帖落不了盘时的说法（DATA §23.2，用户 2026-11-16 定）：发布失败、草稿留着 */
+const VIDEO_NOT_SAVED = '本机空间不够，视频没存下'
+
 const KIND_LABEL: Record<PlaceKind, string> = { district: '商圈', campus: '高校', landmark: '地标' }
 const KINDS: readonly PlaceKind[] = ['district', 'campus', 'landmark']
 
@@ -58,6 +101,7 @@ function clipTitle(value: string) {
 function reasonOf(error: unknown, fallback: string): string {
   if (error instanceof DataError) return error.reason
   if (error instanceof ImagePickError) return error.reason
+  if (error instanceof VideoPickError) return error.reason
   return fallback
 }
 
@@ -66,6 +110,7 @@ const press = 'transition-transform duration-press ease-soft active:scale-[0.97]
 /**
  * 发帖抽屉（DATA §20.5，DESIGN §8 发帖）：点「发帖」→ 加图 → 发布，三步上墙；纯文字也能发。
  * 图片在浏览器里压缩（compress.ts），点缩略图进单张视图调整顺序或删除；配文、话题、地点都在同一屏。
+ * 视频（DATA §23.2）与图片二选一：选了一种，另一种的入口变灰并说明；点视频进单个视频视图调展示框、选封面帧或删除。
  * 写了一半被下滑 / 点遮罩 / 点「收起」关掉的，草稿留着（本页面挂着期间），再打开原样回来；发布成功才清空。
  * 发布中整张表单上锁（内容区 inert + 各处理函数提前返回）：发出去的就是点「发布」那一刻看到的。
  */
@@ -88,17 +133,19 @@ export function PostComposer({
   closeFocusTarget?: () => HTMLElement | null
 }) {
   const returnFocus = useReturnFocus(open)
-  const ids = { images: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId() }
+  const ids = { images: useId(), mediaNote: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId() }
   const titleRef = useRef<HTMLHeadingElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
   /** 输入法组字中：不截断，组字结束后再裁到上限（DATA §22.3） */
   const composingTitle = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const videoInputRef = useRef<HTMLInputElement>(null)
   const addRef = useRef<HTMLButtonElement>(null)
   const thumbRefs = useRef(new Map<string, HTMLButtonElement>())
   const moveNextRef = useRef<HTMLButtonElement>(null)
 
   const [images, setImages] = useState<DraftImage[]>([])
+  const [video, setVideo] = useState<DraftVideo | null>(null)
   const [postTitle, setPostTitle] = useState('')
   const [text, setText] = useState('')
   const [slice, setSlice] = useState<SliceKey | null>(null)
@@ -126,14 +173,28 @@ export function PostComposer({
   useEffect(() => {
     imagesRef.current = images
   }, [images])
+  /** 视频草稿的最新值：一律经 setDraftVideo 同时写 ref 与 state，异步取帧回来时据此判断草稿还是不是那一段 */
+  const videoRef = useRef<DraftVideo | null>(null)
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
       for (const image of imagesRef.current) revokeDraft(image)
+      revokeVideo(videoRef.current)
     }
   }, [])
+
+  function setDraftVideo(next: DraftVideo | null) {
+    videoRef.current = next
+    setVideo(next)
+  }
+
+  function updateVideo(change: (video: ReadyVideo) => ReadyVideo) {
+    const current = videoRef.current
+    if (!current || current.status !== 'ready') return
+    setDraftVideo(change(current))
+  }
 
   useEffect(() => {
     if (!open || persist !== null) return
@@ -152,8 +213,15 @@ export function PostComposer({
   const viewIndex = viewing ? images.findIndex((image) => image.key === viewing) : -1
   const viewed = viewIndex >= 0 ? images[viewIndex] : undefined
   const firstReady = images.find((image): image is ReadyImage => image.status === 'ready')
+  const readyVideo = video?.status === 'ready' ? video : null
+  const viewedVideo = readyVideo && viewing === readyVideo.key ? readyVideo : null
   const aspect: PostAspect =
-    aspectChoice ?? (firstReady ? closestPostAspect(firstReady.width, firstReady.height) : POST_ASPECT_DEFAULT)
+    aspectChoice ??
+    (firstReady
+      ? closestPostAspect(firstReady.width, firstReady.height)
+      : readyVideo
+        ? closestPostAspect(readyVideo.width, readyVideo.height)
+        : POST_ASPECT_DEFAULT)
 
   function cropOf(key: string): Crop {
     const entry = crops[key]
@@ -181,6 +249,10 @@ export function PostComposer({
   async function addFiles(files: File[]) {
     if (files.length === 0 || submitting) return
     setError(null)
+    if (videoRef.current) {
+      setPickNote('先删掉视频再加图')
+      return
+    }
     const room = POST_IMAGES_MAX - images.length
     const picked = files.slice(0, Math.max(0, room))
     const overflow = files.length - picked.length
@@ -230,6 +302,98 @@ export function PostComposer({
     void addFiles(files)
   }
 
+  /**
+   * 选视频（DATA §23.2）：四项校验（类型、50MB、读得出元数据、60 秒）都过了，再取一帧做缩略图（顺带确认解得出画面），
+   * 才进草稿；任何一步不过，草稿里不留这段，原因写在网格下面。处理中网格里是转圈的格子。
+   */
+  async function addVideo(file: File) {
+    if (submitting) return
+    setError(null)
+    if (imagesRef.current.length > 0 || videoRef.current) {
+      setPickNote(videoRef.current ? '一篇只能放一段视频' : '先删掉图片再加视频')
+      return
+    }
+    const key = newId()
+    setDraftVideo({ key, status: 'processing' })
+    setPickNote(null)
+    // 每次现读 ref（上面的判断把它收窄成了 null，await 之后可能已经变了）
+    const stillDrafting = () => mounted.current && videoRef.current?.key === key
+    let url: string | null = null
+    try {
+      const prepared = await prepareVideo(file)
+      // 处理期间草稿被清空或换了：不生成地址，免得没人释放
+      if (!stillDrafting()) return
+      url = URL.createObjectURL(prepared.blob)
+      const posterMs = defaultPosterMs(prepared.durationMs)
+      // 这时还没有选帧的界面，取不到画面一律按「放不了」说（不提示「换一帧」）
+      const thumb = await captureFrame(url, posterMs, THUMB_WIDTH_MAX).catch(() => {
+        throw new VideoPickError(UNPLAYABLE)
+      })
+      if (!stillDrafting()) {
+        URL.revokeObjectURL(url)
+        return
+      }
+      setDraftVideo({
+        key,
+        status: 'ready',
+        blob: prepared.blob,
+        url,
+        width: prepared.width,
+        height: prepared.height,
+        durationMs: prepared.durationMs,
+        posterMs,
+        focal: FOCAL_CENTER,
+        thumb: { url: URL.createObjectURL(thumb.blob), ms: posterMs },
+      })
+    } catch (failure) {
+      if (url) URL.revokeObjectURL(url)
+      if (stillDrafting()) setDraftVideo(null)
+      if (mounted.current) setPickNote(reasonOf(failure, UNPLAYABLE))
+    }
+  }
+
+  function onPickVideo(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (file) void addVideo(file)
+  }
+
+  function removeVideo() {
+    if (submitting) return
+    revokeVideo(videoRef.current)
+    setDraftVideo(null)
+    // 没有媒体了：比例回到自动，下一次选的图或视频重新判断
+    setAspectChoice(null)
+    setCrops({})
+    setPickNote(null)
+  }
+
+  function changeFocal(focal: Focal) {
+    if (submitting) return
+    updateVideo((current) => ({ ...current, focal }))
+  }
+
+  function changePoster(posterMs: number) {
+    if (submitting) return
+    updateVideo((current) => ({ ...current, posterMs }))
+  }
+
+  /** 离开单个视频视图时，封面帧换过就重取网格缩略图；取不到就留着上一帧，发布时照样按所选时刻取 */
+  async function refreshVideoThumb() {
+    const current = videoRef.current
+    if (!current || current.status !== 'ready' || current.thumb.ms === current.posterMs) return
+    const ms = current.posterMs
+    try {
+      const frame = await captureFrame(current.url, ms, THUMB_WIDTH_MAX)
+      const latest = videoRef.current
+      if (!mounted.current || latest?.status !== 'ready' || latest.key !== current.key || latest.posterMs !== ms) return
+      URL.revokeObjectURL(latest.thumb.url)
+      setDraftVideo({ ...latest, thumb: { url: URL.createObjectURL(frame.blob), ms } })
+    } catch {
+      // 网格里还是上一帧
+    }
+  }
+
   function removeImage(key: string) {
     if (submitting) return
     // 同步从 ref 里拿掉：紧跟着卸载的裁剪框补交时就能看到这张已经不在了
@@ -274,6 +438,8 @@ export function PostComposer({
     for (const image of imagesRef.current) revokeDraft(image)
     imagesRef.current = []
     setImages([])
+    revokeVideo(videoRef.current)
+    setDraftVideo(null)
     setAspectChoice(null)
     setCrops({})
     setPostTitle('')
@@ -291,10 +457,14 @@ export function PostComposer({
       setError('图片还在处理，稍等一下')
       return
     }
+    if (video?.status === 'processing') {
+      setError('视频还在处理，稍等一下')
+      return
+    }
     const body = text.trim()
     const heading = postTitle.trim()
-    if (!heading && !body && images.length === 0) {
-      setError('写点什么，或者加一张图')
+    if (!heading && !body && images.length === 0 && !video) {
+      setError('写点什么，或者加一张图、一段视频')
       textRef.current?.focus()
       return
     }
@@ -307,6 +477,44 @@ export function PostComposer({
     setSubmitting(true)
     const ready = images as ReadyImage[]
     try {
+      if (readyVideo) {
+        // 封面帧按所选时刻取整帧（不按展示框裁），宽 ≤1080；卡片上与视频用同一组焦点摆
+        const posterKey = newId()
+        const poster = await captureFrame(readyVideo.url, readyVideo.posterMs, POSTER_WIDTH_MAX)
+        if (!mounted.current) return
+        const post = await data.createPost(visitorId, {
+          title: heading || null,
+          text: body,
+          video: {
+            ref: idbRef(readyVideo.key),
+            posterRef: idbRef(posterKey),
+            width: readyVideo.width,
+            height: readyVideo.height,
+            durationMs: readyVideo.durationMs,
+            focalX: readyVideo.focal.x,
+            focalY: readyVideo.focal.y,
+          },
+          aspect,
+          slice,
+          cityId,
+          placeId,
+        })
+        const result = await commitLocalPost(visitorId, post, [
+          { key: readyVideo.key, blob: readyVideo.blob },
+          { key: posterKey, blob: poster.blob },
+        ])
+        if (result === 'failed') {
+          // 写不下（DATA §23.2）：这篇不算发出去，不留没有视频的帖子。事务已整体回滚，
+          // 再删掉数据层里刚建的帖子、拿掉内存缓存里的文件；草稿原样留着，腾出空间可以再发
+          await data.deletePost(visitorId, post.id).catch(() => undefined)
+          forgetImages([readyVideo.key, posterKey])
+          setError(VIDEO_NOT_SAVED)
+          return
+        }
+        resetDraft()
+        onPublished(post, { savedLocally: result === 'saved' || persist === false })
+        return
+      }
       // 按裁剪结果逐张输出（一次只解一张，内存不叠加）；只保存裁剪后的图
       const rendered: (RenderedImage & { key: string })[] = []
       for (const image of ready) {
@@ -323,14 +531,14 @@ export function PostComposer({
         cityId,
         placeId,
       })
-      const saved = await commitLocalPost(
+      const result = await commitLocalPost(
         visitorId,
         post,
         rendered.map(({ key, blob }) => ({ key, blob })),
       )
       resetDraft()
       // 抽屉里已经说过「存不下来」的（persist === false）不再提示第二遍
-      onPublished(post, { savedLocally: saved || persist === false })
+      onPublished(post, { savedLocally: result === 'saved' || persist === false })
     } catch (failure) {
       setError(reasonOf(failure, '没发出去，请稍后重试'))
     } finally {
@@ -340,8 +548,9 @@ export function PostComposer({
 
   const note =
     persist === false
-      ? '图片和文字只存在这台设备上，只有你自己看得到。这个浏览器存不下来，刷新后这篇帖子就没了。'
-      : '图片和文字只存在这台设备上，只有你自己看得到。'
+      ? '图片、视频和文字只存在这台设备上，只有你自己看得到。这个浏览器存不下来，刷新后这篇帖子就没了。'
+      : '图片、视频和文字只存在这台设备上，只有你自己看得到。'
+  const mediaLocked = images.length > 0 || video !== null
 
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
@@ -369,7 +578,93 @@ export function PostComposer({
         >
           <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
 
-          {viewed && viewed.status === 'ready' ? (
+          {viewedVideo ? (
+            <>
+              <header className="flex shrink-0 items-start gap-1 px-2 pt-2 pb-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeViewer(viewedVideo.key)
+                    void refreshVideoThumb()
+                  }}
+                  aria-label="返回发帖"
+                  className={cx(
+                    'focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary',
+                    press,
+                  )}
+                >
+                  <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
+                </button>
+                <div className="min-w-0 pt-2.5 pr-2">
+                  <Drawer.Title ref={titleRef} tabIndex={-1} className="text-base font-semibold outline-none">
+                    视频
+                  </Drawer.Title>
+                  <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty">
+                    {canPanVideo(viewedVideo.width, viewedVideo.height, aspect)
+                      ? '拖动画面，框里的部分就是卡片上的样子。下面选一帧做封面。'
+                      : '画面正好放下。下面选一帧做封面。'}
+                  </Drawer.Description>
+                </div>
+              </header>
+              <div data-scroll-root="" data-testid="composer-video-scroll" className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4">
+                <VideoFrameEditor
+                  key={viewedVideo.key}
+                  src={viewedVideo.url}
+                  videoWidth={viewedVideo.width}
+                  videoHeight={viewedVideo.height}
+                  aspect={aspect}
+                  focal={viewedVideo.focal}
+                  posterMs={viewedVideo.posterMs}
+                  onChange={changeFocal}
+                  label="视频的展示框"
+                />
+                <div className="mt-3 flex items-center justify-between gap-3">
+                  <AspectSwitch value={aspect} onChange={changeAspect} label="画面比例" />
+                  <Button
+                    variant="text"
+                    data-testid="composer-video-reset"
+                    aria-disabled={
+                      (viewedVideo.focal.x === FOCAL_CENTER.x && viewedVideo.focal.y === FOCAL_CENTER.y) || undefined
+                    }
+                    className="aria-disabled:opacity-40"
+                    onClick={() => changeFocal(FOCAL_CENTER)}
+                  >
+                    复位
+                  </Button>
+                </div>
+                <div className="mt-4">
+                  <PosterSlider
+                    value={viewedVideo.posterMs}
+                    max={posterMaxMs(viewedVideo.durationMs)}
+                    onChange={changePoster}
+                  />
+                </div>
+              </div>
+              <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+                <Button
+                  variant="text"
+                  data-testid="composer-video-remove"
+                  className="text-danger!"
+                  onClick={() => {
+                    removeVideo()
+                    closeViewer(null)
+                  }}
+                >
+                  删除这段视频
+                </Button>
+                <Button
+                  className="px-6"
+                  data-testid="composer-video-done"
+                  onClick={() => {
+                    closeViewer(viewedVideo.key)
+                    void refreshVideoThumb()
+                  }}
+                >
+                  完成
+                </Button>
+              </footer>
+            </>
+          ) : viewed && viewed.status === 'ready' ? (
             <>
               <header className="flex shrink-0 items-start gap-1 px-2 pt-2 pb-3">
                 <button
@@ -497,8 +792,8 @@ export function PostComposer({
                   submitting && 'opacity-60',
                 )}
               >
-                <FieldLabel id={ids.images} aside={`${images.length} / ${POST_IMAGES_MAX}`}>
-                  图片
+                <FieldLabel id={ids.images} aside={video ? null : `${images.length} / ${POST_IMAGES_MAX}`}>
+                  图片或视频
                 </FieldLabel>
                 <ul aria-labelledby={ids.images} data-testid="composer-images" className="grid grid-cols-4 gap-2 md:grid-cols-6">
                   {images.map((image, index) => (
@@ -559,26 +854,99 @@ export function PostComposer({
                       )}
                     </li>
                   ))}
+                  {video ? (
+                    <li className="relative" style={{ aspectRatio: ASPECT_CSS[aspect] }}>
+                      {video.status === 'processing' ? (
+                        <span
+                          role="img"
+                          aria-label="视频正在处理"
+                          data-testid="composer-video-processing"
+                          className="flex size-full items-center justify-center rounded-card bg-subtle text-text-secondary"
+                        >
+                          <LoaderCircle size={20} strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" aria-hidden />
+                        </span>
+                      ) : (
+                        <>
+                          <button
+                            ref={(node) => {
+                              if (node) thumbRefs.current.set(video.key, node)
+                              else thumbRefs.current.delete(video.key)
+                            }}
+                            type="button"
+                            data-testid="composer-video-thumb"
+                            onClick={() => {
+                              if (submitting) return
+                              setViewing(video.key)
+                            }}
+                            aria-label={`视频，${spokenDuration(video.durationMs)}，调整画面、选封面或删除`}
+                            className={cx('focus-ring relative block size-full cursor-pointer overflow-hidden rounded-card bg-subtle', press)}
+                          >
+                            <img
+                              src={video.thumb.url}
+                              alt=""
+                              draggable={false}
+                              className="absolute inset-0 size-full object-cover select-none"
+                              style={{ objectPosition: focalPosition(video.focal.x, video.focal.y) }}
+                            />
+                            <MediaBadge className="absolute bottom-1.5 left-1.5 tnum">{formatDuration(video.durationMs)}</MediaBadge>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="composer-video-thumb-remove"
+                            aria-label="删除视频"
+                            onClick={() => {
+                              removeVideo()
+                              requestAnimationFrame(() => (addRef.current ?? titleRef.current)?.focus())
+                            }}
+                            // 视觉 24px，::after 四周扩到 44px 命中区
+                            className="focus-ring absolute top-1 right-1 flex size-6 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white after:absolute after:-inset-2.5 after:content-['']"
+                          >
+                            <X size={14} strokeWidth={2} aria-hidden />
+                          </button>
+                        </>
+                      )}
+                    </li>
+                  ) : null}
                   {images.length < POST_IMAGES_MAX ? (
                     <li style={{ aspectRatio: ASPECT_CSS[aspect] }}>
-                      <button
+                      <EntryTile
                         ref={addRef}
-                        type="button"
-                        data-testid="composer-add-image"
+                        testId="composer-add-image"
+                        icon={ImagePlus}
+                        label="加图"
+                        disabled={video !== null}
+                        describedBy={video ? ids.mediaNote : undefined}
                         onClick={() => {
                           if (!submitting) inputRef.current?.click()
                         }}
-                        className={cx(
-                          'focus-ring flex size-full cursor-pointer flex-col items-center justify-center gap-1 rounded-card border border-dashed border-line-strong text-text-secondary hover:text-text',
-                          press,
-                        )}
-                      >
-                        <ImagePlus size={20} strokeWidth={1.5} aria-hidden />
-                        <span className="text-xs">加图</span>
-                      </button>
+                      />
                     </li>
                   ) : null}
+                  {video ? null : (
+                    <li style={{ aspectRatio: ASPECT_CSS[aspect] }}>
+                      <EntryTile
+                        testId="composer-add-video"
+                        icon={Video}
+                        label="加视频"
+                        disabled={images.length > 0}
+                        describedBy={images.length > 0 ? ids.mediaNote : undefined}
+                        onClick={() => {
+                          if (!submitting) videoInputRef.current?.click()
+                        }}
+                      />
+                    </li>
+                  )}
                 </ul>
+                <input
+                  ref={videoInputRef}
+                  type="file"
+                  accept={VIDEO_ACCEPT}
+                  tabIndex={-1}
+                  aria-hidden
+                  data-testid="composer-video-file"
+                  onChange={onPickVideo}
+                  className="sr-only"
+                />
                 <input
                   ref={inputRef}
                   type="file"
@@ -590,10 +958,17 @@ export function PostComposer({
                   onChange={onPick}
                   className="sr-only"
                 />
-                {firstReady ? (
+                {mediaLocked ? (
+                  <p id={ids.mediaNote} data-testid="composer-media-note" className="mt-2 px-1 text-xs text-text-secondary text-pretty">
+                    图片和视频只能选一种
+                  </p>
+                ) : null}
+                {firstReady || readyVideo ? (
                   <div className="mt-3 flex items-center justify-between gap-3">
-                    <AspectSwitch value={aspect} onChange={changeAspect} />
-                    <p className="min-w-0 text-xs text-text-secondary text-pretty">点图片可以裁剪、排序</p>
+                    <AspectSwitch value={aspect} onChange={changeAspect} label={readyVideo ? '画面比例' : undefined} />
+                    <p className="min-w-0 text-xs text-text-secondary text-pretty">
+                      {readyVideo ? '点视频可以调画面、选封面' : '点图片可以裁剪、排序'}
+                    </p>
                   </div>
                 ) : null}
                 {pickNote ? (
@@ -782,6 +1157,48 @@ export function PostComposer({
         </Drawer.Content>
       </Drawer.Portal>
     </Drawer.Root>
+  )
+}
+
+/**
+ * 「加图」「加视频」格子：虚线框 + 20px 图标 + 两个字。另一种媒体已经选了时不可用（aria-disabled，仍可聚焦，
+ * 读屏连带念出「图片和视频只能选一种」），点了没有反应，删掉已选的就恢复。
+ */
+function EntryTile({
+  ref,
+  testId,
+  icon: Icon,
+  label,
+  disabled,
+  describedBy,
+  onClick,
+}: {
+  ref?: Ref<HTMLButtonElement>
+  testId: string
+  icon: LucideIcon
+  label: string
+  disabled: boolean
+  describedBy?: string
+  onClick: () => void
+}) {
+  return (
+    <button
+      ref={ref}
+      type="button"
+      data-testid={testId}
+      aria-disabled={disabled || undefined}
+      aria-describedby={describedBy}
+      onClick={() => {
+        if (!disabled) onClick()
+      }}
+      className={cx(
+        'focus-ring flex size-full flex-col items-center justify-center gap-1 rounded-card border border-dashed border-line-strong text-text-secondary',
+        disabled ? 'cursor-default opacity-40' : cx('cursor-pointer hover:text-text', press),
+      )}
+    >
+      <Icon size={20} strokeWidth={1.5} aria-hidden />
+      <span className="text-xs">{label}</span>
+    </button>
   )
 }
 

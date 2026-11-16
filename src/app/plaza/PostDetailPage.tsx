@@ -7,9 +7,10 @@ import { DataError, data, type PostView } from '@/data'
 import { storage } from '@/app/storage'
 import { removeLocalPost, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { PostCarousel } from '@/app/plaza/PostCarousel'
-import { carouselWidth } from '@/app/plaza/postLayout'
+import { carouselWidth, spokenDuration } from '@/app/plaza/postLayout'
 import { plazaSession, syncDemoPosts } from '@/app/plaza/plazaSession'
 import { TextCover } from '@/app/plaza/TextCover'
+import { PostVideoPlayer } from '@/app/plaza/PostVideoPlayer'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
@@ -35,7 +36,7 @@ const press = 'transition-transform duration-press ease-soft active:scale-[0.97]
 /**
  * 帖子详情（`/plaza/:postId`，DATA §20.5）：普通页面而不是覆盖层，地址能直接打开和分享；
  * 从广场点进来，返回键回到列表原来的位置（plazaSession.returnTo）。
- * 图片轮播（没有图时是同尺寸的文字封面）→ 标题 → 正文 → 话题、地点、时间 → 自己的帖子底部有「删除」（原地二次确认）。本轮没有任何互动按钮。
+ * 图片轮播（视频帖是原生播放器；都没有时是同尺寸的文字封面）→ 标题 → 正文 → 话题、地点、时间 → 自己的帖子底部有「删除」（原地二次确认）。本轮没有任何互动按钮。
  */
 export function PostDetailPage() {
   const { postId = '' } = useParams()
@@ -80,7 +81,13 @@ export function PostDetailPage() {
   const post = detail.status === 'ready' ? detail.post : null
 
   return (
-    <article data-testid="post-detail" data-post-id={postId} aria-busy={detail.status === 'loading'}>
+    <article
+      data-testid="post-detail"
+      data-post-id={postId}
+      aria-busy={detail.status === 'loading'}
+      // 手机上底部留出「发起」浮钮的位置（48 + 间距 + 安全区余量），自己帖子的「删除」不被压住
+      className="pb-24 md:pb-0"
+    >
       <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-line bg-bg pr-4 pl-2">
         <button
           type="button"
@@ -169,7 +176,13 @@ function PostBody({ post, onDeleted }: { post: PostView; onDeleted: () => void }
   return (
     <>
       <div className="md:px-4 md:pt-4">
-        {post.images.length > 0 ? (
+        {post.video ? (
+          <PostVideoPlayer
+            video={post.video}
+            aspect={post.aspect}
+            label={`${post.author.name}的视频，时长 ${spokenDuration(post.video.durationMs)}`}
+          />
+        ) : post.images.length > 0 ? (
           <PostCarousel
             images={post.images}
             aspect={post.aspect}
@@ -253,7 +266,7 @@ function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => v
     <section aria-label="我的帖子" className="mt-6 border-t border-line pt-3" data-testid="post-owner">
       {confirming ? (
         <div className="state-in">
-          <p className="text-xs text-text-secondary text-pretty">删除这篇帖子？图片也会从这台设备上删掉，删了找不回来。</p>
+          <p className="text-xs text-text-secondary text-pretty">删除这篇帖子？{post.video ? '视频' : '图片'}也会从这台设备上删掉，删了找不回来。</p>
           <div className="mt-2 flex justify-end gap-2">
             <Button
               ref={cancelRef}

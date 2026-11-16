@@ -215,6 +215,21 @@ export interface PostImage {
   height: number
 }
 
+/** 视频最长（界面文案「最长 60 秒」）与手机拍摄的容差；数据层上限是两者之和（DATA §23.1） */
+export const POST_VIDEO_MAX_MS = 60_000
+export const POST_VIDEO_TOLERANCE_MS = 1_000
+
+/** 帖子视频（DATA §23.1）。focalX/focalY 是画面内的 0–1 比例，不是位置 */
+export interface PostVideo {
+  ref: string
+  posterRef: string
+  width: number
+  height: number
+  durationMs: number
+  focalX: number
+  focalY: number
+}
+
 /** 帖子统一展示比例（DATA §21.1），宽:高；展示的唯一依据，图片一律 cover 进这个比例 */
 export type PostAspect = '3:4' | '1:1' | '4:3'
 export const POST_ASPECTS: readonly PostAspect[] = ['3:4', '1:1', '4:3']
@@ -249,6 +264,8 @@ export interface PostView {
   title: string | null
   text: string
   images: PostImage[]
+  /** 一段视频（DATA §23.1）；与 images 二选一，null = 没有 */
+  video: PostVideo | null
   slice: SliceKey | null
   cityId: string | null
   placeId: string | null
@@ -266,6 +283,7 @@ export interface CreatePostInput {
   title?: string | null
   text?: string
   images?: PostImage[]
+  video?: PostVideo | null
   slice?: SliceKey | null
   cityId?: string | null
   placeId?: string | null
@@ -288,6 +306,7 @@ export interface PostPage {
 export type StoredPost = Pick<PostView, 'id' | 'text' | 'images' | 'slice' | 'cityId' | 'placeId' | 'createdAt'> & {
   title?: string | null
   aspect?: PostAspect
+  video?: PostVideo | null
 }
 
 type CoordinateField =
@@ -319,6 +338,7 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof Block
     | keyof PostView
     | keyof PostImage
+    | keyof PostVideo
     | keyof PostPage,
     CoordinateField
   > extends never
@@ -438,6 +458,7 @@ export interface SeedPostInput {
   title?: string | null
   text?: string
   images?: PostImage[]
+  video?: PostVideo | null
   slice?: SliceKey | null
   cityId?: string | null
   placeId?: string | null
@@ -514,6 +535,7 @@ interface Post {
   title: string | null
   text: string
   images: PostImage[]
+  video: PostVideo | null
   slice: SliceKey | null
   cityId: string | null
   placeId: string | null
@@ -532,9 +554,35 @@ const POST_INVALID = '内容有误，换一个再试'
  */
 const IDB_REF = /^idb:[A-Za-z0-9_-]{1,64}$/
 const DEMO_REF = /^\/demo\/plaza\/[a-z0-9-]+\.(webp|svg)$/
+const DEMO_VIDEO_REF = /^\/demo\/plaza\/[a-z0-9-]+\.(mp4|webm)$/
 
 function isPostImageRef(ref: unknown): ref is string {
   return typeof ref === 'string' && ref.length <= POST_REF_MAX && (IDB_REF.test(ref) || DEMO_REF.test(ref))
+}
+
+function isPostVideoRef(ref: unknown): ref is string {
+  return typeof ref === 'string' && ref.length <= POST_REF_MAX && (IDB_REF.test(ref) || DEMO_VIDEO_REF.test(ref))
+}
+
+/** 视频校验与规整（DATA §23.1）；focal 缺省补 0.5 */
+function normalizeVideo(raw: unknown): PostVideo {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new DataError(POST_INVALID, 'invalid_input')
+  const v = raw as Record<string, unknown>
+  const side = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 8192
+  const focal = (n: unknown): number => {
+    if (n === undefined) return 0.5
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > 1) throw new DataError(POST_INVALID, 'invalid_input')
+    return n
+  }
+  const { ref, posterRef, width, height, durationMs } = v
+  if (!isPostVideoRef(ref) || !isPostImageRef(posterRef) || !side(width) || !side(height)) {
+    throw new DataError(POST_INVALID, 'invalid_input')
+  }
+  if (typeof durationMs !== 'number' || !Number.isInteger(durationMs) || durationMs < 1) {
+    throw new DataError(POST_INVALID, 'invalid_input')
+  }
+  if (durationMs > POST_VIDEO_MAX_MS + POST_VIDEO_TOLERANCE_MS) throw new DataError('视频最长 60 秒', 'invalid_input')
+  return { ref, posterRef, width, height, durationMs, focalX: focal(v.focalX), focalY: focal(v.focalY) }
 }
 
 /** 帖子结构校验（createPost 与 seed 共用，restoreLocalPosts 经 seed 也走这里）；返回规整后的字段 */
@@ -542,6 +590,7 @@ function normalizePost(input: CreatePostInput): {
   title: string | null
   text: string
   images: PostImage[]
+  video: PostVideo | null
   slice: SliceKey | null
   cityId: string | null
   placeId: string | null
@@ -556,7 +605,11 @@ function normalizePost(input: CreatePostInput): {
   const rawImages = input.images ?? []
   if (!Array.isArray(rawImages)) throw new DataError(POST_INVALID, 'invalid_input')
   if (rawImages.length > POST_IMAGES_MAX) throw new DataError(`最多 ${POST_IMAGES_MAX} 张图`, 'invalid_input')
-  if (title === '' && text === '' && rawImages.length === 0) throw new DataError('写点什么，或者加一张图', 'invalid_input')
+  const rawVideo = input.video ?? null
+  if (rawVideo !== null && rawImages.length > 0) throw new DataError('图片和视频只能选一种', 'invalid_input')
+  if (title === '' && text === '' && rawImages.length === 0 && rawVideo === null) {
+    throw new DataError('写点什么，或者加一张图、一段视频', 'invalid_input')
+  }
   const images: PostImage[] = rawImages.map((image) => {
     const ref = image?.ref
     const sideOk = (n: unknown): n is number =>
@@ -577,9 +630,16 @@ function normalizePost(input: CreatePostInput): {
     cityId = place.cityId // 两者矛盾按 placeId 为准
   }
   if (input.aspect !== undefined && !isPostAspect(input.aspect)) throw new DataError(POST_INVALID, 'invalid_input')
+  const video = rawVideo === null ? null : normalizeVideo(rawVideo)
   const first = images[0]
-  const aspect = input.aspect ?? (first ? closestPostAspect(first.width, first.height) : POST_ASPECT_DEFAULT)
-  return { title: title === '' ? null : title, text, images, slice, cityId, placeId, aspect }
+  const aspect =
+    input.aspect ??
+    (first
+      ? closestPostAspect(first.width, first.height)
+      : video
+        ? closestPostAspect(video.width, video.height)
+        : POST_ASPECT_DEFAULT)
+  return { title: title === '' ? null : title, text, images, video, slice, cityId, placeId, aspect }
 }
 
 export interface MemoryStoreOptions {
@@ -763,6 +823,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       title: post.title,
       text: post.text,
       images: post.images.map((image) => ({ ...image })),
+      video: post.video ? { ...post.video } : null,
       slice: post.slice,
       cityId: post.cityId,
       placeId: post.placeId,

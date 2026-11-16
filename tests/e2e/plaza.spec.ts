@@ -74,10 +74,10 @@ test('2. 发图文 3 步：点发帖 → 选 2 张图 → 发布；新帖排第�
   await shot(page, testInfo, 'post-detail-mine')
 })
 
-test('3a. 纯文字帖可发；空表单发布提示「写点什么，或者加一张图」且抽屉不关', async ({ page }) => {
+test('3a. 纯文字帖可发；空表单发布提示「写点什么，或者加一张图、一段视频」且抽屉不关', async ({ page }) => {
   const c = await openComposer(page)
   await c.getByTestId('composer-publish').click()
-  await expect(c.getByTestId('composer-error')).toHaveText('写点什么，或者加一张图')
+  await expect(c.getByTestId('composer-error')).toHaveText('写点什么，或者加一张图、一段视频')
   await expect(composer(page)).toBeVisible()
   await c.getByTestId('composer-text').fill('  只有文字的一条  ')
   await c.getByTestId('composer-publish').click()

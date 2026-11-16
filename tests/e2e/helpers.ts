@@ -32,7 +32,11 @@ export const test = base.extend<{ consoleErrors: string[] }>({
     async ({ page }, use) => {
       const errors: string[] = []
       page.on('console', (msg) => {
-        if (msg.type() === 'error') errors.push(`[console] ${msg.text()}`)
+        if (msg.type() !== 'error') return
+        // WebKit 原生 <video controls> 在 blob 地址上加载自带控件图标失败时的内部日志（来自浏览器的媒体控件，不是页面代码）；
+        // 只放过这一种固定前缀，其余 console error 照常拦截
+        if (/^Button failed to load, iconName = [\w-]+-placard, layoutTraits = /.test(msg.text())) return
+        errors.push(`[console] ${msg.text()}`)
       })
       page.on('pageerror', (err) => errors.push(`[pageerror] ${String(err)}`))
       await use(errors)

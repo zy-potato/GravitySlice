@@ -8,13 +8,19 @@ import { IMAGES, openPlazaDb, runTx } from '@/app/plaza/plazaDb'
  * - 其余（演示图的静态路径，以后站点的存储地址）原样当作地址。
  * 内存缓存保证 IndexedDB 不可用时本次会话照常能看，只是刷新后没了。
  * 这里只读 IndexedDB；图片的写入、删除、孤儿清理都和帖子记录绑在一个事务里，见 localPosts.ts。
+ *
+ * 视频（DATA §23.2）同一套引用与存法，只有两点不同：从 IndexedDB 读出来的不进内存缓存（一段可能几十 MB），
+ * 没人用了立刻释放对象地址（离开详情就放），不等 30 秒。发帖时放进缓存的是选中的原文件，不占内存。
  */
 export const IDB_REF_PREFIX = 'idb:'
 const RELEASE_DELAY_MS = 30_000
 
+export type MediaKind = 'image' | 'video'
+
 const memory = new Map<string, Blob>()
 
 interface UrlEntry {
+  kind: MediaKind
   count: number
   url: string | null
   /** 正在取 Blob；取完写回 url */
@@ -73,24 +79,24 @@ function fromStoredImage(value: unknown): Blob | null {
   return null
 }
 
-async function loadBlob(key: string): Promise<Blob | null> {
+async function loadBlob(key: string, kind: MediaKind): Promise<Blob | null> {
   const cached = memory.get(key)
   if (cached) return cached
   const db = await openPlazaDb()
   if (!db) return null
   try {
     const blob = fromStoredImage(await runTx<unknown>(db, IMAGES, 'readonly', (tx) => tx.objectStore(IMAGES).get(key)))
-    if (blob) memory.set(key, blob)
+    if (blob && kind === 'image') memory.set(key, blob)
     return blob
   } catch {
     return null
   }
 }
 
-function acquire(key: string): Promise<string | null> {
+function acquire(key: string, kind: MediaKind): Promise<string | null> {
   let entry = urls.get(key)
   if (!entry) {
-    entry = { count: 0, url: null, pending: null, releaseTimer: null }
+    entry = { kind, count: 0, url: null, pending: null, releaseTimer: null }
     urls.set(key, entry)
   }
   entry.count += 1
@@ -101,7 +107,7 @@ function acquire(key: string): Promise<string | null> {
   if (entry.url) return Promise.resolve(entry.url)
   if (entry.pending) return entry.pending
   const current = entry
-  const pending = loadBlob(key).then((blob) => {
+  const pending = loadBlob(key, kind).then((blob) => {
     current.pending = null
     // 取回来之前已经没人用、且被清掉了：不再生成地址
     if (urls.get(key) !== current) return null
@@ -117,11 +123,13 @@ function release(key: string) {
   if (!entry) return
   entry.count = Math.max(0, entry.count - 1)
   if (entry.count > 0 || entry.releaseTimer) return
-  entry.releaseTimer = setTimeout(() => {
+  const drop = () => {
     if (entry.count > 0) return
     if (entry.url) URL.revokeObjectURL(entry.url)
     urls.delete(key)
-  }, RELEASE_DELAY_MS)
+  }
+  if (entry.kind === 'video') drop()
+  else entry.releaseTimer = setTimeout(drop, RELEASE_DELAY_MS)
 }
 
 /** 已有对象地址时同步拿到，免得列表重挂时先闪一下占位 */
@@ -137,20 +145,25 @@ export interface ResolvedImage {
 
 /** 把帖子图片的 ref 解析成可用的地址；组件卸载或 ref 变化时释放 */
 export function usePostImageSrc(ref: string): ResolvedImage {
+  return usePostMediaSrc(ref, 'image')
+}
+
+/** 图片或视频的 ref → 地址（视频见文件头：不进内存缓存、用完立刻释放） */
+export function usePostMediaSrc(ref: string, kind: MediaKind): ResolvedImage {
   const key = idbKeyOf(ref)
   const [resolved, setResolved] = useState<{ key: string; src: string | null } | null>(null)
 
   useEffect(() => {
     if (key === null) return
     let alive = true
-    void acquire(key).then((src) => {
+    void acquire(key, kind).then((src) => {
       if (alive) setResolved({ key, src })
     })
     return () => {
       alive = false
       release(key)
     }
-  }, [key])
+  }, [key, kind])
 
   if (key === null) return { src: ref, missing: false }
   if (resolved?.key === key) return { src: resolved.src, missing: resolved.src === null }

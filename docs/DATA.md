@@ -1466,3 +1466,64 @@ interface CreatePostInput { /* 原有字段 */ title?: string | null }
 - **文字封面排版**：容器查询单位 cqi。标题字号按 `[...title].length` 分三档（≤4 字 18cqi、5–10 字 15cqi、11–20 字 12cqi，design A-1），最多 5 行；正文 9cqi，保留换行，最多 7 行；放不下省略。封面整块 `aria-hidden`。
 - **标题输入**：不用 `maxLength`（它按 UTF-16 计数），按码点截断；组字结束后再裁；满 20 字时计数变主文字色加粗，sr-only 播报区出现「标题最多 20 字」。界面计数按原始输入算，可能比规整后的字数多（code L-4，已接受，留 M4-1）。
 - **新增 `data-testid`**：`post-text-cover`（`data-source="title"|"text"`）、`post-card-caption`、`post-title`、`composer-title`、`composer-title-count`、`composer-title-limit`；删除 `post-card-text`。
+
+## 23. M3.5-2b 接口契约：视频发布（2026-11-16，负责人）
+
+> 范围：CHANGES 变更 4、变更 8 的视频部分，只做本机实现。§20–§22 中与本节冲突的条款以本节为准（§22.1「能不能发」加上视频）。
+> **不做**：自制播放器、自动播放、演示视频（M3.5-2c）；互动与敏感词（M3.5-3）；站点上传（M3.5-4）；转码；不发布站点、不 push。
+
+### 23.1 类型与接口（backend）
+
+```ts
+const POST_VIDEO_MAX_MS = 60_000          // 界面文案「最长 60 秒」
+const POST_VIDEO_TOLERANCE_MS = 1_000     // 手机拍的「60 秒」常是 60.0x 秒；数据层上限 = 两者之和
+
+interface PostVideo {
+  ref: string         // 视频文件引用，白名单见下
+  posterRef: string   // 封面帧图片引用，走 §20.1 的图片白名单
+  width: number       // 视频画面像素宽高（已算旋转），整数 1–8192
+  height: number
+  durationMs: number  // 整数 1 – (POST_VIDEO_MAX_MS + POST_VIDEO_TOLERANCE_MS)
+  focalX: number      // 焦点，0–1 的有限数，0.5 = 居中；展示时 object-position: focalX*100% focalY*100%
+  focalY: number
+}
+interface PostView        { /* 原有字段 */ video: PostVideo | null }   // 必有
+interface CreatePostInput { /* 原有字段 */ video?: PostVideo | null }
+// StoredPost、SeedPostInput 各增加 video?: PostVideo | null
+```
+
+- **图片与视频二选一**（用户 2026-11-16 定）：`images` 非空且 `video` 非空 → `invalid_input`（`图片和视频只能选一种`）。一篇最多 1 段视频。
+- **`video.ref` 白名单**：整串匹配 `/^idb:[A-Za-z0-9_-]{1,64}$/` 或 `/^\/demo\/plaza\/[a-z0-9-]+\.(mp4|webm)$/`（后者给 M3.5-2c 的演示视频用），且不超过 200 字。`posterRef` 用图片的白名单。其余一律不收。
+- **校验**：`video` 的任一字段类型或范围不对、`ref`/`posterRef` 不在白名单 → `invalid_input`（`内容有误，换一个再试`）；`durationMs` 超过上限 → `invalid_input`（`视频最长 60 秒`）。`focalX/focalY` 缺省时补 0.5（`createPost`、`seed`、恢复都一样）；给了但不是 0–1 的有限数按 `内容有误`。数据层看不到文件字节，大小与格式由界面校验。
+- **能不能发**：标题、正文、图片、视频有其一就能发。四者都没有 → `invalid_input`，文案改为 `写点什么，或者加一张图、一段视频`。
+- **`aspect` 缺省**：有视频且没给 `aspect` 时取 `closestPostAspect(video.width, video.height)`（竖拍 9:16 落到 `'3:4'`）。展示一律按帖子 `aspect` 做 `object-fit: cover` 加焦点，不校验画面宽高与 `aspect` 是否一致。
+- **恢复与种子**：`seed` 按上面的校验处理。`restoreLocalPosts` 遇到 `video` 不合规的记录整条丢弃（视频帖没了视频不成立）；同时带图片和视频的记录整条丢弃；旧记录没有 `video` 字段，恢复后为 `null`。
+- **导出**：`src/data` 导出 `PostVideo`、`POST_VIDEO_MAX_MS`、`POST_VIDEO_TOLERANCE_MS`。站点适配器原样转发 `video`。
+- **红线**：`PostVideo` 不含坐标（`focalX/focalY` 是画面内的比例，不是位置），加进 `ViewsContainNoCoordinates`；若守卫按字段名拦 `x/y`，由 backend 调整守卫并在交接里说明。
+- **演示帖**：本轮不加视频帖，16 条的 `video` 都是 `null`。
+- **留给 M3.5-4 的硬约束**（code 审查 A-1、B-3，2026-11-16）：手机拍的 MP4/MOV 容器元数据里通常带拍摄地坐标（`udta` 的 `©xyz` 等）。本轮不转码、原样只存在访客本机，不出设备；**站点上传视频前必须去掉容器元数据（至少位置相关的），并有测试验证上传物里读不出坐标**，做不到就不开放视频上传。站点模式下 `ref` 与 `posterRef` 由服务端生成并与帖子绑定，不信任前端传来的引用。
+
+### 23.2 界面调用约定（frontend）
+
+- **入口**：发帖抽屉里图片与视频各一个入口。选了图片后视频入口不可用，选了视频后图片入口不可用，旁边一句说明「图片和视频只能选一种」；删掉已选的就恢复。
+- **选视频校验**（都不过就不进入草稿，轻提示说明原因）：类型只收 `video/mp4`、`video/quicktime`、`video/webm`，否则「只支持 MP4、MOV、WebM 视频」；文件 >50MB →「视频不能超过 50MB」；用 `<video>` 读元数据，读不出或宽高为 0 →「这个视频在本浏览器里放不了，换成 MP4 试试」；时长 > 60 秒加容差 →「视频最长 60 秒」。
+- **不转码**：文件原样保存。`width/height` 取 `videoWidth/videoHeight`，`durationMs` 取 `duration` 四舍五入到毫秒。
+- **展示框与焦点**：复用 `AspectSwitch`，默认 `closestPostAspect(宽, 高)`；展示框里视频 `object-fit: cover`，拖动画面改焦点（只在有裁掉的那个方向上能动），键盘方向键可调，有「复位」回到居中。不动也能直接发。
+- **封面帧**：默认取开头一帧（为避开黑场取 `min(0.1 秒, 时长的一半)` 处）；一条时间滑杆拖动选帧，键盘可操作。发布时把所选帧用 canvas 输出成整帧图片（不按展示框裁，宽 ≤1080，WebP 0.82，不支持时 JPEG），存成 `posterRef`；卡片上封面帧与视频用同一组焦点显示。
+- **保存**：视频按 ArrayBuffer 加类型存 IndexedDB（webkit 存 Blob 会失败），键即 `ref` 里的 key；封面帧与图片同样存法。**写不下**（配额等写入失败）→ 发布失败，轻提示「本机空间不够，视频没存下」，草稿原样保留，已写入的部分清掉，不产生没有视频的帖子（用户 2026-11-16 定）。IndexedDB 整个不可用（无痕窗口等）时沿用 §20.2：照常发帖、刷新后不保留、给现有那句说明。删帖时连带删视频与封面帧。
+- **卡片**：沿用 DESIGN §8.2。封面是封面帧（按帖子 `aspect` cover 加焦点；≥768 网格统一 3:4），右上角 `MediaBadge` 显示时长（`m:ss`，tnum），「演示」仍在左上角。卡片上不播放。
+- **详情**：顶部是原生播放器 `<video controls playsInline preload="metadata" poster>`，容器宽度规则与同比例轮播一致，画面 cover 加焦点；不自动播放。视频取不到时显示封面帧加一句「视频读不出来了」，不报错。离开详情释放对象地址。
+- **本机说明**：沿用 `LocalOnlyNote` 口径，视频同样只存在这台设备。
+- 交付时列出新增 `data-testid` 与会让现有断言失效的行为变化。
+
+### 23.3 实现登记（2026-11-16，交付后负责人确认）
+
+- **数据层**：`normalizeVideo` 在 `src/data/store.ts`，`createPost` 与 `seed` 共用；`restoreLocalPosts` 靠 `seed` 抛错丢弃坏记录。坐标守卫只拦经纬度类字段名，`focalX/focalY` 不受影响。站点适配器原样转发。
+- **前端文件**（`src/app/plaza/`）：新增 `video.ts`（选视频校验与取帧，浏览器适配）、`VideoEditor.tsx`（`VideoFrameEditor`、`PosterSlider`）、`PostVideoPlayer.tsx`；`postLayout.ts` 新增 `formatDuration`、`spokenDuration`、`formatFrameTime`、`focalPosition`、`canPanVideo`；`commitLocalPost` 返回 `'saved' | 'unavailable' | 'failed'`；`usePostMediaSrc(ref, 'image' | 'video')`。
+- **保存**：视频、封面帧与记录在同一个 IndexedDB 事务里写；失败时事务回滚，再 `deletePost` 删掉刚建的帖并清缓存。测试手段：仅开发环境，地址带 `?simulate=quota` 时事务写完后自行 abort（生产包里没有这段，code 审查已用两种模式的构建产物确认）。
+- **封面帧滑杆**：步长固定 100ms；圆钮、时间文字、`aria-valuetext` 取同一个值；`max` 为「时长 − 100」，不足 100 时置灰。
+- **`<video>` 的 `src`**：由 effect 挂上、同一个 effect 的清理里移除并 `load()`（释放解码器；写在 JSX 上会在开发态 StrictMode 重挂时丢失，design 复审 R1）。挂载后第一帧还没有 `src`，测试断言要用会重试的写法。
+- **时长显示**：卡片与读屏封顶 1:00（容差内的 60.x 秒不显示 1:01）。MediaRecorder 录的 WebM 没写时长，先补出时长再判断。宽或高超过 8192 在选择时就拒绝。
+- **界面与契约的出入（已接受）**：抽屉里的拒绝原因与「本机空间不够，视频没存下」是内联文字（`composer-pick-note`、`composer-error`），不弹轻提示（手机上会盖住抽屉按钮，与选图一致）；选了视频后「加视频」格子消失而不是变灰（一篇最多一段），变灰的只有「加图」。
+- **新增 `data-testid`**：`composer-add-video`、`composer-video-file`、`composer-video-thumb`、`composer-video-thumb-remove`、`composer-video-processing`、`composer-media-note`、`composer-video-scroll`、`composer-video-frame`（`data-aspect`）、`composer-video-preview`、`composer-video-reset`、`composer-video-poster`、`composer-video-poster-range`、`composer-video-poster-time`、`composer-video-remove`、`composer-video-done`、`post-video-duration`、`post-video`（`data-aspect`）、`post-video-player`、`post-video-missing`。
+- **测试**：`tests/unit/posts.video.test.ts`、`post-layout.test.ts`、`posts.contract.test.ts` 的视频一节；`tests/e2e/plaza-video.spec.ts` 14 条 × 2 项目；素材是 4 个 MediaRecorder 录的小 WebM（`tests/fixtures/plaza/make-videos.mjs` 生成）。**MP4/H.264 与 MOV 没有自动化覆盖**（环境没有编码器；design 审查员在 webkit 里用 MP4 手测过发、播、选帧）。webkit 原生播放器会打一条内部 console 日志（`Button failed to load, iconName = *-placard`），`tests/e2e/helpers.ts` 按前缀放行。

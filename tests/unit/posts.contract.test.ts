@@ -13,11 +13,13 @@ import {
   type DataStore,
   type MemoryStorePrune,
   type PostImage,
+  type PostVideo,
 } from '@/data/store'
 import { PLACES } from '@/lib/places'
 
 const T0 = Date.UTC(2026, 10, 14, 4, 0, 0)
 const IMG: PostImage = { ref: '/demo/plaza/coffee-1.webp', width: 960, height: 1280 }
+const VID: PostVideo = { ref: 'idb:vid1', posterRef: 'idb:poster1', width: 1080, height: 1920, durationMs: 12_000, focalX: 0.5, focalY: 0.5 }
 const SH_PLACE = PLACES.find((p) => p.cityId === 'sh')!
 const BJ_PLACE = PLACES.find((p) => p.cityId === 'bj')!
 const UUID_A = '11111111-1111-4111-8111-111111111111'
@@ -125,11 +127,11 @@ for (const impl of [memoryImpl(), siteImpl()]) {
         expect(new Set([a.id, b.id, c.id]).size).toBe(3)
       })
 
-      it('文字与图片都没有（含纯空白）：invalid_input「写点什么，或者加一张图」', async () => {
+      it('文字与图片都没有（含纯空白）：invalid_input「写点什么，或者加一张图、一段视频」', async () => {
         const { api, mk } = impl.create()
         const me = await mk()
         for (const input of [{}, { text: '' }, { text: '   \n\t ' }, { images: [] }, { text: ' ', images: [] }]) {
-          expect(await reasonOf(api.createPost(me, input))).toEqual({ reason: '写点什么，或者加一张图', code: 'invalid_input' })
+          expect(await reasonOf(api.createPost(me, input))).toEqual({ reason: '写点什么，或者加一张图、一段视频', code: 'invalid_input' })
         }
       })
 
@@ -497,14 +499,136 @@ for (const impl of [memoryImpl(), siteImpl()]) {
         expect(items.every((x) => 'title' in x)).toBe(true)
       })
 
-      it('标题、正文、图片都没有：invalid_input「写点什么，或者加一张图」（标题只有空白也算没有）', async () => {
+      it('标题、正文、图片都没有：invalid_input「写点什么，或者加一张图、一段视频」（标题只有空白也算没有）', async () => {
         const { api, mk } = impl.create()
         const me = await mk()
         for (const input of [{}, { title: '' }, { title: '  \n ' }, { title: null, text: '  ' }, { title: '  ', text: '', images: [] }]) {
           const r = await reasonOf(api.createPost(me, input))
-          expect(r, JSON.stringify(input)).toEqual({ reason: '写点什么，或者加一张图', code: 'invalid_input' })
+          expect(r, JSON.stringify(input)).toEqual({ reason: '写点什么，或者加一张图、一段视频', code: 'invalid_input' })
         }
         expect((await api.listPosts(me)).items).toHaveLength(0)
+      })
+    })
+
+    describe('video（DATA §23.1）', () => {
+      it('只有视频能发：video 原样返回（focal 保留），text 空、images 空、aspect 由宽高得出；getPost、listPosts 一致', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const p = await api.createPost(me, { video: { ...VID, focalX: 0.25, focalY: 0.75 } })
+        expect(p).toMatchObject({ text: '', title: null, images: [], aspect: '3:4', video: { ...VID, focalX: 0.25, focalY: 0.75 } })
+        expect((await api.getPost(me, p.id))?.video).toEqual(p.video)
+        expect((await api.listPosts(me)).items[0]!.video).toEqual(p.video)
+        const noVideo = await api.createPost(me, { text: '无视频' })
+        expect(noVideo.video).toBeNull()
+        expect((await api.createPost(me, { text: 'x', video: null })).video).toBeNull()
+        // 返回的是副本
+        p.video!.ref = 'tampered'
+        expect((await api.getPost(me, p.id))?.video?.ref).toBe('idb:vid1')
+      })
+
+      it('aspect：缺省按视频宽高（9:16 到 3:4、横拍到 4:3、方形 1:1），显式值保留', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const a = await api.createPost(me, { video: { ...VID, width: 1080, height: 1920 } })
+        const b = await api.createPost(me, { video: { ...VID, width: 1920, height: 1080 } })
+        const c = await api.createPost(me, { video: { ...VID, width: 1000, height: 1000 } })
+        const d = await api.createPost(me, { video: VID, aspect: '1:1' })
+        expect([a.aspect, b.aspect, c.aspect, d.aspect]).toEqual(['3:4', '4:3', '1:1', '1:1'])
+      })
+
+      it('focalX/focalY 缺省补 0.5；0 与 1 可以；越界、NaN、Infinity、非数字报「内容有误」', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const { focalX: _x, focalY: _y, ...bare } = VID
+        const a = await api.createPost(me, { video: bare as PostVideo })
+        expect(a.video).toMatchObject({ focalX: 0.5, focalY: 0.5 })
+        const b = await api.createPost(me, { video: { ...VID, focalX: 0, focalY: 1 } })
+        expect(b.video).toMatchObject({ focalX: 0, focalY: 1 })
+        for (const bad of [-0.01, 1.01, 2, -1, NaN, Infinity, -Infinity, '0.5', null, {}]) {
+          for (const key of ['focalX', 'focalY'] as const) {
+            const r = await reasonOf(api.createPost(me, { video: { ...VID, [key]: bad } as PostVideo }))
+            expect(r, `${key}=${String(bad)}`).toEqual({ reason: '内容有误，换一个再试', code: 'invalid_input' })
+          }
+        }
+      })
+
+      it('ref 与 posterRef 白名单：data:、blob:、第三方、超 200 字被拒；演示 .mp4 与 .webm、idb 可收', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const badRefs = [
+          '', 'data:video/mp4;base64,AAAA', 'DATA:video/mp4;base64,AA', 'blob:http://localhost/abc', 'https://cdn.example/v.mp4',
+          '//evil.example/v.mp4', 'javascript:alert(1)', '/demo/plaza/../x.mp4', '/demo/plaza/x.avi', '/demo/plaza/X.mp4',
+          '/demo/plaza/x.mp4\n', 'idb:a\n', `idb:${'a'.repeat(65)}`, `/demo/plaza/${'a'.repeat(190)}.mp4`, 'x'.repeat(201),
+          '/demo/plaza/x.webp', 42, null, undefined,
+        ]
+        for (const bad of badRefs) {
+          const r = await reasonOf(api.createPost(me, { video: { ...VID, ref: bad } as never }))
+          expect(r, `ref=${String(bad)}`).toEqual({ reason: '内容有误，换一个再试', code: 'invalid_input' })
+        }
+        const badPosters = [
+          '', 'data:image/png;base64,AAAA', 'blob:http://localhost/abc', 'https://tracker.example/p.gif', '/demo/plaza/x.mp4',
+          `/demo/plaza/${'a'.repeat(190)}.webp`, 'x'.repeat(201), 7, null, undefined,
+        ]
+        for (const bad of badPosters) {
+          const r = await reasonOf(api.createPost(me, { video: { ...VID, posterRef: bad } as never }))
+          expect(r, `posterRef=${String(bad)}`).toEqual({ reason: '内容有误，换一个再试', code: 'invalid_input' })
+        }
+        for (const ok of ['/demo/plaza/clip-1.mp4', '/demo/plaza/clip-1.webm', 'idb:abc_-9']) {
+          const p = await api.createPost(me, { video: { ...VID, ref: ok, posterRef: '/demo/plaza/clip-1.webp' } })
+          expect(p.video?.ref).toBe(ok)
+        }
+        expect((await api.listPosts(me)).items).toHaveLength(3) // 坏的一条都没写入
+      })
+
+      it('宽高：1 与 8192 可以；0、8193、小数、负数、NaN、字符串、缺失报「内容有误」', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        await api.createPost(me, { video: { ...VID, width: 1, height: 8192 } })
+        await api.createPost(me, { video: { ...VID, width: 8192, height: 1 } })
+        for (const bad of [0, 8193, 10.5, -3, NaN, Infinity, '100', null, undefined]) {
+          for (const key of ['width', 'height'] as const) {
+            const r = await reasonOf(api.createPost(me, { video: { ...VID, [key]: bad } as never }))
+            expect(r, `${key}=${String(bad)}`).toEqual({ reason: '内容有误，换一个再试', code: 'invalid_input' })
+          }
+        }
+      })
+
+      it('durationMs：1 与 61000 可以；61001 报「视频最长 60 秒」；0、负数、小数、NaN、非数字报「内容有误」', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        expect((await api.createPost(me, { video: { ...VID, durationMs: 1 } })).video?.durationMs).toBe(1)
+        expect((await api.createPost(me, { video: { ...VID, durationMs: 60_000 } })).video?.durationMs).toBe(60_000)
+        expect((await api.createPost(me, { video: { ...VID, durationMs: 61_000 } })).video?.durationMs).toBe(61_000)
+        expect(await reasonOf(api.createPost(me, { video: { ...VID, durationMs: 61_001 } }))).toEqual({ reason: '视频最长 60 秒', code: 'invalid_input' })
+        expect(await reasonOf(api.createPost(me, { video: { ...VID, durationMs: 3_600_000 } }))).toEqual({ reason: '视频最长 60 秒', code: 'invalid_input' })
+        for (const bad of [0, -1, 1.5, NaN, '1000', null, undefined]) {
+          const r = await reasonOf(api.createPost(me, { video: { ...VID, durationMs: bad } as never }))
+          expect(r, `durationMs=${String(bad)}`).toEqual({ reason: '内容有误，换一个再试', code: 'invalid_input' })
+        }
+        expect((await api.listPosts(me)).items).toHaveLength(3)
+      })
+
+      it('video 本身不是对象：「内容有误」；图片与视频并存：「图片和视频只能选一种」且不写入', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        for (const bad of ['video', 1, true, [], [VID]]) {
+          const r = await reasonOf(api.createPost(me, { text: 'x', video: bad as never }))
+          expect(r, JSON.stringify(bad)).toEqual({ reason: '内容有误，换一个再试', code: 'invalid_input' })
+        }
+        expect(await reasonOf(api.createPost(me, { images: [IMG], video: VID }))).toEqual({ reason: '图片和视频只能选一种', code: 'invalid_input' })
+        expect(await reasonOf(api.createPost(me, { text: 'x', title: 't', images: [IMG], video: VID }))).toEqual({ reason: '图片和视频只能选一种', code: 'invalid_input' })
+        expect((await api.listPosts(me)).items).toHaveLength(0)
+        // 图片为空数组不算图片
+        expect((await api.createPost(me, { images: [], video: VID })).video).not.toBeNull()
+      })
+
+      it('视图递归键名不含坐标类字段（focalX/focalY 是画面比例）', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const p = await api.createPost(me, { video: VID, placeId: SH_PLACE.id })
+        const keys = keysDeep([p, await api.getPost(me, p.id), await api.listPosts(me)])
+        for (const k of COORD_KEYS) expect(keys.has(k), `出现字段 ${k}`).toBe(false)
+        expect(Object.keys(p.video!).sort()).toEqual(['durationMs', 'focalX', 'focalY', 'height', 'posterRef', 'ref', 'width'])
       })
     })
 
@@ -520,7 +644,7 @@ for (const impl of [memoryImpl(), siteImpl()]) {
           for (const k of COORD_KEYS) expect(keys.has(k), `出现字段 ${k}`).toBe(false)
         }
         expect(Object.keys(created).sort()).toEqual(
-          ['aspect', 'author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text', 'title'].sort(),
+          ['aspect', 'author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text', 'title', 'video'].sort(),
         )
         expect(Object.keys(page).sort()).toEqual(['items', 'nextCursor'])
         expect(Object.keys(created.author).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])

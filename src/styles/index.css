@@ -279,3 +279,70 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* 封面帧滑杆（DESIGN §8 发帖抽屉·视频）：原生 range 换成中性外观。44 高命中区，4px 轨道，
+   已走过的一段主文字色、没走的一段 --line-strong（硬分界，不是渐变效果），20px 主文字色圆钮带一圈页面底色描边。
+   --fill 由组件给（0%–100%）。键盘焦点环画在圆钮上 */
+.frame-range {
+  display: block;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.frame-range:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.frame-range:focus-visible {
+  outline: none;
+}
+.frame-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(to right, var(--text) var(--fill, 0%), var(--line-strong) var(--fill, 0%));
+}
+.frame-range::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(to right, var(--text) var(--fill, 0%), var(--line-strong) var(--fill, 0%));
+}
+.frame-range::-webkit-slider-thumb {
+  width: 20px;
+  height: 20px;
+  margin-top: -8px;
+  border: 2px solid var(--bg);
+  border-radius: 9999px;
+  background: var(--text);
+  appearance: none;
+  -webkit-appearance: none;
+  transition: transform var(--transition-duration-micro) var(--ease-soft);
+}
+.frame-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--bg);
+  border-radius: 9999px;
+  background: var(--text);
+}
+.frame-range:active::-webkit-slider-thumb {
+  transform: scale(1.1);
+}
+.frame-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+.frame-range:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+/* 全局的减弱动效规则够不到 ::-webkit-slider-thumb，这里单独关掉圆钮按下的放大 */
+@media (prefers-reduced-motion: reduce) {
+  .frame-range::-webkit-slider-thumb {
+    transition: none;
+  }
+  .frame-range:active::-webkit-slider-thumb {
+    transform: none;
+  }
+}
