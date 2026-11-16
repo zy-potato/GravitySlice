@@ -1,6 +1,6 @@
 import { CITIES, PLACES } from '@/lib/places'
-import { store as defaultStore, type PostAspect, type PostImage, type SeedPostInput, type SeedVisitorInput, type SliceKey } from '@/data'
-import { DEMO_POST_MEDIA as M } from './post-media'
+import { store as defaultStore, type PostAspect, type PostImage, type PostVideo, type SeedPostInput, type SeedVisitorInput, type SliceKey } from '@/data'
+import { DEMO_POST_MEDIA as M, DEMO_POST_VIDEOS as V } from './post-media'
 import { NAME_ADJECTIVES, NAME_ANIMALS } from './phrases'
 import { createRng, hashString } from './random'
 import type { DemoStore } from './registry'
@@ -28,6 +28,7 @@ interface Draft {
   text: string
   slice: SliceKey | null
   images: PostImage[]
+  video?: PostVideo
   /** 显式比例（DATA §21.2）：同一条帖子里的图文件比例都等于它 */
   aspect: PostAspect
   where: 'here' | 'other'
@@ -37,9 +38,10 @@ interface Draft {
 }
 
 /**
- * 16 条：六个切片各 2 条，另 4 条不关联切片；点赞数与时间故意不同序，让「最新」「最热」排出明显不同。
+ * 20 条：六个切片各 2 条，另 4 条视频帖（三条各属一个切片，一条是 vibe coding 话题，不关联切片），其余 4 条不关联切片；点赞数与时间故意不同序，让「最新」「最热」排出明显不同。
  * 每条的图都与帖子 aspect 同比例（竖 3:4 五条、方 1:1 五条、横 4:3 三条），有图的帖子最多 3 张图。
- * 文字只写图里看得到的东西。当前城市的 12 条按「最新」排时，封面比例竖、方、横与纯文字错开，
+ * 视频帖（DATA §24.1）images 为空，时间与点赞数错开，使它们在「最新」「最热」里都不连排。
+ * 文字只写图里看得到的东西。当前城市的 16 条按「最新」排时，封面比例竖、方、横与纯文字错开，
  * 手机两列瀑布流第一屏就能看出高低错落。
  * 「最新」与「最热」前三条互不重合（本城与全部城市都是），最热第一是两天前的球场帖。
  */
@@ -212,6 +214,54 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 3870,
     likeCount: 36,
   },
+  {
+    title: '傍晚绕了一圈',
+    text: '下班后没急着回家，沿着街道慢慢走了一圈，路灯一盏盏亮起来，风也凉下来了。',
+    slice: 'fresh-air',
+    images: [],
+    video: V.walkDusk,
+    aspect: '3:4',
+    where: 'here',
+    withPlace: false,
+    minutesAgo: 120,
+    likeCount: 150,
+  },
+  {
+    title: '手冲的这一杯',
+    text: '今天自己手冲了一杯，热气升起来的时候特别治愈。录了一小段，存着慢慢看。',
+    slice: 'coffee',
+    images: [],
+    video: V.coffeePour,
+    aspect: '3:4',
+    where: 'here',
+    withPlace: true,
+    minutesAgo: 235,
+    likeCount: 82,
+  },
+  {
+    title: '这球进得很干净',
+    text: '练了一下午三分，终于有一个空心入网。手感来了，下次想找人打半场。',
+    slice: 'basketball',
+    images: [],
+    video: V.basketballShot,
+    aspect: '4:3',
+    where: 'here',
+    withPlace: false,
+    minutesAgo: 1250,
+    likeCount: 190,
+  },
+  {
+    title: '看着代码一行行冒出来',
+    text: '让 AI 帮我写了个小工具，看它一行一行把代码敲出来，比我自己写快多了。录个屏记一下。',
+    slice: null,
+    images: [],
+    video: V.vibecodingTyping,
+    aspect: '1:1',
+    where: 'here',
+    withPlace: true,
+    minutesAgo: 3300,
+    likeCount: 48,
+  },
 ]
 
 /** 每个 store 当前的演示帖登记；换城市先清旧的，同城重复调用不重建 */
@@ -226,8 +276,8 @@ export function clearDemoPosts(store: DemoStore = defaultStore): void {
 }
 
 /**
- * 生成 16 条广场演示帖（只进本机内存，不写公共数据）：幂等，同一城市重复调用不变；换城市先清旧的再建。
- * 12 条在 cityId 所在城市（约一半附内置地点），4 条在其他城市；createdAt 在过去 72 小时内。
+ * 生成 20 条广场演示帖（只进本机内存，不写公共数据）：幂等，同一城市重复调用不变；换城市先清旧的再建。
+ * 16 条在 cityId 所在城市（约一半附内置地点），4 条在其他城市；createdAt 在过去 72 小时内。
  */
 export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = defaultStore): DemoPostsResult {
   const cityId = CITIES.some((city) => city.id === options.cityId) ? (options.cityId as string) : DEFAULT_CITY_ID
@@ -275,6 +325,7 @@ export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = de
       title: draft.title ?? null,
       text: draft.text,
       images: draft.images,
+      video: draft.video ?? null,
       aspect: draft.aspect,
       slice: draft.slice,
       cityId: postCity,

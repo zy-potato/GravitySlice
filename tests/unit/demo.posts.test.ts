@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { SLICES, createMemoryStore, store as singleton, type PostView, type SliceKey } from '@/data'
-import { DEMO_POST_MEDIA, clearDemoPosts, ensureDemoPosts } from '@/demo'
+import { DEMO_POST_MEDIA, DEMO_POST_VIDEOS, clearDemoPosts, ensureDemoPosts } from '@/demo'
 import { CITIES, PLACES } from '@/lib/places'
 
 const T0 = Date.UTC(2026, 10, 14, 4, 0, 0)
@@ -20,34 +20,34 @@ function setup(now = T0) {
 }
 
 describe('ensureDemoPosts（DATA §20.3）', () => {
-  it('16 条，全部 isDemo，作者全是演示访客，isMine 假', () => {
+  it('20 条，全部 isDemo，作者全是演示访客，isMine 假', () => {
     const { store, list } = setup()
     ensureDemoPosts({ cityId: 'sh', now: T0 }, store)
     const posts = list()
-    expect(posts).toHaveLength(16)
+    expect(posts).toHaveLength(20)
     expect(posts.every((p) => p.isDemo && !p.isMine && p.author.isDemo)).toBe(true)
-    expect(new Set(posts.map((p) => p.id)).size).toBe(16)
+    expect(new Set(posts.map((p) => p.id)).size).toBe(20)
   })
 
-  it('城市分布：12 条在指定城市，4 条在别的城市；cityId 为 null 或不认识时用上海', () => {
+  it('城市分布：16 条在指定城市，4 条在别的城市；cityId 为 null 或不认识时用上海', () => {
     for (const [input, expected] of [['bj', 'bj'], ['sh', 'sh'], ['cd', 'cd'], [null, 'sh'], ['zz', 'sh']] as const) {
       const { store, list } = setup()
       ensureDemoPosts({ cityId: input, now: T0 }, store)
       const posts = list()
-      expect(posts.filter((p) => p.cityId === expected), String(input)).toHaveLength(12)
+      expect(posts.filter((p) => p.cityId === expected), String(input)).toHaveLength(16)
       const others = posts.filter((p) => p.cityId !== expected)
       expect(others, String(input)).toHaveLength(4)
       expect(others.every((p) => p.cityId !== null && CITIES.some((c) => c.id === p.cityId))).toBe(true)
     }
   })
 
-  it('本城 12 条里约一半附内置地点（4–8 条），地点属于该城市，placeLabel 与之相符；其余只附城市', () => {
+  it('本城 16 条里约一半附内置地点（6–10 条，实际 8），地点属于该城市，placeLabel 与之相符；其余只附城市', () => {
     const { store, list } = setup()
     ensureDemoPosts({ cityId: 'bj', now: T0 }, store)
     const here = list().filter((p) => p.cityId === 'bj')
     const withPlace = here.filter((p) => p.placeId !== null)
-    expect(withPlace.length).toBeGreaterThanOrEqual(4)
-    expect(withPlace.length).toBeLessThanOrEqual(8)
+    expect(withPlace.length).toBeGreaterThanOrEqual(6)
+    expect(withPlace.length).toBeLessThanOrEqual(10)
     for (const p of withPlace) {
       const place = PLACES.find((x) => x.id === p.placeId)!
       expect(place.cityId).toBe('bj')
@@ -58,14 +58,14 @@ describe('ensureDemoPosts（DATA §20.3）', () => {
     for (const p of list().filter((x) => x.cityId !== 'bj')) expect(p.placeId).toBeNull()
   })
 
-  it('六个切片各至少 2 条，另有 4 条不关联切片', () => {
+  it('六个切片各至少 2 条，另有 5 条不关联切片（4 条外加 vibe coding 视频帖）', () => {
     const { store, list } = setup()
     ensureDemoPosts({ cityId: 'sh', now: T0 }, store)
     const posts = list()
     for (const { key } of SLICES) {
       expect(posts.filter((p) => p.slice === key).length, key).toBeGreaterThanOrEqual(2)
     }
-    expect(posts.filter((p) => p.slice === null)).toHaveLength(4)
+    expect(posts.filter((p) => p.slice === null)).toHaveLength(5)
     expect(posts.filter((p) => p.slice !== null).every((p) => SLICES.some((s) => s.key === (p.slice as SliceKey)))).toBe(true)
   })
 
@@ -114,14 +114,13 @@ describe('ensureDemoPosts（DATA §20.3）', () => {
     expect(posts.every((p) => p.text.length > 0 || p.images.length > 0)).toBe(true)
   })
 
-  it('标题（DATA §22.2）：带标题 7–9 条，每条 ≤20 字且不等于正文第一句；纯文字帖至少 2 条（一条标题加正文、一条只有正文）', () => {
+  it('标题（DATA §22.2）：带标题 12 条，每条 ≤20 字且不等于正文第一句；纯文字帖至少 2 条（一条标题加正文、一条只有正文）', () => {
     const { store, list } = setup()
     ensureDemoPosts({ cityId: 'sh', now: T0 }, store)
     const posts = list()
     expect(posts.every((p) => p.title === null || typeof p.title === 'string')).toBe(true)
     const titled = posts.filter((p) => p.title !== null)
-    expect(titled.length).toBeGreaterThanOrEqual(7)
-    expect(titled.length).toBeLessThanOrEqual(9)
+    expect(titled).toHaveLength(12)
     for (const p of titled) {
       expect([...p.title!].length, p.title!).toBeLessThanOrEqual(20)
       expect(p.title, p.title!).toBe(p.title!.trim())
@@ -129,8 +128,8 @@ describe('ensureDemoPosts（DATA §20.3）', () => {
       expect(p.title, `${p.id} 标题不应等于正文第一句`).not.toBe(first)
       expect(p.title, `${p.id} 标题不应等于正文`).not.toBe(p.text)
     }
-    const textOnly = posts.filter((p) => p.images.length === 0)
-    expect(textOnly.length).toBeGreaterThanOrEqual(2)
+    const textOnly = posts.filter((p) => p.images.length === 0 && p.video === null)
+    expect(textOnly).toHaveLength(3)
     expect(textOnly.some((p) => p.title !== null && p.text.length > 0), '有标题加正文').toBe(true)
     expect(textOnly.some((p) => p.title === null && p.text.length > 0), '只有正文').toBe(true)
   })
@@ -162,12 +161,14 @@ describe('ensureDemoPosts（DATA §20.3）', () => {
         expect(m.width / m.height, `${p.id} ${image.ref}`).toBeCloseTo(RATIO[p.aspect], 6)
         expect(image.width / image.height, `${p.id} ${image.ref}`).toBeCloseTo(RATIO[p.aspect], 6)
       }
-      if (p.images.length === 0) expect(p.aspect, `${p.id} 纯文字`).toBe('3:4')
+      if (p.images.length === 0 && p.video === null) expect(p.aspect, `${p.id} 纯文字`).toBe('3:4')
     }
     const withImages = posts.filter((p) => p.images.length > 0)
     for (const a of ['3:4', '1:1', '4:3'] as const) {
       expect(withImages.filter((p) => p.aspect === a).length, `带图 ${a}`).toBeGreaterThanOrEqual(3)
     }
+    // 实际分布（代码为准）：带图帖竖 5、方 5、横 3，共 13
+    expect(['3:4', '1:1', '4:3'].map((a) => withImages.filter((p) => p.aspect === a).length)).toEqual([5, 5, 3])
   })
 
   it('素材尺寸只有三种：960×1280、1080×1080、1280×960', () => {
@@ -199,17 +200,17 @@ describe('ensureDemoPosts（DATA §20.3）', () => {
     const b = ensureDemoPosts({ cityId: 'sh', now: T0 + 5 * HOUR }, store)
     expect(b).toEqual(a)
     expect(JSON.stringify(list())).toBe(before)
-    expect(list()).toHaveLength(16)
+    expect(list()).toHaveLength(20)
   })
 
-  it('换城市：先清旧的再建，旧城的演示帖与演示作者都没了，总数仍是 16', () => {
+  it('换城市：先清旧的再建，旧城的演示帖与演示作者都没了，总数仍是 20', () => {
     const { store, list } = setup()
     const sh = ensureDemoPosts({ cityId: 'sh', now: T0 }, store)
     const bj = ensureDemoPosts({ cityId: 'bj', now: T0 }, store)
     expect(bj.cityId).toBe('bj')
     const posts = list()
-    expect(posts).toHaveLength(16)
-    expect(posts.filter((p) => p.cityId === 'bj')).toHaveLength(12)
+    expect(posts).toHaveLength(20)
+    expect(posts.filter((p) => p.cityId === 'bj')).toHaveLength(16)
     for (const id of sh.postIds) expect(store.getPost('viewer', id)).toBeNull()
     for (const id of sh.visitorIds) expect(store.getVisitor(id)).toBeNull()
     expect(sh.postIds.some((id) => bj.postIds.includes(id))).toBe(false)
@@ -244,12 +245,12 @@ describe('ensureDemoPosts（DATA §20.3）', () => {
     for (const p of list()) expect(T0 - Date.parse(p.createdAt)).toBeLessThanOrEqual(72 * HOUR)
   })
 
-  it('每个城市都能生成 16 条', () => {
+  it('每个城市都能生成 20 条', () => {
     for (const city of CITIES) {
       const { store, list } = setup()
       ensureDemoPosts({ cityId: city.id, now: T0 }, store)
-      expect(list(), city.id).toHaveLength(16)
-      expect(list().filter((p) => p.cityId === city.id), city.id).toHaveLength(12)
+      expect(list(), city.id).toHaveLength(20)
+      expect(list().filter((p) => p.cityId === city.id), city.id).toHaveLength(16)
     }
   })
 
@@ -271,7 +272,7 @@ describe('ensureDemoPosts 不传 store：用默认 store', () => {
     try {
       const res = ensureDemoPosts({ cityId: 'sh' })
       const posts = singleton.listPosts(viewer).items.filter((p) => p.isDemo)
-      expect(posts).toHaveLength(16)
+      expect(posts).toHaveLength(20)
       expect(res.postIds.every((id) => singleton.getPost(viewer, id) !== null)).toBe(true)
       clearDemoPosts()
       expect(singleton.listPosts(viewer).items.filter((p) => p.isDemo)).toEqual([])
@@ -294,7 +295,78 @@ describe('clearDemoPosts', () => {
     clearDemoPosts(store)
     expect(list()).toHaveLength(1)
     ensureDemoPosts({ cityId: 'sh', now: T0 }, store)
-    expect(list()).toHaveLength(17)
+    expect(list()).toHaveLength(21)
+  })
+})
+
+describe('演示视频帖（DATA §24.1）', () => {
+  const EXPECTED = [
+    { key: 'walkDusk', name: 'walk-dusk', width: 720, height: 1280, seconds: 6, aspect: '3:4', slice: 'fresh-air', focalX: 0.5 },
+    { key: 'coffeePour', name: 'coffee-pour', width: 720, height: 960, seconds: 6, aspect: '3:4', slice: 'coffee', focalX: 0.5 },
+    { key: 'basketballShot', name: 'basketball-shot', width: 1280, height: 720, seconds: 5, aspect: '4:3', slice: 'basketball', focalX: 0.78 },
+    { key: 'vibecodingTyping', name: 'vibecoding-typing', width: 720, height: 720, seconds: 8, aspect: '1:1', slice: null, focalX: 0.5 },
+  ] as const
+  const SAFE = /^\/demo\/plaza\/[a-z0-9-]+\.(mp4|webp)$/
+
+  it('清单字段与 §24.1 表一致', () => {
+    expect(Object.keys(DEMO_POST_VIDEOS).sort()).toEqual(EXPECTED.map((e) => e.key).sort())
+    for (const e of EXPECTED) {
+      expect(DEMO_POST_VIDEOS[e.key], e.key).toEqual({
+        ref: `/demo/plaza/${e.name}.mp4`,
+        posterRef: `/demo/plaza/${e.name}-poster.webp`,
+        width: e.width,
+        height: e.height,
+        durationMs: e.seconds * 1000,
+        focalX: e.focalX,
+        focalY: 0.5,
+      })
+    }
+  })
+
+  it('4 条视频帖：video 非空、images 为空、isDemo、aspect 与切片对得上，ref 与 posterRef 过白名单；其余 16 条 video 为 null', () => {
+    const { store, list } = setup()
+    ensureDemoPosts({ cityId: 'sh', now: T0 }, store)
+    const posts = list()
+    const videos = posts.filter((p) => p.video !== null)
+    expect(videos).toHaveLength(4)
+    expect(posts.filter((p) => p.video === null)).toHaveLength(16)
+    for (const e of EXPECTED) {
+      const post = videos.find((p) => p.video!.ref === `/demo/plaza/${e.name}.mp4`)
+      expect(post, e.name).toBeDefined()
+      expect(post!.video).toEqual(DEMO_POST_VIDEOS[e.key])
+      expect(post!.images, e.name).toEqual([])
+      expect(post!.isDemo && post!.author.isDemo && !post!.isMine, e.name).toBe(true)
+      expect(post!.aspect, e.name).toBe(e.aspect)
+      expect(post!.slice, e.name).toBe(e.slice)
+      expect(post!.title, e.name).not.toBeNull()
+      expect(post!.text.length, e.name).toBeGreaterThan(0)
+      expect(post!.video!.ref, e.name).toMatch(SAFE)
+      expect(post!.video!.posterRef, e.name).toMatch(SAFE)
+    }
+    // 每段视频只用一次
+    expect(new Set(videos.map((p) => p.video!.ref)).size).toBe(4)
+    expect(JSON.stringify(videos)).not.toMatch(/"(lat|lng|latitude|longitude)"/)
+  })
+
+  it('「最新」「最热」两种排序里视频帖都不相邻', () => {
+    const { store, list } = setup()
+    ensureDemoPosts({ cityId: 'sh', now: T0 }, store)
+    for (const sort of ['latest', 'hot'] as const) {
+      const flags = list('viewer', { sort }).map((p) => p.video !== null)
+      expect(flags.filter(Boolean), sort).toHaveLength(4)
+      for (let i = 1; i < flags.length; i++) expect(flags[i - 1] && flags[i], `${sort} 第 ${i} 与 ${i + 1} 条相邻`).toBe(false)
+    }
+  })
+
+  it('post-media.ts 不再含 5 个闲置素材', () => {
+    const src = readFileSync(join(process.cwd(), 'src', 'demo', 'post-media.ts'), 'utf8')
+    for (const gone of ['coffee-3.webp', 'badminton-2.webp', 'city-2.webp', 'ai-study-2.svg', 'vibecoding-1.svg']) {
+      expect(src, gone).not.toContain(gone)
+    }
+    const refs = Object.values(DEMO_POST_MEDIA).map((m) => m.ref)
+    for (const gone of ['coffee-3', 'badminton-2', 'city-2', 'ai-study-2', 'vibecoding-1']) {
+      expect(refs.some((r) => r.includes(`/${gone}.`)), gone).toBe(false)
+    }
   })
 })
 
@@ -325,8 +397,12 @@ function svgSize(text: string): { width: number; height: number } | null {
   return w && h ? { width: Number(w[1]), height: Number(h[1]) } : null
 }
 
-describe('演示素材文件（public/demo/plaza，DATA §20.4）', () => {
+describe('演示素材文件（public/demo/plaza，DATA §20.4、§24.1）', () => {
   const entries = Object.entries(DEMO_POST_MEDIA)
+  const manifestFiles = () => [
+    ...entries.map(([, m]) => m.ref.replace('/demo/plaza/', '')),
+    ...Object.values(DEMO_POST_VIDEOS).flatMap((v) => [v.ref, v.posterRef].map((r) => r.replace('/demo/plaza/', ''))),
+  ]
 
   it('清单里的每个文件都存在', () => {
     const missing = entries.filter(([, m]) => !existsSync(fileOf(m.ref))).map(([k, m]) => `${k}: ${m.ref}`)
@@ -365,8 +441,39 @@ describe('演示素材文件（public/demo/plaza，DATA §20.4）', () => {
 
   it('目录里没有清单之外的多余文件（避免体积悄悄变大）', () => {
     if (!existsSync(PLAZA_DIR)) return expect(existsSync(PLAZA_DIR), 'public/demo/plaza 目录不存在').toBe(true)
-    const listed = new Set(entries.map(([, m]) => m.ref.replace('/demo/plaza/', '')))
+    const listed = new Set(manifestFiles())
     const extra = readdirSync(PLAZA_DIR).filter((f) => !listed.has(f) && !f.startsWith('.'))
     expect(extra).toEqual([])
+  })
+
+  it('清单里每个文件（图片、视频、封面帧）都在目录里，目录文件与清单一一对应', () => {
+    const missing = manifestFiles().filter((f) => !existsSync(join(PLAZA_DIR, f)))
+    expect(missing, `缺 ${missing.length} 个文件`).toEqual([])
+    const onDisk = readdirSync(PLAZA_DIR).filter((f) => !f.startsWith('.')).sort()
+    expect(onDisk).toEqual([...manifestFiles()].sort())
+  })
+
+  it('演示媒体合计 ≤15MB，4 个视频合计 ≤6MB 且单个 ≤1.5MB', () => {
+    const size = (f: string) => (existsSync(join(PLAZA_DIR, f)) ? statSync(join(PLAZA_DIR, f)).size : 0)
+    const total = manifestFiles().reduce((sum, f) => sum + size(f), 0)
+    expect(total).toBeLessThanOrEqual(15 * 1024 * 1024)
+    const videoSizes = Object.values(DEMO_POST_VIDEOS).map((v) => size(v.ref.replace('/demo/plaza/', '')))
+    for (const b of videoSizes) expect(b).toBeLessThanOrEqual(1.5 * 1024 * 1024)
+    expect(videoSizes.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(6 * 1024 * 1024)
+  })
+
+  it('视频封面帧是 WebP，像素与视频一致', () => {
+    const wrong: string[] = []
+    for (const [key, v] of Object.entries(DEMO_POST_VIDEOS)) {
+      const file = fileOf(v.posterRef)
+      if (!existsSync(file)) {
+        wrong.push(`${key}: 封面缺失`)
+        continue
+      }
+      const size = webpSize(readFileSync(file))
+      if (!size) wrong.push(`${key}: 不是有效的 WebP`)
+      else if (size.width !== v.width || size.height !== v.height) wrong.push(`${key}: 封面 ${size.width}×${size.height}，视频 ${v.width}×${v.height}`)
+    }
+    expect(wrong).toEqual([])
   })
 })

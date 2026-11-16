@@ -1512,7 +1512,7 @@ interface CreatePostInput { /* 原有字段 */ video?: PostVideo | null }
 - **封面帧**：默认取开头一帧（为避开黑场取 `min(0.1 秒, 时长的一半)` 处）；一条时间滑杆拖动选帧，键盘可操作。发布时把所选帧用 canvas 输出成整帧图片（不按展示框裁，宽 ≤1080，WebP 0.82，不支持时 JPEG），存成 `posterRef`；卡片上封面帧与视频用同一组焦点显示。
 - **保存**：视频按 ArrayBuffer 加类型存 IndexedDB（webkit 存 Blob 会失败），键即 `ref` 里的 key；封面帧与图片同样存法。**写不下**（配额等写入失败）→ 发布失败，轻提示「本机空间不够，视频没存下」，草稿原样保留，已写入的部分清掉，不产生没有视频的帖子（用户 2026-11-16 定）。IndexedDB 整个不可用（无痕窗口等）时沿用 §20.2：照常发帖、刷新后不保留、给现有那句说明。删帖时连带删视频与封面帧。
 - **卡片**：沿用 DESIGN §8.2。封面是封面帧（按帖子 `aspect` cover 加焦点；≥768 网格统一 3:4），右上角 `MediaBadge` 显示时长（`m:ss`，tnum），「演示」仍在左上角。卡片上不播放。
-- **详情**：顶部是原生播放器 `<video controls playsInline preload="metadata" poster>`，容器宽度规则与同比例轮播一致，画面 cover 加焦点；不自动播放。视频取不到时显示封面帧加一句「视频读不出来了」，不报错。离开详情释放对象地址。
+- **详情**：顶部是原生播放器 `<video controls playsInline preload="metadata" poster>`，容器宽度规则与同比例轮播一致，画面 cover 加焦点；不自动播放（**M3.5-2c 起由 §24.2 取代**：自制播放器、播放后完整显示加填黑、静音自动播放）。视频取不到时显示封面帧加一句「视频读不出来了」，不报错。离开详情释放对象地址。
 - **本机说明**：沿用 `LocalOnlyNote` 口径，视频同样只存在这台设备。
 - 交付时列出新增 `data-testid` 与会让现有断言失效的行为变化。
 
@@ -1527,3 +1527,42 @@ interface CreatePostInput { /* 原有字段 */ video?: PostVideo | null }
 - **界面与契约的出入（已接受）**：抽屉里的拒绝原因与「本机空间不够，视频没存下」是内联文字（`composer-pick-note`、`composer-error`），不弹轻提示（手机上会盖住抽屉按钮，与选图一致）；选了视频后「加视频」格子消失而不是变灰（一篇最多一段），变灰的只有「加图」。
 - **新增 `data-testid`**：`composer-add-video`、`composer-video-file`、`composer-video-thumb`、`composer-video-thumb-remove`、`composer-video-processing`、`composer-media-note`、`composer-video-scroll`、`composer-video-frame`（`data-aspect`）、`composer-video-preview`、`composer-video-reset`、`composer-video-poster`、`composer-video-poster-range`、`composer-video-poster-time`、`composer-video-remove`、`composer-video-done`、`post-video-duration`、`post-video`（`data-aspect`）、`post-video-player`、`post-video-missing`。
 - **测试**：`tests/unit/posts.video.test.ts`、`post-layout.test.ts`、`posts.contract.test.ts` 的视频一节；`tests/e2e/plaza-video.spec.ts` 14 条 × 2 项目；素材是 4 个 MediaRecorder 录的小 WebM（`tests/fixtures/plaza/make-videos.mjs` 生成）。**MP4/H.264 与 MOV 没有自动化覆盖**（环境没有编码器；design 审查员在 webkit 里用 MP4 手测过发、播、选帧）。webkit 原生播放器会打一条内部 console 日志（`Button failed to load, iconName = *-placard`），`tests/e2e/helpers.ts` 按前缀放行。
+
+## 24. M3.5-2c 接口契约：播放体验与演示视频（2026-11-16，负责人）
+
+> 范围：M3.5-2b design D1、STATUS M3.5-2c 行，只做本机实现。§23.2「详情」一条与本节冲突处以本节为准。数据类型不变（`PostVideo` 不加字段）。
+> **不做**：广场卡片上播放（用户 2026-11-16 定：自动播放只在详情页，卡片保持封面帧加时长）；全屏、倍速、画中画、模糊背景；记住「已开声音」；互动与敏感词（M3.5-3）；站点上传（M3.5-4）；转码；M4-1 遗留项；不发布站点、不 push。
+
+### 24.1 演示视频与演示帖（素材 frontend，数据 backend）
+
+用户 2026-11-16 定：演示视频用**代码绘制的动画**录成，不用实拍素材。文件名、尺寸、时长在这里定死，前后端各自照做，不互相等。
+
+| 文件（`public/demo/plaza/`） | 画面 | 像素 | 时长 | 帖子 `aspect` | 切片或话题 |
+| --- | --- | --- | --- | --- | --- |
+| `walk-dusk.mp4` | 傍晚街道散步，前后景视差 | 720×1280 | 6 秒 | `3:4` | 下楼放风 |
+| `coffee-pour.mp4` | 咖啡杯与升起的热气 | 720×960 | 6 秒 | `3:4` | 咖啡 |
+| `basketball-shot.mp4` | 投篮弧线入筐 | 1280×720 | 5 秒 | `4:3` | 篮球 |
+| `vibecoding-typing.mp4` | 编辑器里代码逐行出现 | 720×720 | 8 秒 | `1:1` | vibe coding |
+
+- **编码**：MP4（H.264，yuv420p，30fps），不带音轨，首尾能接上（循环播放不跳）；单个 ≤1.5MB，四个合计 ≤6MB。每个配一张同名封面帧 `<名字>-poster.webp`（与视频同像素，取画面完整的一帧，不取黑场）。
+- **制作**：生成脚本放 `design/plaza-demo/`，可重跑；`design/plaza-demo/SOURCES.md` 逐条登记「代码绘制，无第三方素材」、脚本路径、文件大小。优先用本机已装的 Chrome 出 MP4（Playwright `channel: 'chrome'` 加 WebCodecs 或 MediaRecorder）；做不到再 `brew install ffmpeg`（用户已知情）。画风与现有代码插画（`vibecoding-2.svg` 等）一致，用 DESIGN.md 的色板。
+- **演示帖**（backend，`src/demo/`）：新增 4 条视频帖，`video = { ref: '/demo/plaza/<名字>.mp4', posterRef: '/demo/plaza/<名字>-poster.webp', width, height, durationMs（表中秒数 ×1000）, focalX: 0.5, focalY: 0.5 }`（`basketball-shot` 的 `focalX` 为 0.78，让篮筐留在卡片里，design 审查必改 6，2026-11-16），`images` 为空，各带标题与一两句正文，口吻与现有演示帖一致；一律 `is_demo`。演示帖由 16 条变 20 条；视频帖在「最新」「最热」里不要连排在一起。
+- **删除闲置素材**（用户定）：`coffee-3.webp`、`badminton-2.webp`、`city-2.webp`、`ai-study-2.svg`、`vibecoding-1.svg` 从 `public/demo/plaza/` 删除（frontend），`src/demo/post-media.ts` 与 `SOURCES.md` 里的对应条目一并去掉（backend、frontend 各管各的文件）。
+- **额度**：演示媒体总额 15MB 不变；删后图片约 1.45MB，视频加封面帧 ≤6.5MB。
+- **解码环境**（2026-11-16 qa 实测修订）：本机 Playwright 自带的 Chromium 能解这 4 段 H.264，演示视频在 mobile（webkit）与 desktop 两个项目里都断言真实播放；用例保留「解不了时走『视频读不出来了』」的回退分支，换机器或换 Playwright 版本后若 desktop 解不了不算失败。
+
+### 24.2 详情页播放器（frontend）
+
+- **两种画面**：
+  - 播放前：封面帧按帖子 `aspect` cover 加焦点（与卡片一致）。
+  - 第一次真正出画面（`playing` 且有帧）之后：视频 `object-fit: contain` 完整显示在同一个展示框里，放不满处纯黑（`#000`，深浅色模式都一样）。切换用不超过 200ms 的淡入，不做缩放动画。之后暂停、拖进度都保持完整显示，不回到裁切。展示框尺寸前后不变，页面不跳。
+- **自动播放**：展示框有一半以上在视口里时静音播放；不足一半、页面切到后台、离开详情时暂停。循环播放。用户手动暂停后，再滚回来不自动续播。`prefers-reduced-motion: reduce` 时不自动播，显示封面帧加播放键。浏览器拒绝自动播放（`play()` 被拒，如 iOS 低电量模式）时同样退回封面帧加播放键，不提示错误。
+- **首帧切换与控件时机**（design 审查必改 1、2，2026-11-16 修订上面「淡入」一句）：出画面时封面帧立即撤掉，视频在黑底上 200ms 淡入，不做封面帧与视频的交叉淡化（会重影）；出画面之前不显示控件条，卡片同款的时长角标保留到出画面为止。控件文字与图标在任何画面上对比度不低于 4.5:1。
+- **声音**：每次进详情都从静音开始；声音键点一下出声、再点静音。能判断出视频没有音轨时（`audioTracks`、`mozHasAudio`、`webkitAudioDecodedByteCount` 等，尽力而为），声音键置灰并说明「这段视频没有声音」；判断不了就照常显示。
+- **控件**（不用原生 `controls`；`playsInline`）：点画面播放或暂停；播放暂停键；声音键；进度条（可拖、可点，`role=slider`，方向键每次 5 秒，`aria-valuetext` 念「已播 x 秒，共 y 秒」）；已播与总时长（tnum，口径同 `formatDuration`）。暂停时控件常显；播放中约 2.5 秒无操作后收起，只留底部一条细进度，点画面或键盘聚焦时再出现。触控目标不小于 44。键盘：聚焦播放器时空格或 K 播放暂停、M 切静音、左右方向键快退快进 5 秒。
+- **缓冲**：`waiting` 超过 300ms 才显示加载指示，避免闪。
+- **同时只播一个**：`src/app/plaza/` 里一个模块级协调器，任一播放器开始播放时其余的暂停（被协调器暂停不算「用户手动暂停」）。详情页目前只有一个播放器，为了能测，在 `/design` 展示页放两个播放器。
+- **素材地址**：`ref` 是 `idb:` 时沿用对象地址（离开详情释放，`src` 用 effect 挂和清，见 §23.3）；是 `/demo/plaza/...` 时直接当地址用，`preload="metadata"`。
+- **失败**：沿用「视频读不出来了」加封面帧。
+- **性能**：播放期间不因 `timeupdate` 整页重渲染（进度用 ref 或 rAF 直接改样式）；375 宽手机上滚动与播放不掉帧。
+- 交付时列出新增与改名的 `data-testid`、会让 `tests/e2e/plaza-video.spec.ts` 现有断言失效的行为变化（原生 `controls` 没了、`object-fit` 会变）；DESIGN.md 补播放器条目。

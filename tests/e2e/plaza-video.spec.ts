@@ -73,14 +73,12 @@ test('V1. 只有视频（无字）不动焦点直接发：卡片有封面帧与�
   const player = page.getByTestId('post-video-player')
   await expect(player).toBeVisible()
   await waitPlayable(player)
-  await expect(player).toHaveAttribute('controls', '')
   await expect(page.getByTestId('post-video-missing')).toHaveCount(0)
-  // 不自动播放
-  expect(await player.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
-  await player.evaluate((v: HTMLVideoElement) => {
-    v.muted = true
-    return v.play()
-  })
+  // M3.5-2c：不再用原生 controls，进详情静音自动播放（原断言「有 controls、不自动播放」随 DATA §24.2 作废）
+  await expect(player).not.toHaveAttribute('controls', /.*/)
+  const frame = page.getByTestId('post-video-frame')
+  await expect(frame).toHaveAttribute('data-playing', 'true', { timeout: 10_000 })
+  await expect(frame).toHaveAttribute('data-mode', 'contain', { timeout: 10_000 })
   await expect.poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 10_000 }).toBeGreaterThan(0.2)
   await shot(page, testInfo, 'video-detail')
 
@@ -139,8 +137,10 @@ test('V2. 改比例、拖焦点、换封面帧后发布：详情 data-aspect 与
   expect(cardPos).toBe(dragged)
   await card.click()
   await expect(page.getByTestId('post-video')).toHaveAttribute('data-aspect', '1:1')
-  const detailPos = await page.getByTestId('post-video-player').evaluate((v) => (v as HTMLVideoElement).style.objectPosition)
+  // M3.5-2c：焦点现在落在封面帧 <img>（post-video-poster，cover）；<video> 播出画面后是 contain，不带 object-position
+  const detailPos = await page.getByTestId('post-video-poster').evaluate((v) => (v as HTMLImageElement).style.objectPosition)
   expect(detailPos).toBe(dragged)
+  await expect(page.getByTestId('post-video-player')).toHaveCSS('object-fit', 'contain')
   const ratio = await page.getByTestId('post-video').locator('> div').evaluate((el) => el.getBoundingClientRect().width / el.getBoundingClientRect().height)
   expect(ratio).toBeCloseTo(1, 1)
 })

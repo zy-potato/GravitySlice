@@ -44,6 +44,21 @@ export function spokenDuration(durationMs: number): string {
   return rest === 0 ? `${minutes} 分钟` : `${minutes} 分 ${rest} 秒`
 }
 
+/** 播放器的已播时长「m:ss」（DATA §24.2）：按秒向下取整，不超过总时长的显示值（与 formatDuration 同一口径） */
+export function formatElapsed(ms: number, durationMs: number): string {
+  const seconds = Math.min(displaySeconds(durationMs), Math.max(0, Math.floor(ms / 1000)))
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+/** 播放进度条的读屏文字「已播 3 秒，共 6 秒」 */
+export function spokenProgress(ms: number, durationMs: number): string {
+  const seconds = Math.min(displaySeconds(durationMs), Math.max(0, Math.floor(ms / 1000)))
+  const minutes = Math.floor(seconds / 60)
+  const rest = seconds % 60
+  const played = minutes === 0 ? `${rest} 秒` : rest === 0 ? `${minutes} 分钟` : `${minutes} 分 ${rest} 秒`
+  return `已播 ${played}，共 ${spokenDuration(durationMs)}`
+}
+
 /** 封面帧时刻「0:03.2」（发帖抽屉的滑杆旁，精确到 0.1 秒） */
 export function formatFrameTime(ms: number): string {
   const tenths = Math.max(0, Math.floor(ms / 100))

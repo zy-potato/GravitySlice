@@ -21,12 +21,12 @@ const RATIO = { '3:4': 0.75, '1:1': 1, '4:3': 4 / 3 } as const
 
 const postId = async (card: ReturnType<typeof cards>) => (await card.getAttribute('data-post-id')) ?? ''
 
-test('1. 新访客进入广场：演示帖带「演示」徽章；全部城市共 16 条；手机双列瀑布流、桌面网格；无横向滚动', async ({ page }, testInfo) => {
-  // 默认城市 = 上海：12 条在本城
-  await expect(cards(page)).toHaveCount(12)
-  await expect(demoCards(page)).toHaveCount(12)
-  await allCities(page)
+test('1. 新访客进入广场：演示帖带「演示」徽章；全部城市共 20 条；手机双列瀑布流、桌面网格；无横向滚动', async ({ page }, testInfo) => {
+  // 默认城市 = 上海：16 条在本城
   await expect(cards(page)).toHaveCount(16)
+  await expect(demoCards(page)).toHaveCount(16)
+  await allCities(page)
+  await expect(cards(page)).toHaveCount(20)
   for (const card of await cards(page).all()) {
     await expect(card).toHaveAttribute('data-demo', 'true')
     await expect(card.getByText('演示', { exact: true })).toBeVisible()
@@ -151,9 +151,9 @@ test('3f. 超 1000 字：发布提示「最多 1000 字」', async ({ page }) =>
   await expect(c.getByTestId('composer-error')).toHaveText('最多 1000 字')
 })
 
-test('4a. 城市与话题筛选：各城市条数相加 = 16；切片筛选只剩该话题；筛到空显示 plaza-empty 并可一键恢复', async ({ page }, testInfo) => {
+test('4a. 城市与话题筛选：各城市条数相加 = 20；切片筛选只剩该话题；筛到空显示 plaza-empty 并可一键恢复', async ({ page }, testInfo) => {
   await allCities(page)
-  await expect(cards(page)).toHaveCount(16)
+  await expect(cards(page)).toHaveCount(20)
   const citySelect = page.getByTestId('plaza-city')
   const codes = await citySelect.locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).filter(Boolean))
   expect(codes.length).toBeGreaterThanOrEqual(8)
@@ -165,7 +165,7 @@ test('4a. 城市与话题筛选：各城市条数相加 = 16；切片筛选只�
     counts[code] = await cards(page).count()
     total += counts[code]!
   }
-  expect(total).toBe(16)
+  expect(total).toBe(20)
   // 话题：咖啡在全部城市里至少 2 条，且都是咖啡话题
   await citySelect.selectOption('')
   const slices = page.getByTestId('plaza-slices')
@@ -174,7 +174,7 @@ test('4a. 城市与话题筛选：各城市条数相加 = 16；切片筛选只�
   await expect.poll(() => cards(page).count()).toBeGreaterThanOrEqual(2)
   const coffeeIds = await cards(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-post-id')))
   await slices.getByRole('radio', { name: '全部' }).click()
-  await expect(cards(page)).toHaveCount(16)
+  await expect(cards(page)).toHaveCount(20)
   // 找一个「城市 × 开黑」为空的组合
   await slices.getByRole('radio', { name: '开黑' }).click()
   let emptyCity: string | null = null
@@ -189,13 +189,13 @@ test('4a. 城市与话题筛选：各城市条数相加 = 16；切片筛选只�
   await expect(empty).toContainText('还没有帖子')
   await shot(page, testInfo, 'plaza-empty-filter')
   await empty.getByRole('button', { name: '看全部城市和话题' }).click()
-  await expect(cards(page)).toHaveCount(16)
+  await expect(cards(page)).toHaveCount(20)
   expect(coffeeIds.length).toBeGreaterThanOrEqual(2)
 })
 
 test('4b. 最热按同感数降序；两种排序整体顺序不同；切回最新与初始一致', async ({ page }) => {
   await allCities(page)
-  await expect(cards(page)).toHaveCount(16)
+  await expect(cards(page)).toHaveCount(20)
   const ids = () => cards(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-post-id')))
   const likes = () =>
     cards(page).evaluateAll((els) =>
@@ -216,7 +216,7 @@ test('4b. 最热按同感数降序；两种排序整体顺序不同；切回最�
 
 test('4c. 最新与最热的首条不同（DATA §20.3：让两种排序排出明显不同）', async ({ page }) => {
   await allCities(page)
-  await expect(cards(page)).toHaveCount(16)
+  await expect(cards(page)).toHaveCount(20)
   const first = () => cards(page).first().getAttribute('data-post-id')
   const latestFirst = await first()
   await page.getByTestId('plaza-sort').getByRole('radio', { name: '最热' }).click()
@@ -322,7 +322,7 @@ test('6b. 直接打开自己帖子的详情地址（刷新后）可用', async (
 
 test('7. 隐藏演示数据：演示帖消失、自己的帖子还在；全空时显示「还没有真实的帖子」；重新打开恢复', async ({ page }) => {
   await publish(page, { text: '我自己的' })
-  await expect(demoCards(page)).toHaveCount(12)
+  await expect(demoCards(page)).toHaveCount(16)
   await page.getByRole('switch', { name: '显示演示帖子' }).click()
   await expect(demoCards(page)).toHaveCount(0)
   await expect(mineCards(page)).toHaveCount(1)
@@ -339,7 +339,7 @@ test('7. 隐藏演示数据：演示帖消失、自己的帖子还在；全空�
   await expect(empty).toBeVisible()
   await expect(empty).toContainText('还没有真实的帖子')
   await empty.getByRole('button', { name: '显示演示帖子' }).click()
-  await expect(demoCards(page)).toHaveCount(12)
+  await expect(demoCards(page)).toHaveCount(16)
 })
 
 test('8. 隐私：广场、详情、发帖后 DOM / URL / 存储 / 本机库里没有坐标；全程零 console 错误', async ({ page }) => {
@@ -623,7 +623,7 @@ test('17. 封面比例：手机瀑布流宽高比只出现 3:4 / 1:1 / 4:3 三�
   await publish(page, { files: [IMAGES.tall.file], text: '竖' })
   await publish(page, { files: [IMAGES.square.file], text: '方' })
   await publish(page, { files: [IMAGES.wide.file], text: '横' })
-  await expect(cards(page)).toHaveCount(19)
+  await expect(cards(page)).toHaveCount(23)
   const ratios = await cards(page).evaluateAll((els) =>
     els
       .map((el) => {

@@ -144,13 +144,15 @@ describe('restoreLocalPosts 的 video（@/data 单例）', () => {
 })
 
 describe('演示帖', () => {
-  it('16 条 video 都是 null，视图不含坐标字段', () => {
+  it('20 条里只有 4 条视频帖有 video，视图不含坐标字段（视频帖细节见 demo.posts.test.ts）', () => {
     const store = createMemoryStore({ now: () => T0 })
     store.seed({ visitors: [{ id: 'viewer', ageConfirmedAt: new Date(T0).toISOString() }] })
     const { postIds } = ensureDemoPosts({ cityId: 'sh', now: T0 }, store)
-    expect(postIds).toHaveLength(16)
+    expect(postIds).toHaveLength(20)
     const views = postIds.map((id) => store.getPost('viewer', id))
-    expect(views.every((v) => v !== null && v.video === null && v.isDemo)).toBe(true)
+    expect(views.every((v) => v !== null && v.isDemo)).toBe(true)
+    expect(views.filter((v) => v!.video !== null)).toHaveLength(4)
+    expect(views.filter((v) => v!.video === null)).toHaveLength(16)
     expect(JSON.stringify(views)).not.toMatch(/"(lat|lng|latitude|longitude)"/)
   })
 })

@@ -178,6 +178,7 @@ function PostBody({ post, onDeleted }: { post: PostView; onDeleted: () => void }
       <div className="md:px-4 md:pt-4">
         {post.video ? (
           <PostVideoPlayer
+            key={post.id}
             video={post.video}
             aspect={post.aspect}
             label={`${post.author.name}的视频，时长 ${spokenDuration(post.video.durationMs)}`}

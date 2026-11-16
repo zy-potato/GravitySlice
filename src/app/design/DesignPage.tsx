@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Moon, Radar, Sun } from 'lucide-react'
 import { toast } from 'sonner'
+import { PostVideoPlayer } from '@/app/plaza/PostVideoPlayer'
 import { responseSummary } from '@/app/shell/useResponses'
 import { AppToaster } from '@/components/AppToaster'
 import { Button } from '@/components/Button'
@@ -19,7 +20,7 @@ import { SLICES, type SliceKey, type SliceMeta } from '@/components/slices'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { AVATAR_COMBINATIONS } from '@/components/avatar'
 import { DEFAULT_PLACE } from '@/lib/location'
-import type { ResponseStatus, ResponseView } from '@/data'
+import type { PostVideo, ResponseStatus, ResponseView } from '@/data'
 
 /** 头像色板用的固定种子：结果确定，便于截图对比 */
 const AVATAR_SAMPLE_SEEDS = Array.from({ length: 24 }, (_, i) => `sample${String(i).padStart(2, '0')}`)
@@ -62,6 +63,18 @@ const ACCENT_CANDIDATES = [
     dark: '#EAB308',
     reason: '「引力」暖光的意象，友好中性；在浅底略低于 AA 上限，深底表现极佳。',
     active: false,
+  },
+]
+
+/** 播放器展示：两段演示视频（DATA §24.1），测「同时只播一个」 */
+const SAMPLE_VIDEOS: { video: PostVideo; label: string }[] = [
+  {
+    label: '演示视频：傍晚散步，时长 6 秒',
+    video: { ref: '/demo/plaza/walk-dusk.mp4', posterRef: '/demo/plaza/walk-dusk-poster.webp', width: 720, height: 1280, durationMs: 6000, focalX: 0.5, focalY: 0.5 },
+  },
+  {
+    label: '演示视频：投篮，时长 5 秒',
+    video: { ref: '/demo/plaza/basketball-shot.mp4', posterRef: '/demo/plaza/basketball-shot-poster.webp', width: 1280, height: 720, durationMs: 5000, focalX: 0.78, focalY: 0.5 },
   },
 ]
 
@@ -355,6 +368,16 @@ export function DesignPage() {
         />
 
         <RespondDemo expiresAt={sampleExpiresAt} />
+
+        <h3 className="mt-8 mb-2 text-sm font-medium">视频播放器 PostVideoPlayer</h3>
+        <p className="mb-3 text-xs text-text-secondary">
+          半数可见时静音自动播放 · 出画面后完整显示加黑底 · 同时只播一个：播下面这个，上面那个会停
+        </p>
+        <div className="flex flex-col gap-4" data-testid="design-video-players">
+          {SAMPLE_VIDEOS.map(({ video, label }) => (
+            <PostVideoPlayer key={video.ref} video={video} aspect={video.width > video.height ? '4:3' : '3:4'} label={label} />
+          ))}
+        </div>
       </Section>
 
       <footer className="mt-12 border-t border-line pt-4">
