@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Moon, Radar, Sun } from 'lucide-react'
 import { toast } from 'sonner'
+import { CardLikeButton, PostActionBar } from '@/app/plaza/PostActions'
 import { PostVideoPlayer } from '@/app/plaza/PostVideoPlayer'
 import { responseSummary } from '@/app/shell/useResponses'
 import { AppToaster } from '@/components/AppToaster'
@@ -378,6 +379,8 @@ export function DesignPage() {
             <PostVideoPlayer key={video.ref} video={video} aspect={video.width > video.height ? '4:3' : '3:4'} label={label} />
           ))}
         </div>
+
+        <PostActionsDemo />
       </Section>
 
       <footer className="mt-12 border-t border-line pt-4">
@@ -388,6 +391,39 @@ export function DesignPage() {
 
       <AppToaster theme={theme} />
     </main>
+  )
+}
+
+/** /design 展示用：帖子操作条与卡片同感，和详情页同一组件，状态只在本页 */
+function PostActionsDemo() {
+  const [liked, setLiked] = useState(false)
+  const [favorited, setFavorited] = useState(false)
+  const [cardLiked, setCardLiked] = useState(true)
+  const base = 11
+  return (
+    <>
+      <h3 className="mt-8 mb-2 text-sm font-medium">帖子操作条 PostActionBar</h3>
+      <p className="mb-3 text-xs text-text-secondary">
+        同感 · 收藏 · 分享，「更多」靠右；点亮 = 实心 + 主文字色，只在点亮时轻弹一下（减弱动效下不弹）；全部中性色
+      </p>
+      <div className="rounded-card bg-surface px-1" data-testid="design-post-actions">
+        <PostActionBar
+          liked={liked}
+          likeCount={base + (liked ? 1 : 0)}
+          favorited={favorited}
+          onLike={() => setLiked((v) => !v)}
+          onFavorite={() => setFavorited((v) => !v)}
+          onShare={() => toast.success('链接已复制')}
+          onMore={() => toast('这里打开举报与拉黑（演示）')}
+        />
+      </div>
+      <h3 className="mt-6 mb-2 text-sm font-medium">卡片同感 CardLikeButton</h3>
+      <div className="flex items-center gap-2 rounded-card bg-surface px-3 text-xs text-text-secondary">
+        <VisitorAvatar seed="design-like" size={20} />
+        <span className="flex-1">晚风里的猫</span>
+        <CardLikeButton liked={cardLiked} count={cardLiked ? 4 : 3} onToggle={() => setCardLiked((v) => !v)} className="-mr-3" />
+      </div>
+    </>
   )
 }
 

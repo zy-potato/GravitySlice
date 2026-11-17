@@ -261,6 +261,9 @@ export function withDemoPartner(
     listPosts: (...a) => api.listPosts(...a),
     getPost: (...a) => api.getPost(...a),
     deletePost: (...a) => api.deletePost(...a),
+    setPostLike: (...a) => api.setPostLike(...a),
+    setPostFavorite: (...a) => api.setPostFavorite(...a),
+    listMarkedPosts: (...a) => api.listMarkedPosts(...a),
     disposeDemoPartner() {
       if (disposed) return
       cancelAll()

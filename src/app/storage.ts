@@ -1,4 +1,4 @@
-import { RADIUS_OPTIONS, SLICES, type RadiusMeters, type SliceKey } from '@/data'
+import { RADIUS_OPTIONS, SLICES, type RadiusMeters, type SliceKey, type StoredPostMarks } from '@/data'
 import { isAvatarSeed, isVisitorId, isVisitorKey } from '@/lib/id'
 import { findPlace } from '@/lib/location'
 
@@ -34,6 +34,8 @@ const KEYS = {
   slice: 'gs.slice',
   demoHidden: 'gs.demoHidden',
   demoBannerClosed: 'gs.demoBannerClosed',
+  /** 后接访客 id：每位访客一份（DATA §25.2） */
+  postMarksPrefix: 'gs.postMarks.',
 } as const
 
 function readRaw(key: string): string | null {
@@ -197,5 +199,24 @@ export const storage = {
   },
   setDemoBannerClosed(closed: boolean) {
     write(KEYS.demoBannerClosed, closed)
+  },
+
+  /**
+   * 本人的同感、收藏与举报隐藏（DATA §25.2）：按访客 id 分开存。只看外层形状，逐条校验交给 restoreLocalPostMarks；
+   * 不是对象时视为没有。只存帖子 id 与时刻，不存帖子内容。
+   */
+  getPostMarks(visitorId: string): StoredPostMarks | null {
+    const value = read(KEYS.postMarksPrefix + visitorId)
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+    const v = value as Record<string, unknown>
+    return {
+      liked: Array.isArray(v.liked) ? (v.liked as StoredPostMarks['liked']) : [],
+      favorited: Array.isArray(v.favorited) ? (v.favorited as StoredPostMarks['favorited']) : [],
+      hidden: Array.isArray(v.hidden) ? (v.hidden as string[]) : [],
+    }
+  },
+  /** 存不下（配额满、隐私窗口）时静默失败：只是刷新后不保留 */
+  setPostMarks(visitorId: string, marks: StoredPostMarks) {
+    write(KEYS.postMarksPrefix + visitorId, marks)
   },
 }

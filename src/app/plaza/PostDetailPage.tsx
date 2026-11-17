@@ -1,16 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft, CloudOff, FileQuestion, MapPin } from 'lucide-react'
 import { toast } from 'sonner'
 import { clsx as cx } from 'clsx'
 import { DataError, data, type PostView } from '@/data'
 import { storage } from '@/app/storage'
-import { removeLocalPost, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import { persistPostMarks, removeLocalPost, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import { PostActionBar } from '@/app/plaza/PostActions'
 import { PostCarousel } from '@/app/plaza/PostCarousel'
-import { carouselWidth, spokenDuration } from '@/app/plaza/postLayout'
+import { carouselWidth, firstLine, postPath, spokenDuration } from '@/app/plaza/postLayout'
 import { plazaSession, syncDemoPosts } from '@/app/plaza/plazaSession'
 import { TextCover } from '@/app/plaza/TextCover'
 import { PostVideoPlayer } from '@/app/plaza/PostVideoPlayer'
+import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
+import { SafetyDrawer, type SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
@@ -33,10 +36,17 @@ function reasonOf(error: unknown, fallback: string): string {
 
 const press = 'transition-transform duration-press ease-soft active:scale-[0.97]'
 
+/** 会话里记着的广场列表：按帖子改（同感、收藏）或去掉（举报、拉黑），回到广场时不闪回旧状态 */
+function patchSessionList(change: (items: PostView[]) => PostView[]) {
+  if (plazaSession.lastList) plazaSession.lastList = { ...plazaSession.lastList, items: change(plazaSession.lastList.items) }
+}
+
 /**
  * 帖子详情（`/plaza/:postId`，DATA §20.5）：普通页面而不是覆盖层，地址能直接打开和分享；
  * 从广场点进来，返回键回到列表原来的位置（plazaSession.returnTo）。
- * 图片轮播（视频帖是原生播放器；都没有时是同尺寸的文字封面）→ 标题 → 正文 → 话题、地点、时间 → 自己的帖子底部有「删除」（原地二次确认）。本轮没有任何互动按钮。
+ * 图片轮播（视频帖是自制播放器；都没有时是同尺寸的文字封面）→ 标题 → 正文 → 话题、地点、时间 → 操作条（同感、收藏、分享、更多，DATA §25.3）
+ * 自己的帖子在元信息下面、操作条之上有「删除」（原地二次确认）。操作条始终是页面最后一个元素、贴在视口底部：
+ * 手机上外壳在这页收起标签栏与「发起」；≥768 也贴底，范围只在中间这一栏，滚到底回到元信息下面。
  */
 export function PostDetailPage() {
   const { postId = '' } = useParams()
@@ -78,6 +88,17 @@ export function PostDetailPage() {
     else navigate('/plaza')
   }
 
+  /** 举报或拉黑之后：这篇对本人已不可见，退回来的地方（广场或「我的」列表），直接打开链接的回广场 */
+  function leave() {
+    if (routeState?.fromPlaza) navigate(-1)
+    else navigate('/plaza', { replace: true })
+  }
+
+  const patchPost = useCallback((id: string, patch: PostPatch) => {
+    setDetail((prev) => (prev.status === 'ready' && prev.post.id === id ? { ...prev, post: patch(prev.post) } : prev))
+    patchSessionList((items) => items.map((item) => (item.id === id ? patch(item) : item)))
+  }, [])
+
   const post = detail.status === 'ready' ? detail.post : null
 
   return (
@@ -85,8 +106,12 @@ export function PostDetailPage() {
       data-testid="post-detail"
       data-post-id={postId}
       aria-busy={detail.status === 'loading'}
-      // 手机上底部留出「发起」浮钮的位置（48 + 间距 + 安全区余量），自己帖子的「删除」不被压住
-      className="pb-24 md:pb-0"
+      // 手机上这页没有标签栏与「发起」，贴底的是操作条（自带安全区）：整页至少一屏高，内容短时操作条也落在底部。
+      // 加载、出错时没有操作条，底部留一点空
+      className={cx(
+        'flex min-h-dvh flex-col md:block md:min-h-0',
+        detail.status !== 'ready' && 'pb-[calc(24px+env(safe-area-inset-bottom)+var(--site-badge-reserve))] md:pb-0',
+      )}
     >
       <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-line bg-bg pr-4 pl-2">
         <button
@@ -156,7 +181,12 @@ export function PostDetailPage() {
           </div>
         </div>
       ) : (
-        <PostBody post={detail.post} onDeleted={() => navigate('/plaza', { replace: true })} />
+        <PostBody
+          post={detail.post}
+          onPatch={patchPost}
+          onDeleted={() => navigate('/plaza', { replace: true })}
+          onGone={leave}
+        />
       )}
     </article>
   )
@@ -172,7 +202,53 @@ function PostTime({ iso }: { iso: string }) {
   )
 }
 
-function PostBody({ post, onDeleted }: { post: PostView; onDeleted: () => void }) {
+function PostBody({
+  post,
+  onPatch,
+  onDeleted,
+  onGone,
+}: {
+  post: PostView
+  onPatch: (postId: string, patch: PostPatch) => void
+  onDeleted: () => void
+  /** 举报或拉黑成功：这篇对本人不再可见 */
+  onGone: () => void
+}) {
+  const { visitorId } = useShell()
+  const { toggleLike, toggleFavorite } = usePostToggles(visitorId, onPatch)
+  const [safetyOpen, setSafetyOpen] = useState(false)
+  /** 剪贴板用不了时给出的地址，可手动复制 */
+  const [manualUrl, setManualUrl] = useState<string | null>(null)
+  const shareRef = useRef<HTMLButtonElement>(null)
+  const caption = post.title ?? firstLine(post.text)
+  const target: SafetyTarget = {
+    kind: 'post',
+    name: post.author.name,
+    avatarSeed: post.author.avatarSeed,
+    isDemo: post.isDemo,
+    message: caption ? [...caption].slice(0, 24).join('') : undefined,
+    visitorId: post.author.id,
+    postId: post.id,
+  }
+
+  async function share() {
+    const url = `${window.location.origin}${postPath(post.id)}`
+    try {
+      // 有 navigator.share 也不调，统一复制（DATA §25.3）；不安全的上下文里 clipboard 不存在，同样走下面的手动复制
+      await navigator.clipboard.writeText(url)
+      setManualUrl(null)
+      toast.success('链接已复制', {
+        id: 'post-share',
+        // 自己发的帖子只在本机：别人打开是「这篇帖子不在了」，先说清楚
+        description: post.isMine ? '这条帖子只存在这台设备上，别人暂时打不开' : undefined,
+        style: post.isMine ? { borderRadius: 'var(--radius-card)' } : undefined,
+        classNames: { description: 'text-xs! text-text-secondary!' },
+      })
+    } catch {
+      setManualUrl(url)
+    }
+  }
+
   return (
     <>
       <div className="md:px-4 md:pt-4">
@@ -221,25 +297,108 @@ function PostBody({ post, onDeleted }: { post: PostView; onDeleted: () => void }
             </span>
           ) : null}
           <PostTime iso={post.createdAt} />
-          {post.likeCount > 0 ? <span className="tnum">{post.likeCount} 人有同感</span> : null}
         </p>
-
         {post.isMine ? <DeleteSection post={post} onDeleted={onDeleted} /> : null}
       </div>
+
+      {/* 手机：内容短时把操作条推到底 */}
+      <div aria-hidden className="flex-1 md:hidden" />
+
+      <PostActionBar
+        liked={post.liked}
+        likeCount={post.likeCount}
+        favorited={post.favorited}
+        onLike={() => void toggleLike(post)}
+        onFavorite={() => void toggleFavorite(post)}
+        onShare={() => void share()}
+        onMore={post.isMine ? undefined : () => setSafetyOpen(true)}
+        shareRef={shareRef}
+        className={cx(
+          // 贴底一条，实底 + 顶部分隔线，底部让出安全区与站点标识，第一个图标与正文左边对齐。
+          // sticky 的范围是 article：≥768 只贴在中间这一栏里，滚到底回到元信息下面，不盖正文末尾
+          'sticky bottom-0 z-20 mt-4 border-t border-line bg-bg px-1 pt-1 pb-[calc(4px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]',
+          'md:pb-[calc(4px+var(--site-badge-reserve))]',
+        )}
+      >
+        {manualUrl ? (
+          <ManualCopy
+            url={manualUrl}
+            isMine={post.isMine}
+            onClose={() => {
+              setManualUrl(null)
+              requestAnimationFrame(() => shareRef.current?.focus())
+            }}
+          />
+        ) : null}
+      </PostActionBar>
+
+      <SafetyDrawer
+        open={safetyOpen}
+        onOpenChange={setSafetyOpen}
+        target={target}
+        onReported={() => {
+          patchSessionList((items) => items.filter((item) => item.id !== post.id))
+          onGone()
+        }}
+        onBlocked={() => {
+          patchSessionList((items) => items.filter((item) => item.author.id !== post.author.id))
+          onGone()
+        }}
+      />
     </>
   )
 }
 
-/** 自己的帖子：点「删除」原地展开二次确认（同「结束」信号的样式），焦点移到「先不」 */
+/** 剪贴板用不了（不安全的上下文、浏览器拒绝）：把地址放进只读输入框，聚焦即全选，手动复制 */
+function ManualCopy({ url, isMine, onClose }: { url: string; isMine: boolean; onClose: () => void }) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    inputRef.current?.focus()
+    inputRef.current?.select()
+  }, [url])
+  return (
+    <div className="state-in px-3 pt-2 pb-1" data-testid="post-share-manual">
+      <label htmlFor="post-share-url" className="block text-xs text-text-secondary text-pretty">
+        没能自动复制，长按或全选下面的地址复制
+      </label>
+      {isMine ? (
+        <p className="mt-1 text-xs text-text-secondary text-pretty" data-testid="post-share-local-note">
+          这条帖子只存在这台设备上，别人暂时打不开
+        </p>
+      ) : null}
+      <div className="mt-1 flex items-center gap-2">
+        <input
+          ref={inputRef}
+          id="post-share-url"
+          readOnly
+          value={url}
+          onFocus={(event) => event.currentTarget.select()}
+          className="focus-ring h-11 min-w-0 flex-1 rounded-card bg-subtle px-3 text-sm outline-none"
+        />
+        <Button variant="text" onClick={onClose}>
+          好了
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * 自己的帖子：点「删除」原地展开二次确认（同「结束」信号的样式），焦点移到「先不」。
+ * 这一段在贴底的操作条正上方：展开后变高的部分会落到操作条后面，所以展开时把整段滚到操作条之上（scroll-mb 让出操作条的高度）
+ */
 function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => void }) {
   const { visitorId } = useShell()
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const deleteRef = useRef<HTMLButtonElement>(null)
+  const sectionRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
-    if (confirming) cancelRef.current?.focus()
+    if (!confirming) return
+    cancelRef.current?.focus({ preventScroll: true })
+    sectionRef.current?.scrollIntoView({ block: 'nearest' })
   }, [confirming])
 
   async function confirmDelete() {
@@ -247,6 +406,8 @@ function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => v
     setDeleting(true)
     try {
       await data.deletePost(visitorId, post.id)
+      // 数据层连带删了这篇的同感、收藏记录（DATA §25.1）：本机保留的那份跟着更新
+      void persistPostMarks(visitorId)
       const cleared = await removeLocalPost(post)
       if (plazaSession.lastList) {
         plazaSession.lastList = {
@@ -264,7 +425,13 @@ function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => v
   }
 
   return (
-    <section aria-label="我的帖子" className="mt-6 border-t border-line pt-3" data-testid="post-owner">
+    <section
+      ref={sectionRef}
+      aria-label="我的帖子"
+      // 操作条 53 + 安全区 + 站点标识，再留 16
+      className="mt-3 scroll-mb-[calc(69px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]"
+      data-testid="post-owner"
+    >
       {confirming ? (
         <div className="state-in">
           <p className="text-xs text-text-secondary text-pretty">删除这篇帖子？{post.video ? '视频' : '图片'}也会从这台设备上删掉，删了找不回来。</p>

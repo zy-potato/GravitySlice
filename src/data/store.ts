@@ -30,7 +30,7 @@ export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000, 50000]
 
 export type SignalStatus = 'active' | 'collapsed' | 'expired' | 'removed'
 export type ResponseStatus = 'pending' | 'accepted' | 'declined'
-export type ReportTargetType = 'signal' | 'visitor'
+export type ReportTargetType = 'signal' | 'visitor' | 'post'
 
 export interface Visitor {
   id: string
@@ -271,12 +271,27 @@ export interface PostView {
   placeId: string | null
   /** 展示用：'上海 · 人民广场' 或 '上海'；null = 没附地点 */
   placeLabel: string | null
+  /** 预置值 + 点过同感的不同访客数（DATA §25.1）；不含谁点过 */
   likeCount: number
+  /** 查看者本人点过同感（DATA §25.1）；只反映查看者，不反映任何旁人 */
+  liked: boolean
+  /** 查看者本人收藏过；收藏只有自己知道，没有收藏数 */
+  favorited: boolean
   isDemo: boolean
   isMine: boolean
   createdAt: string
   /** 统一展示比例（DATA §21.1）；纯文字帖恒 '3:4' */
   aspect: PostAspect
+}
+
+export type PostMarkKind = 'liked' | 'favorited'
+
+/** 本机保留的同感、收藏与举报隐藏（DATA §25.2），由前端存进本机，刷新后经 restoreLocalPostMarks 恢复 */
+export interface StoredPostMarks {
+  liked: { postId: string; at: string }[]
+  favorited: { postId: string; at: string }[]
+  /** 本人举报过的帖子 id */
+  hidden: string[]
 }
 
 export interface CreatePostInput {
@@ -339,7 +354,9 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof PostView
     | keyof PostImage
     | keyof PostVideo
-    | keyof PostPage,
+    | keyof PostPage
+    | keyof StoredPostMarks
+    | keyof StoredPostMarks['liked'][number],
     CoordinateField
   > extends never
     ? true
@@ -349,13 +366,18 @@ export type ViewsContainNoCoordinates = AssertTrue<
 /** emitSignal 拒绝时出错的字段，界面据此定位（DATA §13.1） */
 export type EmitField = 'slice' | 'note' | 'placeLabel' | 'need' | 'ttl' | 'place'
 
+/** createPost 敏感词拒绝时出错的字段（DATA §25.1） */
+export type PostField = 'title' | 'text'
+
+export type DataErrorField = EmitField | PostField
+
 export class DataError extends Error {
   readonly reason: string
   /** 错误类别（DATA §13.1），如 invalid_input、conflict、unauthorized、rate_limited、network、unavailable（地点搜索的上游不可用，§19.2） */
   readonly code?: string
-  /** 只有 emitSignal 的拒绝会带 */
-  readonly field?: EmitField
-  constructor(reason: string, code?: string, field?: EmitField) {
+  /** emitSignal 的拒绝带 EmitField；createPost 的敏感词拒绝带 PostField */
+  readonly field?: DataErrorField
+  constructor(reason: string, code?: string, field?: DataErrorField) {
     super(reason)
     this.name = 'DataError'
     this.reason = reason
@@ -430,6 +452,10 @@ export const POST_TITLE_MAX = 20
 export const POST_IMAGES_MAX = 9
 export const POST_IMAGE_SIDE_MAX = 4096
 export const POST_REF_MAX = 200
+/** 不同举报人达到这个数，帖子对作者以外的所有人不可见（DATA §25.1） */
+export const POST_AUTO_HIDE_REPORTS = 3
+/** 每位访客滚动 1 小时内最多发几帖（DATA §25.1） */
+export const POST_HOURLY_LIMIT = 10
 
 /** seed 访客可标记为演示访客；公开的 ensureVisitor 不接受 isDemo */
 export interface SeedVisitorInput extends EnsureVisitorInput {
@@ -520,6 +546,11 @@ export interface DataStore {
   getPost(viewerId: string, postId: string): PostView | null
   deletePost(visitorId: string, postId: string): void
 
+  /** 同感、收藏（DATA §25.1）：只改查看者本人的标记，返回更新后的视图 */
+  setPostLike(visitorId: string, postId: string, on: boolean): PostView
+  setPostFavorite(visitorId: string, postId: string, on: boolean): PostView
+  listMarkedPosts(visitorId: string, kind: PostMarkKind): PostView[]
+
   /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
   seed(input: SeedInput): SeedResult
 }
@@ -527,6 +558,13 @@ export interface DataStore {
 /** 内存实现专属能力：按 id 移除数据。站点实现不提供（演示数据不得进公共库）。 */
 export interface MemoryStorePrune {
   prune(input: { signalIds?: string[]; visitorIds?: string[]; postIds?: string[] }): void
+}
+
+/** 内存实现专属能力：同感、收藏与举报隐藏的导出与导入（DATA §25.2）。入参由 restoreLocalPostMarks 先校验 */
+export interface MemoryStorePostMarks {
+  exportPostMarks(visitorId: string): StoredPostMarks
+  /** 已有的同一条标记保持原样（幂等）；访客不存在时什么都不做 */
+  importPostMarks(visitorId: string, marks: StoredPostMarks): void
 }
 
 interface Post {
@@ -585,6 +623,44 @@ function normalizeVideo(raw: unknown): PostVideo {
   return { ref, posterRef, width, height, durationMs, focalX: focal(v.focalX), focalY: focal(v.focalY) }
 }
 
+/**
+ * 看不见的字符（DATA §25.1）：能凑字数、拆开敏感词、反转显示顺序。
+ * STRIPPED 直接从存下来的文本里去掉：软连字符、组合用字形连接符、阿拉伯字母标记、韩文填充符、蒙古文元音分隔符、
+ * 零宽空格与零宽不连字、方向标记与双向控制字符、词连接符与不可见运算符、BOM、语言标签。
+ * EMOJI_GLUE 是组成表情的字符（零宽连接符、变体选择符、旗帜用的标签字符），去掉会把组合表情拆散，所以保留在存下来的文本里，
+ * 只在判空与敏感词检查时按去掉后的文本算
+ */
+const STRIPPED_CHARS =
+  /\u034F|[\u00AD\u061C\u115F\u1160\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u3164\uFEFF\uFFA0\u{E0000}-\u{E001F}]/gu
+const EMOJI_GLUE = /\u200D|[\uFE00-\uFE0F]|[\u{E0020}-\u{E007F}]/gu
+
+/** 判空与敏感词检查用的文本：再去掉 EMOJI_GLUE */
+function bareText(text: string): string {
+  return text.replace(EMOJI_GLUE, '')
+}
+
+export interface NormalizedPostText {
+  /** 空白折成一个空格后去首尾；'' = 没有标题 */
+  title: string
+  /** 去首尾空白；'' = 没有正文 */
+  text: string
+  /** 按存下来的文本的码点数，界面计数直接用 */
+  titleLength: number
+  textLength: number
+}
+
+/**
+ * 帖子标题与正文的规整（DATA §25.1）：createPost、seed、restoreLocalPosts 共用，界面字数计数也用它。
+ * 先去 STRIPPED_CHARS，再去首尾空白，再数字数；去掉 EMOJI_GLUE 后为空的按空处理。不是字符串的按空处理，类型由调用方另行校验。
+ */
+export function normalizePostText(input: { title?: unknown; text?: unknown }): NormalizedPostText {
+  const clean = (value: unknown): string => (typeof value === 'string' ? value.replace(STRIPPED_CHARS, '') : '')
+  const blankToEmpty = (value: string): string => (bareText(value).trim() === '' ? '' : value)
+  const title = blankToEmpty(clean(input.title).replace(/\s+/g, ' ').trim())
+  const text = blankToEmpty(clean(input.text).trim())
+  return { title, text, titleLength: [...title].length, textLength: [...text].length }
+}
+
 /** 帖子结构校验（createPost 与 seed 共用，restoreLocalPosts 经 seed 也走这里）；返回规整后的字段 */
 function normalizePost(input: CreatePostInput): {
   title: string | null
@@ -598,10 +674,11 @@ function normalizePost(input: CreatePostInput): {
 } {
   const rawTitle = input.title ?? null
   if (rawTitle !== null && typeof rawTitle !== 'string') throw new DataError(POST_INVALID, 'invalid_input')
-  const title = rawTitle === null ? '' : rawTitle.replace(/\s+/g, ' ').trim()
-  if ([...title].length > POST_TITLE_MAX) throw new DataError(`标题最多 ${POST_TITLE_MAX} 字`, 'invalid_input')
-  const text = (input.text ?? '').trim()
-  if ([...text].length > POST_TEXT_MAX) throw new DataError(`最多 ${POST_TEXT_MAX} 字`, 'invalid_input')
+  const rawText = input.text ?? ''
+  if (typeof rawText !== 'string') throw new DataError(POST_INVALID, 'invalid_input')
+  const { title, text, titleLength, textLength } = normalizePostText({ title: rawTitle, text: rawText })
+  if (titleLength > POST_TITLE_MAX) throw new DataError(`标题最多 ${POST_TITLE_MAX} 字`, 'invalid_input')
+  if (textLength > POST_TEXT_MAX) throw new DataError(`最多 ${POST_TEXT_MAX} 字`, 'invalid_input')
   const rawImages = input.images ?? []
   if (!Array.isArray(rawImages)) throw new DataError(POST_INVALID, 'invalid_input')
   if (rawImages.length > POST_IMAGES_MAX) throw new DataError(`最多 ${POST_IMAGES_MAX} 张图`, 'invalid_input')
@@ -741,7 +818,9 @@ function pairKey(x: string, y: string): string {
   return `${a}|${b}`
 }
 
-export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore & MemoryStorePrune {
+export function createMemoryStore(
+  options: MemoryStoreOptions = {},
+): DataStore & MemoryStorePrune & MemoryStorePostMarks {
   const now = options.now ?? ((): number => Date.now())
   const iso = (): string => new Date(now()).toISOString()
 
@@ -757,6 +836,13 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
   const wishes = new Map<string, BuddyWish>()
   /** 搭子关系，按无序的一对人一条，键见 pairKey */
   const buddies = new Map<string, BuddyPair>()
+  /**
+   * 帖子的同感、收藏（帖子 id → 访客 id → 点的时刻）与举报隐藏（帖子 id → 举报过的访客，DATA §25.1）。
+   * 按帖子 id 记、不挂在帖子上：演示帖被清掉后记录仍在，同 id 重建后照常生效（修 L-2）
+   */
+  const postLikes = new Map<string, Map<string, string>>()
+  const postFavorites = new Map<string, Map<string, string>>()
+  const postHides = new Map<string, Set<string>>()
 
   function requireVisitor(visitorId: string): Visitor {
     const visitor = visitors.get(visitorId)
@@ -812,11 +898,105 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     if (!visitors.has(visitorId)) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
   }
 
+  /** 举报过这条帖子的不同访客数（DATA §25.1）；恢复出来的隐藏记录不算举报 */
+  function postReporterCount(postId: string): number {
+    const reporters = new Set<string>()
+    for (const report of reports.values()) {
+      if (report.targetType === 'post' && report.targetId === postId) reporters.add(report.reporterId)
+    }
+    return reporters.size
+  }
+
+  /**
+   * 帖子对查看者是否可见（getPost、listPosts、listMarkedPosts、同感收藏与举报共用，DATA §25.1）：
+   * 作者本人恒可见；否则任一方向拉黑、本人举报过、或被 POST_AUTO_HIDE_REPORTS 个不同的人举报过都不可见
+   */
+  function canSeePost(post: Post, viewerId: string): boolean {
+    if (post.authorId === viewerId) return true
+    if (isBlocked(viewerId, post.authorId)) return false
+    if (postHides.get(post.id)?.has(viewerId)) return false
+    return postReporterCount(post.id) < POST_AUTO_HIDE_REPORTS
+  }
+
+  /** 可见的帖子；不存在与不可见不区分 */
+  function requireVisiblePost(postId: string, viewerId: string): Post {
+    const post = posts.get(postId)
+    if (!post || !canSeePost(post, viewerId)) throw new DataError('帖子不存在', 'not_found')
+    return post
+  }
+
+  /** 同感、收藏共用：on 为真时记下（已有则保留原时刻），为假时删掉 */
+  function setMark(marks: Map<string, Map<string, string>>, postId: string, visitorId: string, on: boolean): void {
+    const byVisitor = marks.get(postId)
+    if (on) {
+      if (byVisitor?.has(visitorId)) return
+      if (byVisitor) byVisitor.set(visitorId, iso())
+      else marks.set(postId, new Map([[visitorId, iso()]]))
+      return
+    }
+    byVisitor?.delete(visitorId)
+    if (byVisitor?.size === 0) marks.delete(postId)
+  }
+
+  /** 某位访客的全部标记，按点的时刻降序（同刻按帖子 id） */
+  function marksOf(marks: Map<string, Map<string, string>>, visitorId: string): { postId: string; at: string }[] {
+    const result: { postId: string; at: string }[] = []
+    for (const [postId, byVisitor] of marks) {
+      const at = byVisitor.get(visitorId)
+      if (at !== undefined) result.push({ postId, at })
+    }
+    result.sort((a, b) => b.at.localeCompare(a.at) || a.postId.localeCompare(b.postId))
+    return result
+  }
+
+  function hidePostFor(postId: string, visitorId: string): void {
+    const hiders = postHides.get(postId)
+    if (hiders) hiders.add(visitorId)
+    else postHides.set(postId, new Set([visitorId]))
+  }
+
+  /** 举报帖子（DATA §25.1）：举报人立刻看不到；不同举报人够数后对作者以外的所有人不可见。演示帖同样可以举报 */
+  function reportPost(visitorId: string, input: ReportInput): Report {
+    const post = posts.get(input.targetId)
+    if (!post) throw new DataError('举报目标不存在', 'not_found')
+    // 重复举报返回原记录：举报后帖子对本人已不可见，所以先查重再看可见性
+    for (const existing of reports.values()) {
+      if (existing.reporterId === visitorId && existing.targetType === 'post' && existing.targetId === post.id) {
+        hidePostFor(post.id, visitorId)
+        return { ...existing }
+      }
+    }
+    if (!canSeePost(post, visitorId)) throw new DataError('举报目标不存在', 'not_found')
+    if (post.authorId === visitorId) throw new DataError('不能举报自己的帖子', 'forbidden')
+    const report: Report = {
+      id: newId(),
+      reporterId: visitorId,
+      targetType: 'post',
+      targetId: post.id,
+      reason: input.reason,
+      createdAt: iso(),
+    }
+    reports.set(report.id, report)
+    hidePostFor(post.id, visitorId)
+    return { ...report }
+  }
+
+  /** 这条帖子的全部同感、收藏、举报隐藏与举报记录（deletePost 用） */
+  function dropPostMarks(postId: string): void {
+    postLikes.delete(postId)
+    postFavorites.delete(postId)
+    postHides.delete(postId)
+    for (const [id, report] of reports) {
+      if (report.targetType === 'post' && report.targetId === postId) reports.delete(id)
+    }
+  }
+
   function postView(post: Post, viewerId: string): PostView {
     const author = visitors.get(post.authorId)
     const city = post.cityId ? CITIES.find((item) => item.id === post.cityId) : undefined
     const place = post.placeId ? PLACES.find((item) => item.id === post.placeId) : undefined
     const placeLabel = city ? (place ? `${city.name} · ${place.name}` : city.name) : null
+    const likers = postLikes.get(post.id)
     return {
       id: post.id,
       author: author ? publicOf(author) : fallbackPublic(post.authorId),
@@ -828,7 +1008,10 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       cityId: post.cityId,
       placeId: post.placeId,
       placeLabel,
-      likeCount: post.likeCount,
+      // 隐私（DATA §25.1）：数量只含同感；收藏、举报都不进任何旁人能看到的字段
+      likeCount: post.likeCount + (likers?.size ?? 0),
+      liked: likers?.has(viewerId) ?? false,
+      favorited: postFavorites.get(post.id)?.has(viewerId) ?? false,
       isDemo: post.isDemo,
       isMine: post.authorId === viewerId,
       createdAt: post.createdAt,
@@ -1390,11 +1573,12 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       expireOverdue()
       requireVisitor(visitorId)
       // 校验顺序与 code 与站点实现一致（DATA §18.4、§18.6）
-      if (input.targetType !== 'signal' && input.targetType !== 'visitor') {
+      if (input.targetType !== 'signal' && input.targetType !== 'visitor' && input.targetType !== 'post') {
         throw new DataError('未知的举报目标类型', 'invalid_input')
       }
       const reasonProblem = lengthProblem(input.reason, REPORT_REASON_MAX, '举报理由')
       if (reasonProblem) throw new DataError(reasonProblem, 'invalid_input')
+      if (input.targetType === 'post') return reportPost(visitorId, input)
       if (input.targetType === 'signal' ? !signals.has(input.targetId) : !visitors.has(input.targetId)) {
         throw new DataError('举报目标不存在', 'not_found')
       }
@@ -1517,8 +1701,20 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     },
 
     createPost(visitorId: string, input: CreatePostInput): PostView {
+      // 校验顺序（DATA §25.1）：访客 → 结构 → 敏感词 → 频控
       requirePostVisitor(visitorId)
       const fields = normalizePost(input)
+      const titleHit = fields.title === null ? null : containsSensitive(bareText(fields.title))
+      if (titleHit) throw new DataError(`标题包含敏感词「${titleHit}」，请修改后重试`, 'invalid_input', 'title')
+      const textHit = containsSensitive(bareText(fields.text))
+      if (textHit) throw new DataError(`正文包含敏感词「${textHit}」，请修改后重试`, 'invalid_input', 'text')
+      // 按该访客现存帖子数（含恢复出来的），刷新后仍然生效
+      const since = now() - 60 * 60 * 1000
+      let recent = 0
+      for (const post of posts.values()) {
+        if (post.authorId === visitorId && Date.parse(post.createdAt) > since) recent += 1
+      }
+      if (recent >= POST_HOURLY_LIMIT) throw new DataError('发得太勤了，过一会儿再发', 'rate_limited')
       const post: Post = {
         id: newId(),
         authorId: visitorId,
@@ -1539,12 +1735,14 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       for (const post of posts.values()) {
         if (cityId !== null && post.cityId !== cityId) continue
         if (slice !== null && post.slice !== slice) continue
-        if (isBlocked(viewerId, post.authorId)) continue
+        if (!canSeePost(post, viewerId)) continue
         items.push(post)
       }
       const byLatest = (a: Post, b: Post): number => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)
       if (query.sort === 'hot') {
-        items.sort((a, b) => b.likeCount - a.likeCount || byLatest(a, b))
+        // 「最热」按实时 likeCount（预置值 + 同感人数，DATA §25.1）
+        const likes = (post: Post): number => post.likeCount + (postLikes.get(post.id)?.size ?? 0)
+        items.sort((a, b) => likes(b) - likes(a) || byLatest(a, b))
       } else {
         items.sort(byLatest)
       }
@@ -1554,7 +1752,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
     getPost(viewerId: string, postId: string): PostView | null {
       requirePostVisitor(viewerId)
       const post = posts.get(postId)
-      if (!post || isBlocked(viewerId, post.authorId)) return null
+      if (!post || !canSeePost(post, viewerId)) return null
       return postView(post, viewerId)
     },
 
@@ -1563,6 +1761,58 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
       const post = posts.get(postId)
       if (!post || post.authorId !== visitorId || post.isDemo) throw new DataError('帖子不存在', 'not_found')
       posts.delete(postId)
+      dropPostMarks(postId)
+    },
+
+    setPostLike(visitorId: string, postId: string, on: boolean): PostView {
+      requirePostVisitor(visitorId)
+      if (typeof on !== 'boolean') throw new DataError(POST_INVALID, 'invalid_input')
+      const post = requireVisiblePost(postId, visitorId)
+      setMark(postLikes, post.id, visitorId, on)
+      return postView(post, visitorId)
+    },
+
+    setPostFavorite(visitorId: string, postId: string, on: boolean): PostView {
+      requirePostVisitor(visitorId)
+      if (typeof on !== 'boolean') throw new DataError(POST_INVALID, 'invalid_input')
+      const post = requireVisiblePost(postId, visitorId)
+      setMark(postFavorites, post.id, visitorId, on)
+      return postView(post, visitorId)
+    },
+
+    listMarkedPosts(visitorId: string, kind: PostMarkKind): PostView[] {
+      requirePostVisitor(visitorId)
+      if (kind !== 'liked' && kind !== 'favorited') throw new DataError(POST_INVALID, 'invalid_input')
+      const result: PostView[] = []
+      for (const { postId } of marksOf(kind === 'liked' ? postLikes : postFavorites, visitorId)) {
+        if (result.length >= POSTS_PAGE_SIZE) break
+        const post = posts.get(postId)
+        if (post && canSeePost(post, visitorId)) result.push(postView(post, visitorId))
+      }
+      return result
+    },
+
+    exportPostMarks(visitorId: string): StoredPostMarks {
+      const hidden: string[] = []
+      for (const [postId, hiders] of postHides) {
+        if (hiders.has(visitorId)) hidden.push(postId)
+      }
+      return { liked: marksOf(postLikes, visitorId), favorited: marksOf(postFavorites, visitorId), hidden }
+    },
+
+    importPostMarks(visitorId: string, marks: StoredPostMarks): void {
+      if (!visitors.has(visitorId)) return
+      const put = (target: Map<string, Map<string, string>>, entries: { postId: string; at: string }[]): void => {
+        for (const { postId, at } of entries) {
+          const byVisitor = target.get(postId)
+          if (byVisitor?.has(visitorId)) continue
+          if (byVisitor) byVisitor.set(visitorId, at)
+          else target.set(postId, new Map([[visitorId, at]]))
+        }
+      }
+      put(postLikes, marks.liked)
+      put(postFavorites, marks.favorited)
+      for (const postId of marks.hidden) hidePostFor(postId, visitorId)
     },
 
     prune(input: { signalIds?: string[]; visitorIds?: string[]; postIds?: string[] }): void {
@@ -1584,12 +1834,31 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
         if (roomIds.has(message.roomId)) messages.delete(id)
       }
       for (const [id, post] of posts) {
-        if (postIds.has(id) || visitorIds.has(post.authorId)) posts.delete(id)
+        if (visitorIds.has(post.authorId)) postIds.add(id)
+      }
+      for (const id of postIds) posts.delete(id)
+      // 修 L-2（DATA §25.1）：被清掉的演示访客与演示帖 id 固定、会按同 id 重建，所以真实访客（本机有、非 isDemo、
+      // 不在这次移除之列）对它们的拉黑、同感、收藏、举报隐藏都保留，重建后照常生效；被移除访客自己的记录照旧清掉
+      const keeps = (actorId: string): boolean => !visitorIds.has(actorId) && visitors.get(actorId)?.isDemo === false
+      for (const [key, record] of blocks) {
+        if (visitorIds.has(record.blockerId)) blocks.delete(key)
+        else if (visitorIds.has(record.blockedId) && !keeps(record.blockerId)) blocks.delete(key)
+      }
+      for (const marks of [postLikes, postFavorites]) {
+        for (const [postId, byVisitor] of marks) {
+          for (const actorId of byVisitor.keys()) {
+            if (visitorIds.has(actorId) || (postIds.has(postId) && !keeps(actorId))) byVisitor.delete(actorId)
+          }
+          if (byVisitor.size === 0) marks.delete(postId)
+        }
+      }
+      for (const [postId, hiders] of postHides) {
+        for (const actorId of hiders) {
+          if (visitorIds.has(actorId) || (postIds.has(postId) && !keeps(actorId))) hiders.delete(actorId)
+        }
+        if (hiders.size === 0) postHides.delete(postId)
       }
       for (const id of visitorIds) visitors.delete(id)
-      for (const [key, record] of blocks) {
-        if (visitorIds.has(record.blockerId) || visitorIds.has(record.blockedId)) blocks.delete(key)
-      }
       // 搭子关系与意愿按人记，房间删了仍保留；涉及被移除访客的才删（DATA §18.2）
       for (const [key, wish] of wishes) {
         if (visitorIds.has(wish.wisherId) || visitorIds.has(wish.targetId)) wishes.delete(key)
@@ -1598,8 +1867,11 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): DataStore &
         if (visitorIds.has(pair.aId) || visitorIds.has(pair.bId)) buddies.delete(key)
       }
       for (const [id, report] of reports) {
-        const targets = report.targetType === 'signal' ? signalIds : visitorIds
-        if (targets.has(report.targetId) || visitorIds.has(report.reporterId)) reports.delete(id)
+        if (visitorIds.has(report.reporterId)) reports.delete(id)
+        else if (report.targetType === 'post') {
+          // 帖子举报与举报隐藏同口径：真实访客对演示帖的举报保留（同 id 重建后仍计入 3 人隐藏）
+          if (postIds.has(report.targetId) && !keeps(report.reporterId)) reports.delete(id)
+        } else if ((report.targetType === 'signal' ? signalIds : visitorIds).has(report.targetId)) reports.delete(id)
       }
     },
 

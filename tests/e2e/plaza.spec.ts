@@ -199,7 +199,8 @@ test('4b. 最热按同感数降序；两种排序整体顺序不同；切回最�
   const ids = () => cards(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-post-id')))
   const likes = () =>
     cards(page).evaluateAll((els) =>
-      els.map((e) => Number(e.querySelector('[data-testid="post-likes"]')?.textContent?.replace(/\D/g, '') || 0)),
+      // 同感按钮是卡片链接的兄弟节点（卡片外多了一层 div），数量只含数字，0 时不出现
+      els.map((e) => Number(e.parentElement?.querySelector('[data-testid="post-likes"]')?.textContent?.replace(/\D/g, '') || 0)),
     )
   const latest = await ids()
   const sort = page.getByTestId('plaza-sort')
@@ -265,7 +266,13 @@ test('5. 详情：点卡片进 /plaza/:id，轮播键盘 → 后页码变化；�
 test('5b. 导航「广场」在详情页仍是当前项', async ({ page }) => {
   await cards(page).first().click()
   await expect(page.getByTestId('post-detail')).toBeVisible()
-  await expect(page.getByRole('navigation', { name: '主导航' }).locator('[aria-current="page"]')).toHaveText('广场')
+  // 手机详情页不再有底部标签栏与「发起」浮钮（DESIGN §8）；≥768 的侧栏里「广场」仍是当前项
+  if (narrow(page)) {
+    await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '发起', exact: true })).toHaveCount(0)
+  } else {
+    await expect(page.getByRole('navigation', { name: '主导航' }).locator('[aria-current="page"]')).toHaveText('广场')
+  }
 })
 
 test('6. 刷新后自己的帖子与图片还在（图片真的存进了本机库、封面加载得出来）', async ({ page }, testInfo) => {

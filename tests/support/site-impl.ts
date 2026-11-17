@@ -327,6 +327,9 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     async listPosts() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
     async getPost() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
     async deletePost() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
+    async setPostLike() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
+    async setPostFavorite() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
+    async listMarkedPosts() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
   }
 
   return {

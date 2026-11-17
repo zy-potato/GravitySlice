@@ -8,22 +8,33 @@ import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { useReturnFocus } from '@/components/useReturnFocus'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
-/** 举报理由：固定几项，不做自由输入（DATA §18.10）。举报信号多一项「虚假信号」 */
+/** 举报理由：固定几项，不做自由输入（DATA §18.10）。举报信号多一项「虚假信号」，帖子多一项「广告或引流」（§25.3） */
 const REASONS: Record<SafetySubject['kind'], readonly string[]> = {
   signal: ['虚假信号', '骚扰或不友善', '不当内容', '其他'],
   visitor: ['骚扰或不友善', '不当内容', '其他'],
+  post: ['不当内容', '骚扰或不友善', '广告或引流', '其他'],
+}
+
+/** 菜单里「举报」一行的说明 */
+const REPORT_DETAIL: Record<SafetySubject['kind'], string> = {
+  signal: '信号是假的，或者内容不当',
+  visitor: '说话不友善，或者发了不当内容',
+  post: '内容不当、骚扰，或者是广告',
 }
 
 export interface SafetySubject {
-  /** signal：从信号行打开，举报这条信号、拉黑发起人；visitor：从接头房间打开，举报与拉黑对方 */
-  kind: 'signal' | 'visitor'
-  /** 对方（信号的发起人 / 房间里的对方） */
+  /**
+   * signal：从信号行打开，举报这条信号、拉黑发起人；visitor：从接头房间打开，举报与拉黑对方；
+   * post：从帖子详情打开，举报这篇帖子、拉黑作者（DATA §25.3）
+   */
+  kind: 'signal' | 'visitor' | 'post'
+  /** 对方（信号的发起人 / 房间里的对方 / 帖子的作者） */
   name: string
   avatarSeed: string
   isDemo: boolean
   /** kind = signal 时的切片名，写在菜单第二行 */
   sliceName?: string
-  /** kind = signal 时信号的那句话：菜单标题用它，同一切片下认得出是哪一条 */
+  /** kind = signal 时信号的那句话、kind = post 时帖子的标题或首行：菜单标题用它，认得出是哪一条 */
   message?: string
 }
 
@@ -88,16 +99,23 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
   }
 
   const name = subject?.name ?? ''
-  const isSignal = subject?.kind === 'signal'
+  const kind = subject?.kind ?? 'visitor'
+  const isSignal = kind === 'signal'
+  const isPost = kind === 'post'
+  const quoted = subject?.message ? `「${subject.message}」` : null
   const title =
     view === 'menu'
       ? isSignal
         ? `「${subject?.message ?? ''}」`
-        : name
+        : isPost
+          ? (quoted ?? `${name}的帖子`)
+          : name
       : view === 'report'
         ? isSignal
           ? '举报这条信号'
-          : `举报${name}`
+          : isPost
+            ? '举报这篇帖子'
+            : `举报${name}`
         : `拉黑${name}？`
 
   return (
@@ -133,7 +151,9 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
                 {view === 'menu' && subject ? (
                   <>
                     <VisitorAvatar seed={subject.avatarSeed} size={20} />
-                    <span className="min-w-0 truncate">{isSignal ? `发起人 ${name}` : '接头的对方'}</span>
+                    <span className="min-w-0 truncate">
+                      {isSignal ? `发起人 ${name}` : isPost ? `作者 ${name}` : '接头的对方'}
+                    </span>
                     {isSignal && subject.sliceName ? (
                       <span className="shrink-0">
                         <span aria-hidden>· </span>
@@ -159,14 +179,14 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
                     <MenuRow
                       testId="safety-report"
                       label="举报"
-                      detail={isSignal ? '信号是假的，或者内容不当' : '说话不友善，或者发了不当内容'}
+                      detail={REPORT_DETAIL[kind]}
                       onClick={() => go('report')}
                     />
                   </li>
                   <li>
                     <MenuRow
                       testId="safety-block"
-                      label="拉黑"
+                      label={isPost ? '拉黑作者' : '拉黑'}
                       danger
                       detail="互相看不到对方，目前不能撤销"
                       onClick={() => go('block')}
@@ -179,7 +199,7 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
               </>
             ) : view === 'report' ? (
               <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface" aria-label="举报原因">
-                {REASONS[subject?.kind ?? 'visitor'].map((reason) => (
+                {REASONS[kind].map((reason) => (
                   <li key={reason}>
                     <button
                       type="button"
@@ -197,7 +217,7 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
             ) : (
               <>
                 <ul className="flex flex-col gap-2 rounded-card bg-surface px-4 py-3 text-sm" data-testid="safety-block-effects">
-                  <li>你们互相看不到对方的信号和接头房间</li>
+                  <li>你们互相看不到对方的信号和接头房间，也看不到对方的帖子</li>
                   <li>如果你们是搭子，会自动解除</li>
                   <li className="font-medium">目前不能撤销</li>
                 </ul>

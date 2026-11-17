@@ -10,6 +10,7 @@ import { PlazaFilters } from '@/app/plaza/PlazaFilters'
 import { PostComposer } from '@/app/plaza/PostComposer'
 import { PostFeed, PostFeedSkeleton } from '@/app/plaza/PostCard'
 import { listKey, plazaSession, syncDemoPosts, type PlazaFilters as Filters } from '@/app/plaza/plazaSession'
+import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
@@ -128,6 +129,14 @@ export function PlazaPage() {
     plazaSession.returnTo = { postId, scrollY: window.scrollY }
   }, [])
 
+  // 卡片上点同感（DATA §25.3）：改当前列表，也改会话里记着的那份，从详情回来不闪回旧数
+  const patchPost = useCallback((postId: string, patch: PostPatch) => {
+    const update = (items: PostView[]) => items.map((item) => (item.id === postId ? patch(item) : item))
+    setFeed((prev) => (prev.status === 'ready' ? { ...prev, items: update(prev.items) } : prev))
+    if (plazaSession.lastList) plazaSession.lastList = { ...plazaSession.lastList, items: update(plazaSession.lastList.items) }
+  }, [])
+  const { toggleLike } = usePostToggles(visitorId, patchPost)
+
   function handlePublished(post: PostView, { savedLocally }: { savedLocally: boolean }) {
     // 自己的帖子要马上看得到：筛选挡住它就放宽，排序回到最新，回到顶部
     const next: Filters = { ...filters, sort: 'latest' }
@@ -242,7 +251,7 @@ export function PlazaPage() {
               />
             </div>
           ) : (
-            <PostFeed posts={feed.items} freshId={freshId} onOpen={rememberOpened} />
+            <PostFeed posts={feed.items} freshId={freshId} onOpen={rememberOpened} onToggleLike={toggleLike} />
           )}
         </div>
       </div>

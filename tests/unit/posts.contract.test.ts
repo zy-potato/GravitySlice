@@ -325,8 +325,11 @@ for (const impl of [memoryImpl(), siteImpl()]) {
       it(`一页最多 ${POSTS_PAGE_SIZE} 条，取最新的；其余不返回，nextCursor 仍为 null`, async () => {
         const { api, mk, advance } = impl.create()
         const me = await mk()
+        // 每人 1 小时最多 10 帖（DATA §25.1 频控）：每 10 帖换一位作者
+        let author = me
         for (let i = 0; i < POSTS_PAGE_SIZE + 5; i++) {
-          await api.createPost(me, { text: `p${i}` })
+          if (i > 0 && i % 10 === 0) author = await mk()
+          await api.createPost(author, { text: `p${i}` })
           advance(1000)
         }
         const page = await api.listPosts(me)
@@ -644,7 +647,7 @@ for (const impl of [memoryImpl(), siteImpl()]) {
           for (const k of COORD_KEYS) expect(keys.has(k), `出现字段 ${k}`).toBe(false)
         }
         expect(Object.keys(created).sort()).toEqual(
-          ['aspect', 'author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text', 'title', 'video'].sort(),
+          ['aspect', 'author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'liked', 'favorited', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text', 'title', 'video'].sort(),
         )
         expect(Object.keys(page).sort()).toEqual(['items', 'nextCursor'])
         expect(Object.keys(created.author).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])

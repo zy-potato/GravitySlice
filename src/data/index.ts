@@ -1,5 +1,14 @@
 import { createLocalApi, type DataApi } from './api'
-import { createMemoryStore, isPostAspect, POST_TITLE_MAX, type PostVideo, type PostView, type StoredPost } from './store'
+import {
+  createMemoryStore,
+  isPostAspect,
+  normalizePostText,
+  POST_TITLE_MAX,
+  type PostVideo,
+  type PostView,
+  type StoredPost,
+  type StoredPostMarks,
+} from './store'
 
 export * from './store'
 export * from './api'
@@ -48,6 +57,9 @@ export const data: DataApi = {
   listPosts: (...a) => current.listPosts(...a),
   getPost: (...a) => current.getPost(...a),
   deletePost: (...a) => current.deletePost(...a),
+  setPostLike: (...a) => current.setPostLike(...a),
+  setPostFavorite: (...a) => current.setPostFavorite(...a),
+  listMarkedPosts: (...a) => current.listMarkedPosts(...a),
 }
 
 const RESTORED_ID_MAX = 64
@@ -84,7 +96,8 @@ export function restoreLocalPosts(visitorId: string, records: StoredPost[]): Pos
       const { id, text, images, slice, cityId, placeId, createdAt } = record
       // 标题类型不对或超长不丢整条，按没有标题处理；旧记录没有该字段（DATA §22.1）
       const rawTitle = (record as { title?: unknown }).title
-      const title = typeof rawTitle === 'string' && [...rawTitle.replace(/\s+/g, ' ').trim()].length <= POST_TITLE_MAX ? rawTitle : null
+      const title =
+        typeof rawTitle === 'string' && normalizePostText({ title: rawTitle }).titleLength <= POST_TITLE_MAX ? rawTitle : null
       // 旧记录没有 aspect，不合规的也按缺省规则重算（DATA §21.1）
       const aspect = isPostAspect(record.aspect) ? record.aspect : undefined
       // 视频不合规或与图片并存：整条丢弃（DATA §23.1）；旧记录没有该字段
@@ -99,4 +112,53 @@ export function restoreLocalPosts(visitorId: string, records: StoredPost[]): Pos
     }
   }
   return restored
+}
+
+/** 每类标记最多恢复几条（DATA §25.2） */
+const RESTORED_MARKS_MAX = 500
+
+/** 标记里的帖子 id：非空字符串、有长度上限；演示帖 id 也收（演示帖可以同感、收藏、举报） */
+function isMarkedPostId(id: unknown): id is string {
+  return typeof id === 'string' && id.length >= 1 && id.length <= RESTORED_ID_MAX
+}
+
+/** 逐条校验同感或收藏记录；同一帖子只收第一条，合规的最多收 RESTORED_MARKS_MAX 条 */
+function restorableMarks(raw: unknown): { postId: string; at: string }[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const result: { postId: string; at: string }[] = []
+  for (const entry of raw as unknown[]) {
+    if (result.length >= RESTORED_MARKS_MAX) break
+    if (typeof entry !== 'object' || entry === null) continue
+    const { postId, at } = entry as { postId?: unknown; at?: unknown }
+    if (!isMarkedPostId(postId) || !isRestorableCreatedAt(at) || seen.has(postId)) continue
+    seen.add(postId)
+    result.push({ postId, at })
+  }
+  return result
+}
+
+/**
+ * 刷新后把本机保留的同感、收藏与举报隐藏恢复进本机 store（DATA §25.2），在 restoreLocalPosts 之后调。
+ * 幂等：已有的同一条标记保持原样。单条不合规只丢那条；帖子此刻不存在的记录也收下（演示帖稍后才生成）。
+ * 访客在本机 store 里不存在时什么都不做。
+ */
+export function restoreLocalPostMarks(visitorId: string, marks: StoredPostMarks): void {
+  if (store.getVisitor(visitorId) === null) return
+  if (typeof marks !== 'object' || marks === null) return
+  const raw = marks as { liked?: unknown; favorited?: unknown; hidden?: unknown }
+  const hidden: string[] = []
+  if (Array.isArray(raw.hidden)) {
+    for (const postId of new Set(raw.hidden as unknown[])) {
+      if (hidden.length >= RESTORED_MARKS_MAX) break
+      if (isMarkedPostId(postId)) hidden.push(postId)
+    }
+  }
+  store.importPostMarks(visitorId, { liked: restorableMarks(raw.liked), favorited: restorableMarks(raw.favorited), hidden })
+}
+
+/** 导出本人的同感、收藏（按点的时刻降序）与举报隐藏，前端存到本机（DATA §25.2）；访客不存在时三类都为空 */
+export function exportLocalPostMarks(visitorId: string): StoredPostMarks {
+  if (store.getVisitor(visitorId) === null) return { liked: [], favorited: [], hidden: [] }
+  return store.exportPostMarks(visitorId)
 }

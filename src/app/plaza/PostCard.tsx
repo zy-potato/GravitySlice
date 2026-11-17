@@ -12,6 +12,7 @@ import {
   spokenDuration,
   useWideLayout,
 } from '@/app/plaza/postLayout'
+import { CardLikeButton } from '@/app/plaza/PostActions'
 import { PostPicture } from '@/app/plaza/PostPicture'
 import { TextCover } from '@/app/plaza/TextCover'
 import { DemoBadge } from '@/components/DemoBadge'
@@ -31,13 +32,13 @@ export function MediaBadge({ className, children }: { className?: string; childr
   )
 }
 
-const press = 'transition-transform duration-press ease-soft active:scale-[0.97]'
-
 export type FeedLayout = 'masonry' | 'grid'
 
 /**
  * 帖子卡片（DESIGN §8 广场，卡片统一标准）：整张是去详情的链接，结构固定为
- * 封面 → 标题或正文首行（最多两行）→ 头像代号 + 同感数（只展示）。
+ * 封面 → 标题或正文首行（最多两行）→ 头像代号 + 同感。
+ * 同感是盖在底行右端的独立按钮（DATA §25.3，不进详情）：链接里不能嵌按钮，所以链接与按钮是同一个外框里的兄弟，
+ * 底行里放一个等宽的隐形占位给按钮让出位置；按压缩放挂在外框上（按链接时整张一起缩，按同感时只缩按钮）。
  * - 封面：有图时是第一张图（masonry 按帖子比例 3:4 / 1:1 / 4:3、grid 统一 3:4，一律 cover）；
  *   视频帖是封面帧（同样按比例 cover，再按焦点摆），右上角是时长，卡片上不播放；
  *   都没有时是固定 3:4 的文字封面（TextCover），和图片卡同宽同高
@@ -51,6 +52,7 @@ export const PostCard = memo(function PostCard({
   fresh = false,
   eager = false,
   onOpen,
+  onToggleLike,
 }: {
   post: PostView
   layout: FeedLayout
@@ -59,6 +61,8 @@ export const PostCard = memo(function PostCard({
   /** 首屏的封面：不懒加载 */
   eager?: boolean
   onOpen?: (postId: string) => void
+  /** 点同感：不传就只展示数量（没有按钮） */
+  onToggleLike?: (post: PostView) => void
 }) {
   const video = post.video
   // 视频帖的封面帧没有单独记宽高，与视频画面同比例，借视频的宽高给 <img>
@@ -74,81 +78,100 @@ export const PostCard = memo(function PostCard({
     post.author.name,
     video ? `视频 ${spokenDuration(video.durationMs)}` : null,
     post.images.length > 1 ? `共 ${post.images.length} 张图` : null,
-    post.likeCount > 0 ? `${post.likeCount} 人有同感` : null,
+    // 有同感按钮时数量由按钮念，链接里不重复
+    !onToggleLike && post.likeCount > 0 ? `${post.likeCount} 人有同感` : null,
   ]
     .filter(Boolean)
     .join('，')
   return (
-    <Link
-      to={postPath(post.id)}
-      state={{ fromPlaza: true }}
-      onClick={() => onOpen?.(post.id)}
-      aria-label={label}
-      data-testid="post-card"
-      data-post-id={post.id}
-      data-demo={post.isDemo ? 'true' : undefined}
-      data-mine={post.isMine ? 'true' : undefined}
+    <div
       className={cx(
-        'focus-ring flex flex-col overflow-hidden rounded-card bg-surface',
-        press,
+        'relative flex flex-col transition-transform duration-press ease-soft has-[>a:active]:scale-[0.97]',
         grid && 'h-full',
         fresh && 'state-in',
       )}
     >
-      {cover ? (
-        <span
-          // 比例只看帖子的 aspect（DATA §21.3），不看图片宽高；旧本机帖的原比例图靠 cover 居中裁切。
-          // overflow-hidden 不能省：否则带 width/height 的 <img> 会按图片比例把这个 aspect-ratio 盒子撑开
-          className="relative block shrink-0 overflow-hidden bg-subtle"
-          style={{ aspectRatio: grid ? ASPECT_CSS['3:4'] : ASPECT_CSS[post.aspect] }}
-        >
-          <PostPicture
-            image={cover}
-            alt=""
-            eager={eager}
-            objectPosition={video ? focalPosition(video.focalX, video.focalY) : undefined}
-          />
-          {post.isDemo ? <MediaBadge className="absolute top-2 left-2">演示</MediaBadge> : null}
-          {video ? (
-            <MediaBadge className="absolute top-2 right-2 gap-1 pl-1.5 tnum">
-              <Play size={10} strokeWidth={0} fill="currentColor" aria-hidden />
-              <span aria-hidden data-testid="post-video-duration">
-                {formatDuration(video.durationMs)}
-              </span>
-            </MediaBadge>
-          ) : post.images.length > 1 ? (
-            <MediaBadge className="absolute top-2 right-2 tnum">
-              <span aria-hidden>{post.images.length}</span>
-              <span className="sr-only">共 {post.images.length} 张图</span>
-            </MediaBadge>
-          ) : null}
-        </span>
-      ) : (
-        <TextCover post={post} badge={post.isDemo ? <DemoBadge /> : null} />
-      )}
-      <span className={cx('flex flex-col px-3 pt-2 pb-3', grid && 'flex-1')}>
-        {caption || grid ? (
-          // grid 里固定两行高，同一行的卡片底边对齐
+      <Link
+        to={postPath(post.id)}
+        state={{ fromPlaza: true }}
+        onClick={() => onOpen?.(post.id)}
+        aria-label={label}
+        data-testid="post-card"
+        data-post-id={post.id}
+        data-demo={post.isDemo ? 'true' : undefined}
+        data-mine={post.isMine ? 'true' : undefined}
+        className={cx('focus-ring flex flex-col overflow-hidden rounded-card bg-surface', grid && 'h-full')}
+      >
+        {cover ? (
           <span
-            data-testid="post-card-caption"
-            className={cx('line-clamp-2 text-sm font-medium break-words', grid && 'min-h-11')}
+            // 比例只看帖子的 aspect（DATA §21.3），不看图片宽高；旧本机帖的原比例图靠 cover 居中裁切。
+            // overflow-hidden 不能省：否则带 width/height 的 <img> 会按图片比例把这个 aspect-ratio 盒子撑开
+            className="relative block shrink-0 overflow-hidden bg-subtle"
+            style={{ aspectRatio: grid ? ASPECT_CSS['3:4'] : ASPECT_CSS[post.aspect] }}
           >
-            {caption}
+            <PostPicture
+              image={cover}
+              alt=""
+              eager={eager}
+              objectPosition={video ? focalPosition(video.focalX, video.focalY) : undefined}
+            />
+            {post.isDemo ? <MediaBadge className="absolute top-2 left-2">演示</MediaBadge> : null}
+            {video ? (
+              <MediaBadge className="absolute top-2 right-2 gap-1 pl-1.5 tnum">
+                <Play size={10} strokeWidth={0} fill="currentColor" aria-hidden />
+                <span aria-hidden data-testid="post-video-duration">
+                  {formatDuration(video.durationMs)}
+                </span>
+              </MediaBadge>
+            ) : post.images.length > 1 ? (
+              <MediaBadge className="absolute top-2 right-2 tnum">
+                <span aria-hidden>{post.images.length}</span>
+                <span className="sr-only">共 {post.images.length} 张图</span>
+              </MediaBadge>
+            ) : null}
           </span>
-        ) : null}
-        <span className={cx('flex items-center gap-1.5 text-xs text-text-secondary', grid ? 'mt-auto pt-2' : 'mt-2')}>
-          <VisitorAvatar seed={post.author.avatarSeed} size={20} />
-          <span className="min-w-0 flex-1 truncate">{post.author.name}</span>
-          {post.likeCount > 0 ? (
-            <span className="flex shrink-0 items-center gap-1" data-testid="post-likes">
-              <Heart size={16} strokeWidth={1.5} aria-hidden />
-              <span className="tnum">{post.likeCount}</span>
-              <span className="sr-only">人有同感</span>
+        ) : (
+          <TextCover post={post} badge={post.isDemo ? <DemoBadge /> : null} />
+        )}
+        <span className={cx('flex flex-col px-3 pt-2 pb-3', grid && 'flex-1')}>
+          {caption || grid ? (
+            // grid 里固定两行高，同一行的卡片底边对齐
+            <span
+              data-testid="post-card-caption"
+              className={cx('line-clamp-2 text-sm font-medium break-words', grid && 'min-h-11')}
+            >
+              {caption}
             </span>
           ) : null}
+          <span className={cx('flex items-center gap-1.5 text-xs text-text-secondary', grid ? 'mt-auto pt-2' : 'mt-2')}>
+            <VisitorAvatar seed={post.author.avatarSeed} size={20} />
+            <span className="min-w-0 flex-1 truncate">{post.author.name}</span>
+            {onToggleLike ? (
+              // 给盖在上面的同感按钮让位：与按钮里的心形 + 数量同宽
+              <span aria-hidden className="invisible flex shrink-0 items-center gap-1">
+                <span className="size-4" />
+                {post.likeCount > 0 ? <span className="tnum">{post.likeCount}</span> : null}
+              </span>
+            ) : post.likeCount > 0 ? (
+              <span className="flex shrink-0 items-center gap-1" data-testid="post-likes">
+                <Heart size={16} strokeWidth={1.5} aria-hidden />
+                <span className="tnum">{post.likeCount}</span>
+                <span className="sr-only">人有同感</span>
+              </span>
+            ) : null}
+          </span>
         </span>
-      </span>
-    </Link>
+      </Link>
+      {onToggleLike ? (
+        // 命中区 44 高，底边与卡片底边齐：心形正好落在底行（底行 20 高、下距 12）的竖直中线上
+        <CardLikeButton
+          liked={post.liked}
+          count={post.likeCount}
+          onToggle={() => onToggleLike(post)}
+          className="absolute right-0 bottom-0"
+        />
+      ) : null}
+    </div>
   )
 })
 
@@ -171,7 +194,7 @@ function fitCells(bodies: readonly Element[]) {
   })
 }
 
-function MasonryFeed({ posts, freshId, onOpen }: FeedProps) {
+function MasonryFeed({ posts, freshId, onOpen, onToggleLike }: FeedProps) {
   const listRef = useRef<HTMLUListElement>(null)
   useLayoutEffect(() => {
     const list = listRef.current
@@ -192,7 +215,14 @@ function MasonryFeed({ posts, freshId, onOpen }: FeedProps) {
       {posts.map((post, i) => (
         <li key={post.id} className="min-w-0">
           <div className="pb-2">
-            <PostCard post={post} layout="masonry" fresh={post.id === freshId} eager={i < EAGER_COVERS} onOpen={onOpen} />
+            <PostCard
+              post={post}
+              layout="masonry"
+              fresh={post.id === freshId}
+              eager={i < EAGER_COVERS}
+              onOpen={onOpen}
+              onToggleLike={onToggleLike}
+            />
           </div>
         </li>
       ))}
@@ -205,6 +235,8 @@ interface FeedProps {
   freshId?: string | null
   /** 传稳定的函数（useCallback）：卡片是 memo 的，开关发帖抽屉时不必整列表重渲染 */
   onOpen?: (postId: string) => void
+  /** 同上，也要稳定 */
+  onToggleLike?: (post: PostView) => void
 }
 
 /**
@@ -212,14 +244,21 @@ interface FeedProps {
  * - 手机 <768：双列瀑布流（小红书式），列间距 8，DOM 顺序 = 列表顺序（读屏与 Tab 顺序同排序）
  * - ≥768：卡片网格，平板 3 列、电脑 1024–1279 2 列、≥1280 3 列，封面统一 3:4，同一行底边对齐
  */
-export function PostFeed({ posts, freshId, onOpen }: FeedProps) {
+export function PostFeed({ posts, freshId, onOpen, onToggleLike }: FeedProps) {
   const wide = useWideLayout()
-  if (!wide) return <MasonryFeed posts={posts} freshId={freshId} onOpen={onOpen} />
+  if (!wide) return <MasonryFeed posts={posts} freshId={freshId} onOpen={onOpen} onToggleLike={onToggleLike} />
   return (
     <ul data-testid="post-feed" data-layout="grid" className="grid grid-cols-3 gap-3 lg:grid-cols-2 xl:grid-cols-3">
       {posts.map((post, i) => (
         <li key={post.id} className="min-w-0">
-          <PostCard post={post} layout="grid" fresh={post.id === freshId} eager={i < EAGER_COVERS} onOpen={onOpen} />
+          <PostCard
+            post={post}
+            layout="grid"
+            fresh={post.id === freshId}
+            eager={i < EAGER_COVERS}
+            onOpen={onOpen}
+            onToggleLike={onToggleLike}
+          />
         </li>
       ))}
     </ul>
@@ -248,10 +287,10 @@ function SkeletonCard({ line = 'w-4/5' }: { line?: string }) {
 }
 
 /** 加载骨架：与卡片同结构；手机两列错落，≥768 与网格同列数 */
-export function PostFeedSkeleton() {
+export function PostFeedSkeleton({ label = '正在加载广场' }: { label?: string }) {
   const wide = useWideLayout()
   return (
-    <div role="status" aria-label="正在加载广场" data-testid="post-feed-skeleton" className="animate-pulse">
+    <div role="status" aria-label={label} data-testid="post-feed-skeleton" className="animate-pulse">
       {wide ? (
         <div className="grid grid-cols-3 gap-3 lg:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 6 }, (_, i) => (

@@ -491,6 +491,7 @@ export function clearDemoSignals(store?: DemoStore): void
 | `gs.recentPlaces` | `string[]`（placeId，最多 5 个，最近的在前） | M1.5-2 新增：位置抽屉「最近使用」；只存内置地点 id，读取时用 `findPlace` 过滤失效 id |
 | `gs.slice` | `SliceKey` | 上次切片，缺省 `'fresh-air'` |
 | `gs.demoHidden` | boolean | 隐藏演示数据开关，缺省 `false`（显示） |
+| `gs.postMarks.<visitorId>` | `StoredPostMarks`（§25.2） | M3.5-3a 新增：本人的同感、收藏、举报过的帖子 id；按访客分开，读出后经 `restoreLocalPostMarks` 校验 |
 | `gs.demoBannerClosed` | boolean | 顶部演示提示条是否已关闭，缺省 `false` |
 
 禁止存精确坐标、禁止存他人数据（信号内容、访客代号等一律不进 localStorage）。
@@ -1566,3 +1567,89 @@ interface CreatePostInput { /* 原有字段 */ video?: PostVideo | null }
 - **失败**：沿用「视频读不出来了」加封面帧。
 - **性能**：播放期间不因 `timeupdate` 整页重渲染（进度用 ref 或 rAF 直接改样式）；375 宽手机上滚动与播放不掉帧。
 - 交付时列出新增与改名的 `data-testid`、会让 `tests/e2e/plaza-video.spec.ts` 现有断言失效的行为变化（原生 `controls` 没了、`object-fit` 会变）；DESIGN.md 补播放器条目。
+
+---
+
+## 25. M3.5-3a 接口契约：同感、收藏与帖子安全（local）（2026-11-16，负责人）
+
+> 范围：CHANGES 变更 4 的同感、收藏、分享链接、帖子举报与拉黑入口、发帖频控与敏感词；修 M3.5-1 code L-2。只做本机实现，site 模式下这组接口全部走本机实现（M3.5-4 换成站点）。
+> 用户 2026-11-16 定：同感与收藏刷新后保留；同感只公开数量、不显示谁点过；收藏只有自己能看到、不显示收藏数；举报的人立刻看不到那条帖子；拉黑作者沿用现有双向拉黑；「我的」里能看到我的同感与我的收藏。
+> **不做**：评论与回复（M3.5-3b）；转成信号（M3.5-3c）；站点表与接口（M3.5-4）；解除拉黑与拉黑名单（数据层没有接口，沿用 §18.10「目前不能撤销」）；拉黑与搭子的本机持久化（M4-1）；M4-1 遗留项；不发布站点、不 push。
+
+### 25.1 类型与接口（backend；同步进 §2 的 `DataStore` 与 §11.1 的 `DataApi`）
+
+```ts
+// PostView 增加两个字段（只指查看者本人）
+liked: boolean
+favorited: boolean
+
+type PostMarkKind = 'liked' | 'favorited'
+
+setPostLike(visitorId: string, postId: string, on: boolean): PostView
+setPostFavorite(visitorId: string, postId: string, on: boolean): PostView
+listMarkedPosts(visitorId: string, kind: PostMarkKind): PostView[]
+
+// ReportTargetType 增加 'post'
+```
+
+| 函数 | 行为与权限 | 幂等性 | 错误 |
+| --- | --- | --- | --- |
+| `setPostLike` | 帖子须对调用者可见（同 `getPost`），否则 `not_found` `帖子不存在`。可以给自己的帖子点。返回更新后的视图 | 同一 `on` 重复调用结果一致，数量不重复加减 | 访客不存在 → `unauthorized`（文案沿用帖子接口已有的 `身份校验失败，请重新进入`）、见左 |
+| `setPostFavorite` | 同上；不影响 `likeCount`，不产生任何别人能看到的变化 | 同上 | 同上 |
+| `listMarkedPosts` | 本人点过同感或收藏的帖子，按点的时刻降序；只含当前对本人可见的帖子（被拉黑、被隐藏、已删除、演示帖已清掉的都不出现）；最多 `POSTS_PAGE_SIZE` 条 | — | 访客不存在 → `unauthorized`（同上） |
+
+- **`likeCount`** = 预置值（演示帖的种子值，自己发的为 0）+ 点过同感的不同访客数。「最热」排序用这个实时值。
+- **隐私**：任何视图都不返回谁点过同感、谁收藏过、收藏数。`liked`、`favorited` 只反映查看者本人。别人收藏或取消收藏前后，其他访客拿到的 `PostView` 逐字段相同。
+- **举报帖子**：`report(visitorId, { targetType: 'post', targetId, reason })`。帖子不存在或对举报人不可见 → `not_found` `举报目标不存在`；自己的帖子 → `forbidden` `不能举报自己的帖子`；重复举报返回原记录。举报成功后：
+  - 这条帖子对举报人立刻不可见（`listPosts`、`getPost`、`listMarkedPosts` 都不出现；举报人之前的同感与收藏记录保留但不展示）。
+  - 不同举报人达到 `POST_AUTO_HIDE_REPORTS = 3` → 帖子对作者以外的所有人不可见。作者本人仍能看到自己的帖子，视图里没有「已隐藏」的字段（赛后接审核时再定是否告知）。
+  - 演示帖同样可以举报。
+- **拉黑作者**：沿用 `block`，不加接口。帖子可见性沿用 §20.1（任一方向拉黑即不可见），`listMarkedPosts` 同样过滤。
+- **修 L-2**：`prune` 演示访客时保留 `blockerId` 是真实访客（非 `isDemo`）的拉黑记录；同理保留真实访客对演示帖的同感、收藏、举报隐藏记录（演示帖 id 固定，换城市再换回来后仍然生效）。演示访客自己的记录照旧清掉。`likeCount` 的预置值随演示帖重建，真实访客的同感在其上照常叠加。
+- **删帖**：`deletePost` 连带删掉这条帖子的全部同感、收藏、举报隐藏记录。
+- **敏感词**：`createPost` 的标题与正文在规整后过 `containsSensitive`，命中 → `invalid_input`，`field` 分别为 `title`、`text`，文案 `标题包含敏感词「××」，请修改后重试`、`正文包含敏感词「××」，请修改后重试`。`seed` 与 `restoreLocalPosts` 不过敏感词（同 §4 的 seed 口径）。
+- **规整函数合并**（M3.5-2a2 code L-1、L-2）：`src/data` 导出一个 `normalizePostText({ title, text })`，`createPost`、`seed`、`restoreLocalPosts` 共用；规整时去掉看不见的字符与双向控制字符（U+00AD、U+034F、U+061C、U+115F、U+1160、U+180E、U+200B、U+200C、U+200E、U+200F、U+202A–U+202E、U+2060–U+2064、U+2066–U+2069、U+3164、U+FEFF、U+FFA0、U+E0000–U+E001F），再去首尾空白、再数字数。组成表情用的字符（U+200D、U+FE00–U+FE0F、U+E0020–U+E007F）保留在存下来的文字里并计入字数（否则组合表情、旗帜会被拆散），但判空与敏感词检查按去掉它们之后的文字算：只剩这些字符按空处理，用它们拆开的敏感词照样拦（code 审查 L-3，2026-11-16）。前端的字数计数可以直接调它。
+- **发帖频控**：每位访客滚动 1 小时内最多 `POST_HOURLY_LIMIT = 10` 帖，超过 → `rate_limited`（沿用现有频控 code，没有就按现有 `DataError.code` 里最接近的一个并在 §25.4 登记），文案 `发得太勤了，过一会儿再发`。内存实现按该访客现存帖子的 `createdAt` 数（含恢复出来的），所以刷新后仍然生效；`seed` 与 `restoreLocalPosts` 不受限。校验顺序：访客 → 结构校验 → 敏感词 → 频控。
+- **红线**：新增接口与字段都不含坐标；`ViewsContainNoCoordinates` 照常覆盖 `PostView`。
+
+### 25.2 本机保留（backend 提供恢复入口，frontend 负责存取）
+
+```ts
+interface StoredPostMarks {
+  liked: { postId: string; at: string }[]
+  favorited: { postId: string; at: string }[]
+  hidden: string[]          // 本人举报过的帖子 id
+}
+restoreLocalPostMarks(visitorId: string, marks: StoredPostMarks): void
+exportLocalPostMarks(visitorId: string): StoredPostMarks
+```
+
+- `src/data` 不碰存储。前端在每次 `setPostLike`、`setPostFavorite`、举报帖子成功后调 `exportLocalPostMarks` 并经 `src/app/storage.ts` 存到本机（按访客 id 分开）；访客就绪后读出并调 `restoreLocalPostMarks`，顺序在 `restoreLocalPosts` 之后。
+- `restoreLocalPostMarks`：幂等；逐条校验（`postId` 非空字符串且不超过 64 位、`at` 是严格 ISO 且不晚于当前 24 小时以上），单条不合规只丢那条；每类最多收 500 条；帖子此刻不存在的记录也收下（演示帖稍后才生成），等帖子出现后生效。访客在本机不存在时什么都不做。
+- 拉黑记录本轮不持久化（M4-1 与搭子一起做）：刷新后对演示作者的拉黑会失效，界面的拉黑确认文案不承诺「永久」。
+
+### 25.3 界面调用约定（frontend）
+
+- **详情页操作条**：同感（带数量）、收藏、分享三个按钮；「更多」菜单里是「举报」「拉黑作者」（自己的帖子不显示这两项，仍是现有的「删除」）。手机在底部固定一条，电脑放在正文区域内；样式由前端在 DESIGN.md 定。
+- **同感、收藏**：点了立刻变（先改界面再等结果），失败回滚并按 `reason` 轻提示。同感的图形反馈要克制，减弱动效时不做动画。读屏用 `aria-pressed`。
+- **广场卡片**：同感数沿用现有位置；卡片上的同感可以点（不进详情），已同感有区分。卡片上不放收藏。
+- **分享**：复制 `<站点地址>/plaza/<postId>` 到剪贴板，轻提示「链接已复制」；剪贴板不可用时给出可手动复制的地址。自己发的帖子（只存在本机）复制时提示「这条帖子只存在这台设备上，别人暂时打不开」。有 `navigator.share` 也不调，统一复制。
+- **举报帖子**：复用 `SafetySheet`，理由用帖子适用的固定选项（如「不当内容」「骚扰或不友善」「广告或引流」「其他」）。成功轻提示「已收到举报」，退回广场，列表里不再有这条。
+- **拉黑作者**：复用现有二次确认，文案补一句「也看不到对方的帖子」。成功后退回广场并重取列表。
+- **「我的」**：加「我的同感」「我的收藏」两个入口（各自一页或同一页两个分段，前端定；地址要能直接打开），内容用广场同一种卡片，点进详情；空状态各有一句话和去广场的入口。取消同感或收藏后回到列表，那条不再出现。
+- **发帖**：敏感词错误按 `field` 落到标题或正文输入框下方（沿用现有的错误位置）；频控错误用轻提示。标题与正文的字数计数改用 `normalizePostText` 的结果。
+- **本机保留**：按 §25.2 存取；存不下时不报错，只是刷新后不保留。
+- site 模式：以上全部照常可用，数据只在本机，沿用「广场内容暂时只存在这台设备上」的说明。
+
+### 25.4 实现登记（2026-11-17，交付后负责人确认）
+
+- **导出**（`src/data`）：类型 `PostMarkKind`、`StoredPostMarks`、`PostField`（`'title' | 'text'`）、`DataErrorField`（`EmitField | PostField`，`DataError.field` 现在是它）；常量 `POST_AUTO_HIDE_REPORTS = 3`、`POST_HOURLY_LIMIT = 10`；函数 `normalizePostText`（返回 `{ title, text, titleLength, textLength }`）、`restoreLocalPostMarks`、`exportLocalPostMarks`。`DataApi` 方法数 28 → 31。
+- **可见性**集中在 `canSeePost`：作者本人总能看到；其他人在任一方向拉黑、本人举报过、或被 3 个不同的人举报后看不到。读取、列表、同感、收藏、举报都走它；不可见与不存在报同一个错。
+- **举报帖子的校验顺序**：类型与理由长度 → 帖子不存在 `not_found` → 本人已举报过则返回原记录 → 对本人不可见 `not_found` → 自己的帖子 `forbidden`。恢复出来的「隐藏」只对本人生效，不算举报，不计入 3 人。
+- **频控**：`rate_limited`，按该访客现存帖子中 1 小时内的条数算（含恢复出来的）。删帖后再发可以绕过，本机实现接受；站点实现（M3.5-4）改用 `rate_events`（code L-2）。
+- **`prune` 的保留口径**：「真实访客」= 本机有、`isDemo` 为假、不在本次被清名单里；其发起的拉黑、同感、收藏、举报隐藏、帖子举报都保留。**行为变化**：拉黑演示信号的发起人后换原点，拉黑同样保留（code L-6）；指向不再出现的演示访客的拉黑记录可能悬空，无害，M4-1 处理。
+- **访客不存在的文案**：沿用帖子接口已有的 `身份校验失败，请重新进入`（`unauthorized`）。站点适配器对本机没有的访客会先补建（§20.6），所以站点模式下新接口不会对陌生 id 报 `unauthorized`。
+- **站点适配器**：三个新接口与帖子举报全部走本机，帖子 id 不发到站点。
+- **本机保留**（frontend，`src/app/plaza/localPosts.ts`、`src/app/storage.ts`）：键 `gs.postMarks.<visitorId>`。恢复顺序 `ensureLocalAuthor` → `restoreLocalPosts` → `restoreLocalPostMarks`；恢复生效之前不写本机（code P-1：否则空导出会盖掉存着的记录）；同感、收藏、举报帖子、删帖成功后各存一次。
+- **界面与契约的出入（已接受，design 复审同意）**：手机详情页收起底部标签栏与「发起」浮钮，操作条贴底；≥768 操作条同样贴底、限在中栏；手机详情页的轻提示在顶部；自己的帖子操作条没有「更多」，「删除」在元信息之后、操作条之前；在「我的同感 / 收藏」页的卡片上取消后先留在原处，下次打开才消失；举报或拉黑成功后退回上一页（直接打开链接的才回 `/plaza`）；「我的」里是 `/me/liked`、`/me/favorites` 两页。
+- **登记不改**：改本机存储可以给自己看不到的帖子加 1 个同感（只影响自己的设备，code L-7）；多个标签页同时开着时后写的覆盖先写的（L-9）；存着的标记全部不合规时这台设备的「刷新后保留」会一直失效（L-8，M4-1：让 `restoreLocalPostMarks` 返回是否已导入）；清单外还有 U+2800 等看不见的字符（L-3a，M3.5-4）；每次判断可见性遍历全部举报（L-4，M3.5-4 前改）；自己发的帖子只在本机，分享链接别人打不开，演示帖的链接在别的城市的访客那里也打不开（帖子上站点后解决）；直接打开 `/plaza/<id>` 依赖站点部署在根路径。

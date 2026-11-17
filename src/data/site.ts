@@ -448,6 +448,11 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     },
 
     async report(visitorId, input) {
+      // 帖子只在本机（DATA §25.1）：举报帖子一律走本机，帖子 id 不发到站点
+      if (input.targetType === 'post') {
+        await ensureLocalAuthor(visitorId)
+        return demo.report(visitorId, input)
+      }
       const onDemo =
         looksDemo(input.targetId) ||
         (input.targetType === 'signal'
@@ -494,7 +499,7 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
 
     // ---- 地点搜索（DATA §19）：直接走站点，不经本机演示库；搜索词只进 POST 体，不进 URL。
     // 站点 503 的响应体是约定形状 { code: 'unavailable' }，经 errorFromResponse 原样还原成 code unavailable
-    // ---- 广场帖子（DATA §20，M3.5-1）：本轮全部走本机实现；site 模式的访客先补进本机 store
+    // ---- 广场帖子（DATA §20，M3.5-1）：全部走本机实现；site 模式的访客先补进本机 store
     async createPost(visitorId, input) {
       await ensureLocalAuthor(visitorId)
       return demo.createPost(visitorId, input)
@@ -510,6 +515,19 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     async deletePost(visitorId, postId) {
       await ensureLocalAuthor(visitorId)
       return demo.deletePost(visitorId, postId)
+    },
+    // 同感与收藏（DATA §25，M3.5-3a）：同样只在本机，M3.5-4 换成站点
+    async setPostLike(visitorId, postId, on) {
+      await ensureLocalAuthor(visitorId)
+      return demo.setPostLike(visitorId, postId, on)
+    },
+    async setPostFavorite(visitorId, postId, on) {
+      await ensureLocalAuthor(visitorId)
+      return demo.setPostFavorite(visitorId, postId, on)
+    },
+    async listMarkedPosts(visitorId, kind) {
+      await ensureLocalAuthor(visitorId)
+      return demo.listMarkedPosts(visitorId, kind)
     },
 
     async searchPlaces(visitorId, query) {

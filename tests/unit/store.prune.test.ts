@@ -77,9 +77,12 @@ describe('§7.4 prune', () => {
     expect(store.getSignal('owner', signal.id)?.status).toBe('active')
   })
 
-  it('删除访客连带删除其 Block 与指向它的 Report；其信号不受影响', () => {
+  it('删除访客连带删除其 Report 与它发起的 Block；真实访客发起的拉黑保留（DATA §25.1 修 L-2）；其信号不受影响', () => {
     const { store, signal } = setup()
-    store.block('viewer', 'owner')
+    store.seed({ visitors: [{ id: 'demoViewer', isDemo: true, ageConfirmedAt: new Date(T0).toISOString() }] })
+    store.block('viewer', 'owner') // 真实访客拉黑被清的访客
+    store.block('demoViewer', 'owner') // 演示访客拉黑被清的访客
+    store.block('owner', 'r2') // 被清访客自己发起的
     const oldReport = store.report('r1', { targetType: 'visitor', targetId: 'owner', reason: 'x' })
     expect(store.getNearbySignals('viewer', { slice: 'coffee', origin: ORIGIN, radiusMeters: 500 })).toEqual([])
 
@@ -87,12 +90,14 @@ describe('§7.4 prune', () => {
     expect(store.getVisitor('owner')).toBeNull()
     expect(() => store.report('r1', { targetType: 'visitor', targetId: 'owner', reason: 'x' })).toThrow(DataError)
 
-    // 同 id 重建访客：拉黑已解除、旧举报已删除（重复举报得到新记录）
+    // 同 id 重建访客与信号：真实访客的拉黑仍然生效，演示访客的拉黑已清、旧举报已删除（重复举报得到新记录）
     store.ensureVisitor({ id: 'owner', name: '新的发起人', ageConfirmedAt: new Date(T0).toISOString() })
-    const ids = store
-      .getNearbySignals('viewer', { slice: 'coffee', origin: ORIGIN, radiusMeters: 500 })
-      .map((s) => s.id)
-    expect(ids).toEqual([signal.id])
+    reseed(store, signal.id)
+    const nearby = (viewer: string) =>
+      store.getNearbySignals(viewer, { slice: 'coffee', origin: ORIGIN, radiusMeters: 500 }).map((s) => s.id)
+    expect(nearby('viewer')).toEqual([])
+    expect(nearby('demoViewer')).toEqual([signal.id])
+    expect(nearby('r2')).toEqual([signal.id]) // owner 发起的拉黑已随它清掉
     const newReport = store.report('r1', { targetType: 'visitor', targetId: 'owner', reason: 'x' })
     expect(newReport.id).not.toBe(oldReport.id)
   })

@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { DesignPage } from '@/app/design/DesignPage'
 import { NearbyPage } from '@/app/nearby/NearbyPage'
+import { MarkedPostsPage } from '@/app/me/MarkedPostsPage'
 import { MePage } from '@/app/me/MePage'
 import { MeetRoomRoute } from '@/app/meet/MeetRoomPage'
 import { MessagesPage } from '@/app/messages/MessagesPage'
@@ -10,7 +11,7 @@ import { AppRoot } from '@/app/shell/AppRoot'
 
 /**
  * 路由（PRODUCT §7）：`/` 附近、`/plaza` 广场、`/plaza/:postId` 帖子详情（DATA §20.5）、`/messages` 消息、`/me` 我的、
- * `/meet/:roomId` 接头房间（DATA §15.3）；
+ * `/meet/:roomId` 接头房间（DATA §15.3）、`/me/liked` 我的同感、`/me/favorites` 我的收藏（DATA §25.3）；
  * `/design` 内部规范页不走外壳。
  * 新访客打开四个页面中的任何一页都先看到首屏，进入后停在原本要去的那一页；未知路径不论有没有访客都立即回到 `/`。
  */
@@ -28,6 +29,8 @@ export function App() {
           <Route path="messages" element={<MessagesPage />} />
           <Route path="meet/:roomId" element={<MeetRoomRoute />} />
           <Route path="me" element={<MePage />} />
+          <Route path="me/liked" element={<MarkedPostsPage key="liked" kind="liked" />} />
+          <Route path="me/favorites" element={<MarkedPostsPage key="favorited" kind="favorited" />} />
         </Route>
       </Routes>
     </BrowserRouter>

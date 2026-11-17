@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode, t
 import { ChevronDown, ChevronLeft, ChevronRight, ImagePlus, LoaderCircle, Video, X, type LucideIcon } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
+import { toast } from 'sonner'
 import {
   DataError,
   POST_ASPECT_DEFAULT,
@@ -10,6 +11,7 @@ import {
   POST_TITLE_MAX,
   closestPostAspect,
   data,
+  normalizePostText,
   type PostAspect,
   type PostView,
   type SliceKey,
@@ -89,8 +91,9 @@ const VIDEO_NOT_SAVED = '本机空间不够，视频没存下'
 const KIND_LABEL: Record<PlaceKind, string> = { district: '商圈', campus: '高校', landmark: '地标' }
 const KINDS: readonly PlaceKind[] = ['district', 'campus', 'landmark']
 
-function textLength(text: string) {
-  return [...text].length
+/** 字数与数据层同一口径（DATA §25.1）：去掉看不见的字符、首尾空白后按码点数 */
+function titleLengthOf(title: string) {
+  return normalizePostText({ title }).titleLength
 }
 
 /** 标题按字（码点）截到上限，与数据层同一口径；不切开代理对 */
@@ -154,6 +157,9 @@ export function PostComposer({
   const [viewing, setViewing] = useState<string | null>(null)
   const [pickNote, setPickNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** 数据层按字段拒绝（敏感词，DATA §25.1）：写在对应输入框下方 */
+  const [fieldError, setFieldError] = useState<{ field: 'title' | 'text'; reason: string } | null>(null)
+  const titleInputRef = useRef<HTMLInputElement>(null)
   const [submitting, setSubmitting] = useState(false)
   const [persist, setPersist] = useState<boolean | null>(null)
   const [moveNote, setMoveNote] = useState('')
@@ -207,8 +213,7 @@ export function PostComposer({
     }
   }, [open, persist])
 
-  const titleLength = textLength(postTitle)
-  const length = textLength(text)
+  const { titleLength, textLength: length } = normalizePostText({ title: postTitle, text })
   const tooLong = length > POST_TEXT_MAX
   const viewIndex = viewing ? images.findIndex((image) => image.key === viewing) : -1
   const viewed = viewIndex >= 0 ? images[viewIndex] : undefined
@@ -291,8 +296,9 @@ export function PostComposer({
   function changeTitle(value: string) {
     if (submitting) return
     if (error) setError(null)
-    if (composingTitle.current || textLength(value) <= POST_TITLE_MAX) setPostTitle(value)
-    else setPostTitle((prev) => (textLength(prev) === POST_TITLE_MAX ? prev : clipTitle(value)))
+    if (fieldError?.field === 'title') setFieldError(null)
+    if (composingTitle.current || titleLengthOf(value) <= POST_TITLE_MAX) setPostTitle(value)
+    else setPostTitle((prev) => (titleLengthOf(prev) >= POST_TITLE_MAX ? prev : clipTitle(value)))
   }
 
   function onPick(event: ChangeEvent<HTMLInputElement>) {
@@ -449,6 +455,7 @@ export function PostComposer({
     setViewing(null)
     setPickNote(null)
     setError(null)
+    setFieldError(null)
   }
 
   async function publish() {
@@ -461,19 +468,19 @@ export function PostComposer({
       setError('视频还在处理，稍等一下')
       return
     }
-    const body = text.trim()
-    const heading = postTitle.trim()
+    const { title: heading, text: body, textLength: bodyLength } = normalizePostText({ title: postTitle, text })
     if (!heading && !body && images.length === 0 && !video) {
       setError('写点什么，或者加一张图、一段视频')
       textRef.current?.focus()
       return
     }
-    if (textLength(body) > POST_TEXT_MAX) {
+    if (bodyLength > POST_TEXT_MAX) {
       setError(`最多 ${POST_TEXT_MAX} 字`)
       textRef.current?.focus()
       return
     }
     setError(null)
+    setFieldError(null)
     setSubmitting(true)
     const ready = images as ReadyImage[]
     try {
@@ -540,7 +547,17 @@ export function PostComposer({
       // 抽屉里已经说过「存不下来」的（persist === false）不再提示第二遍
       onPublished(post, { savedLocally: result === 'saved' || persist === false })
     } catch (failure) {
-      setError(reasonOf(failure, '没发出去，请稍后重试'))
+      if (failure instanceof DataError && (failure.field === 'title' || failure.field === 'text')) {
+        // 敏感词：原因写在那个输入框下方，焦点放回去改（DATA §25.3）
+        const field = failure.field
+        setFieldError({ field, reason: failure.reason })
+        requestAnimationFrame(() => (field === 'title' ? titleInputRef.current : textRef.current)?.focus())
+      } else if (failure instanceof DataError && failure.code === 'rate_limited') {
+        // 频控：草稿原样留着，过一会儿再发；抽屉开着，提示放顶部不盖住按钮
+        toast.error(failure.reason, { id: 'post-rate-limited', position: 'top-center' })
+      } else {
+        setError(reasonOf(failure, '没发出去，请稍后重试'))
+      }
     } finally {
       setSubmitting(false)
     }
@@ -995,6 +1012,7 @@ export function PostComposer({
                   标题（选填）
                 </FieldLabel>
                 <input
+                  ref={titleInputRef}
                   id={ids.title}
                   type="text"
                   data-testid="composer-title"
@@ -1019,9 +1037,24 @@ export function PostComposer({
                     }
                   }}
                   placeholder="给这篇起个名字"
-                  aria-describedby={error ? `${ids.titleCount} ${ids.error}` : ids.titleCount}
-                  className="focus-ring block h-11 w-full rounded-card bg-subtle px-3 text-base outline-none placeholder:text-text-secondary"
+                  aria-invalid={fieldError?.field === 'title' || undefined}
+                  aria-describedby={
+                    fieldError?.field === 'title'
+                      ? `${ids.titleCount} ${ids.title}-error`
+                      : error
+                        ? `${ids.titleCount} ${ids.error}`
+                        : ids.titleCount
+                  }
+                  className={cx(
+                    'focus-ring block h-11 w-full rounded-card bg-subtle px-3 text-base outline-none placeholder:text-text-secondary',
+                    fieldError?.field === 'title' && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
+                  )}
                 />
+                {fieldError?.field === 'title' ? (
+                  <FieldError id={`${ids.title}-error`} testId="composer-title-error">
+                    {fieldError.reason}
+                  </FieldError>
+                ) : null}
                 {/* 到上限时给读屏播报一次；之后再打字内容不变，不重复播报 */}
                 <span className="sr-only" aria-live="polite" data-testid="composer-title-limit">
                   {titleLength >= POST_TITLE_MAX ? `标题最多 ${POST_TITLE_MAX} 字` : ''}
@@ -1052,15 +1085,22 @@ export function PostComposer({
                     if (submitting) return
                     setText(event.target.value)
                     if (error) setError(null)
+                    if (fieldError?.field === 'text') setFieldError(null)
                   }}
                   placeholder="现在在做什么？在哪、和谁、感觉怎么样"
-                  aria-invalid={tooLong || undefined}
-                  aria-describedby={error ? ids.error : undefined}
+                  aria-invalid={tooLong || fieldError?.field === 'text' || undefined}
+                  aria-describedby={fieldError?.field === 'text' ? `${ids.text}-error` : error ? ids.error : undefined}
                   className={cx(
                     'focus-ring block w-full resize-none rounded-card bg-subtle px-3 py-2.5 text-base outline-none placeholder:text-text-secondary',
-                    tooLong && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
+                    (tooLong || fieldError?.field === 'text') &&
+                      'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
                   )}
                 />
+                {fieldError?.field === 'text' ? (
+                  <FieldError id={`${ids.text}-error`} testId="composer-text-error">
+                    {fieldError.reason}
+                  </FieldError>
+                ) : null}
 
                 <FieldLabel id={ids.slice} className="mt-6">
                   话题（选填）
@@ -1267,5 +1307,14 @@ function SelectField({
         {children}
       </select>
     </label>
+  )
+}
+
+/** 字段下方的内联错误（敏感词）：13px 危险色，与发起抽屉的字段错误同一写法 */
+function FieldError({ id, testId, children }: { id: string; testId: string; children: ReactNode }) {
+  return (
+    <p id={id} role="alert" data-testid={testId} className="state-in mt-2 px-1 text-xs text-danger text-pretty">
+      {children}
+    </p>
   )
 }

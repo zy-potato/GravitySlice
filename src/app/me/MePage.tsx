@@ -1,9 +1,14 @@
-import { useId, useRef, useState, type FormEvent } from 'react'
-import { ChevronRight, CloudOff, Radar } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
+import { ChevronRight, CloudOff, Heart, Radar, Star, type LucideIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
-import { DataError, MAX_ACTIVE_SIGNALS, type SignalView } from '@/data'
+import { DataError, MAX_ACTIVE_SIGNALS, data, type PostMarkKind, type SignalView } from '@/data'
 import { BuddySections } from '@/app/me/BuddySections'
+import type { MarkedRouteState } from '@/app/me/MarkedPostsPage'
+import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import { syncDemoPosts } from '@/app/plaza/plazaSession'
+import { storage } from '@/app/storage'
 import { useShell } from '@/app/shell/ShellContext'
 import { SignalResponders } from '@/app/shell/SignalResponders'
 import { responseSummary, responsesFor } from '@/app/shell/useResponses'
@@ -22,8 +27,8 @@ import { VisitorAvatar } from '@/components/VisitorAvatar'
 const NAME_MAX = 20 // DATA §5
 
 /**
- * 我的（`/me`）：身份卡（代号 + 头像 + 改代号）→ 我发起的信号（进行中可结束、历史只读，createdAt 降序）
- * → 搭子 → 碰面记录（DATA §18.8）。
+ * 我的（`/me`）：身份卡（代号 + 头像 + 改代号）→ 广场里的「我的同感」「我的收藏」（DATA §25.3）
+ * → 我发起的信号（进行中可结束、历史只读，createdAt 降序）→ 搭子 → 碰面记录（DATA §18.8）。
  */
 export function MePage() {
   return (
@@ -31,10 +36,78 @@ export function MePage() {
       <PageHeader title="我的" />
       <div className="px-4 pt-4">
         <IdentityCard />
+        <PlazaMarksSection />
         <MySignalsSection />
         <BuddySections />
       </div>
     </div>
+  )
+}
+
+const MARK_ENTRIES: readonly { kind: PostMarkKind; to: string; label: string; icon: LucideIcon; testId: string }[] = [
+  { kind: 'liked', to: '/me/liked', label: '我的同感', icon: Heart, testId: 'me-liked-entry' },
+  { kind: 'favorited', to: '/me/favorites', label: '我的收藏', icon: Star, testId: 'me-favorites-entry' },
+]
+
+/**
+ * 广场里自己点过的：两行入口，右侧是篇数（取到之前不显示，取不到也不显示，点进去再说）。
+ * 整行是去列表页的链接，与「改代号」行同一套分组列表样式。
+ */
+function PlazaMarksSection() {
+  const { visitorId, location } = useShell()
+  const originCityId = location.origin?.city?.id ?? null
+  const [counts, setCounts] = useState<Partial<Record<PostMarkKind, number>>>({})
+
+  useEffect(() => {
+    let alive = true
+    restoreLocalPostsOnce(visitorId)
+      .then(() => {
+        // 与列表页同一口径：当前城市的演示帖在场时，收着的演示帖才算数
+        syncDemoPosts(originCityId, storage.getDemoHidden())
+        return Promise.all([data.listMarkedPosts(visitorId, 'liked'), data.listMarkedPosts(visitorId, 'favorited')])
+      })
+      .then(
+        ([liked, favorited]) => {
+          if (alive) setCounts({ liked: liked.length, favorited: favorited.length })
+        },
+        () => undefined,
+      )
+    return () => {
+      alive = false
+    }
+  }, [visitorId, originCityId])
+
+  return (
+    <section aria-labelledby="me-plaza" className="mt-8">
+      <h2 id="me-plaza" className="mb-2 px-4 text-xs text-text-secondary">
+        广场
+      </h2>
+      <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
+        {MARK_ENTRIES.map(({ kind, to, label, icon: Icon, testId }) => {
+          const count = counts[kind]
+          return (
+            <li key={kind}>
+              <Link
+                to={to}
+                state={{ fromMe: true } satisfies MarkedRouteState}
+                data-testid={testId}
+                className="focus-ring-inset flex min-h-11 w-full items-center gap-3 px-4 py-3 text-sm transition-[transform] duration-press ease-soft active:scale-[0.99]"
+              >
+                <Icon size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+                <span className="flex-1">{label}</span>
+                {count ? (
+                  <span className="shrink-0 text-text-secondary tnum">
+                    {count}
+                    <span className="sr-only"> 篇</span>
+                  </span>
+                ) : null}
+                <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }
 

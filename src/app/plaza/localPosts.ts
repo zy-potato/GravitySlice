@@ -1,4 +1,12 @@
-import { data, restoreLocalPosts, type PostView, type StoredPost } from '@/data'
+import {
+  data,
+  exportLocalPostMarks,
+  restoreLocalPostMarks,
+  restoreLocalPosts,
+  type PostView,
+  type StoredPost,
+} from '@/data'
+import { storage } from '@/app/storage'
 import { forgetImages, idbKeyOf, rememberImages, toStoredImage } from '@/app/plaza/localMedia'
 import { BY_VISITOR, IMAGES, POSTS, openPlazaDb, runTx } from '@/app/plaza/plazaDb'
 
@@ -185,13 +193,41 @@ async function ensureLocalAuthor(visitorId: string, anyPostId: string): Promise<
   await data.getPost(visitorId, anyPostId).catch(() => null)
 }
 
+/**
+ * 本机保留的标记已经恢复进本机 store 的访客（code 审查 P-1）：只有在这里的访客才往本机写标记。
+ * 恢复没成（本机 store 里没补上这位访客等）就一直不写，免得一份空导出盖掉存着的同感、收藏、举报隐藏。
+ */
+const marksReady = new Set<string>()
+
+/**
+ * 顺序固定（DATA §25.2、code 审查 P-1）：先确保访客在本机 store 里（site 模式借帖子接口补建）→ 恢复帖子 → 恢复标记。
+ * 标记恢复后核对一次：存着的有内容、导出却是空的，说明访客没补上、恢复没生效，不放行写入。
+ */
 async function restore(visitorId: string): Promise<void> {
   const records = await readRecords(visitorId)
-  if (records.length > 0) {
-    await ensureLocalAuthor(visitorId, records[0]!.id)
-    restoreLocalPosts(visitorId, records)
+  const marks = storage.getPostMarks(visitorId)
+  const hasMarks = marks !== null && (marks.liked.length > 0 || marks.favorited.length > 0 || marks.hidden.length > 0)
+  if (records.length > 0 || hasMarks) await ensureLocalAuthor(visitorId, records[0]?.id ?? 'restore')
+  if (records.length > 0) restoreLocalPosts(visitorId, records)
+  if (marks && hasMarks) {
+    restoreLocalPostMarks(visitorId, marks)
+    const back = exportLocalPostMarks(visitorId)
+    if (back.liked.length > 0 || back.favorited.length > 0 || back.hidden.length > 0) marksReady.add(visitorId)
+  } else {
+    marksReady.add(visitorId)
   }
   await pruneOrphanImages()
+}
+
+/**
+ * 同感、收藏、举报帖子、删帖成功之后调（DATA §25.2）：把本人此刻的标记整份导出存进本机。
+ * 先等这位访客的恢复做完（恢复中点的同感，等恢复完再一起导出）；恢复没成就不写。
+ * 存不下时 storage 静默失败，只是刷新后不保留。
+ */
+export async function persistPostMarks(visitorId: string): Promise<void> {
+  await restoreLocalPostsOnce(visitorId)
+  if (!marksReady.has(visitorId)) return
+  storage.setPostMarks(visitorId, exportLocalPostMarks(visitorId))
 }
 
 const restoring = new Map<string, Promise<void>>()

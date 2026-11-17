@@ -2,29 +2,31 @@
 
 > 新会话只需读：本文件 + docs/STATUS.md 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
-## 当前位置（2026-11-16 晚更新）
-- **M3.5-2c 已完成并提交**（播放体验与演示视频，local）。四道全绿（负责人亲自跑：单测 1408 过 7 跳过；E2E 486 过 4 跳过）。design 首轮需修改（必改 7 条）→ 返工 1 轮 → 复审可合并；code 可合并。未 push。**视频部分到此完成**。
+## 当前位置（2026-11-17 更新）
+- **M3.5-3a 已完成并提交**（同感、收藏与帖子安全，local）。四道全绿（负责人亲自跑：单测 1477 过 9 跳过；E2E 514 过 4 跳过）。code 首轮可合并、补审可合并；design 首轮需修改（必改 4 条）→ 返工 1 轮 → 复审可合并。未 push。
 - M3-6 清单第 5 项（搜乱码显示「没找到」）仍待用户更新站点函数后复验。
-- 下一个小里程碑：**M3.5-3a 同感、收藏与帖子安全**，用 `/run-milestone M3.5-3a` 启动。
+- 下一个小里程碑：**M3.5-3b 评论与回复**，用 `/run-milestone M3.5-3b` 启动。
 
-## 已完成（M3.5-2c）
-- 契约 DATA §24（§24.1 演示视频表与解码环境、§24.2 播放器）；用户定：自动播放只在详情页；演示视频用代码绘制的动画；五个闲置演示图删掉。
-- 后端：演示帖 16 → 20 条（4 条视频帖：篮球、咖啡、散步、vibe coding），`post-media.ts` 去掉 5 个闲置素材；篮球帖 `focalX` 0.78。
-- 前端：`src/app/plaza/PostVideoPlayer.tsx` 自制播放器（封面帧 → 黑底上视频 200ms 淡入、完整显示加填黑、静音自动播放、控件收放、声音键、进度条键盘、减弱动效不自动播）、`playback.ts` 协调器（同时只播一个）、`/design` 两个播放器；4 段 MP4 与封面帧在 public/demo/plaza/，生成脚本在 design/plaza-demo/（`make-videos.mjs`，只换封面帧用 `--posters <名字>`；`verify-videos.mjs` 校验）。演示媒体合计 3.9MB。
-- 测试：tests/e2e/plaza-player.spec.ts P1–P10 × 2 项目；tests/unit/playback.test.ts、demo.posts.test.ts 的 §24.1 一节。报告 reports/test-2026-11-16.md「M3.5-2c 单测 / E2E / 复测」。
-- 审查：reviews/design-2026-11-16-m3.5-2c.md（含「复审」）、reviews/code-2026-11-16-m3.5-2c.md。
+## 已完成（M3.5-3a）
+- 契约 DATA §25（§25.1 接口、§25.2 本机保留、§25.3 界面、§25.4 实现登记）；§9.5 加本机键 `gs.postMarks.<visitorId>`。用户定的六条见 DECISIONS 2026-11-16。
+- 后端：`PostView.liked/favorited`、`setPostLike`、`setPostFavorite`、`listMarkedPosts`、举报帖子（举报人立刻不可见，3 人隐藏，作者仍可见）、`normalizePostText`（去看不见的字符，表情用的保留）、敏感词带 `field`、发帖频控 10 帖/小时、`restoreLocalPostMarks`/`exportLocalPostMarks`；修 M3.5-1 code L-2（`prune` 保留真实访客的拉黑与标记）。站点适配器全部转本机。
+- 前端：`src/app/plaza/PostActions.tsx`（操作条、卡片同感按钮）、`usePostToggles.ts`、`src/app/me/MarkedPostsPage.tsx`（`/me/liked`、`/me/favorites`）、「我的」页「广场」一组、SafetySheet 的帖子理由、发帖敏感词与频控提示、同感收藏的本机保留。
+- 测试：tests/e2e/plaza-marks.spec.ts（13 条 × 2 项目）、tests/unit/posts.marks.contract.test.ts、posts.marks.restore.test.ts、posts.normalize.test.ts。报告 reports/test-2026-11-16.md「M3.5-3a 单测」、reports/test-2026-11-17.md「M3.5-3a E2E」。
+- 审查：reviews/code-2026-11-16-m3.5-3a.md（含「补审」）、reviews/design-2026-11-17-m3.5-3a.md（含「复审」）。
 
 ## 本轮没做的
-- **code 审查是在 design 返工之前做的**。返工改的是出画面时序（封面帧 `visibility: hidden`、控件与细进度等出画面后才出现）、控件渐变、焦点环叠层 `post-video-focus`、`PostDetailPage` 给播放器加 `key={post.id}`，以及两处演示数据。没有再过一遍 code 审查；M4-4 终审时带上 `PostVideoPlayer.tsx`。
-- 记进 STATUS 的 M4-1 行：design 复审 R1（缓冲期间键盘能 Tab 到看不见的控件）、S1–S5；qa 发现的「被协调器让位且未出画面的播放器没有播放键」（只在 /design 同屏两个播放器时出现）；code S1–S5。
-- **留给 M3.5-4 的硬约束**（DATA §23.1、STATUS M3.5-4a 行）：站点上传视频前必须去掉容器元数据里的位置信息并有测试验证，做不到就不开放视频上传；媒体引用由服务端生成。
-- 用户上传的 MP4/H.264 与 MOV 仍没有自动化覆盖（测试素材是 WebM；演示 MP4 的播放有覆盖）；iOS 真机取封面帧、真机播放器没验证。等用户用手机试。
+- **解除拉黑与拉黑名单没做**：数据层没有接口，补它要加站点接口并做平台验证。负责人对齐时误写过「可在『我的』里解除」，已向用户更正；是否补、放在哪一轮待用户定。拉黑记录刷新后失效（本机持久化在 M4-1）。
+- **code 补审在 design 返工之前做**。返工只动了 `PostDetailPage.tsx`、`PostActions.tsx`、`AppToaster.tsx` 的布局、提示位置与焦点，没有再过 code 审查；M4-4 终审带上。
+- 分享链接：自己发的帖子只在本机，别人打不开（界面有提示）；演示帖的链接在别的城市的访客那里也打不开。帖子上站点（M3.5-4）后解决。直接打开 `/plaza/<id>` 依赖站点部署在根路径，用户下次在 Qoder 更新站点时顺手点一个分享链接确认。
+- 剪贴板内容只在 chromium 断言，webkit 只断言提示。
+- 记进 STATUS 的 M4-1 行：design L2、L4、L5 与纯文字帖删除确认的旧文案；code L-5、L-6、L-8、L-9。留给 M3.5-4：code L-3a（清单外的看不见字符）、L-4（可见性判断遍历全部举报）、频控换 `rate_events`。
 - 本轮没有站点改动，所以没有 Qoder 验证清单；用户想在线上看，只需重新发布前端。
-- 上一轮留下的不变：M3.5-3 的零宽字符与标题规整函数合并；M3.5-3a 前必须改 `clearDemoPosts` 连带清拉黑；M3.5-4b 的 `ref` 白名单与补本机访客入口；长截图、全景图没有用真实长图在浏览器里发过。
+- 上一轮留下的不变：**M3.5-4 的硬约束**（站点上传视频前必须去掉容器元数据里的位置信息并有测试验证；媒体引用由服务端生成）；M3.5-4b 的 `ref` 白名单与补本机访客入口；M3.5-2c 的 `PostVideoPlayer.tsx` 返工部分未过 code 审查（M4-4 带上）；用户上传的 MP4/MOV 无自动化覆盖、iOS 真机未验；长截图、全景图没有用真实长图发过。
 
 ## 下一步（按顺序）
-1. 用户本地看播放体验（`pnpm dev`，打开 /plaza，点 4 条带时长角标的演示视频帖；手机上也看一眼），顺便用手机拍的 MP4/MOV 各发一条。
-2. M3.5-3a 同感、收藏与帖子安全（开工前先改 `clearDemoPosts` 连带清拉黑）。
+1. 用户本地看（`pnpm dev`，打开 /plaza）：卡片上点同感；进详情点同感、收藏、分享、「更多」里举报与拉黑；「我的」里看「我的同感」「我的收藏」；刷新后还在；发一条标题带「赌博」的帖子看提示。
+2. 用户定：解除拉黑要不要做、放哪一轮。
+3. M3.5-3b 评论与回复。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。
@@ -50,6 +52,9 @@
 - 媒体元素的 `src` 用 effect 挂、同一个 effect 清，不手动清 React 管的 `<video>` 的 `src`。E2E 要断言「画面真的在」（有 src、readyState ≥ 2、currentTime 前进），只断言元素存在会漏。
 - 机器休眠或断网时跑的全量 E2E 会出现大量无关超时，不作数，重跑。
 - 首轮审查不过的返工按规则升一级模型并重开成员；第二轮可以用 SendMessage 续接同一个成员。
+- qa 正在跑 E2E 时出了审查必改项：等 qa 交付（或中断）后再派前端返工，返工交付后把「会让断言失效的变化」连同原清单一起发给 qa 续接。
+- 对齐时向用户承诺的能力，先核对数据层有没有对应接口（本轮「解除拉黑」就没有）。
+- 成员在工具调用里写 `\uXXXX` 可能被写成真实的不可见字符进文件；测试与源码里的不可见字符一律用转义，写完检查。
 
 ## 未决事项
 - M3-6 清单第 5 项待用户更新站点函数后复验（见上）。

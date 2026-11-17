@@ -14,7 +14,7 @@ interface NavItem {
   label: string
   /** null =「我的」：图标位放本人头像（DESIGN §5.3），三种宽度一致 */
   icon: LucideIcon | null
-  /** 只在路径完全相同时算当前项；「广场」不是：帖子详情 `/plaza/:postId` 也属于广场 */
+  /** 只在路径完全相同时算当前项；「广场」「我的」不是：帖子详情、我的同感与收藏也算在内 */
   end: boolean
 }
 
@@ -22,7 +22,8 @@ const NAV: readonly NavItem[] = [
   { to: '/', label: '附近', icon: Radar, end: true },
   { to: '/plaza', label: '广场', icon: Images, end: false },
   { to: '/messages', label: '消息', icon: MessageCircle, end: true },
-  { to: '/me', label: '我的', icon: null, end: true },
+  // 「我的同感」「我的收藏」（`/me/liked`、`/me/favorites`）也属于「我的」
+  { to: '/me', label: '我的', icon: null, end: false },
 ]
 
 /** 导航图标位：普通项为 20px lucide 图标；「我的」为 20px 头像，选中时外圈 1.5px 主文字色描边（box-shadow，不占布局） */
@@ -81,6 +82,9 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
   const prevPath = useRef<string | null>(null)
   // 接头房间：手机上收起底部标签栏与「发起」，输入区贴底（DESIGN §8.1）；页面自己留安全区
   const inRoom = pathname.startsWith('/meet/')
+  // 帖子详情同样收起（DESIGN §4）：手机上贴底的是帖子操作条，不和标签栏叠成两层
+  const inPost = /^\/plaza\/[^/]+/.test(pathname)
+  const bare = inRoom || inPost
 
   // 换页：回到顶部，焦点交给新页面的 h1（读屏会念出页面名）；刚从首屏进入时同样接住焦点。
   // 按「上一次路径」判断而不是「挂载过没有」：StrictMode 下 effect 重跑时路径没变，直接跳过，不会刷新就抢焦点。
@@ -108,8 +112,9 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
         tabIndex={-1}
         className={cx(
           'min-w-0 outline-none md:pl-20 lg:pl-0',
-          !inRoom &&
-            'pb-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+var(--site-badge-reserve)+80px)] md:pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+80px)]',
+          !bare && 'pb-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+var(--site-badge-reserve)+80px)]',
+          // 帖子详情只在手机上收起，平板、电脑照常留底
+          !inRoom && 'md:pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+80px)]',
         )}
       >
         <div className="mx-auto w-full max-w-[600px]">
@@ -119,7 +124,7 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
         </div>
       </main>
       <RightRail />
-      {inRoom ? null : <MobileTabBar />}
+      {bare ? null : <MobileTabBar />}
     </div>
   )
 }
