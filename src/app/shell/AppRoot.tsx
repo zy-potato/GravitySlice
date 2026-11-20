@@ -21,6 +21,7 @@ import { AppShell } from '@/app/shell/AppShell'
 import { ComposeDrawer } from '@/app/shell/ComposeDrawer'
 import { enterAsNewVisitor, readReturningVisitor, renameVisitor, restoreVisitor, type Me } from '@/app/shell/identity'
 import { hasResponders, revealResponders } from '@/app/shell/reveal'
+import type { PostSource } from '@/app/shell/postSignal'
 import { ShellContext, type ShellValue } from '@/app/shell/ShellContext'
 import { useJoinWatch } from '@/app/shell/useJoinWatch'
 import { useMeetRooms } from '@/app/shell/useMeetRooms'
@@ -75,6 +76,8 @@ export function AppRoot() {
   const [composeOpen, setComposeOpen] = useState(false)
   /** 打开发起抽屉的时刻：抽屉按它判断哪些信号还在进行中，不订阅秒级时钟（code D-1） */
   const [composeOpenedAt, setComposeOpenedAt] = useState(0)
+  /** 「转成信号」时按哪篇帖子预填；普通「发起」为 null */
+  const [composePost, setComposePost] = useState<PostSource | null>(null)
   const [slice, setSliceState] = useState<SliceKey>(storage.getSlice)
 
   // 回访者重建身份；卸载或重试时丢弃过期结果（StrictMode 下第一次的结果被忽略，ensureVisitor 本身幂等）。
@@ -177,10 +180,23 @@ export function AppRoot() {
   // 收起还挂着的轻提示：手机上它浮在底部，会盖住抽屉里的提示与按钮
   const openCompose = useCallback(() => {
     toast.dismiss()
+    setComposePost(null)
     setComposeOpenedAt(Date.now())
     setComposeOpen(true)
     void refreshMySignals()
   }, [refreshMySignals])
+
+  // 「转成信号」：同一个抽屉，按帖子预填（DATA §27.5）；只留预填用得到的字段
+  const composeFromPost = useCallback(
+    (post: PostSource) => {
+      toast.dismiss()
+      setComposePost({ id: post.id, title: post.title, text: post.text, slice: post.slice, placeId: post.placeId })
+      setComposeOpenedAt(Date.now())
+      setComposeOpen(true)
+      void refreshMySignals()
+    },
+    [refreshMySignals],
+  )
 
   const endSignal = useCallback(
     async (signalId: string) => {
@@ -226,6 +242,7 @@ export function AppRoot() {
             setSlice,
             openPlacePicker,
             openCompose,
+            composeFromPost,
             mySignals,
             refreshMySignals,
             addMySignal,
@@ -255,6 +272,7 @@ export function AppRoot() {
       setSlice,
       openPlacePicker,
       openCompose,
+      composeFromPost,
       mySignals,
       refreshMySignals,
       addMySignal,
@@ -365,6 +383,7 @@ export function AppRoot() {
             openedAt={composeOpenedAt}
             onOpenChange={setComposeOpen}
             recentPlaceIds={recentPlaceIds}
+            fromPost={composePost}
           />
         </ShellContext>
       ) : phase.kind === 'welcome' ? (

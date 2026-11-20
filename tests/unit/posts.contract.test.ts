@@ -651,7 +651,7 @@ for (const impl of [memoryImpl(), siteImpl()]) {
           for (const k of COORD_KEYS) expect(keys.has(k), `出现字段 ${k}`).toBe(false)
         }
         expect(Object.keys(created).sort()).toEqual(
-          ['aspect', 'author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'liked', 'favorited', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text', 'title', 'video', 'commentCount'].sort(),
+          ['aspect', 'author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'liked', 'favorited', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text', 'title', 'video', 'commentCount', 'signalCount'].sort(),
         )
         expect(Object.keys(page).sort()).toEqual(['items', 'nextCursor'])
         expect(Object.keys(created.author).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])

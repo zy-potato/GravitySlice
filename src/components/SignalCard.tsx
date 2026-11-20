@@ -7,6 +7,7 @@ import { DemoBadge } from '@/components/DemoBadge'
 import { formatCountdown } from '@/components/format'
 import { InlineButton, InlineLink } from '@/components/InlineButton'
 import { SliceIcon } from '@/components/SliceIcon'
+import { SourcePostLink } from '@/components/SourcePostLink'
 import type { SliceMeta } from '@/components/slices'
 import { useMoment } from '@/components/useMoment'
 import { useNow } from '@/components/useNow'
@@ -41,6 +42,8 @@ export interface SignalCardProps {
   meetHref?: string | null
   /** 发起人是我的搭子（DATA §18.8 initiatorIsBuddy）：一句话上方多一行 20px 头像 + 代号 +「搭子」徽章；不是传 null */
   buddy?: Pick<VisitorPublic, 'name' | 'avatarSeed'> | null
+  /** 信号引用的原帖地址（DATA §27.5 sourcePostId 非空时）：一句话上方多一行「来自一篇帖子」，点了回原帖；null 不显示 */
+  sourceHref?: string | null
   /** 首次加载之后新出现的搭子信号：挂上时「时刻高亮」一次（配合轻提示） */
   fresh?: boolean
   /** 「更多」（举报、拉黑，DATA §18.10）：传了才在倒计时右侧放一个省略号按钮；本人的信号不传 */
@@ -84,6 +87,7 @@ export function SignalCard({
   onJoin,
   meetHref = null,
   buddy = null,
+  sourceHref = null,
   fresh = false,
   onMore,
 }: SignalCardProps) {
@@ -127,6 +131,8 @@ export function SignalCard({
           {onMore ? <MoreButton message={message} onClick={onMore} /> : null}
         </div>
       ) : null}
+
+      {sourceHref ? <SourcePostLink href={sourceHref} /> : null}
 
       <div className="flex items-baseline gap-3">
         <p className="min-w-0 flex-1 text-base [overflow-wrap:anywhere]">{message}</p>

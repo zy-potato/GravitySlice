@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react'
-import { Check, ChevronLeft, ChevronRight, MapPin, Minus, Plus } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Images, MapPin, Minus, Plus } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
@@ -21,6 +21,23 @@ export interface EmitDraft {
   need: number
   ttlMinutes: TtlMinutes
   place: EmitPlace
+  /** 「转成信号」时引用的帖子（DATA §27.5）；普通发起为 null */
+  sourcePostId: string | null
+}
+
+/**
+ * 「转成信号」的预填（DATA §27.5，由外壳按帖子算好）：有切片且没被上限挡住时直接到第 ③ 步，否则停在第 ① 步、选了切片跳到第 ③ 步。
+ * note 为 '' 时用所选切片的第一条快捷短语；抽屉头部写「来自帖子「…」」。
+ */
+export interface EmitPrefill {
+  /** 帖子 id：发出时作为 sourcePostId；也用来认「是不是同一篇的草稿」 */
+  key: string
+  /** 帖子的短名（标题或首行）；空串时写「来自一篇帖子」 */
+  sourceLabel: string
+  slice: SliceKey | null
+  note: string
+  placeLabel: string
+  place: EmitPlace
 }
 
 /** 出错时回到哪一步、聚焦哪个字段；place = 发出位置；form = 无法归到具体字段，显示在第 ③ 步底部 */
@@ -37,6 +54,8 @@ export interface EmitDrawerProps {
   defaultSlice: SliceKey
   /** 缺省发出位置（附近页当前原点） */
   defaultPlace: EmitPlace
+  /** 「转成信号」的预填；普通发起不传 */
+  prefill?: EmitPrefill | null
   /** 我已有进行中信号的切片 */
   activeSlices: readonly SliceKey[]
   maxActive: number
@@ -115,6 +134,7 @@ export function EmitDrawer({
   onOpenChange,
   defaultSlice,
   defaultPlace,
+  prefill = null,
   activeSlices,
   maxActive,
   recentPlaceIds,
@@ -152,31 +172,51 @@ export function EmitDrawer({
   const [ending, setEnding] = useState(false)
   const [locating, setLocating] = useState(false)
   const [locateError, setLocateError] = useState<string | null>(null)
+  /**
+   * 这份表单来自哪篇帖子（「转成信号」）；null = 普通发起。autoNote：自动填上的快捷短语（帖子没给一句话时），
+   * 换切片时它还没被改过就跟着换成新切片的短语
+   */
+  const [source, setSource] = useState<{ key: string; label: string; autoNote: string | null } | null>(null)
 
   // 打开时：上次是发出成功关的、或者还没写任何东西，就换一张新表单（切片与发出位置取调用方此刻的缺省值）；
   // 写了一半被下滑 / 点遮罩 / Esc 关掉的，原样留着，回到原来的步骤（design B-3）。渲染期调整，不用 effect
+  // 「转成信号」的表单只在再从同一篇帖子打开时原样回来；换一篇、或点普通「发起」，都换成对应的新表单
   const [submitted, setSubmitted] = useState(false)
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
-    const dirty = note.trim() !== '' || placeLabel.trim() !== ''
-    if (open && dirty && !submitted) {
+    const sameOrigin = (source?.key ?? null) === (prefill?.key ?? null)
+    const dirty = source !== null || note.trim() !== '' || placeLabel.trim() !== ''
+    if (open && sameOrigin && dirty && !submitted) {
       setView('form')
       setErrors({})
       setSubmitting(false)
     } else if (open) {
       setSubmitted(false)
-      setStep(0)
       setView('form')
-      setSlice(defaultSlice)
-      setNote('')
-      setPlaceLabel('')
       setNeed(1)
       setTtl(30)
-      setPlace(defaultPlace)
       setErrors({})
       setSubmitting(false)
       setLocateError(null)
+      if (prefill) {
+        const start = prefill.slice
+        const blocked = start === null || activeSlices.includes(start) || activeSlices.length >= maxActive
+        const autoNote = prefill.note === '' && start ? (EMIT_PHRASES[start][0] ?? '') : null
+        setSource({ key: prefill.key, label: prefill.sourceLabel, autoNote })
+        setStep(blocked ? 0 : 2)
+        setSlice(start ?? defaultSlice)
+        setNote(prefill.note || (autoNote ?? ''))
+        setPlaceLabel(prefill.placeLabel)
+        setPlace(prefill.place)
+      } else {
+        setSource(null)
+        setStep(0)
+        setSlice(defaultSlice)
+        setNote('')
+        setPlaceLabel('')
+        setPlace(defaultPlace)
+      }
     }
   }
 
@@ -224,12 +264,30 @@ export function EmitDrawer({
     pendingFocus.current = focus
   }
 
+  /**
+   * 选好切片之后：普通发起去第 ② 步；「转成信号」一句话与地标都已预填，直接去第 ③ 步（DATA §27.5）。
+   * 帖子没给一句话时，自动填的快捷短语还没被改过就换成这个切片的
+   */
+  function afterSlice(key: SliceKey) {
+    if (!source) {
+      goTo(1)
+      return
+    }
+    const trimmed = note.trim()
+    if (trimmed === '' || (source.autoNote !== null && trimmed === source.autoNote)) {
+      const phrase = EMIT_PHRASES[key][0] ?? ''
+      setNote(phrase)
+      setSource({ ...source, autoNote: phrase })
+    }
+    goTo(2)
+  }
+
   function chooseSlice(key: SliceKey) {
     setSlice(key)
     setErrors((prev) => ({ ...prev, slice: undefined }))
     // 点一下即进入下一步；被上限挡住时留在本步，提示就在列表下方
     const blocked = activeSlices.includes(key) || activeSlices.length >= maxActive
-    if (!blocked) goTo(1)
+    if (!blocked) afterSlice(key)
   }
 
   function nextFromSlice() {
@@ -239,7 +297,7 @@ export function EmitDrawer({
       setErrors((prev) => ({ ...prev }))
       return
     }
-    goTo(1)
+    afterSlice(slice)
   }
 
   function nextFromText() {
@@ -263,7 +321,7 @@ export function EmitDrawer({
       // 点这个按钮的意思就是「结束旧的，发新的」：成功后不再确认，直接进第 ② 步（design D-2）
       if (await onEndSlice(slice)) {
         setErrors((prev) => ({ ...prev, slice: undefined }))
-        goTo(1)
+        afterSlice(slice)
       }
     } finally {
       setEnding(false)
@@ -274,7 +332,15 @@ export function EmitDrawer({
     if (submitting) return
     setSubmitting(true)
     setErrors((prev) => ({ ...prev, form: undefined, need: undefined, ttl: undefined }))
-    const failure = await onSubmit({ slice, note: note.trim(), placeLabel: placeLabel.trim(), need, ttlMinutes: ttl, place })
+    const failure = await onSubmit({
+      slice,
+      note: note.trim(),
+      placeLabel: placeLabel.trim(),
+      need,
+      ttlMinutes: ttl,
+      place,
+      sourcePostId: source?.key ?? null,
+    })
     setSubmitting(false)
     if (!failure) {
       setSubmitted(true)
@@ -401,9 +467,25 @@ export function EmitDrawer({
                   aria-describedby={ids.stepMeta}
                   className="mt-1 text-base font-semibold outline-none"
                 >
-                  {STEP_TITLES[step]}
+                  {/* 按帖子发起：第 ③ 步第一块是第 ② 步的摘要，标题说「确认」才对得上（design 审查 A-2） */}
+                  {source && step === 2 ? '确认一下，就能发出' : STEP_TITLES[step]}
                 </Drawer.Title>
-                <Drawer.Description className="sr-only">发起信号，共 3 步</Drawer.Description>
+                {source ? (
+                  // 「转成信号」：看得出这条来自哪篇帖子（DATA §27.5）。只是说明，不可点
+                  <p
+                    data-testid="emit-source"
+                    className="mt-1 flex min-w-0 items-center gap-1 text-xs text-text-secondary"
+                  >
+                    <Images size={16} strokeWidth={1.5} className="shrink-0" aria-hidden />
+                    {/* 短名已截到 16 字，整句一个 span：引号与字之间不出现拆开排版的空隙 */}
+                    <span className="min-w-0 truncate">
+                      {source.label ? `来自帖子「${source.label}」` : '来自一篇帖子'}
+                    </span>
+                  </p>
+                ) : null}
+                <Drawer.Description className="sr-only">
+                  {source ? '按帖子发起信号，共 3 步' : '发起信号，共 3 步'}
+                </Drawer.Description>
               </header>
 
               <motion.div
@@ -557,6 +639,37 @@ export function EmitDrawer({
 
                 {step === 2 ? (
                   <div className="flex flex-col gap-6">
+                    {source ? (
+                      // 「转成信号」跳过了第 ② 步：把要发出去的一句话和地标摆出来，发之前看得到、改得了
+                      <div>
+                        <p className="mb-2 px-1 text-xs text-text-secondary">{STEP_TITLES[1]}</p>
+                        <div
+                          data-testid="emit-summary"
+                          className="flex items-center gap-2 rounded-card bg-surface py-3 pr-1 pl-4"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm [overflow-wrap:anywhere]" data-testid="emit-summary-note">
+                              {note.trim() || placeLabel.trim()}
+                            </p>
+                            {note.trim() ? (
+                              <p className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-text-secondary">
+                                <MapPin size={14} strokeWidth={1.5} className="shrink-0" aria-hidden />
+                                <span className="sr-only">约在</span>
+                                <span className="min-w-0 truncate">{placeLabel.trim()}</span>
+                              </p>
+                            ) : null}
+                          </div>
+                          <Button
+                            variant="text"
+                            data-testid="emit-summary-edit"
+                            aria-label="修改一句话和地标"
+                            onClick={() => goTo(1)}
+                          >
+                            修改
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
                     <div>
                       <p id="emit-ttl-label" className="mb-2 px-1 text-xs text-text-secondary">
                         多久后自动消失
@@ -570,7 +683,8 @@ export function EmitDrawer({
                       <NeedStepper ref={needRef} value={need} onChange={setNeed} labelledBy="emit-need-label" />
                     </div>
                     <p className="px-1 text-xs text-text-secondary text-pretty">
-                      发在「{place.label}」附近。到点自动消失，也可以随时手动结束。
+                      {/* 地名本身以「附近」结尾时不再叠一个（design 审查 A-5） */}
+                      发在「{place.label}」{place.label.endsWith('附近') ? '' : '附近'}。到点自动消失，也可以随时手动结束。
                       {localOnly ? '现在是本机演示，这条信号别人看不到。' : null}
                     </p>
                   </div>

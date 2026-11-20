@@ -3,6 +3,7 @@ import { clsx as cx } from 'clsx'
 import type { SliceKey } from '@/data'
 import { Button } from '@/components/Button'
 import { Countdown } from '@/components/SignalCard'
+import { SourcePostLink } from '@/components/SourcePostLink'
 import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
 
@@ -32,6 +33,8 @@ export interface MySignalCardProps {
   signalId?: string
   /** 正文与底栏之间的内容：「想加入的人」（ResponderList） */
   children?: ReactNode
+  /** 信号引用的原帖地址（DATA §27.5）：一句话上方多一行「来自一篇帖子」；null 不显示 */
+  sourceHref?: string | null
 }
 
 /** 「我发起的」小标签：与「演示」同规格的中性描边胶囊 */
@@ -66,6 +69,7 @@ export function MySignalCard({
   onEnd,
   signalId,
   children,
+  sourceHref = null,
 }: MySignalCardProps) {
   const meta = sliceMeta(slice)
   const status =
@@ -111,6 +115,8 @@ export function MySignalCard({
         <span className="flex-1" />
         <Countdown expiresAt={expiresAt} />
       </div>
+
+      {sourceHref ? <SourcePostLink href={sourceHref} /> : null}
 
       <p className="text-base [overflow-wrap:anywhere]">{note || placeLabel}</p>
 

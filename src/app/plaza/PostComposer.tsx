@@ -42,6 +42,9 @@ import { MediaBadge } from '@/app/plaza/PostCard'
 import { SliceChips } from '@/app/plaza/PlazaFilters'
 import { Button } from '@/components/Button'
 import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
+import { SliceIcon } from '@/components/SliceIcon'
+import { sliceMeta } from '@/components/slices'
+import { SwitchRow } from '@/components/SwitchRow'
 import { useReturnFocus } from '@/components/useReturnFocus'
 
 /**
@@ -124,6 +127,8 @@ export function PostComposer({
   defaultCityId,
   onPublished,
   closeFocusTarget,
+  signalGate,
+  signalPreview,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -131,9 +136,17 @@ export function PostComposer({
   /** 地点缺省只写城市：当前原点所在城市；没有则不附地点 */
   defaultCityId: string | null
   /** savedLocally 为 false：说好会保留、却没写进本机库（配额满等），刷新后这篇就没了，由页面提示一句 */
-  onPublished: (post: PostView, result: { savedLocally: boolean }) => void
+  /** withSignal：发布时「同时发起信号」是开着的（DATA §27.5），由页面在发帖成功后按这篇发信号 */
+  onPublished: (post: PostView, result: { savedLocally: boolean; withSignal: boolean }) => void
   /** 关闭时把焦点交给谁（发布成功后是新帖子的卡片）；返回 null 则还给打开前的元素 */
   closeFocusTarget?: () => HTMLElement | null
+  /** 这个切片此刻能不能同时发信号：能发 null，否则原因（按「我的信号」现有数据，DATA §27.5） */
+  signalGate: (slice: SliceKey) => string | null
+  /** 同时发起时要发出去的一句话与地标（与「转成信号」同一套预填规则），摘要里用 */
+  signalPreview: (draft: { title: string | null; text: string; slice: SliceKey; placeId: string | null }) => {
+    note: string
+    placeLabel: string
+  }
 }) {
   const returnFocus = useReturnFocus(open)
   const ids = { images: useId(), mediaNote: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId() }
@@ -152,6 +165,8 @@ export function PostComposer({
   const [postTitle, setPostTitle] = useState('')
   const [text, setText] = useState('')
   const [slice, setSlice] = useState<SliceKey | null>(null)
+  /** 「同时发起信号」开关（缺省关）；没选切片或该切片发不了时置灰并按关算 */
+  const [withSignal, setWithSignal] = useState(false)
   /** null = 还没动过地点，跟着缺省城市走 */
   const [placeChoice, setPlaceChoice] = useState<{ cityId: string | null; placeId: string | null } | null>(null)
   const [viewing, setViewing] = useState<string | null>(null)
@@ -451,6 +466,7 @@ export function PostComposer({
     setPostTitle('')
     setText('')
     setSlice(null)
+    setWithSignal(false)
     setPlaceChoice(null)
     setViewing(null)
     setPickNote(null)
@@ -482,6 +498,8 @@ export function PostComposer({
     setError(null)
     setFieldError(null)
     setSubmitting(true)
+    // 点「发布」那一刻的开关：发布中表单上锁，之后不会再变
+    const alsoSignal = signalOn
     const ready = images as ReadyImage[]
     try {
       if (readyVideo) {
@@ -519,7 +537,7 @@ export function PostComposer({
           return
         }
         resetDraft()
-        onPublished(post, { savedLocally: result === 'saved' || persist === false })
+        onPublished(post, { savedLocally: result === 'saved' || persist === false, withSignal: alsoSignal })
         return
       }
       // 按裁剪结果逐张输出（一次只解一张，内存不叠加）；只保存裁剪后的图
@@ -545,7 +563,7 @@ export function PostComposer({
       )
       resetDraft()
       // 抽屉里已经说过「存不下来」的（persist === false）不再提示第二遍
-      onPublished(post, { savedLocally: result === 'saved' || persist === false })
+      onPublished(post, { savedLocally: result === 'saved' || persist === false, withSignal: alsoSignal })
     } catch (failure) {
       if (failure instanceof DataError && (failure.field === 'title' || failure.field === 'text')) {
         // 敏感词：原因写在那个输入框下方，焦点放回去改（DATA §25.3）
@@ -568,6 +586,18 @@ export function PostComposer({
       ? '图片、视频和文字只存在这台设备上，只有你自己看得到。这个浏览器存不下来，刷新后这篇帖子就没了。'
       : '图片、视频和文字只存在这台设备上，只有你自己看得到。'
   const mediaLocked = images.length > 0 || video !== null
+
+  // 「同时发起信号」（DATA §27.5）：没选切片、该切片已有进行中信号、或已满 3 条时置灰并说明原因
+  const signalBlock = slice ? signalGate(slice) : '选个切片才能同时发信号'
+  const signalOn = withSignal && signalBlock === null
+  const signalSummary =
+    signalOn && slice
+      ? (() => {
+          const { title: heading, text: body } = normalizePostText({ title: postTitle, text })
+          const preview = signalPreview({ title: heading || null, text: body, slice, placeId })
+          return [sliceMeta(slice).name, preview.note, preview.placeLabel, '缺 1 人', '30 分钟']
+        })()
+      : null
 
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
@@ -1165,6 +1195,41 @@ export function PostComposer({
                 <p className="mt-2 px-1 text-xs text-text-secondary text-pretty">
                   别人只看到城市和地点的名字，不显示距离和位置。
                 </p>
+
+                <div className="mt-6 overflow-hidden rounded-card bg-surface">
+                  <SwitchRow
+                    label="同时发起信号"
+                    testId="composer-signal"
+                    checked={signalOn}
+                    disabled={signalBlock !== null}
+                    onChange={(next) => {
+                      if (!submitting) setWithSignal(next)
+                    }}
+                    hint={
+                      signalBlock ? (
+                        <span data-testid="composer-signal-blocked">{signalBlock}</span>
+                      ) : signalSummary && slice ? (
+                        // 开着：一行摘要，发出去就是这样（切片 · 一句话 · 地点 · 缺 1 人 · 30 分钟）
+                        <span
+                          data-testid="composer-signal-summary"
+                          className="fade-in -ml-4 flex flex-wrap items-center text-text [clip-path:inset(0_0_0_16px)]"
+                        >
+                          <span className="meta-item inline-flex items-center gap-1">
+                            <SliceIcon slice={slice} size={16} />
+                            {signalSummary[0]}
+                          </span>
+                          {signalSummary.slice(1).map((item, i) => (
+                            <span key={i} className="meta-item [overflow-wrap:anywhere]">
+                              {item}
+                            </span>
+                          ))}
+                        </span>
+                      ) : (
+                        '发帖后按这篇发一条信号，附近想做同一件事的人能看到'
+                      )
+                    }
+                  />
+                </div>
               </div>
 
               {error ? (

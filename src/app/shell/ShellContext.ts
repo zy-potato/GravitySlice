@@ -5,6 +5,7 @@ import type { Me } from '@/app/shell/identity'
 import type { WatchedSignal } from '@/app/shell/useJoinWatch'
 import type { MeetRoomsState } from '@/app/shell/useMeetRooms'
 import type { MySignalsState } from '@/app/shell/useMySignals'
+import type { PostSource } from '@/app/shell/postSignal'
 import type { ResponseAction, ResponsesEntry } from '@/app/shell/useResponses'
 import { CITY_RADIUS, formatRadius } from '@/components/format'
 
@@ -24,6 +25,11 @@ export interface ShellValue {
   setSlice: (slice: SliceKey) => void
   openPlacePicker: () => void
   openCompose: () => void
+  /**
+   * 「转成信号」（DATA §27.5）：打开发起抽屉并按这篇帖子预填（有切片直达第 ③ 步，没有停在第 ① 步），发出时带 sourcePostId。
+   * 与 openCompose 分开：openCompose 常直接当 onClick 用，不能多收一个参数
+   */
+  composeFromPost: (post: PostSource) => void
   /** 我发起的全部信号（createdAt 降序），见 useMySignals */
   mySignals: MySignalsState
   /** 重新拉取我的信号；完成（成功或失败都落到 mySignals）后 resolve，调用方可据此显示进行中 */

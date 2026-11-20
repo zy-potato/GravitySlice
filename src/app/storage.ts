@@ -4,6 +4,7 @@ import {
   type RadiusMeters,
   type SliceKey,
   type StoredComments,
+  type StoredPostConversion,
   type StoredPostMarks,
 } from '@/data'
 import { isAvatarSeed, isVisitorId, isVisitorKey } from '@/lib/id'
@@ -45,6 +46,8 @@ const KEYS = {
   postMarksPrefix: 'gs.postMarks.',
   /** 后接访客 id：本人的评论与评论举报隐藏（DATA §26.2） */
   commentsPrefix: 'gs.comments.',
+  /** 后接访客 id：本人「转成信号」的转换记录（DATA §27.2） */
+  postConversionsPrefix: 'gs.postConversions.',
 } as const
 
 function readRaw(key: string): string | null {
@@ -245,5 +248,18 @@ export const storage = {
   /** 存不下时静默失败：只是刷新后不保留 */
   setComments(visitorId: string, stored: StoredComments) {
     write(KEYS.commentsPrefix + visitorId, stored)
+  },
+
+  /**
+   * 本人「转成信号」的转换记录（DATA §27.2）：按访客 id 分开存，只存帖子 id、信号 id 与时刻（不含坐标）。
+   * 只看外层是不是数组，逐条校验交给 restoreLocalPostConversions；不是数组时视为没有
+   */
+  getPostConversions(visitorId: string): StoredPostConversion[] | null {
+    const value = read(KEYS.postConversionsPrefix + visitorId)
+    return Array.isArray(value) ? (value as StoredPostConversion[]) : null
+  },
+  /** 存不下时静默失败：只是刷新后「已促成 N 个信号」少算本人转的那几条 */
+  setPostConversions(visitorId: string, records: StoredPostConversion[]) {
+    write(KEYS.postConversionsPrefix + visitorId, records)
   },
 }

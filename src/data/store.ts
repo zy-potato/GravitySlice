@@ -58,6 +58,8 @@ export interface Signal {
   expiresAt: string
   createdAt: string
   endedAt: string | null
+  /** 发出时引用的帖子（DATA §27.1）；视图里的 sourcePostId 读取时再按查看者判断 */
+  sourcePostId: string | null
 }
 
 export interface Response {
@@ -127,6 +129,11 @@ export interface SignalView {
   expiresAt: string
   endedAt: string | null
   createdAt: string
+  /**
+   * 引用的帖子（DATA §27.1）：只在原帖此刻存在且对查看者可见时给出，否则 null。
+   * 每次读取按查看者计算（删帖、举报隐藏、任一方向拉黑、演示帖已清掉都读成 null）；站点信号恒为 null（§27.4）
+   */
+  sourcePostId: string | null
 }
 
 export interface NearbySignal extends SignalView {
@@ -284,6 +291,11 @@ export interface PostView {
   aspect: PostAspect
   /** 对查看者可见的评论总数（一级 + 回复，DATA §26.1）；与 listComments 能翻到的条数一致 */
   commentCount: number
+  /**
+   * 「已促成 N 个信号」（DATA §27.1）：预置值 + 引用过这篇帖子的真实访客信号数（按信号 id 去重，含已结束、已到期）。
+   * 演示信号的引用不计入；只是总数，不暴露是谁转的
+   */
+  signalCount: number
 }
 
 /** 评论视图（DATA §26.1）：红线——不含坐标，也不含举报数、是否被隐藏、谁举报过 */
@@ -363,6 +375,13 @@ export interface StoredPostMarks {
   hidden: string[]
 }
 
+/** 本机保留的转换记录（DATA §27.2）：只含本人发出的、带引用的信号；不含坐标 */
+export interface StoredPostConversion {
+  postId: string
+  signalId: string
+  at: string
+}
+
 export interface CreatePostInput {
   title?: string | null
   text?: string
@@ -426,6 +445,7 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof PostPage
     | keyof StoredPostMarks
     | keyof StoredPostMarks['liked'][number]
+    | keyof StoredPostConversion
     | keyof CommentView
     | keyof CommentThread
     | keyof CommentPage
@@ -480,6 +500,11 @@ export interface EmitSignalInput {
   need: number
   ttlMinutes: TtlMinutes
   isDemo?: boolean
+  /**
+   * 引用的帖子（DATA §27.1）；缺省、null 或空串 = 不引用。帖子不存在或对发起人不可见时照常发出、只是不带引用；
+   * 不是字符串或超过 SOURCE_POST_ID_MAX → invalid_input（不带 field）
+   */
+  sourcePostId?: string | null
 }
 
 export interface NearbyQuery {
@@ -509,6 +534,12 @@ export function compareNearby(a: NearbySignal, b: NearbySignal): number {
 
 /** 同一访客同时进行中的信号上限（另加每切片 1 条） */
 export const MAX_ACTIVE_SIGNALS = 3
+
+/** 信号「一句话」字数上限（按码点数，规整去首尾空白后算；emitSignal、seed、signalDraftFromPost 同一口径） */
+export const SIGNAL_NOTE_MAX = 40
+
+/** 信号引用的帖子 id 长度上限（DATA §27.1，按 UTF-16 长度） */
+export const SOURCE_POST_ID_MAX = 64
 
 /** 附近列表最多返回多少条（两套实现都截断，DATA §11.4） */
 export const NEARBY_LIMIT = 100
@@ -566,6 +597,11 @@ export interface SeedSignalInput {
   isDemo?: boolean
   createdAt?: string
   expiresAt?: string
+  /**
+   * 引用的帖子（DATA §27.3）：原样记下，不查帖子是否存在或可见（读取时再按查看者判断）。
+   * 非演示信号且发起人不是演示访客时同时登记一条转换记录（计入 signalCount）；演示信号不登记
+   */
+  sourcePostId?: string | null
 }
 
 /** 同 id 已存在则跳过；保留结构校验（图片、切片、地点），不做频控与敏感词（DATA §20.2） */
@@ -581,6 +617,8 @@ export interface SeedPostInput {
   placeId?: string | null
   aspect?: PostAspect
   likeCount?: number
+  /** 「已促成 N 个信号」的预置值（DATA §27.3）；缺省 0 */
+  signalCount?: number
   isDemo?: boolean
   createdAt?: string
 }
@@ -689,6 +727,14 @@ export interface MemoryStoreComments {
   importComments(visitorId: string, stored: StoredComments): void
 }
 
+/** 内存实现专属能力：本人转换记录的导出与导入（DATA §27.2）。入参由 restoreLocalPostConversions 先校验 */
+export interface MemoryStorePostConversions {
+  /** 本人的转换记录，按 at 降序（同刻按 signalId） */
+  exportPostConversions(visitorId: string): StoredPostConversion[]
+  /** 同 signalId 已有记录的跳过（幂等）；访客不存在时什么都不做 */
+  importPostConversions(visitorId: string, records: StoredPostConversion[]): void
+}
+
 /** 存储层的评论；replyToId 是被回复的那条评论（一级或回复），视图里的 replyTo 读取时再推出 */
 interface Comment {
   id: string
@@ -714,9 +760,19 @@ interface Post {
   cityId: string | null
   placeId: string | null
   likeCount: number
+  /** 「已促成 N 个信号」的预置值（演示帖的种子值，自己发的为 0） */
+  signalCount: number
   isDemo: boolean
   createdAt: string
   aspect: PostAspect
+}
+
+/** 转换记录（DATA §27.1）：哪位访客把哪篇帖子转成了哪条信号；按 signalId 唯一 */
+interface PostConversion {
+  postId: string
+  signalId: string
+  visitorId: string
+  at: string
 }
 
 const POST_INVALID = '内容有误，换一个再试'
@@ -814,6 +870,89 @@ export function normalizeCommentText(text: unknown): NormalizedCommentText {
   const collapsed = raw.replace(/\s+/g, ' ').trim()
   const value = bareText(collapsed).trim() === '' ? '' : collapsed
   return { text: value, length: [...value].length }
+}
+
+/** 「转成信号」的预填（DATA §27.1） */
+export interface SignalDraftFromPost {
+  /** 帖子的切片；null = 抽屉停在第 ① 步 */
+  slice: SliceKey | null
+  /** 规整并截到 SIGNAL_NOTE_MAX 字的「一句话」；'' = 由界面用该切片的第一条快捷短语 */
+  note: string
+  /** 帖子附的内置地点 id；null = 用转换者当前位置 */
+  placeId: string | null
+  need: 1
+  ttlMinutes: 30
+}
+
+/** 换行（含 Unicode 行、段分隔符与 NEL） */
+const LINE_BREAK = /\r\n|[\r\n\u2028\u2029\u0085]/
+
+/**
+ * 按「用户看到的一个字」切分（扩展字素簇）：有 Intl.Segmenter 用它；没有时（部分 App 运行时）退回正则近似：
+ * 一对区域指示符（旗帜），或一个基字符带上组合附标（含变体选择符）、肤色修饰、标签字符，再经零宽连接符接下一段
+ */
+const CLUSTER_EXTEND = '(?:[\\p{M}\\u{E0020}-\\u{E007F}]|\\p{Emoji_Modifier})'
+const CLUSTER_BASE = '(?![\\p{M}\\u{E0020}-\\u{E007F}\\u200D]|\\p{Emoji_Modifier})[\\s\\S]'
+const CLUSTER_FALLBACK = new RegExp(
+  `\\p{Regional_Indicator}{2}|${CLUSTER_BASE}${CLUSTER_EXTEND}*(?:\\u200D${CLUSTER_BASE}${CLUSTER_EXTEND}*)*|[\\s\\S]`,
+  'gu',
+)
+
+function graphemes(text: string): string[] {
+  const Segmenter = (Intl as { Segmenter?: typeof Intl.Segmenter }).Segmenter
+  if (typeof Segmenter === 'function') {
+    return Array.from(new Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment)
+  }
+  return text.match(CLUSTER_FALLBACK) ?? []
+}
+
+/**
+ * 截断后留在结尾会像没写完的字符（设计审查 A-4）：空白、逗号顿号分号冒号（全角与半角）、各种开引号与开括号、连接号。
+ * 收尾的标点（句号、问号、叹号、闭引号、闭括号、省略号）保留
+ */
+const DANGLING_TAIL = /[\s，、；：,;:（(【[「『“‘《〈{〔—–-]+$/u
+
+/** 按码点数截到 max 以内，不切开字素簇（宁可少一个字） */
+function clipGraphemes(text: string, max: number): string {
+  if ([...text].length <= max) return text
+  let result = ''
+  let length = 0
+  for (const cluster of graphemes(text)) {
+    const size = [...cluster].length
+    if (length + size > max) break
+    result += cluster
+    length += size
+  }
+  return result
+}
+
+/**
+ * 从帖子得出「转成信号」的预填（DATA §27.1）。平台无关的纯函数，界面与演示数据共用。
+ * 一句话：有标题用标题，否则用正文第一个非空行；去看不见的字符（同 normalizePostText），空白与换行并成一个空格、去首尾空白，
+ * 再按 emitSignal 的 note 口径（码点数）截到 SIGNAL_NOTE_MAX，不切开组合表情与代理对；截短时去掉结尾的半截标点（DANGLING_TAIL）。
+ * 只剩组成表情的字符按空处理。不过敏感词
+ */
+export function signalDraftFromPost(post: Pick<PostView, 'title' | 'text' | 'slice' | 'placeId'>): SignalDraftFromPost {
+  const source = typeof post === 'object' && post !== null ? post : ({} as Partial<PostView>)
+  const isBlank = (value: string): boolean => bareText(value).trim() === ''
+  const collapse = (value: string): string => value.replace(/\s+/g, ' ').trim()
+  const clean = (value: unknown): string => (typeof value === 'string' ? value.replace(STRIPPED_CHARS, '') : '')
+  let line = collapse(clean(source.title))
+  if (isBlank(line)) {
+    line = ''
+    for (const raw of clean(source.text).split(LINE_BREAK)) {
+      if (!isBlank(raw)) {
+        line = collapse(raw)
+        break
+      }
+    }
+  }
+  // 只有真的截短了才去掉结尾的半截标点；没截短的原样保留（那是作者自己写的）
+  const cut = clipGraphemes(line, SIGNAL_NOTE_MAX)
+  const clipped = (cut === line ? cut : cut.replace(DANGLING_TAIL, '')).trim()
+  const slice = SLICES.some((item) => item.key === source.slice) ? (source.slice as SliceKey) : null
+  const placeId = typeof source.placeId === 'string' && source.placeId !== '' ? source.placeId : null
+  return { slice, note: isBlank(clipped) ? '' : clipped, placeId, need: 1, ttlMinutes: 30 }
 }
 
 const COMMENT_PAGE_INVALID = '分页参数不正确'
@@ -989,6 +1128,16 @@ function latLngProblem(lat: number, lng: number): string | null {
     : '定位坐标无效，请重新定位或手动选择地标'
 }
 
+/**
+ * 信号引用的帖子 id 的结构校验（DATA §27.1；内存实现与站点适配器共用）：缺省、null、空串 → null（不引用）；
+ * 不是字符串或超过 SOURCE_POST_ID_MAX → invalid_input「内容有误，换一个再试」，不带 field
+ */
+export function normalizeSourcePostId(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== 'string' || raw.length > SOURCE_POST_ID_MAX) throw new DataError(POST_INVALID, 'invalid_input')
+  return raw === '' ? null : raw
+}
+
 /** emitSignal 的参数拒绝：code 与站点 400 对应，并带出错字段 */
 function checkEmitField(field: EmitField, problem: string | null): void {
   if (problem) throw new DataError(problem, 'invalid_input', field)
@@ -1020,7 +1169,7 @@ function pairKey(x: string, y: string): string {
 
 export function createMemoryStore(
   options: MemoryStoreOptions = {},
-): DataStore & MemoryStorePrune & MemoryStorePostMarks & MemoryStoreComments {
+): DataStore & MemoryStorePrune & MemoryStorePostMarks & MemoryStoreComments & MemoryStorePostConversions {
   const now = options.now ?? ((): number => Date.now())
   const iso = (): string => new Date(now()).toISOString()
 
@@ -1051,6 +1200,12 @@ export function createMemoryStore(
    */
   const commentReports = new Map<string, Map<string, Report>>()
   const commentHides = new Map<string, Set<string>>()
+  /**
+   * 转换记录（DATA §27.1），按 signalId 唯一（计数按信号去重）；conversionsByPost 是按帖子的索引（帖子 id → signalId 集合）。
+   * 同感的口径：按帖子 id 记、不挂在帖子上，演示帖被清掉后真实访客的记录仍在，同 id 重建后照常计数
+   */
+  const conversions = new Map<string, PostConversion>()
+  const conversionsByPost = new Map<string, Set<string>>()
 
   function requireVisitor(visitorId: string): Visitor {
     const visitor = visitors.get(visitorId)
@@ -1133,6 +1288,41 @@ export function createMemoryStore(
     return post
   }
 
+  /** 登记一条转换记录；同 signalId 已有的保持原样（幂等） */
+  function addConversion(record: PostConversion): void {
+    if (conversions.has(record.signalId)) return
+    conversions.set(record.signalId, record)
+    const bySignal = conversionsByPost.get(record.postId)
+    if (bySignal) bySignal.add(record.signalId)
+    else conversionsByPost.set(record.postId, new Set([record.signalId]))
+  }
+
+  function dropConversion(signalId: string): void {
+    const record = conversions.get(signalId)
+    if (!record) return
+    conversions.delete(signalId)
+    const bySignal = conversionsByPost.get(record.postId)
+    bySignal?.delete(signalId)
+    if (bySignal?.size === 0) conversionsByPost.delete(record.postId)
+  }
+
+  /** 「已促成 N 个信号」（DATA §27.1）：预置值 + 真实访客的转换记录数（按 signalId 已去重）；演示访客与本机查不到的访客不计 */
+  function signalCountOf(post: Post): number {
+    let count = post.signalCount
+    for (const signalId of conversionsByPost.get(post.id) ?? []) {
+      const record = conversions.get(signalId)
+      if (record && visitors.get(record.visitorId)?.isDemo === false) count += 1
+    }
+    return count
+  }
+
+  /** 信号视图里的引用（DATA §27.1）：原帖此刻存在且对查看者可见才给出，否则 null */
+  function sourcePostIdFor(signal: Signal, viewerId: string): string | null {
+    if (signal.sourcePostId === null) return null
+    const post = posts.get(signal.sourcePostId)
+    return post && canSeePost(post, viewerId) ? post.id : null
+  }
+
   /** 同感、收藏共用：on 为真时记下（已有则保留原时刻），为假时删掉 */
   function setMark(marks: Map<string, Map<string, string>>, postId: string, visitorId: string, on: boolean): void {
     const byVisitor = marks.get(postId)
@@ -1200,6 +1390,8 @@ export function createMemoryStore(
     for (const comment of [...comments.values()]) {
       if (comment.postId === postId) dropComment(comment.id)
     }
+    // 转换记录一并删掉（DATA §27.1）：已发出的信号不动，其 sourcePostId 随即读成 null
+    for (const signalId of [...(conversionsByPost.get(postId) ?? [])]) dropConversion(signalId)
   }
 
   // ---- 评论（DATA §26.1）
@@ -1355,6 +1547,7 @@ export function createMemoryStore(
       createdAt: post.createdAt,
       aspect: post.aspect,
       commentCount: commentCountOf(post, viewerId),
+      signalCount: signalCountOf(post),
     }
   }
 
@@ -1388,6 +1581,7 @@ export function createMemoryStore(
     return findResponse(signal.id, viewerId)?.status ?? null
   }
 
+  /** 没传查看者时（emitSignal、seed 的返回）按发起人本人算 sourcePostId */
   function toView(signal: Signal, viewerId?: string): SignalView {
     const initiator = visitors.get(signal.visitorId)
     return {
@@ -1407,6 +1601,7 @@ export function createMemoryStore(
       expiresAt: signal.expiresAt,
       endedAt: signal.endedAt,
       createdAt: signal.createdAt,
+      sourcePostId: sourcePostIdFor(signal, viewerId ?? signal.visitorId),
     }
   }
 
@@ -1601,6 +1796,7 @@ export function createMemoryStore(
     isDemo: boolean
     createdAt: string
     expiresAt?: string
+    sourcePostId?: string | null
   }): Signal {
     checkSlice(input.slice)
     checkLatLng(input.lat, input.lng)
@@ -1629,6 +1825,7 @@ export function createMemoryStore(
       expiresAt,
       createdAt: input.createdAt,
       endedAt: alreadyEnded ? expiresAt : null,
+      sourcePostId: input.sourcePostId ?? null,
     }
   }
 
@@ -1680,11 +1877,15 @@ export function createMemoryStore(
       const placeLabel = input.placeLabel.trim()
       checkEmitField('placeLabel', placeLabel ? textProblem(placeLabel, 30, '地标') : '请填写一个模糊地标')
       const note = input.note.trim()
-      checkEmitField('note', textProblem(note, 40, '一句话'))
+      checkEmitField('note', textProblem(note, SIGNAL_NOTE_MAX, '一句话'))
       checkEmitField('slice', sliceProblem(input.slice))
       checkEmitField('place', latLngProblem(input.lat, input.lng))
       checkEmitField('need', needProblem(input.need))
       checkEmitField('ttl', ttlProblem(input.ttlMinutes))
+      // 引用（DATA §27.1）：结构不对才报错；不存在、不可见、空串都照常发出，只是不带引用。引用不放宽任何限制
+      const requestedSource = normalizeSourcePostId(input.sourcePostId)
+      const sourcePost = requestedSource === null ? undefined : posts.get(requestedSource)
+      const sourcePostId = sourcePost && canSeePost(sourcePost, visitorId) ? sourcePost.id : null
       const createdAtMs = now()
       const signal = buildSignal({
         visitorId,
@@ -1697,6 +1898,7 @@ export function createMemoryStore(
         ttlMinutes: input.ttlMinutes,
         isDemo: input.isDemo ?? false,
         createdAt: new Date(createdAtMs).toISOString(),
+        sourcePostId,
       })
       // 同切片至多 1 条、总数至多 MAX_ACTIVE_SIGNALS；不结束旧信号
       let activeCount = 0
@@ -1712,6 +1914,10 @@ export function createMemoryStore(
         throw new DataError(`最多同时进行 ${MAX_ACTIVE_SIGNALS} 条信号，先结束一条再发`, 'conflict', 'slice')
       }
       signals.set(signal.id, signal)
+      // 演示信号的引用不计入（DATA §27.1）：EmitSignalInput.isDemo 是公开字段，与 seed 同口径只给非演示信号登记
+      if (sourcePostId !== null && !signal.isDemo) {
+        addConversion({ postId: sourcePostId, signalId: signal.id, visitorId, at: signal.createdAt })
+      }
       return toView(signal)
     },
 
@@ -2065,6 +2271,7 @@ export function createMemoryStore(
         authorId: visitorId,
         ...fields,
         likeCount: 0,
+        signalCount: 0,
         isDemo: false,
         createdAt: iso(),
       }
@@ -2309,6 +2516,21 @@ export function createMemoryStore(
       for (const commentId of stored.hidden) hideCommentFor(commentId, visitorId)
     },
 
+    exportPostConversions(visitorId: string): StoredPostConversion[] {
+      const result: StoredPostConversion[] = []
+      for (const record of conversions.values()) {
+        if (record.visitorId === visitorId) result.push({ postId: record.postId, signalId: record.signalId, at: record.at })
+      }
+      // 新的在前：恢复时有条数上限，超出时丢的是最旧的
+      result.sort((a, b) => b.at.localeCompare(a.at) || a.signalId.localeCompare(b.signalId))
+      return result
+    },
+
+    importPostConversions(visitorId: string, records: StoredPostConversion[]): void {
+      if (!visitors.has(visitorId)) return
+      for (const { postId, signalId, at } of records) addConversion({ postId, signalId, visitorId, at })
+    },
+
     prune(input: { signalIds?: string[]; visitorIds?: string[]; postIds?: string[] }): void {
       const postIds = new Set(input.postIds ?? [])
       const signalIds = new Set(input.signalIds ?? [])
@@ -2376,6 +2598,13 @@ export function createMemoryStore(
         }
         if (hiders.size === 0) commentHides.delete(commentId)
       }
+      // 转换记录（DATA §27.1）同口径：真实访客的保留（演示帖重建后照常计数）；被移除访客与其他非真实访客的清掉
+      for (const record of [...conversions.values()]) {
+        if (visitorIds.has(record.visitorId)) dropConversion(record.signalId)
+        else if ((postIds.has(record.postId) || signalIds.has(record.signalId)) && !keeps(record.visitorId)) {
+          dropConversion(record.signalId)
+        }
+      }
       for (const id of visitorIds) visitors.delete(id)
       // 搭子关系与意愿按人记，房间删了仍保留；涉及被移除访客的才删（DATA §18.2）
       for (const [key, wish] of wishes) {
@@ -2405,7 +2634,8 @@ export function createMemoryStore(
         if (!placeLabel) throw new DataError('地标不能为空')
         checkLength(placeLabel, 30, '地标')
         const note = seedSignal.note.trim()
-        checkLength(note, 40, '一句话')
+        checkLength(note, SIGNAL_NOTE_MAX, '一句话')
+        const sourcePostId = normalizeSourcePostId(seedSignal.sourcePostId)
         const createdAt = seedSignal.createdAt ?? iso()
         const signal = buildSignal({
           id: seedSignal.id,
@@ -2420,8 +2650,13 @@ export function createMemoryStore(
           isDemo: seedSignal.isDemo ?? false,
           createdAt,
           expiresAt: seedSignal.expiresAt,
+          sourcePostId,
         })
         signals.set(signal.id, signal)
+        // 演示信号的引用不计入（DATA §27.1）：只给真实访客的非演示信号登记；同 signalId 已有记录的保持原样
+        if (sourcePostId !== null && !signal.isDemo && visitors.get(signal.visitorId)?.isDemo === false) {
+          addConversion({ postId: sourcePostId, signalId: signal.id, visitorId: signal.visitorId, at: signal.createdAt })
+        }
         createdSignals.push(toView(signal))
       }
       const createdPosts: PostView[] = []
@@ -2437,11 +2672,14 @@ export function createMemoryStore(
         if (Number.isNaN(Date.parse(createdAt))) throw new DataError('createdAt 时间无效', 'invalid_input')
         const likeCount = seedPost.likeCount ?? 0
         if (!Number.isInteger(likeCount) || likeCount < 0) throw new DataError(POST_INVALID, 'invalid_input')
+        const signalCount = seedPost.signalCount ?? 0
+        if (!Number.isInteger(signalCount) || signalCount < 0) throw new DataError(POST_INVALID, 'invalid_input')
         const post: Post = {
           id: seedPost.id ?? newId(),
           authorId: seedPost.visitorId,
           ...fields,
           likeCount,
+          signalCount,
           isDemo: seedPost.isDemo ?? false,
           createdAt,
         }

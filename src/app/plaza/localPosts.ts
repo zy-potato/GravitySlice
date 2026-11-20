@@ -1,8 +1,10 @@
 import {
   data,
   exportLocalComments,
+  exportLocalPostConversions,
   exportLocalPostMarks,
   restoreLocalComments,
+  restoreLocalPostConversions,
   restoreLocalPostMarks,
   restoreLocalPosts,
   type PostView,
@@ -204,8 +206,11 @@ const marksReady = new Set<string>()
 /** 同上，本人评论（DATA §26.2）：恢复生效之后才往本机写 */
 const commentsReady = new Set<string>()
 
+/** 同上，本人「转成信号」的转换记录（DATA §27.2）：恢复生效之后才往本机写 */
+const conversionsReady = new Set<string>()
+
 /**
- * 顺序固定（DATA §25.2、§26.2、code 审查 P-1）：先确保访客在本机 store 里（site 模式借帖子接口补建）→ 恢复帖子 → 恢复标记 → 恢复评论。
+ * 顺序固定（DATA §25.2、§26.2、§27.2、code 审查 P-1）：先确保访客在本机 store 里（site 模式借帖子接口补建）→ 恢复帖子 → 恢复标记 → 恢复评论 → 恢复转换记录。
  * 标记、评论恢复后各核对一次：存着的有内容、导出却是空的，说明访客没补上、恢复没生效，不放行写入。
  */
 async function restore(visitorId: string): Promise<void> {
@@ -214,7 +219,10 @@ async function restore(visitorId: string): Promise<void> {
   const comments = storage.getComments(visitorId)
   const hasMarks = marks !== null && (marks.liked.length > 0 || marks.favorited.length > 0 || marks.hidden.length > 0)
   const hasComments = comments !== null && (comments.mine.length > 0 || comments.hidden.length > 0)
-  if (records.length > 0 || hasMarks || hasComments) await ensureLocalAuthor(visitorId, records[0]?.id ?? 'restore')
+  const conversions = storage.getPostConversions(visitorId)
+  const hasConversions = conversions !== null && conversions.length > 0
+  if (records.length > 0 || hasMarks || hasComments || hasConversions)
+    await ensureLocalAuthor(visitorId, records[0]?.id ?? 'restore')
   if (records.length > 0) restoreLocalPosts(visitorId, records)
   if (marks && hasMarks) {
     restoreLocalPostMarks(visitorId, marks)
@@ -230,7 +238,16 @@ async function restore(visitorId: string): Promise<void> {
   } else {
     commentsReady.add(visitorId)
   }
-  await pruneOrphanImages()
+  // 转换记录在标记之后恢复（DATA §27.2）；帖子此刻不在的（演示帖稍后才生成）数据层也收下
+  if (conversions && hasConversions) {
+    restoreLocalPostConversions(visitorId, conversions)
+    if (exportLocalPostConversions(visitorId).length > 0) conversionsReady.add(visitorId)
+  } else {
+    conversionsReady.add(visitorId)
+  }
+  // 清孤儿图片与恢复结果无关，不等它（code 审查 S-3）：IndexedDB 打开卡住时恢复不必多等一次 3 秒超时。
+  // 发帖写图片与帖子在同一个读写事务里，和这次清理按事务排队，不会误删新帖的图片
+  void pruneOrphanImages().catch(() => undefined)
 }
 
 /**
@@ -252,6 +269,16 @@ export async function persistComments(visitorId: string): Promise<void> {
   await restoreLocalPostsOnce(visitorId)
   if (!commentsReady.has(visitorId)) return
   storage.setComments(visitorId, exportLocalComments(visitorId))
+}
+
+/**
+ * 带引用的信号发出成功、删帖成功之后调（DATA §27.2）：把本人此刻的转换记录整份存进本机，
+ * 刷新后「已促成 N 个信号」不丢。同 persistPostMarks：先等恢复做完，恢复没成就不写；存不下时静默失败。
+ */
+export async function persistPostConversions(visitorId: string): Promise<void> {
+  await restoreLocalPostsOnce(visitorId)
+  if (!conversionsReady.has(visitorId)) return
+  storage.setPostConversions(visitorId, exportLocalPostConversions(visitorId))
 }
 
 const restoring = new Map<string, Promise<void>>()

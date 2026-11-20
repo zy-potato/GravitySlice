@@ -15,12 +15,24 @@ import { clsx as cx } from 'clsx'
 import { DataError, data, type CommentView, type PostView } from '@/data'
 import { storage } from '@/app/storage'
 import { CommentComposer } from '@/app/plaza/CommentComposer'
-import { persistComments, persistPostMarks, removeLocalPost, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import {
+  persistComments,
+  persistPostConversions,
+  persistPostMarks,
+  removeLocalPost,
+  restoreLocalPostsOnce,
+} from '@/app/plaza/localPosts'
 import { PostActionBar } from '@/app/plaza/PostActions'
 import { PostCarousel } from '@/app/plaza/PostCarousel'
 import { PostComments, type CommentHandlers } from '@/app/plaza/PostComments'
-import { carouselWidth, firstLine, postPath, spokenDuration, useDesktopLayout } from '@/app/plaza/postLayout'
-import { plazaSession, syncDemoPosts } from '@/app/plaza/plazaSession'
+import {
+  carouselWidth,
+  firstLine,
+  postPath,
+  spokenDuration,
+  useDesktopLayout,
+} from '@/app/plaza/postLayout'
+import { demoPostCityOf, plazaSession, syncDemoPosts } from '@/app/plaza/plazaSession'
 import { TextCover } from '@/app/plaza/TextCover'
 import { PostVideoPlayer } from '@/app/plaza/PostVideoPlayer'
 import { commentDomId, useComments } from '@/app/plaza/useComments'
@@ -64,7 +76,8 @@ function patchSessionList(change: (items: PostView[]) => PostView[]) {
 export function PostDetailPage() {
   const { postId = '' } = useParams()
   const { visitorId, location } = useShell()
-  const originCityId = location.origin?.city?.id ?? null
+  /** 演示帖按哪个城市建：与附近页同一套规则，从信号点进来的演示原帖不会被这里重建掉（code 审查 S-2） */
+  const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
   const navigate = useNavigate()
   const routeState = useLocation().state as { fromPlaza?: boolean } | null
   const [detail, setDetail] = useState<Detail>({ status: 'loading' })
@@ -79,7 +92,7 @@ export function PostDetailPage() {
     let alive = true
     restoreLocalPostsOnce(visitorId)
       .then(() => {
-        syncDemoPosts(originCityId, storage.getDemoHidden())
+        syncDemoPosts(demoCityId, storage.getDemoHidden())
         return data.getPost(visitorId, postId)
       })
       .then(
@@ -93,7 +106,7 @@ export function PostDetailPage() {
     return () => {
       alive = false
     }
-  }, [visitorId, postId, originCityId, reloadTick])
+  }, [visitorId, postId, demoCityId, reloadTick])
 
   function goBack() {
     // 站内点进来的回上一页（列表还在原处）；直接打开链接的回广场
@@ -151,6 +164,7 @@ export function PostDetailPage() {
           )}
         </h1>
         {post?.isDemo ? <DemoBadge /> : null}
+        {post ? <ConvertAction post={post} /> : null}
       </header>
 
       {detail.status === 'loading' ? (
@@ -630,6 +644,7 @@ function PostBody({
             </span>
           ) : null}
           <PostTime iso={post.createdAt} />
+          {post.signalCount > 0 ? <SignalCount post={post} /> : null}
         </p>
         {post.isMine ? <DeleteSection post={post} onDeleted={onDeleted} /> : null}
       </div>
@@ -775,6 +790,55 @@ function ManualCopy({ url, isMine, onClose }: { url: string; isMine: boolean; on
   )
 }
 
+/** 「已促成 N 个信号」的 id：「转成信号」按钮用 aria-describedby 指向它（一页只有一篇帖子） */
+const SIGNAL_COUNT_ID = 'post-signal-count'
+/** 0 个时按钮的说明，只给读屏（看得见的说明在广场副标题） */
+const CONVERT_HINT_ID = 'post-convert-desc'
+
+/**
+ * 「转成信号」（DATA §27.5）：这页的主按钮，任何人的帖子都有（自己的、演示帖也有）。点了打开按这篇预填的发起抽屉：
+ * 有切片直达第 ③ 步，两步发出；没有切片停在第 ① 步。
+ * 三种宽度都挂在吸顶页头最右（手机左右 16，≥768 左右 20）：3:4 媒体在手机上占满第一屏，放在正文后面要往下滚才看得到
+ * （design 审查 A-1）。shrink-0：页头挤的时候先截断名字，按钮不变形。
+ * ≥768 按钮左侧再放一份「已促成 N 个信号」：转完回到帖子，第一屏就看得到数字加 1（元信息行那份在第一屏外，A-6）；
+ * 这份只是视觉副本，不进读屏，id 与 data-testid 只在元信息行那份
+ */
+function ConvertAction({ post }: { post: PostView }) {
+  const { composeFromPost } = useShell()
+  const counted = post.signalCount > 0
+  return (
+    <div className="ml-auto flex shrink-0 items-center gap-3">
+      {counted ? (
+        <span aria-hidden className="tnum hidden text-xs text-text-secondary md:inline">
+          已促成 {post.signalCount} 个信号
+        </span>
+      ) : (
+        <span id={CONVERT_HINT_ID} className="sr-only">
+          {post.slice ? '按这篇发一条信号，附近的人能看到' : '选个切片，按这篇发一条信号'}
+        </span>
+      )}
+      <Button
+        className="px-4 md:px-5"
+        data-testid="post-to-signal"
+        aria-haspopup="dialog"
+        aria-describedby={counted ? SIGNAL_COUNT_ID : CONVERT_HINT_ID}
+        onClick={() => composeFromPost(post)}
+      >
+        转成信号
+      </Button>
+    </div>
+  )
+}
+
+/** 「已促成 N 个信号」：元信息行末尾，三种宽度都在；0 不显示（DATA §27.5） */
+function SignalCount({ post }: { post: PostView }) {
+  return (
+    <span id={SIGNAL_COUNT_ID} className="tnum" data-testid="post-signal-count" data-count={post.signalCount}>
+      已促成 {post.signalCount} 个信号
+    </span>
+  )
+}
+
 /**
  * 自己的帖子：点「删除」原地展开二次确认（同「结束」信号的样式），焦点移到「先不」。
  * 这一段在贴底的操作条正上方：展开后变高的部分会落到操作条后面，所以展开时把整段滚到操作条之上（scroll-mb 让出操作条的高度）
@@ -801,6 +865,8 @@ function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => v
       // 数据层连带删了这篇的同感、收藏记录（DATA §25.1）：本机保留的那份跟着更新
       void persistPostMarks(visitorId)
       void persistComments(visitorId)
+      // 转换记录也连带删了（DATA §27.1）
+      void persistPostConversions(visitorId)
       const cleared = await removeLocalPost(post)
       if (plazaSession.lastList) {
         plazaSession.lastList = {

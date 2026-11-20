@@ -1,16 +1,17 @@
-import { useRef } from 'react'
+import { useMemo, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { DataError, MAX_ACTIVE_SIGNALS, data, type SliceKey } from '@/data'
 import { requestLocation } from '@/lib/geolocation'
 import { snapToGrid } from '@/lib/grid'
-import { DEFAULT_PLACE } from '@/lib/location'
 import { nearestCity } from '@/lib/places'
 import { useDataMode } from '@/app/dataMode'
+import { persistPostConversions } from '@/app/plaza/localPosts'
+import { emitPlaceOf, planSignalFromPost, type PostSource } from '@/app/shell/postSignal'
 import { PINNED_TITLE_ID, useShell } from '@/app/shell/ShellContext'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
-import { EmitDrawer, type EmitDraft, type EmitFailure, type EmitField } from '@/components/EmitDrawer'
-import { placeToEmitPlace, type EmitPlace } from '@/components/emit-place'
+import { EmitDrawer, type EmitDraft, type EmitFailure, type EmitField, type EmitPrefill } from '@/components/EmitDrawer'
+import type { EmitPlace } from '@/components/emit-place'
 import { SLICES } from '@/components/slices'
 
 const GRID_METERS = 200
@@ -31,12 +32,15 @@ export function ComposeDrawer({
   openedAt,
   onOpenChange,
   recentPlaceIds,
+  fromPost,
 }: {
   open: boolean
   /** 打开抽屉的时刻（外壳在点「发起」时记下）：抽屉开着的一两分钟里按它判断进行中，不订阅秒级时钟 */
   openedAt: number
   onOpenChange: (open: boolean) => void
   recentPlaceIds: readonly string[]
+  /** 「转成信号」时的帖子（DATA §27.5）：按它预填，发出时带 sourcePostId；普通「发起」为 null */
+  fromPost: PostSource | null
 }) {
   const { visitorId, location, slice, setSlice, mySignals, addMySignal, endSignal } = useShell()
   const navigate = useNavigate()
@@ -56,15 +60,20 @@ export function ComposeDrawer({
     : slice
 
   const { origin } = location
-  const defaultPlace: EmitPlace = origin
-    ? {
-        point: origin.point,
-        label: origin.label,
-        placeId: origin.placeId,
-        cityId: origin.city?.id ?? null,
-        searched: origin.source === 'search',
-      }
-    : placeToEmitPlace(DEFAULT_PLACE)
+  const defaultPlace: EmitPlace = emitPlaceOf(origin)
+  // 预填只在打开那一刻读（EmitDrawer 渲染期调整），这里按帖子与此刻的原点算好
+  const prefill = useMemo<EmitPrefill | null>(() => {
+    if (!fromPost) return null
+    const plan = planSignalFromPost(fromPost, origin)
+    return {
+      key: plan.sourcePostId,
+      sourceLabel: plan.sourceLabel,
+      slice: plan.slice,
+      note: plan.note,
+      placeLabel: plan.placeLabel,
+      place: plan.place,
+    }
+  }, [fromPost, origin])
 
   async function locate(): Promise<EmitPlace | { error: string }> {
     const result = await requestLocation()
@@ -87,8 +96,11 @@ export function ComposeDrawer({
         note: draft.note,
         need: draft.need,
         ttlMinutes: draft.ttlMinutes,
+        sourcePostId: draft.sourcePostId,
       })
       addMySignal(signal)
+      // 带引用的信号登记了转换记录：本机保留一份，刷新后「已促成 N 个信号」不丢（DATA §27.2）
+      if (draft.sourcePostId) void persistPostConversions(visitorId)
       focusPinned.current = true
       onOpenChange(false)
       setSlice(signal.slice)
@@ -113,6 +125,7 @@ export function ComposeDrawer({
       onOpenChange={onOpenChange}
       defaultSlice={defaultSlice}
       defaultPlace={defaultPlace}
+      prefill={prefill}
       activeSlices={activeSlices}
       maxActive={MAX_ACTIVE_SIGNALS}
       recentPlaceIds={recentPlaceIds}

@@ -9,7 +9,9 @@ import {
 } from '@/data'
 import { snapToGrid } from '@/lib/grid'
 import { haversineMeters } from '@/lib/haversine'
+import { nearestCity } from '@/lib/places'
 import { NAME_ADJECTIVES, NAME_ANIMALS, SLICE_PHRASES } from './phrases'
+import { demoPostSourceFor } from './posts'
 import { createRng, hashString, type Rng } from './random'
 import { notifyDemoCleared, recordDemo, takeDemo, type DemoStore } from './registry'
 
@@ -40,13 +42,22 @@ const ORIGIN_GRID_METERS = 100
 const METERS_PER_DEGREE_LAT = 111320
 const MAX_PLACEMENT_ATTEMPTS = 64
 
-type Tier = 'near' | 'mid' | 'far' | 'city-a' | 'city-b'
+type Tier = 'lead' | 'near' | 'mid' | 'far' | 'city-a' | 'city-b'
+
+/**
+ * 引用演示帖的演示信号（DATA §27.3）：前 SOURCE_SIGNAL_COUNT 个切片（缺省切片「下楼放风」在第 0 个）各自第 0 名的那条。
+ * 缺省切片的那条放在 'lead' 档（~200m 档位），附近列表里至多排在同切片另一条近距离信号之后，稳在前 3
+ */
+const SOURCE_SIGNAL_COUNT = 3
+const DEFAULT_SLICE_INDEX = 0
 
 /**
  * 每档的目标距离（生成用）与验收距离（按吸附后实际距离判定）。
  * 验收边界离契约边界留 10m，避免浮点误差让信号落到半径外。
  */
 const TIERS: Record<Tier, { target: [number, number]; accept: [number, number] }> = {
+  // 落在 ~200m 档位（100–300m），两端留余量
+  lead: { target: [150, 270], accept: [110, 290] },
   near: { target: [150, 480], accept: [80, 490] },
   mid: { target: [600, 1900], accept: [510, 1990] },
   far: { target: [2100, 2900], accept: [2010, 2990] },
@@ -112,6 +123,8 @@ export function generateDemoSignals(options: DemoOptions): DemoResult {
   if (Number.isNaN(nowMs)) throw new RangeError('无法读取数据层时钟')
 
   const queryOrigin = snapToGrid(options.origin.lat, options.origin.lng, ORIGIN_GRID_METERS)
+  // 引用的演示帖按原点所在城市（取不到按演示帖的缺省城市）；演示帖还没生成时引用读成 null（DATA §27.3）
+  const cityId = nearestCity(queryOrigin.lat, queryOrigin.lng)?.id ?? null
   const sliceDecks = new Map<SliceKey, { places: string[]; notes: string[] }>()
   for (const slice of SLICES) {
     const phrases = SLICE_PHRASES[slice.key]
@@ -127,7 +140,14 @@ export function generateDemoSignals(options: DemoOptions): DemoResult {
     const r = isFar ? farRng : rng
     // 远距离组名次从 0 重新数；文案牌组接在近距离组之后取，避免与近距离重复
     const farRank = Math.floor((i - count) / SLICES.length)
-    const tier = isFar ? (farRank < Math.ceil(farCount / SLICES.length / 2) ? 'city-a' : 'city-b') : tierFor(rng, sliceIndex, rank)
+    const source = !isFar && rank === 0 && sliceIndex < SOURCE_SIGNAL_COUNT ? demoPostSourceFor(cityId, slice) : null
+    const tier = isFar
+      ? farRank < Math.ceil(farCount / SLICES.length / 2)
+        ? 'city-a'
+        : 'city-b'
+      : source && sliceIndex === DEFAULT_SLICE_INDEX
+        ? 'lead'
+        : tierFor(rng, sliceIndex, rank)
     const phraseRank = isFar ? Math.ceil(count / SLICES.length) + farRank : rank
     const point = placePoint(r, queryOrigin, tier)
     const remainingMs = remainingFor(r, isFar ? farRank : rank)
@@ -141,12 +161,15 @@ export function generateDemoSignals(options: DemoOptions): DemoResult {
       lat: point.lat,
       lng: point.lng,
       placeLabel: deck.places[phraseRank % deck.places.length]!,
+      // 引用演示帖的那几条也用该切片的演示短语（设计审查 D）：用帖子标题会和访客自己转出的信号、广场卡片撞成两条一样的话，
+      // 关联只靠卡片上「来自一篇帖子」那一行
       note: deck.notes[phraseRank % deck.notes.length]!,
       need: r.int(needMin, needMax),
       ttlMinutes,
       isDemo: true,
       createdAt: new Date(expiresAtMs - ttlMinutes * MINUTE_MS).toISOString(),
       expiresAt: new Date(expiresAtMs).toISOString(),
+      sourcePostId: source?.postId ?? null,
     }
   })
   // 演示伙伴要以演示访客身份回应，回应要求已确认年满 18 岁；用同一时钟补上确认时刻

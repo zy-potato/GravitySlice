@@ -1,22 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { CloudOff, ImagePlus, Images } from 'lucide-react'
 import { toast } from 'sonner'
-import { DataError, data, type PostView } from '@/data'
+import { DataError, MAX_ACTIVE_SIGNALS, data, type PostView, type SliceKey } from '@/data'
+import { snapToGrid } from '@/lib/grid'
 import { findCity } from '@/lib/places'
 import { useDataMode } from '@/app/dataMode'
 import { storage } from '@/app/storage'
-import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import { persistPostConversions, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { PlazaFilters } from '@/app/plaza/PlazaFilters'
 import { PostComposer } from '@/app/plaza/PostComposer'
 import { PostFeed, PostFeedSkeleton } from '@/app/plaza/PostCard'
-import { listKey, plazaSession, syncDemoPosts, type PlazaFilters as Filters } from '@/app/plaza/plazaSession'
+import {
+  demoPostCityOf,
+  listKey,
+  plazaSession,
+  syncDemoPosts,
+  type PlazaFilters as Filters,
+} from '@/app/plaza/plazaSession'
 import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
+import { noteOf, planSignalFromPost, sliceGateOf } from '@/app/shell/postSignal'
 import { useShell } from '@/app/shell/ShellContext'
+import { signalsOf } from '@/app/shell/useMySignals'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
 import { PageHeader } from '@/components/PageHeader'
 import { SwitchRow } from '@/components/SwitchRow'
 import { sliceMeta } from '@/components/slices'
+import { ACTION_TOAST_STYLE } from '@/components/toast-styles'
 
 type Feed = { status: 'loading' } | { status: 'error'; reason: string } | { status: 'ready'; items: PostView[] }
 
@@ -37,9 +48,12 @@ function cardOf(postId: string): HTMLElement | null {
  * 帖子与图片本轮只在本机（local 与 site 模式都是），site 模式页面上说明一句。
  */
 export function PlazaPage() {
-  const { visitorId, location } = useShell()
+  const { visitorId, location, mySignals, refreshMySignals, addMySignal, setSlice, composeFromPost } = useShell()
+  const navigate = useNavigate()
   const mode = useDataMode()
   const originCityId = location.origin?.city?.id ?? null
+  /** 演示帖按哪个城市建：与附近页同一套规则（demoPostCityOf），不用上面这个筛选缺省值 */
+  const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
 
   const [filters, setFilters] = useState<Filters>(
     () => plazaSession.filters ?? { cityId: originCityId, slice: null, sort: 'latest' },
@@ -64,6 +78,8 @@ export function PlazaPage() {
   const [reloadTick, setReloadTick] = useState(0)
   const [freshId, setFreshId] = useState<string | null>(null)
   const [composeOpen, setComposeOpen] = useState(false)
+  /** 打开发帖抽屉的时刻：「同时发起信号」按它判断哪些信号还在进行中（同发起抽屉，不订阅秒级时钟） */
+  const [composeOpenedAt, setComposeOpenedAt] = useState(0)
   /** 发布成功后关抽屉，焦点交给新帖子的卡片 */
   const focusAfterPublish = useRef<string | null>(null)
 
@@ -74,7 +90,7 @@ export function PlazaPage() {
     }, SLOW_MS)
     restoreLocalPostsOnce(visitorId)
       .then(() => {
-        syncDemoPosts(originCityId, demoHidden)
+        syncDemoPosts(demoCityId, demoHidden)
         return data.listPosts(visitorId, { cityId: filters.cityId, slice: filters.slice, sort: filters.sort })
       })
       .then(
@@ -92,7 +108,7 @@ export function PlazaPage() {
       alive = false
       clearTimeout(slow)
     }
-  }, [visitorId, originCityId, demoHidden, filters.cityId, filters.slice, filters.sort, key, reloadTick])
+  }, [visitorId, demoCityId, demoHidden, filters.cityId, filters.slice, filters.sort, key, reloadTick])
 
   // 从详情回来：滚回原来的位置，焦点回到点开的那张卡片（等外壳「换页回顶部」之后再做）
   const ready = feed.status === 'ready'
@@ -122,7 +138,10 @@ export function PlazaPage() {
   function openComposer() {
     // 手机上轻提示浮在底部，会盖住抽屉按钮
     toast.dismiss()
+    setComposeOpenedAt(Date.now())
     setComposeOpen(true)
+    // 「同时发起信号」的置灰以数据层此刻为准（到期的已落为 expired）
+    void refreshMySignals()
   }
 
   const rememberOpened = useCallback((postId: string) => {
@@ -137,7 +156,58 @@ export function PlazaPage() {
   }, [])
   const { toggleLike } = usePostToggles(visitorId, patchPost)
 
-  function handlePublished(post: PostView, { savedLocally }: { savedLocally: boolean }) {
+  /**
+   * 「同时发起信号」（DATA §27.5）：帖子已经发出去了，再按这篇发信号（发起人是作者；地点是帖子附的内置地点，没附用当前发出位置）。
+   * 两个都成功：轻提示「帖子和信号都发出了」+「去看看」（不自动跳转）；信号没发出：帖子照发，轻提示原因 +「去发起」（按该帖预填的抽屉）
+   */
+  async function emitAlong(post: PostView, slice: SliceKey, savedLocally: boolean) {
+    const plan = planSignalFromPost(post, location.origin)
+    const point = snapToGrid(plan.place.point.lat, plan.place.point.lng, 200)
+    const localNote = savedLocally ? undefined : '帖子这台设备没存下来，刷新后就没了'
+    try {
+      const signal = await data.emitSignal(visitorId, {
+        slice,
+        lat: point.lat,
+        lng: point.lng,
+        placeLabel: plan.placeLabel,
+        note: noteOf(plan.note, slice),
+        need: 1,
+        ttlMinutes: 30,
+        sourcePostId: post.id,
+      })
+      addMySignal(signal)
+      void persistPostConversions(visitorId)
+      toast('帖子和信号都发出了', {
+        id: 'post-published',
+        description: localNote,
+        duration: 6000,
+        style: { ...ACTION_TOAST_STYLE, ...(localNote ? { borderRadius: 'var(--radius-card)' } : null) },
+        classNames: { description: 'text-xs! text-text-secondary!' },
+        action: {
+          label: '去看看',
+          onClick: () => {
+            setSlice(slice)
+            navigate('/')
+          },
+        },
+      })
+    } catch (error) {
+      toast(`帖子已发出，信号没发出：${reasonOf(error)}`, {
+        id: 'post-published',
+        description: localNote,
+        duration: 8000,
+        // 原因长，多半折成两行：用卡片圆角
+        style: { ...ACTION_TOAST_STYLE, borderRadius: 'var(--radius-card)' },
+        classNames: { description: 'text-xs! text-text-secondary!' },
+        action: { label: '去发起', onClick: () => composeFromPost(post) },
+      })
+    }
+  }
+
+  function handlePublished(
+    post: PostView,
+    { savedLocally, withSignal }: { savedLocally: boolean; withSignal: boolean },
+  ) {
     // 自己的帖子要马上看得到：筛选挡住它就放宽，排序回到最新，回到顶部
     const next: Filters = { ...filters, sort: 'latest' }
     if (next.cityId !== null && post.cityId !== next.cityId) {
@@ -151,6 +221,10 @@ export function PlazaPage() {
     focusAfterPublish.current = post.id
     setComposeOpen(false)
     window.scrollTo(0, 0)
+    if (withSignal && post.slice) {
+      void emitAlong(post, post.slice, savedLocally)
+      return
+    }
     toast(savedLocally ? '帖子发好了' : '帖子发好了，但这台设备没存下来，刷新后就没了', { id: 'post-published' })
   }
 
@@ -179,7 +253,7 @@ export function PlazaPage() {
           </p>
         ) : (
           <p data-testid="plaza-intro" className="mb-4 text-xs text-text-secondary text-pretty">
-            附近的人在分享什么。想一起做，就去「附近」发信号。
+            附近的人在分享什么。看到想一起做的，点进去「转成信号」。
           </p>
         )}
 
@@ -271,6 +345,11 @@ export function PlazaPage() {
         visitorId={visitorId}
         defaultCityId={originCityId}
         onPublished={handlePublished}
+        signalGate={(key) => sliceGateOf(key, signalsOf(mySignals), composeOpenedAt, MAX_ACTIVE_SIGNALS)}
+        signalPreview={(draft) => {
+          const plan = planSignalFromPost({ id: '', ...draft }, location.origin)
+          return { note: noteOf(plan.note, draft.slice), placeLabel: plan.placeLabel }
+        }}
         closeFocusTarget={() => {
           const id = focusAfterPublish.current
           focusAfterPublish.current = null

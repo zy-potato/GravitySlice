@@ -1,5 +1,7 @@
 import type { PostView, SliceKey } from '@/data'
 import { clearDemoPosts, ensureDemoPosts } from '@/demo'
+import { snapToGrid } from '@/lib/grid'
+import { nearestCity } from '@/lib/places'
 
 /**
  * 广场的会话内记忆（只在内存，刷新即清）：筛选条件、上一次的列表、从哪张卡片点进详情。
@@ -40,4 +42,24 @@ export function listKey(filters: PlazaFilters, demoHidden: boolean): string {
 export function syncDemoPosts(cityId: string | null, hidden: boolean): void {
   if (hidden) clearDemoPosts()
   else ensureDemoPosts({ cityId })
+}
+
+/**
+ * 演示帖建在哪个城市（DATA §27.3）：与数据层生成引用演示帖的演示信号同一套规则——原点吸附 100m 后 nearestCity，
+ * 取不到按上海。附近页、广场、详情页都用它，三处建出的演示帖一致：从信号点进原帖不会因为城市分界线附近
+ * 两边算出不同城市、详情页重建演示帖而显示「帖子不存在」（code 审查 S-2）。
+ * 广场「同城」筛选的缺省值另用 origin.city，不受影响。
+ */
+export function demoPostCityOf(origin: { lat: number; lng: number }): string {
+  const point = snapToGrid(origin.lat, origin.lng, 100)
+  return nearestCity(point.lat, point.lng)?.id ?? 'sh'
+}
+
+/**
+ * 附近页同步演示数据时顺带建演示帖（DATA §27.3）：引用演示帖的演示信号要读得到原帖。
+ * 用户在广场改过城市就不动（plazaSession.cityTouched），引用可能读成 null，可接受。
+ */
+export function syncDemoPostsForNearby(origin: { lat: number; lng: number }, hidden: boolean): void {
+  if (plazaSession.cityTouched) return
+  syncDemoPosts(demoPostCityOf(origin), hidden)
 }

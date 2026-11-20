@@ -6,6 +6,9 @@ import { DataError, data, type NearbySignal, type RadiusMeters, type ResponseSta
 import { DEFAULT_PLACE } from '@/lib/location'
 import { placeDisplayName } from '@/lib/places'
 import { storage } from '@/app/storage'
+import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import { syncDemoPostsForNearby } from '@/app/plaza/plazaSession'
+import { postPath } from '@/app/plaza/postLayout'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
 import { createNearbyFeed, type FeedState, type NearbyFeed } from '@/app/nearby/nearbyFeed'
 import { PINNED_TITLE_ID, locationLabelOf, meetPath, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
@@ -60,6 +63,18 @@ function myResponseOf(signal: NearbySignal, marks: ReadonlyMap<string, JoinMark>
   return mark && ticket <= mark.after ? mark.status : signal.myResponse
 }
 
+/** 附近页查询前等本机恢复的上限（code 审查 S-3） */
+const RESTORE_WAIT_MS = 500
+
+/** 等 promise 完成，最多等 ms 毫秒；先完成的一方收掉定时器。promise 自身不会失败（restoreLocalPostsOnce 吞掉错误） */
+function waitAtMost(promise: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms)
+  })
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
+
 /**
  * 附近（`/`，原「引力广场」）：切片栏 + 半径 + 附近信号列表。
  * 原点与半径来自外壳（ShellContext），与电脑右栏的位置卡共用同一份；选位置抽屉也由外壳持有。
@@ -71,7 +86,18 @@ export function NearbyPage() {
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
   const [bannerClosed, setBannerClosed] = useState(storage.getDemoBannerClosed)
 
-  const [feed] = useState(() => createNearbyFeed((reason) => toast.error(reason, { id: 'nearby-error' })))
+  // 查询前先等本机帖子记录恢复，再按原点城市顺带建演示帖（DATA §27.3）：引用演示帖的信号读得到原帖。
+  // 恢复最多等约 500ms（code 审查 S-3）：IndexedDB 卡住时第一屏信号不被拖住，先照常查询；
+  // 恢复做完后的下一次轮询补上引用与举报隐藏。过期结果仍由 feed 的 ticket / active 检查丢弃
+  const [feed] = useState(() =>
+    createNearbyFeed(
+      (reason) => toast.error(reason, { id: 'nearby-error' }),
+      async ({ visitorId: id, origin: point, demoHidden: hidden }) => {
+        await waitAtMost(restoreLocalPostsOnce(id), RESTORE_WAIT_MS)
+        syncDemoPostsForNearby(point, hidden)
+      },
+    ),
+  )
   const feedState = useSyncExternalStore(feed.subscribe, feed.getSnapshot)
   const { marks, joining, join, announcement } = useJoin(visitorId, feed, feedState)
   const freshBuddy = useBuddySignalAlerts(feedState)
@@ -246,6 +272,7 @@ function MyPinnedSignal({ slice }: { slice: SliceKey }) {
             statusText={responseSummary(responsesFor(responses, mine), mine.responseCount)}
             showSlice={false}
             signalId={mine.id}
+            sourceHref={mine.sourcePostId ? postPath(mine.sourcePostId) : null}
             onEnd={() => endSignal(mine.id)}
           >
             <SignalResponders signal={mine} />
@@ -544,6 +571,7 @@ const SignalRow = memo(function SignalRow({ signal, myResponse, joining, onJoin,
       expiresAt={signal.expiresAt}
       demo={signal.isDemo}
       buddy={signal.initiatorIsBuddy ? signal.initiator : null}
+      sourceHref={signal.sourcePostId ? postPath(signal.sourcePostId) : null}
       fresh={fresh}
       onMore={onMore ? () => onMore(signal) : undefined}
     />

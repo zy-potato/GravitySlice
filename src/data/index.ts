@@ -11,6 +11,7 @@ import {
   type StoredComment,
   type StoredComments,
   type StoredPost,
+  type StoredPostConversion,
   type StoredPostMarks,
 } from './store'
 
@@ -223,4 +224,34 @@ export function restoreLocalComments(visitorId: string, stored: StoredComments):
 export function exportLocalComments(visitorId: string): StoredComments {
   if (store.getVisitor(visitorId) === null) return { mine: [], hidden: [] }
   return store.exportComments(visitorId)
+}
+
+/** 转换记录最多恢复几条（DATA §27.2） */
+const RESTORED_CONVERSIONS_MAX = 500
+
+/**
+ * 刷新后把本机保留的本人转换记录恢复进本机 store（DATA §27.2），在 restoreLocalPostMarks 之后调。
+ * 先截到最多 RESTORED_CONVERSIONS_MAX 条再逐条校验（postId、signalId 为不超过 64 位的非空字符串，at 是严格 ISO 且不晚于当前 24 小时以上），
+ * 单条不合规只丢那条；幂等（同 signalId 只收一次，已有的保持原样）；帖子此刻不存在的也收下（演示帖稍后才生成）。
+ * 访客在本机 store 里不存在时什么都不做。信号本身不恢复，只恢复「已促成 N 个信号」的计数依据
+ */
+export function restoreLocalPostConversions(visitorId: string, records: StoredPostConversion[]): void {
+  if (store.getVisitor(visitorId) === null) return
+  if (!Array.isArray(records)) return
+  const seen = new Set<string>()
+  const accepted: StoredPostConversion[] = []
+  for (const entry of (records as unknown[]).slice(0, RESTORED_CONVERSIONS_MAX)) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const { postId, signalId, at } = entry as { postId?: unknown; signalId?: unknown; at?: unknown }
+    if (!isMarkedPostId(postId) || !isMarkedPostId(signalId) || !isRestorableCreatedAt(at) || seen.has(signalId)) continue
+    seen.add(signalId)
+    accepted.push({ postId, signalId, at })
+  }
+  store.importPostConversions(visitorId, accepted)
+}
+
+/** 导出本人的转换记录（按 at 降序），前端存到本机（DATA §27.2）；访客不存在时为空 */
+export function exportLocalPostConversions(visitorId: string): StoredPostConversion[] {
+  if (store.getVisitor(visitorId) === null) return []
+  return store.exportPostConversions(visitorId)
 }

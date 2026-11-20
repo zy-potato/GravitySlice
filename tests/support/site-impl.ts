@@ -211,7 +211,8 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
   /** 与 src/data createSiteApi 一致（DATA §16.1、§16.2）：站点返回补 remaining = need，发起人与访客补 isDemo: false */
   const asSignal = (raw: unknown): never => {
     const sv = raw as { need: number; remaining?: number; initiator: object; myResponse?: unknown }
-    return { ...sv, remaining: sv.remaining ?? sv.need, myResponse: sv.myResponse ?? null, initiator: { ...sv.initiator, isDemo: false } } as never
+    // 站点信号不带引用（DATA §27.4）：sourcePostId 一律 null
+    return { ...sv, remaining: sv.remaining ?? sv.need, myResponse: sv.myResponse ?? null, sourcePostId: null, initiator: { ...sv.initiator, isDemo: false } } as never
   }
   const asVisitor = (raw: unknown): Visitor => ({ ...(raw as Visitor), isDemo: false })
 
@@ -252,7 +253,8 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
       return out.items.map(asSignal)
     },
     async emitSignal(visitorId, input: EmitSignalInput) {
-      const { isDemo: _ignored, ...body } = input
+      // 帖子 id 不进站点请求（DATA §27.4）：与真实 createSiteApi 一致，去掉 sourcePostId
+      const { isDemo: _ignored, sourcePostId: _dropped, ...body } = input
       return asSignal(await unwrap(await raw('POST', '/api/signals', { identity: need(visitorId), body })))
     },
     async collapseSignal(visitorId, signalId) {

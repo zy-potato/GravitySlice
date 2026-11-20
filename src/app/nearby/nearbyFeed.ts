@@ -47,8 +47,15 @@ function sameParams(a: FeedParams, b: FeedParams) {
  * 迟到的结果一律丢弃。换查询时先保留旧列表、结果到了再整体替换（local 模式几乎同步，不闪骨架）；
  * 约 300ms 还没到（站点模式）就先换成骨架。同一查询的定时刷新失败不清空已有列表。
  */
-/** onError 只在「后台刷新失败、保留旧列表」时调用，供界面弹轻提示 */
-export function createNearbyFeed(onError: (reason: string) => void) {
+/**
+ * onError 只在「后台刷新失败、保留旧列表」时调用，供界面弹轻提示。
+ * prepare：每次查询前、演示信号同步之后等它一下（附近页用它恢复本机帖子记录并顺带建演示帖，DATA §27.3），
+ * 第一批结果里引用演示帖的信号就带着「来自一篇帖子」，不会晚一拍再撑高一行
+ */
+export function createNearbyFeed(
+  onError: (reason: string) => void,
+  prepare?: (params: FeedParams & { origin: GridPoint }) => Promise<void>,
+) {
   const simulate = readSimulate()
   const listeners = new Set<() => void>()
   let state: FeedState = { status: 'loading' }
@@ -81,6 +88,8 @@ export function createNearbyFeed(onError: (reason: string) => void) {
     try {
       if (simulate === 'error') throw new DataError('网络开小差了，请稍后重试')
       syncDemo(origin, current.demoHidden)
+      if (prepare) await prepare({ ...current, origin })
+      if (ticket !== seq || !active) return
       const signals = await data.getNearbySignals(current.visitorId, {
         slice: current.slice,
         origin,

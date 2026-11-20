@@ -1756,3 +1756,106 @@ exportLocalComments(visitorId: string): StoredComments
 - **本机保留**（frontend，`localPosts.ts`、`storage.ts`）：键 `gs.comments.<visitorId>`；恢复顺序 帖子 → 标记 → 评论；恢复生效前不写本机；发、删、举报评论与删帖成功后各存一次。
 - **界面与契约的出入（design 复审同意）**：≥1024 整个右栏换成评论区（区头与中栏页头、输入区与操作条对齐，列表单独滚动），详情页不显示「位置与玩法」；<1024 评论区在正文之后，写评论时底部输入区替换操作条，区头下的入口换成一行不可点的说明（「正在写评论 / 正在回复 某代号，在下方输入」），失焦约 150ms 换回；回车直接发送；满 180 字才显示计数；加载更多、展开回复后焦点移到新内容第一条；自己的评论标「我」、帖子作者标「作者」（前端比较 id，不改契约）；回复对象消失而草稿非空时提示一次「你回复的那条已经不在了」，再发送即为一级评论；右栏有只对键盘可见的「写评论」跳转。
 - **登记不改**：本人挂在已被举报或拉黑的一级评论下的回复，本人看不到、别人看得到、界面上删不掉（code S-2，M3.5-4 定：「我的」里列出本人评论，或举报时提示）；清单外的看不见字符、空格、组合附加符、繁体仍能拆开敏感词（code L-1，并入 §25.4 L-3a，M3.5-4）；恢复的评论时间可以在未来 24 小时内并计入频控（L-2，自伤）；`commentCount` 每帖遍历全部评论（L-3，M3.5-4 前建索引）；挂起或看不见的本人评论会一直导出并占额度（L-4）；恢复前没有先截数组长度（L-5）；删一级评论的确认文案里的回复数只数本人看得见的（F-3）；`useMinuteNow` 首帧可能用旧时间、页面隐藏时定时器仍跑（F-1）；输入框没有硬上限（F-2）；「发送返回 not_found 且正在回复」只有间接覆盖，竞态留给 M3.5-4 站点用例。F-1、F-2、F-3、L-2、L-4、L-5 进 M4-1。
+
+## 27. M3.5-3c 接口契约：转成信号（local）（2026-11-20，负责人）
+
+> 范围：CHANGES 变更 7。详情页「转成信号」预填发起抽屉、发帖时「同时发起信号」、信号带原帖引用、帖子「已促成 N 个信号」。
+> 用户 2026-11-20 定：site 模式能转、能发，但信号不带引用、计数不加（引用与计数随帖子上站点放 M3.5-4c，本轮不改 sites/）；计数累计（含已结束、已到期的信号），刷新后不丢；同时发起时信号发不出去，帖子照发，轻提示带「去发起」补发；附近列表放 2–3 条引用演示帖的演示信号。
+> **不做**：站点表、路由与站点里的引用和计数（M3.5-4c）；用大模型推荐切片或改写邀约（赛后）；信号本身刷新后保留（M4-1）；高德搜到的帖子地点（M3.5-4b）；M4-1 遗留项；不发布站点、不 push。
+
+### 27.1 类型与接口（backend；同步进 §2 的 `DataStore` 与 §11.1 的 `DataApi`）
+
+```ts
+// EmitSignalInput 增加
+sourcePostId?: string | null     // 引用的帖子；缺省或 null = 不引用
+
+// SignalView（及 NearbySignal）增加
+sourcePostId: string | null      // 只在原帖此刻对查看者可见时给出，否则 null（见下）
+
+// PostView 增加
+signalCount: number              // 「已促成 N 个信号」
+
+// 纯函数，src/data 导出（平台无关；界面与演示数据共用）
+interface SignalDraftFromPost {
+  slice: SliceKey | null         // 帖子的切片；null = 抽屉停在第 ① 步
+  note: string                   // 见下；'' = 由界面用该切片的第一条快捷短语
+  placeId: string | null         // 帖子附的内置地点 id；null = 用转换者当前位置
+  need: 1
+  ttlMinutes: 30
+}
+signalDraftFromPost(post: Pick<PostView, 'title' | 'text' | 'slice' | 'placeId'>): SignalDraftFromPost
+```
+
+- **`signalDraftFromPost` 的「一句话」**：帖子有标题就用标题，否则用正文第一个非空行；先按 `normalizePostText` 的口径去看不见的字符，换行与连续空白并成一个空格，去首尾空白，再按发信号 `note` 的计数口径截到 40 字，不把组合表情、代理对切开（宁可少一个字）。截完为空返回 `''`。不过敏感词（发出时 `emitSignal` 自己会查）。
+- **`emitSignal` 带 `sourcePostId`**：
+  - 引用的帖子此刻存在且对发起人可见（`canSeePost`）→ 信号记下这个 id，并登记一条「转换记录」`{ postId, signalId, visitorId, at }`。
+  - 不存在、不可见、或是空串 → **照常发出信号，只是不带引用**（返回的 `sourcePostId` 为 `null`），不报错。长度超 64 或不是字符串 → `invalid_input` `内容有误，换一个再试`（不带 `field`，界面归到第 ③ 步底部）。
+  - 其余校验与限制完全不变：每切片 1 条、合计 `MAX_ACTIVE_SIGNALS`、敏感词、坐标吸附、频控。引用不放宽任何一条。
+- **`SignalView.sourcePostId`** 在每次读取时按查看者计算：信号带引用且原帖此刻存在、对查看者可见 → 给出 id；原帖已删除、被举报隐藏、与作者任一方向拉黑、演示帖已清掉（换城市或隐藏演示数据）→ `null`。`getNearbySignals`、`getSignal`、`listMySignals` 都按这个口径算。
+- **`PostView.signalCount`** = 预置值（演示帖的种子值，自己发的为 0）+ 引用过这篇帖子的**真实访客**信号数（按信号 id 去重，含已结束、已到期的）。演示信号的引用不计入（演示帖的预置值已经代表了它）。计数是总数，不暴露是谁转的；被拉黑的人转出的信号照常计入。
+- **删帖**：`deletePost` 连带删掉这篇帖子的转换记录；已发出的信号不受影响，其 `sourcePostId` 随即读成 `null`。
+- **`prune`**：真实访客的转换记录保留（同 §25.1 的保留口径）；演示访客的清掉。
+- **红线**：新增字段都不含坐标；`ViewsContainNoCoordinates` 照常覆盖 `SignalView`、`PostView`。帖子 id 不进站点请求（见 §27.4）。
+
+### 27.2 本机保留（backend 提供恢复入口，frontend 负责存取）
+
+```ts
+interface StoredPostConversion { postId: string; signalId: string; at: string }
+restoreLocalPostConversions(visitorId: string, records: StoredPostConversion[]): void
+exportLocalPostConversions(visitorId: string): StoredPostConversion[]
+```
+
+- 只导出、只恢复本人（`visitorId`）的转换记录。信号本身刷新后不保留（M4-1），但计数靠这份记录保留下来。
+- `restoreLocalPostConversions`：幂等（同 `signalId` 只收一次）；逐条校验（`postId`、`signalId` 非空且不超过 64 位，`at` 是严格 ISO 且不晚于当前 24 小时以上），单条不合规只丢那条；先截到最多 500 条再校验；帖子此刻不存在的也收下（演示帖稍后才生成）。访客在本机不存在时什么都不做。
+- 前端：键 `gs.postConversions.<visitorId>`；恢复顺序在 `restoreLocalPostMarks` 之后、评论之前或之后都可以；恢复生效前不写本机；每次带引用的 `emitSignal` 成功、删帖成功后各存一次。
+
+### 27.3 演示数据（backend，`src/demo`）
+
+- **演示帖**：`ensureDemoPosts` 给每条帖子一个 `signalCount` 种子值：有切片的帖子 0–12，至少 3 条 ≥ 1，至少 1 条为 0（用来看「没有计数时不显示」）；不关联切片的帖子为 0。
+- **引用演示帖的演示信号**：`generateDemoSignals` 生成的演示信号里，有 2–3 条带 `sourcePostId`，指向原点所在城市（`nearestCity`，取不到按缺省城市）的演示帖 `demo-p-<cityId>-<i>`，切片与那篇帖子一致，「一句话」用该切片的演示短语（同切片按名次取、不重复；2026-11-21 design D 修订，原为从帖子得出）。其中至少 1 条在缺省切片里，且排在该切片附近列表的前 3 条内。这些信号照旧 `isDemo: true` 并显示「演示」。
+- 演示帖还没生成（例如没进过广场）时这些引用读成 `null`。前端在附近页同步演示数据时，**如果广场的城市还没被用户改过**，顺带按原点城市调一次 `ensureDemoPosts`（与广场缺省城市一致，不会和广场打架）；用户改过广场城市就不动，引用可能读成 `null`，可接受。
+
+### 27.4 site 模式（本轮）
+
+- 站点适配器的 `emitSignal` 发往站点时**去掉 `sourcePostId`**，帖子 id 不进任何站点请求；站点返回的信号 `sourcePostId` 一律为 `null`；不登记转换记录，计数不加。
+- 本机演示信号（含引用演示帖的那几条）在 site 模式下照常合并显示，引用口径同 §27.1。
+- `signalDraftFromPost` 与预填在 site 模式下照常可用。界面不需要额外说明（帖子本来就有「暂时只存在这台设备上」的说明）。
+- 契约套件里「带引用的信号读回 `sourcePostId`」「计数加 1」两条，对站点实现断言为 `null` 与不变（M3.5-4c 再改为与本机一致）。
+
+### 27.5 界面调用约定（frontend）
+
+- **详情页「转成信号」**：详情页的主按钮，任何人的帖子（含自己的、演示帖）都有。点了打开现有发起抽屉，按 `signalDraftFromPost` 预填：
+  - 有切片 → 直接到第 ③ 步（确认），切片、一句话、地点、缺 1 人、30 分钟都已填好，可回上一步改。没有切片 → 停在第 ① 步，选了切片后跳到第 ③ 步（仍然预填）。从点按钮到发出：有切片 2 步，没切片 3 步。
+  - 地点：`placeId` 对应的内置地点；`null` 时用转换者当前的发出位置（与平时打开抽屉的缺省一致）。
+  - 该切片已有进行中信号或已满 3 条：沿用抽屉现有的拦截与说明，不另做。
+  - 抽屉里能看出这是「来自一篇帖子」（一行小字或标签，前端定），发出时带 `sourcePostId`。
+  - 发出成功沿用现有行为（关抽屉、去附近页该切片、置顶卡片出现），置顶卡片上就能看到「来自一篇帖子」。
+- **发帖「同时发起信号」开关**：默认关；没选切片时置灰并说明「选个切片才能同时发信号」；该切片已有进行中信号或已满 3 条时置灰并说明原因（按「我的信号」现有数据判断）。打开后显示一行将要发出的摘要（切片 · 一句话 · 地点 · 缺 1 人 · 30 分钟）。发帖成功后用同一套规则（发起人就是作者，地点是帖子附的内置地点，没附就用作者当前的发出位置）调 `emitSignal`，带新帖 id。
+  - 两个都成功：轻提示「帖子和信号都发出了」，附「去看看」到附近页该切片；不自动跳转。
+  - 信号失败：帖子照发，轻提示「帖子已发出，信号没发出：<原因>」，附「去发起」，打开按该帖预填的抽屉。
+- **信号卡片「来自一篇帖子」**：附近列表卡片、「我的信号」置顶卡片在 `sourcePostId` 非空时显示一行「来自一篇帖子」，点了进 `/plaza/<sourcePostId>`；不影响卡片原有的点击区域与「举手」等按钮（嵌套可点区域要可用键盘单独聚焦）。`null` 时什么都不显示。
+- **「已促成 N 个信号」**：详情页在 `signalCount ≥ 1` 时显示，0 不显示；放在「转成信号」按钮附近或元信息里，前端定。转出一条后回到这篇帖子，数字已加 1。
+- **本机保留**：按 §27.2 存取。
+- DESIGN.md 补条目：「转成信号」主按钮、来自帖子的标记、同时发起开关与摘要、已促成计数。
+
+### 27.6 实现登记（2026-11-20，交付后负责人确认）
+
+- **导出**（`src/data`）：类型 `StoredPostConversion`、`SignalDraftFromPost`、`MemoryStorePostConversions`（内存实现专属：`exportPostConversions`、`importPostConversions`）；常量 `SIGNAL_NOTE_MAX = 40`（emitSignal、seed、`signalDraftFromPost` 共用的 note 上限）、`SOURCE_POST_ID_MAX = 64`；函数 `signalDraftFromPost`、`normalizeSourcePostId`（引用的结构校验，内存实现与站点适配器共用）、`restoreLocalPostConversions`、`exportLocalPostConversions`。`EmitSignalInput.sourcePostId?`、`SeedSignalInput.sourcePostId?`、`SeedPostInput.signalCount?`、`SignalView.sourcePostId`（`NearbySignal` 随之继承）、`PostView.signalCount`。`DataStore` 没有新增方法，`DataApi` 方法数不变（仍 35）。`src/demo` 导出 `demoPostSourceFor(cityId, slice)` 与类型 `DemoPostSource`。`ViewsContainNoCoordinates` 加入 `StoredPostConversion`。
+- **`emitSignal` 校验顺序**：访客与年龄 → 地标、一句话、切片、坐标、人数、有效期（带 field）→ 引用结构（非字符串或超 64 → `invalid_input` `内容有误，换一个再试`，不带 field）→ 每切片 1 条 / 合计上限（conflict）。引用解析：`null`、缺省、空串、帖子不存在、对发起人不可见（`canSeePost`）一律照发、`sourcePostId: null`、不登记。成功且带引用时登记 `{ postId, signalId, visitorId, at = 信号 createdAt }`。
+- **`SignalView.sourcePostId`**：在 `toView` 里按查看者走 `canSeePost`；`getNearbySignals`、`getSignal` 用传入的查看者，`listMySignals`、`emitSignal`、`seed` 的返回按发起人本人算。原帖已删、举报隐藏（本人举报或 3 人）、任一方向拉黑、演示帖已清 → `null`；演示帖同 id 重建后引用恢复。
+- **`signalCount`** = `Post.signalCount`（预置）+ 该帖转换记录里发起人不是演示访客的条数。记录按 `signalId` 唯一（Map），另有按帖子的索引，读一篇帖子不扫全部记录。信号收起、到期、被拉黑都不影响计数。
+- **演示信号不计入（code S-1 修正）**：`emitSignal` 只在信号非演示（`isDemo` 为假）时登记转换记录，与 seed 一致；`signalCountOf` 只计发起人在本机存在且 `isDemo === false` 的记录（查不到的访客不计），与 seed、`keeps` 同口径。
+- **`seed` 的信号**：`sourcePostId` 只做结构校验、原样记下（不查帖子）；信号非演示且发起人是非演示访客时同时登记转换记录（方便测试造「已结束 / 到期」的转换），演示信号不登记。
+- **删帖**：`dropPostMarks` 连带删该帖全部转换记录；信号上的 `sourcePostId` 原样保留，读成 `null`。
+- **`prune`**：被移除访客的记录清掉；涉及被清帖子或被清信号的记录，发起人不是真实访客（同 §25.4 的 `keeps`）的清掉，真实访客的保留。
+- **恢复与导出**：`restoreLocalPostConversions` 入参不是数组直接忽略；先 `slice(0, 500)` 再逐条校验（`postId`、`signalId` 为 1–64 位字符串，`at` 同 §25.2 的严格 ISO 与 24 小时上限），同批内同 `signalId` 只收第一条，库里已有的 `signalId` 保持原样。`signalId` 不拦 `demo-` 前缀（只影响本机计数，同 §25.4 L-7 的口径）。导出按 `at` 降序、同刻按 `signalId`。
+- **`signalDraftFromPost`**：标题规整后非空就用标题，否则把正文去看不见的字符后按换行（`\r\n`、`\r`、`\n`、U+2028、U+2029、U+0085）切开，取第一个去掉表情用字符后非空的行；空白并一、去首尾空白；超过 40 码点时按字素簇截（有 `Intl.Segmenter` 用它，没有时用正则近似：区域指示符成对、基字符带组合附标 / 变体选择符 / 肤色修饰 / 标签字符、经零宽连接符相连的算一个），截完再去尾部空白。`slice` 不在 `SLICES` 里按 `null`；`placeId` 空串按 `null`（不查内置地点表，界面按 id 找不到时用当前位置）。入参不是对象时返回全空预填。
+- **设计审查 A-4、D 修正（2026-11-21）**：`signalDraftFromPost` 截短时去掉结尾的空白、`，、；：,;:`、开引号与开括号（`（(【[「『“‘《〈{〔`）、连接号（`—–-`），收尾标点与表情不动，没截短的原样保留；引用演示帖的演示信号一句话改用该切片的演示短语（与同切片其他演示信号按名次取、互不重复），不再用帖子标题，下文「一句话用 `signalDraftFromPost` 得出」作废；引用条数、档位与「缺省切片前 3」不变。
+- **演示**：
+  - 演示帖种子（下标 → 值）：0→6、1→2、2→9、3→1、4→12、5→3、6→0、7→4、8→0、12→1、13→0、14→5、16→7、17→2、18→3；不关联切片的 9、10、11、15、19 为 0。
+  - `generateDemoSignals`：原点（吸附 100m 后）`nearestCity` 取城市，取不到按 `sh`；「下楼放风」「咖啡」「饭搭子」三个切片第 0 名那条各引用一篇本城演示帖（下标 16「傍晚绕了一圈」、0「下班后的咖啡店」、2「深夜面馆续命」，种子都 ≥ 1），一句话用该切片的演示短语（2026-11-21 design D 修订）。「下楼放风」那条放在新增的 `lead` 档（目标 150–270m、验收 110–290m，落在 ~200m 档位），附近列表里至多排在同切片另一条近距离信号之后：300 个原点 × 4 个半径实测最差第 2 位。`count` 小于 3 时只有前 `count` 个切片带引用。`basketball` 也登记了来源帖（下标 4），当前不用。
+  - 改了「下楼放风」第 0 名的落点档位，随机流随之变化，演示信号的具体位置与文案与之前不同（仍确定性、仍满足 §9.3 分布）。
+- **站点适配器**：`emitSignal` 先做与本机相同的引用结构校验（坏的照样 `invalid_input`），然后请求体里不带 `sourcePostId`；`fromSite` 把站点信号的 `sourcePostId` 一律置 `null`（站点返回什么都不认）。本机演示信号照常合并，引用按本机口径。
+- **与契约的出入**：
+  - 站点适配器里引用的结构校验在坐标校验之后、站点其余字段校验之前；内存实现在全部字段校验之后。同时带坏引用和坏 note 时，两边报的错不同（本机报 note，站点报引用）。只有坏输入叠加时才会出现，未对齐。
+  - 测试用最小站点适配器（`tests/support/site-impl`）不经 `createSiteApi`，返回的信号没有 `sourcePostId` 字段（是 `undefined`，不是 `null`）。§27.4 的「站点实现读回 null」用例需要 qa 在该适配器里补 `sourcePostId: null`，或者断言改成「为空」；它的 `emitSignal` 把整个入参（含 `sourcePostId`）转给路由，路由不认这个字段、照常发出，但要断言「帖子 id 不进站点请求」得用真实 `createSiteApi` 那一份。

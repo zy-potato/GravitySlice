@@ -5,6 +5,7 @@ import {
   DataError,
   NEARBY_LIMIT,
   compareNearby,
+  normalizeSourcePostId,
   type BuddyState,
   type BuddyView,
   type EmitField,
@@ -221,8 +222,15 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
   /** 站点访客都是真实访客：isDemo 恒为 false，站点表不存这一列（DATA §16.2） */
   const realVisitor = <T extends VisitorPublic>(visitor: T): T => ({ ...visitor, isDemo: false })
 
-  /** 站点返回的信号已带 myResponse、remaining、responseCount、initiatorIsBuddy（DATA §17.5、§18.6）；发起人强制 isDemo: false */
-  const fromSite = <T extends SignalView>(signal: T): T => ({ ...signal, initiator: realVisitor(signal.initiator) })
+  /**
+   * 站点返回的信号已带 myResponse、remaining、responseCount、initiatorIsBuddy（DATA §17.5、§18.6）；发起人强制 isDemo: false。
+   * 站点信号不带引用（DATA §27.4，M3.5-4c 前）：sourcePostId 一律 null，站点返回什么都不认
+   */
+  const fromSite = <T extends SignalView>(signal: T): T => ({
+    ...signal,
+    initiator: realVisitor(signal.initiator),
+    sourcePostId: null,
+  })
 
   /** 站点房间的对方是真实访客（DATA §17.6）；met/myWish/isBuddy 用站点值（DATA §18.6） */
   const roomFromSite = (room: MeetRoomView): MeetRoomView => ({ ...room, isDemo: false, peer: realVisitor(room.peer) })
@@ -318,6 +326,8 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     async emitSignal(visitorId, input) {
       // 发出位置先吸附 200m 再进请求体；isDemo 不上传（演示数据只在本机）
       if (!validLatLng(input.lat, input.lng)) throw new DataError(REASON.badLocation, 'invalid_input', 'place')
+      // 引用只做与本机一致的结构校验，随后丢掉：帖子 id 不进任何站点请求，不登记转换记录（DATA §27.4）
+      normalizeSourcePostId(input.sourcePostId)
       const at = snapToGrid(input.lat, input.lng, SIGNAL_GRID_METERS)
       const body = {
         slice: input.slice,

@@ -24,6 +24,8 @@ export const ALLOWED_KEYS = [
   'gs.demoHidden',
   'gs.demoBannerClosed',
   'gs.recentPlaces',
+  // 以「.」结尾的是前缀：转成信号的转换记录（DATA §27.2）存在 gs.postConversions.<visitorId>，只含 postId、signalId、at
+  'gs.postConversions.',
 ] as const
 
 /** 每个用例自动收集 console error / pageerror，结束时断言为空 */
@@ -153,7 +155,10 @@ export async function rowTexts(page: Page): Promise<{ message: string; landmark:
  */
 export async function assertPrivacy(page: Page, precise: { latitude: number; longitude: number } = PRECISE) {
   const ls = await readLocalStorage(page)
-  for (const key of Object.keys(ls)) expect(ALLOWED_KEYS as readonly string[], `多余的 localStorage 键 ${key}`).toContain(key)
+  for (const key of Object.keys(ls)) {
+    const allowed = ALLOWED_KEYS.some((k) => key === k || (k.endsWith('.') && key.startsWith(k)))
+    expect(allowed, `多余的 localStorage 键 ${key}`).toBe(true)
+  }
   expect(await page.evaluate(() => sessionStorage.length)).toBe(0)
   expect(await page.context().cookies()).toEqual([])
 
