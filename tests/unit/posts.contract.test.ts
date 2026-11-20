@@ -642,12 +642,16 @@ for (const impl of [memoryImpl(), siteImpl()]) {
         const created = await api.createPost(me, { text: 'x', images: [IMG], slice: 'meal', placeId: SH_PLACE.id })
         const got = await api.getPost(me, created.id)
         const page = await api.listPosts(me)
-        for (const value of [created, got, page]) {
+        const comment = await api.createComment(me, { postId: created.id, text: '评论' })
+        const reply = await api.createComment(me, { postId: created.id, text: '回复', replyToId: comment.id })
+        const commentPage = await api.listComments(me, created.id)
+        const replyPage = await api.listReplies(me, comment.id)
+        for (const value of [created, got, page, comment, reply, commentPage, replyPage]) {
           const keys = keysDeep(value)
           for (const k of COORD_KEYS) expect(keys.has(k), `出现字段 ${k}`).toBe(false)
         }
         expect(Object.keys(created).sort()).toEqual(
-          ['aspect', 'author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'liked', 'favorited', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text', 'title', 'video'].sort(),
+          ['aspect', 'author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'liked', 'favorited', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text', 'title', 'video', 'commentCount'].sort(),
         )
         expect(Object.keys(page).sort()).toEqual(['items', 'nextCursor'])
         expect(Object.keys(created.author).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])

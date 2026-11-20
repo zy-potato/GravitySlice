@@ -1,18 +1,31 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
+import { createPortal, flushSync } from 'react-dom'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft, CloudOff, FileQuestion, MapPin } from 'lucide-react'
 import { toast } from 'sonner'
 import { clsx as cx } from 'clsx'
-import { DataError, data, type PostView } from '@/data'
+import { DataError, data, type CommentView, type PostView } from '@/data'
 import { storage } from '@/app/storage'
-import { persistPostMarks, removeLocalPost, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import { CommentComposer } from '@/app/plaza/CommentComposer'
+import { persistComments, persistPostMarks, removeLocalPost, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { PostActionBar } from '@/app/plaza/PostActions'
 import { PostCarousel } from '@/app/plaza/PostCarousel'
-import { carouselWidth, firstLine, postPath, spokenDuration } from '@/app/plaza/postLayout'
+import { PostComments, type CommentHandlers } from '@/app/plaza/PostComments'
+import { carouselWidth, firstLine, postPath, spokenDuration, useDesktopLayout } from '@/app/plaza/postLayout'
 import { plazaSession, syncDemoPosts } from '@/app/plaza/plazaSession'
 import { TextCover } from '@/app/plaza/TextCover'
 import { PostVideoPlayer } from '@/app/plaza/PostVideoPlayer'
+import { commentDomId, useComments } from '@/app/plaza/useComments'
 import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
+import { useRailSlot } from '@/app/shell/railSlot'
 import { SafetyDrawer, type SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
@@ -182,6 +195,8 @@ export function PostDetailPage() {
         </div>
       ) : (
         <PostBody
+          // 换帖子时整段重挂：评论列表、草稿、回复对象都从头来
+          key={detail.post.id}
           post={detail.post}
           onPatch={patchPost}
           onDeleted={() => navigate('/plaza', { replace: true })}
@@ -230,6 +245,324 @@ function PostBody({
     visitorId: post.author.id,
     postId: post.id,
   }
+
+  // —— 评论区（DATA §26.3）——————————————————————————————————————————————
+  // <1024：评论区在正文之后，输入区写评论时换掉底部操作条；≥1024：整个评论区 portal 进右栏，输入区常驻右栏底部
+  const desktop = useDesktopLayout()
+  const railSlot = useRailSlot()
+  const inRail = desktop && railSlot !== null
+  const postKey = post.id
+  const onCount = useCallback(
+    (count: number) => onPatch(postKey, (p) => (p.commentCount === count ? p : { ...p, commentCount: count })),
+    [onPatch, postKey],
+  )
+  const comments = useComments(visitorId, post.id, onCount)
+  const [draft, setDraft] = useState('')
+  const [replyTo, setReplyTo] = useState<CommentView | null>(null)
+  const [sending, setSending] = useState(false)
+  const [inputError, setInputError] = useState<string | null>(null)
+  /** <1024：底部是输入区（true）还是操作条 */
+  const [composing, setComposing] = useState(false)
+  const [announcement, setAnnouncement] = useState('')
+  const [freshId, setFreshId] = useState<string | null>(null)
+  const [commentSafety, setCommentSafety] = useState<CommentView | null>(null)
+  const [commentSafetyOpen, setCommentSafetyOpen] = useState(false)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  /** 打开输入区的那个按钮：Esc 收起时焦点还给它。'entry' = 区头下的入口（写评论时它换成一行说明，收起后才回来） */
+  const openerRef = useRef<HTMLElement | 'entry' | null>(null)
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const sendingRef = useRef(false)
+  /** 一条评论被删掉或举报后，焦点交给它的下一条（没有就上一条，再没有给区头） */
+  const fallbackRef = useRef<HTMLElement | null>(null)
+
+  useEffect(
+    () => () => {
+      if (closeTimer.current) clearTimeout(closeTimer.current)
+    },
+    [],
+  )
+
+  /** 同一句话连着播两次也要念：交替补一个零宽字符 */
+  function announce(message: string) {
+    setAnnouncement((prev) => (prev === message ? `${message}\u200b` : message))
+  }
+
+  function cancelClose() {
+    if (closeTimer.current) clearTimeout(closeTimer.current)
+    closeTimer.current = null
+  }
+
+  /** 焦点离开底部输入区：稍等一下再收（点「回复」等按钮会立刻把焦点交回来，不闪一下操作条）；草稿留着 */
+  function scheduleClose() {
+    cancelClose()
+    closeTimer.current = setTimeout(() => {
+      closeTimer.current = null
+      if (!sendingRef.current) setComposing(false)
+    }, 150)
+  }
+
+  /**
+   * 打开输入区并聚焦。手机上 iOS 只在用户点按的同一调用栈里 focus() 才弹键盘：
+   * 所以先 flushSync 把输入区换上来，再同步聚焦。reveal：键盘弹起（可视视口变小）后把它滚进可见区。
+   */
+  function openComposer(
+    reply: CommentView | null | undefined,
+    opener: HTMLElement | 'entry' | null,
+    reveal: { el: HTMLElement; block: ScrollLogicalPosition } | null,
+  ) {
+    openerRef.current = opener
+    cancelClose()
+    if (inRail) {
+      if (reply !== undefined) setReplyTo(reply)
+      textareaRef.current?.focus()
+      return
+    }
+    flushSync(() => {
+      if (reply !== undefined) setReplyTo(reply)
+      setComposing(true)
+    })
+    textareaRef.current?.focus({ preventScroll: true })
+    if (reveal) revealAboveKeyboard(reveal.el, reveal.block)
+  }
+
+  function onCommentButton(event: ReactMouseEvent<HTMLElement>) {
+    const section = document.getElementById('post-comments')
+    // 评论区区头滚到页头下面（scroll-mt），区头、入口与最新的几条都在键盘上方
+    openComposer(undefined, event.currentTarget, section ? { el: section, block: 'start' } : null)
+  }
+
+  function closeDock() {
+    cancelClose()
+    setComposing(false)
+    const opener = openerRef.current
+    requestAnimationFrame(() => {
+      const back =
+        opener === 'entry' ? document.querySelector<HTMLElement>('[data-testid="comment-entry"]') : opener
+      ;(back?.isConnected ? back : headingRef.current)?.focus({ preventScroll: true })
+    })
+  }
+
+  /**
+   * 回复对象没了（被举报、拉黑、删掉，或发送时它已不在）：取消回复。草稿还在时说一声——
+   * 否则入口上的「回复 xx：」悄悄消失，再点发送就成了一条一级评论，原意被改
+   */
+  function dropReplyTarget() {
+    setReplyTo(null)
+    if (draft.trim())
+      toast('你回复的那条已经不在了', {
+        id: 'comment-reply-gone',
+        description: '草稿还在，发出去会是一条新评论',
+        // 两行时用卡片圆角（同分享的两行提示）
+        style: { borderRadius: 'var(--radius-card)' },
+        classNames: { description: 'text-xs! text-text-secondary!' },
+      })
+  }
+
+  /** 被删掉 / 举报的那一条之后的焦点去处：同一区里下一条（不在被移除的整组里），否则上一条，否则区头 */
+  function neighborOf(comment: CommentView): HTMLElement | null {
+    const el = document.getElementById(commentDomId(comment.id))
+    if (!el) return headingRef.current
+    const removed = comment.parentId === null ? (el.closest('[data-testid="comment-thread"]') ?? el) : el
+    const rows = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-testid="comment"], [data-testid="comment-reply"]'),
+    ).filter((row) => row === el || !removed.contains(row))
+    const at = rows.indexOf(el)
+    return rows[at + 1] ?? rows[at - 1] ?? headingRef.current
+  }
+
+  async function submitComment() {
+    if (sendingRef.current) return
+    sendingRef.current = true
+    setSending(true)
+    setInputError(null)
+    try {
+      const created = await comments.create(draft, replyTo)
+      setDraft('')
+      setReplyTo(null)
+      setFreshId(created.id)
+      announce(created.parentId ? '回复已发出' : '评论已发出')
+      requestAnimationFrame(() => {
+        const el = document.getElementById(commentDomId(created.id))
+        if (!el) return
+        const behavior = smoothScroll()
+        if (inRail) {
+          // 右栏：焦点留在输入框里，可以接着写；新评论滚进右栏可见区
+          el.scrollIntoView({ block: 'nearest', behavior })
+          return
+        }
+        // 手机：收起输入区（键盘随之收起），焦点交给新评论，滚到屏幕中间
+        cancelClose()
+        setComposing(false)
+        el.focus({ preventScroll: true })
+        el.scrollIntoView({ block: 'center', behavior })
+      })
+    } catch (error) {
+      if (error instanceof DataError && error.code === 'rate_limited') {
+        toast.error(error.reason, { id: 'comment-failed' })
+      } else if (error instanceof DataError && error.field === 'comment') {
+        setInputError(error.reason)
+      } else if (error instanceof DataError && error.code === 'not_found') {
+        // 帖子或回复的那条已经不在了：重取列表，草稿留着。在回复时由 dropReplyTarget 说明（只提示一次），否则照常报错
+        if (replyTo) dropReplyTarget()
+        else toast.error(error.reason, { id: 'comment-failed' })
+        comments.reload()
+      } else {
+        toast.error(reasonOf(error, '没发出去，请稍后重试'), { id: 'comment-failed' })
+      }
+    } finally {
+      sendingRef.current = false
+      setSending(false)
+    }
+  }
+
+  const handlerImpl: CommentHandlers = {
+    onReply: (comment) => {
+      const row = document.getElementById(commentDomId(comment.id))
+      openComposer(
+        comment,
+        row?.querySelector<HTMLElement>('[data-testid="comment-reply-button"]') ?? null,
+        row ? { el: row, block: 'nearest' } : null,
+      )
+    },
+    onDelete: async (comment) => {
+      const next = neighborOf(comment)
+      const result = await comments.remove(comment)
+      if (result !== true) {
+        toast.error(result, { id: 'comment-delete' })
+        return false
+      }
+      if (replyTo?.id === comment.id || replyTo?.parentId === comment.id) dropReplyTarget()
+      announce('评论已删除')
+      requestAnimationFrame(() => (next?.isConnected ? next : headingRef.current)?.focus({ preventScroll: true }))
+      return true
+    },
+    onMore: (comment) => {
+      setCommentSafety(comment)
+      setCommentSafetyOpen(true)
+    },
+  }
+  // 每条评论拿到的是同一组稳定的回调（memo 的行在打字时不重渲染），真正的处理读最新的闭包
+  const handlerRef = useRef(handlerImpl)
+  useLayoutEffect(() => {
+    handlerRef.current = handlerImpl
+  })
+  const handlers = useMemo<CommentHandlers>(
+    () => ({
+      onReply: (comment) => handlerRef.current.onReply(comment),
+      onDelete: (comment) => handlerRef.current.onDelete(comment),
+      onMore: (comment) => handlerRef.current.onMore(comment),
+    }),
+    [],
+  )
+  const { expandReplies } = comments
+  const onExpand = useCallback(
+    (topId: string) => {
+      void expandReplies(topId).then((id) => {
+        // 展开后焦点交给第一条新出现的回复（它就在按钮原来的位置上，不跳）
+        if (id) document.getElementById(commentDomId(id))?.focus({ preventScroll: true })
+      })
+    },
+    [expandReplies],
+  )
+
+  const commentTarget: SafetyTarget | null = commentSafety
+    ? {
+        kind: 'comment',
+        name: commentSafety.author.name,
+        avatarSeed: commentSafety.author.avatarSeed,
+        isDemo: commentSafety.isDemo,
+        message: [...commentSafety.text].slice(0, 24).join('') + ([...commentSafety.text].length > 24 ? '…' : ''),
+        visitorId: commentSafety.author.id,
+        commentId: commentSafety.id,
+      }
+    : null
+
+  const composer = (
+    <CommentComposer
+      variant={inRail ? 'rail' : 'dock'}
+      value={draft}
+      onChange={(value) => {
+        setDraft(value)
+        if (inputError) setInputError(null)
+      }}
+      replyName={replyTo?.author.name ?? null}
+      onCancelReply={() => {
+        setReplyTo(null)
+        textareaRef.current?.focus({ preventScroll: true })
+      }}
+      sending={sending}
+      error={inputError}
+      onSubmit={() => void submitComment()}
+      onEscape={() => {
+        if (inRail) setReplyTo(null)
+        else closeDock()
+      }}
+      textareaRef={textareaRef}
+    />
+  )
+
+  const commentsSection = (
+    <PostComments
+      layout={inRail ? 'rail' : 'inline'}
+      count={post.commentCount}
+      comments={comments}
+      handlers={handlers}
+      onExpand={onExpand}
+      onLoadMore={() => {
+        void comments.loadMore().then((id) => {
+          if (id) document.getElementById(commentDomId(id))?.focus({ preventScroll: true })
+        })
+      }}
+      announcement={announcement}
+      freshId={freshId}
+      headingRef={headingRef}
+      listRef={listRef}
+      postAuthorId={post.author.id}
+      onSkipToComposer={inRail ? () => textareaRef.current?.focus() : undefined}
+      composer={inRail ? composer : undefined}
+      entry={
+        inRail ? undefined : composing ? (
+          // 底部输入区开着：入口换成一行不可交互的说明，不再像第二个输入框（同 44 高，切换不跳；没有填充，字与区头、头像左对齐）
+          <p
+            className="flex h-11 min-w-0 items-center text-sm text-text-secondary"
+            data-testid="comment-entry-composing"
+          >
+            {replyTo ? (
+              <>
+                <span className="shrink-0">正在回复&nbsp;</span>
+                <span className="min-w-0 truncate font-medium text-text">{replyTo.author.name}</span>
+                <span className="shrink-0">，在下方输入</span>
+              </>
+            ) : (
+              '正在写评论，在下方输入'
+            )}
+          </p>
+        ) : (
+          <button
+            type="button"
+            data-testid="comment-entry"
+            aria-label={draft ? `接着写评论：${draft}` : '写评论'}
+            onClick={() => openComposer(undefined, 'entry', null)}
+            className={cx(
+              'focus-ring flex h-11 w-full cursor-pointer items-center rounded-card bg-subtle px-3 text-left text-sm',
+              'transition-transform duration-press ease-soft active:scale-[0.99]',
+            )}
+          >
+            {draft ? (
+              <span className="min-w-0 truncate">
+                {replyTo ? <span className="text-text-secondary">回复 {replyTo.author.name}：</span> : null}
+                {draft}
+              </span>
+            ) : (
+              <span className="text-text-secondary">说点什么</span>
+            )}
+          </button>
+        )
+      }
+    />
+  )
 
   async function share() {
     const url = `${window.location.origin}${postPath(post.id)}`
@@ -301,6 +634,8 @@ function PostBody({
         {post.isMine ? <DeleteSection post={post} onDeleted={onDeleted} /> : null}
       </div>
 
+      {inRail && railSlot ? createPortal(commentsSection, railSlot) : commentsSection}
+
       {/* 手机：内容短时把操作条推到底 */}
       <div aria-hidden className="flex-1 md:hidden" />
 
@@ -311,13 +646,29 @@ function PostBody({
         onLike={() => void toggleLike(post)}
         onFavorite={() => void toggleFavorite(post)}
         onShare={() => void share()}
+        commentCount={post.commentCount}
+        onComment={onCommentButton}
         onMore={post.isMine ? undefined : () => setSafetyOpen(true)}
         shareRef={shareRef}
+        composer={
+          composing && !inRail ? (
+            <div
+              onFocus={cancelClose}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) scheduleClose()
+              }}
+            >
+              {composer}
+            </div>
+          ) : undefined
+        }
         className={cx(
-          // 贴底一条，实底 + 顶部分隔线，底部让出安全区与站点标识，第一个图标与正文左边对齐。
+          // 贴底一条，实底 + 顶部分隔线，底部让出安全区与站点标识，第一个图标与正文左边对齐（手机 8 + 8，≥640 4 + 12）。
           // sticky 的范围是 article：≥768 只贴在中间这一栏里，滚到底回到元信息下面，不盖正文末尾
-          'sticky bottom-0 z-20 mt-4 border-t border-line bg-bg px-1 pt-1 pb-[calc(4px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]',
+          'sticky bottom-0 z-20 mt-4 border-t border-line bg-bg px-2 pt-1 pb-[calc(4px+env(safe-area-inset-bottom)+var(--site-badge-reserve))] sm:px-1',
           'md:pb-[calc(4px+var(--site-badge-reserve))]',
+          // 写评论时底距 6：没有安全区（桌面窄窗、模拟器）时输入框的焦点环（偏移 2 + 宽 2）不顶到视口下沿
+          'data-composing:pb-[calc(6px+env(safe-area-inset-bottom)+var(--site-badge-reserve))] md:data-composing:pb-[calc(6px+var(--site-badge-reserve))]',
         )}
       >
         {manualUrl ? (
@@ -331,6 +682,30 @@ function PostBody({
           />
         ) : null}
       </PostActionBar>
+
+      <SafetyDrawer
+        open={commentSafetyOpen}
+        onOpenChange={setCommentSafetyOpen}
+        target={commentTarget}
+        returnFallback={() => fallbackRef.current ?? headingRef.current}
+        onReported={() => {
+          if (!commentSafety) return
+          fallbackRef.current = neighborOf(commentSafety)
+          comments.drop(commentSafety)
+          if (replyTo?.id === commentSafety.id || replyTo?.parentId === commentSafety.id) dropReplyTarget()
+        }}
+        onBlocked={() => {
+          if (!commentSafety) return
+          fallbackRef.current = headingRef.current
+          patchSessionList((items) => items.filter((item) => item.author.id !== commentSafety.author.id))
+          // 拉黑的是帖子作者：这篇对本人也不可见了，按帖子的逻辑退回
+          if (commentSafety.author.id === post.author.id) onGone()
+          else {
+            if (replyTo && replyTo.author.id === commentSafety.author.id) dropReplyTarget()
+            comments.reload()
+          }
+        }}
+      />
 
       <SafetyDrawer
         open={safetyOpen}
@@ -347,6 +722,23 @@ function PostBody({
       />
     </>
   )
+}
+
+function smoothScroll(): ScrollBehavior {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+}
+
+/**
+ * 手机键盘弹起后可视视口变小：等它变完再把目标滚进可见区（沿用发起抽屉的做法）；没有 visualViewport 的直接滚一次。
+ * 先滚一次：电脑与平板上没有软键盘，不用等。
+ */
+function revealAboveKeyboard(el: HTMLElement, block: ScrollLogicalPosition) {
+  const reveal = () => el.scrollIntoView({ block, behavior: smoothScroll() })
+  reveal()
+  const vv = window.visualViewport
+  if (!vv) return
+  vv.addEventListener('resize', reveal, { once: true })
+  setTimeout(() => vv.removeEventListener('resize', reveal), 800)
 }
 
 /** 剪贴板用不了（不安全的上下文、浏览器拒绝）：把地址放进只读输入框，聚焦即全选，手动复制 */
@@ -408,6 +800,7 @@ function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => v
       await data.deletePost(visitorId, post.id)
       // 数据层连带删了这篇的同感、收藏记录（DATA §25.1）：本机保留的那份跟着更新
       void persistPostMarks(visitorId)
+      void persistComments(visitorId)
       const cleared = await removeLocalPost(post)
       if (plazaSession.lastList) {
         plazaSession.lastList = {

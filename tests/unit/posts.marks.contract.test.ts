@@ -168,7 +168,7 @@ for (const impl of IMPLS) {
         }
         // PostView 的键集合固定
         expect(Object.keys((await api.getPost(fan, p.id))!).sort()).toEqual(
-          ['aspect', 'author', 'cityId', 'createdAt', 'favorited', 'id', 'images', 'isDemo', 'isMine', 'liked', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text', 'title', 'video'].sort(),
+          ['aspect', 'author', 'cityId', 'createdAt', 'favorited', 'id', 'images', 'isDemo', 'isMine', 'liked', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text', 'title', 'video', 'commentCount'].sort(),
         )
       })
     })

@@ -1,0 +1,173 @@
+import { useId, useLayoutEffect, type FormEvent, type KeyboardEvent, type Ref, type RefObject } from 'react'
+import { X } from 'lucide-react'
+import { clsx as cx } from 'clsx'
+import { COMMENT_TEXT_MAX, normalizeCommentText } from '@/data'
+import { Button } from '@/components/Button'
+
+/** 写到这么多字才显示「n / 200」（接近上限才出现，DATA §26.3） */
+const COUNT_FROM = COMMENT_TEXT_MAX - 20
+/**
+ * 输入框长到这么高后在框里滚动：17/26 字 4 行左右（+ 上下 9）。按 5 个 26 的行高放：
+ * 连续表情的行实际约 31 高，按 4×26 封顶时第 4 行表情就开始滚，首行上半截被裁
+ */
+const MAX_HEIGHT = 26 * 5 + 18
+
+export interface CommentComposerProps {
+  value: string
+  onChange: (value: string) => void
+  /** 正在回复的人：输入框上方一行「回复 某代号」+ 取消 */
+  replyName: string | null
+  onCancelReply: () => void
+  sending: boolean
+  /** 数据层的输入错误（空、超长、敏感词，`field === 'comment'`），显示在输入框下 */
+  error: string | null
+  onSubmit: () => void
+  /** Esc：手机底部输入区收起（先取消回复）；右栏里只取消回复 */
+  onEscape: () => void
+  textareaRef: RefObject<HTMLTextAreaElement | null>
+  /** 'dock'：<1024 换掉操作条贴底；'rail'：电脑右栏底部常驻 */
+  variant: 'dock' | 'rail'
+  ref?: Ref<HTMLDivElement>
+}
+
+/**
+ * 评论输入区（DATA §26.3，DESIGN §8 评论区）：单行起，随内容长高（封顶 5 个行高，表情行也放得下 4 行）后在框里滚动；
+ * 17px 字（iOS 不放大）；接近 200 字才显示计数；回车发送（输入法组字时的回车不算），换行本来就会被并成空格。
+ * 「发送」空着或超字数时是中性次级按钮，写了字才亮成强调色；发送中 aria-disabled，焦点不掉；点它不抢输入框焦点（手机键盘不收）。
+ * 只管外观与键盘，数据与草稿在详情页。
+ */
+export function CommentComposer({
+  value,
+  onChange,
+  replyName,
+  onCancelReply,
+  sending,
+  error,
+  onSubmit,
+  onEscape,
+  textareaRef,
+  variant,
+  ref,
+}: CommentComposerProps) {
+  const countId = useId()
+  const errorId = useId()
+  const hintId = useId()
+  const length = normalizeCommentText(value).length
+  const over = length > COMMENT_TEXT_MAX
+  const blocked = sending || length === 0 || over
+  const showCount = length >= COUNT_FROM
+
+  // 随内容长高：先归零再量 scrollHeight，封顶后内部滚动
+  useLayoutEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = '0px'
+    el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`
+  }, [value, textareaRef])
+
+  function submit(event?: FormEvent) {
+    event?.preventDefault()
+    if (!blocked) onSubmit()
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      onEscape()
+      return
+    }
+    if (event.key !== 'Enter' || event.shiftKey) return
+    // 输入法选字时的回车是确认候选词（Safari 在 compositionend 之后还会补一个 keyCode 229 的 keydown）
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    event.preventDefault()
+    submit()
+  }
+
+  const describedBy = [replyName ? hintId : null, error ? errorId : null, countId].filter(Boolean).join(' ')
+
+  return (
+    <div
+      ref={ref}
+      data-testid="comment-composer"
+      data-variant={variant}
+      // 整条全宽的输入区只淡入、不缩放（375 宽从 0.96 放大，两端各收进约 7px，看着像在抖）
+      className={cx(variant === 'dock' ? 'px-2' : 'px-4', 'fade-in')}
+    >
+      {replyName ? (
+        <div className="flex h-8 items-center gap-2 text-xs text-text-secondary" data-testid="comment-reply-hint">
+          <p id={hintId} className="min-w-0 flex-1 truncate">
+            回复 <span className="font-medium text-text">{replyName}</span>
+          </p>
+          <button
+            type="button"
+            aria-label={`取消回复${replyName}`}
+            data-testid="comment-reply-cancel"
+            onClick={onCancelReply}
+            className={cx(
+              'focus-ring relative -mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:text-text',
+              "after:absolute after:-inset-2.5 after:content-['']",
+              'transition-transform duration-press ease-soft active:scale-[0.97]',
+            )}
+          >
+            <X size={18} strokeWidth={1.5} aria-hidden />
+          </button>
+        </div>
+      ) : null}
+      <form onSubmit={submit} className="flex items-end gap-2">
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={onKeyDown}
+          aria-label={replyName ? `回复${replyName}` : '写评论'}
+          aria-describedby={describedBy}
+          aria-invalid={Boolean(error) || over || undefined}
+          placeholder={replyName ? '写下你的回复' : '说点什么'}
+          enterKeyHint="send"
+          autoComplete="off"
+          data-testid="comment-input"
+          className={cx(
+            'focus-ring block min-h-11 min-w-0 flex-1 resize-none rounded-card bg-subtle px-3 py-[9px] text-base outline-none',
+            'overflow-y-auto overscroll-contain [overflow-wrap:anywhere] placeholder:text-text-secondary',
+            'transition-[box-shadow] duration-micro',
+            (error || over) && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
+          )}
+        />
+        <Button
+          type="submit"
+          variant={blocked && !sending ? 'secondary' : 'primary'}
+          aria-disabled={blocked || undefined}
+          aria-busy={sending || undefined}
+          data-testid="comment-send"
+          // 点按钮不抢输入框焦点：手机上键盘不收，失败了可以接着改
+          onMouseDown={(event) => event.preventDefault()}
+          className={cx(
+            'px-4 aria-disabled:cursor-default aria-disabled:active:scale-100',
+            sending ? 'opacity-40' : blocked && 'text-text-secondary',
+          )}
+        >
+          发送
+        </Button>
+      </form>
+      {/* 错误在左、计数在右；都没有时这一行不占高度 */}
+      <div className={cx('flex items-start gap-3 text-xs', (error || showCount) && 'pt-1')}>
+        <p id={errorId} role="alert" data-testid="comment-error" className="min-w-0 flex-1 text-danger text-pretty">
+          {error}
+        </p>
+        <p
+          id={countId}
+          data-testid="comment-count"
+          className={cx('shrink-0 tnum', !showCount && 'sr-only', over ? 'text-danger' : 'text-text-secondary')}
+        >
+          <span aria-hidden>
+            {length} / {COMMENT_TEXT_MAX}
+          </span>
+          <span className="sr-only">
+            {over ? `超出 ${length - COMMENT_TEXT_MAX} 字` : `最多 ${COMMENT_TEXT_MAX} 字，已写 ${length} 字`}
+          </span>
+        </p>
+      </div>
+    </div>
+  )
+}

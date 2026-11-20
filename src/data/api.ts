@@ -39,5 +39,9 @@ export function createLocalApi(store: DataStore): DataApi {
     setPostLike: async (...a) => store.setPostLike(...a),
     setPostFavorite: async (...a) => store.setPostFavorite(...a),
     listMarkedPosts: async (...a) => store.listMarkedPosts(...a),
+    createComment: async (...a) => store.createComment(...a),
+    deleteComment: async (...a) => store.deleteComment(...a),
+    listComments: async (...a) => store.listComments(...a),
+    listReplies: async (...a) => store.listReplies(...a),
   }
 }

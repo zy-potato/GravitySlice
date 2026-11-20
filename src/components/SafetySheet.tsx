@@ -8,11 +8,12 @@ import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { useReturnFocus } from '@/components/useReturnFocus'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
-/** 举报理由：固定几项，不做自由输入（DATA §18.10）。举报信号多一项「虚假信号」，帖子多一项「广告或引流」（§25.3） */
+/** 举报理由：固定几项，不做自由输入（DATA §18.10）。举报信号多一项「虚假信号」，帖子与评论多一项「广告或引流」（§25.3、§26.3） */
 const REASONS: Record<SafetySubject['kind'], readonly string[]> = {
   signal: ['虚假信号', '骚扰或不友善', '不当内容', '其他'],
   visitor: ['骚扰或不友善', '不当内容', '其他'],
   post: ['不当内容', '骚扰或不友善', '广告或引流', '其他'],
+  comment: ['骚扰或不友善', '不当内容', '广告或引流', '其他'],
 }
 
 /** 菜单里「举报」一行的说明 */
@@ -20,21 +21,22 @@ const REPORT_DETAIL: Record<SafetySubject['kind'], string> = {
   signal: '信号是假的，或者内容不当',
   visitor: '说话不友善，或者发了不当内容',
   post: '内容不当、骚扰，或者是广告',
+  comment: '说话不友善、内容不当，或者是广告',
 }
 
 export interface SafetySubject {
   /**
    * signal：从信号行打开，举报这条信号、拉黑发起人；visitor：从接头房间打开，举报与拉黑对方；
-   * post：从帖子详情打开，举报这篇帖子、拉黑作者（DATA §25.3）
+   * post：从帖子详情打开，举报这篇帖子、拉黑作者（DATA §25.3）；comment：从评论的「更多」打开，举报这条评论、拉黑评论的人（§26.3）
    */
-  kind: 'signal' | 'visitor' | 'post'
+  kind: 'signal' | 'visitor' | 'post' | 'comment'
   /** 对方（信号的发起人 / 房间里的对方 / 帖子的作者） */
   name: string
   avatarSeed: string
   isDemo: boolean
   /** kind = signal 时的切片名，写在菜单第二行 */
   sliceName?: string
-  /** kind = signal 时信号的那句话、kind = post 时帖子的标题或首行：菜单标题用它，认得出是哪一条 */
+  /** kind = signal 时信号的那句话、kind = post 时帖子的标题或首行、kind = comment 时评论的前几个字：菜单标题用它，认得出是哪一条 */
   message?: string
 }
 
@@ -102,6 +104,7 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
   const kind = subject?.kind ?? 'visitor'
   const isSignal = kind === 'signal'
   const isPost = kind === 'post'
+  const isComment = kind === 'comment'
   const quoted = subject?.message ? `「${subject.message}」` : null
   const title =
     view === 'menu'
@@ -109,13 +112,17 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
         ? `「${subject?.message ?? ''}」`
         : isPost
           ? (quoted ?? `${name}的帖子`)
-          : name
+          : isComment
+            ? (quoted ?? `${name}的评论`)
+            : name
       : view === 'report'
         ? isSignal
           ? '举报这条信号'
           : isPost
             ? '举报这篇帖子'
-            : `举报${name}`
+            : isComment
+              ? '举报这条评论'
+              : `举报${name}`
         : `拉黑${name}？`
 
   return (
@@ -152,7 +159,7 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
                   <>
                     <VisitorAvatar seed={subject.avatarSeed} size={20} />
                     <span className="min-w-0 truncate">
-                      {isSignal ? `发起人 ${name}` : isPost ? `作者 ${name}` : '接头的对方'}
+                      {isSignal ? `发起人 ${name}` : isPost ? `作者 ${name}` : isComment ? `评论的人 ${name}` : '接头的对方'}
                     </span>
                     {isSignal && subject.sliceName ? (
                       <span className="shrink-0">
@@ -186,7 +193,7 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
                   <li>
                     <MenuRow
                       testId="safety-block"
-                      label={isPost ? '拉黑作者' : '拉黑'}
+                      label={isPost ? '拉黑作者' : isComment ? `拉黑${name}` : '拉黑'}
                       danger
                       detail="互相看不到对方，目前不能撤销"
                       onClick={() => go('block')}

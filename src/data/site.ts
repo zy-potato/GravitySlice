@@ -448,8 +448,8 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     },
 
     async report(visitorId, input) {
-      // 帖子只在本机（DATA §25.1）：举报帖子一律走本机，帖子 id 不发到站点
-      if (input.targetType === 'post') {
+      // 帖子与评论只在本机（DATA §25.1、§26.1）：举报帖子、评论一律走本机，帖子与评论 id 不发到站点
+      if (input.targetType === 'post' || input.targetType === 'comment') {
         await ensureLocalAuthor(visitorId)
         return demo.report(visitorId, input)
       }
@@ -528,6 +528,23 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     async listMarkedPosts(visitorId, kind) {
       await ensureLocalAuthor(visitorId)
       return demo.listMarkedPosts(visitorId, kind)
+    },
+    // 评论与回复（DATA §26，M3.5-3b）：同样只在本机，评论与帖子 id 不发到站点，M3.5-4 换成站点
+    async createComment(visitorId, input) {
+      await ensureLocalAuthor(visitorId)
+      return demo.createComment(visitorId, input)
+    },
+    async deleteComment(visitorId, commentId) {
+      await ensureLocalAuthor(visitorId)
+      return demo.deleteComment(visitorId, commentId)
+    },
+    async listComments(visitorId, postId, options) {
+      await ensureLocalAuthor(visitorId)
+      return demo.listComments(visitorId, postId, options)
+    },
+    async listReplies(visitorId, commentId, options) {
+      await ensureLocalAuthor(visitorId)
+      return demo.listReplies(visitorId, commentId, options)
     },
 
     async searchPlaces(visitorId, query) {

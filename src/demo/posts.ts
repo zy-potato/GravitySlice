@@ -1,8 +1,17 @@
 import { CITIES, PLACES } from '@/lib/places'
-import { store as defaultStore, type PostAspect, type PostImage, type PostVideo, type SeedPostInput, type SeedVisitorInput, type SliceKey } from '@/data'
+import {
+  store as defaultStore,
+  type PostAspect,
+  type PostImage,
+  type PostVideo,
+  type SeedCommentInput,
+  type SeedPostInput,
+  type SeedVisitorInput,
+  type SliceKey,
+} from '@/data'
 import { DEMO_POST_MEDIA as M, DEMO_POST_VIDEOS as V } from './post-media'
 import { NAME_ADJECTIVES, NAME_ANIMALS } from './phrases'
-import { createRng, hashString } from './random'
+import { createRng, hashString, type Rng } from './random'
 import type { DemoStore } from './registry'
 
 export interface DemoPostsOptions {
@@ -20,6 +29,7 @@ export interface DemoPostsResult {
 
 const DEFAULT_CITY_ID = 'sh'
 const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
 const AUTHOR_COUNT = 12
 
 /** where：'here' 在当前城市，'other' 在别的城市；withPlace 表示附内置地点（只对 here 生效） */
@@ -264,6 +274,299 @@ const DRAFTS: readonly Draft[] = [
   },
 ]
 
+/**
+ * 一条手写的演示评论（DATA §26.1）。by：'op' = 楼主（帖子作者），数字 = 本帖第几位评论的人（同一个数字是同一个人）；
+ * re：回复本帖第几条评论（下标），缺省是一级评论。回复某条回复时挂在同一条一级评论下，并显示「回复 某代号」
+ */
+interface CommentDraft {
+  by: 'op' | number
+  text: string
+  re?: number
+}
+
+/** 120 条以上一级评论的那条帖子（深夜面馆）与 0 评论的那条（手柄连输五把，空状态）在 DRAFTS 里的下标 */
+const BUSY_POST_INDEX = 2
+const QUIET_POST_INDEX = 8
+/** 热帖里随手写的一级评论条数；另有 1 条手写的一级评论带 BUSY_THREAD 那串回复 */
+const BUSY_TOP_LEVEL = 125
+/** 热帖里那串回复的一级评论在多久前发的：落在「最新」第一页里 */
+const BUSY_THREAD_MINUTES_AGO = 40
+
+/** 演示评论的作者池（另建的演示访客，不是帖子作者） */
+const COMMENTER_COUNT = 48
+
+/** 每条帖子 0–8 条（含回复），按 DRAFTS 下标；热帖与空帖不在这里 */
+const COMMENT_DRAFTS: Readonly<Record<number, readonly CommentDraft[]>> = {
+  0: [
+    { by: 1, text: '那家拉花确实好看，我上次拿到一只天鹅' },
+    { by: 2, text: '埃塞的手冲很酸吗？我有点怕酸' },
+    { by: 'op', text: '是那种清爽的酸，不涩，可以试试', re: 1 },
+    { by: 2, text: '好，周末去试试', re: 2 },
+    { by: 3, text: '坐一个小时没人催这点太重要了' },
+  ],
+  1: [
+    { by: 1, text: '我一直点半糖，全糖真的齁' },
+    { by: 2, text: '燕麦奶本身就带点甜，糖浆减半刚好' },
+    { by: 'op', text: '对，之前完全没想到这一层', re: 1 },
+  ],
+  3: [
+    { by: 1, text: '一人份小锅其实也挺爽，不用迁就别人口味' },
+    { by: 2, text: '宁愿等+1，火锅就得一桌人吃' },
+    { by: 3, text: '可以发个饭搭子信号试试', re: 1 },
+    { by: 'op', text: '好主意，周末试一下', re: 2 },
+    { by: 4, text: '回转小火锅可以了解一下，一个人吃不尴尬' },
+  ],
+  4: [
+    { by: 1, text: '铁链篮筐那个声音太有感觉了' },
+    { by: 2, text: '灯光球场几点关灯啊' },
+    { by: 'op', text: '十点，九点半以后基本就没人了', re: 1 },
+    { by: 2, text: '那我下班还赶得上', re: 2 },
+    { by: 3, text: '下次三缺一喊我' },
+    { by: 4, text: '现在这种老球场越来越少了' },
+  ],
+  5: [
+    { by: 1, text: '24 磅对刚上手的人有点高，可以降到 22 试试' },
+    { by: 'op', text: '有道理，下次重穿降两磅', re: 0 },
+    { by: 2, text: '下午场便宜多少啊' },
+    { by: 'op', text: '差不多一半', re: 2 },
+  ],
+  6: [
+    { by: 1, text: '吃完饭走四十分钟，下午不困吗' },
+    { by: 'op', text: '困，回去趴了十分钟', re: 0 },
+    { by: 2, text: '江边那段中午人少，挺舒服' },
+  ],
+  7: [
+    { by: 1, text: '每年就等这一周' },
+    { by: 2, text: '早上光线最好，再晚一点就有人挤着拍照了' },
+    { by: 3, text: '这个角度绝了，求机位' },
+    { by: 4, text: '楼主说了啊，去地铁站要过的那座天桥', re: 2 },
+    { by: 3, text: '哦哦看漏了', re: 3 },
+  ],
+  9: [
+    { by: 1, text: '注意力机制那块我也卡了好久' },
+    { by: 2, text: '卡片能分享吗，想抄作业' },
+    { by: 'op', text: '整理好了再发，现在字太丑', re: 1 },
+    { by: 3, text: '坚持到第 12 天已经很厉害了，我第 3 天就放弃了' },
+    { by: 4, text: '第 3 天+1', re: 3 },
+  ],
+  10: [
+    { by: 1, text: '三句话就能跑起来？我得试试' },
+    { by: 2, text: '改细节确实头疼，越改越乱' },
+    { by: 'op', text: '所以后来每次只让它改一个地方', re: 1 },
+    { by: 2, text: '学到了，我之前一次提五个需求', re: 2 },
+    { by: 3, text: '求问用的什么工具' },
+  ],
+  11: [
+    { by: 1, text: '住了几年才发现，懂' },
+    { by: 2, text: '落日卡在两栋楼中间，这个时间点抓得好准' },
+  ],
+  12: [
+    { by: 1, text: '八点以后室外场的灯还开着吗' },
+    { by: 2, text: '我在旁边投篮也算一个' },
+  ],
+  13: [
+    { by: 1, text: '喊一声这个办法好，我们老是两个人同时去接' },
+    { by: 'op', text: '对，就是怕撞拍', re: 0 },
+    { by: 2, text: '我们是喊“我的”“你的”，简单粗暴' },
+  ],
+  14: [
+    { by: 1, text: '进灰这个我也遇到过，棉签蘸一点酒精更好擦' },
+    { by: 2, text: '敢拆手柄的都是勇士' },
+    { by: 3, text: '拆开一看全是小螺丝，装回去多出来一颗', re: 1 },
+    { by: 2, text: '哈哈哈多出来那颗最吓人', re: 2 },
+  ],
+  15: [
+    { by: 1, text: '全是想约人一起的事，这个总结好真实' },
+    { by: 2, text: '剩下三样打算哪天勾' },
+    { by: 'op', text: '周日开黑，羽毛球得看天气', re: 1 },
+  ],
+  16: [
+    { by: 1, text: '路灯一盏盏亮起来那一下好治愈' },
+    { by: 2, text: '不急着回家的傍晚最舒服' },
+  ],
+  17: [
+    { by: 1, text: '热气升起来那几秒拍得真好' },
+    { by: 2, text: '用的什么豆子' },
+    { by: 'op', text: '楼下店里随便买的，中烘', re: 1 },
+  ],
+  18: [
+    { by: 1, text: '空心入网的声音最好听' },
+    { by: 2, text: '半场算我一个' },
+    { by: 'op', text: '好，下次发信号叫你', re: 1 },
+  ],
+  19: [
+    { by: 1, text: '看它一行行敲出来确实挺解压' },
+    { by: 2, text: '最后跑通了吗' },
+    { by: 'op', text: '跑通了，中间改了两次', re: 1 },
+  ],
+}
+
+/** 热帖里那条一级评论与它下面的 28 条回复（含回复的回复）；by 的数字在热帖里另起一套人 */
+const BUSY_THREAD: readonly CommentDraft[] = [
+  { by: 0, text: '上周去吃过，老板说汤是自己酸了一个月的，跟外面调出来的完全不一样' },
+  { by: 1, text: '自己酸的？那难怪', re: 0 },
+  { by: 'op', text: '对，老板说一缸能用好久，我也是听他说的', re: 0 },
+  { by: 2, text: '下次帮问问能不能外带汤底', re: 2 },
+  { by: 'op', text: '可以，上次看到有人打包了一整盒', re: 3 },
+  { by: 3, text: '求店名+1', re: 0 },
+  { by: 4, text: '+1', re: 5 },
+  { by: 'op', text: '店名不说了怕排队哈哈，地铁站出口往里走那条小街，黄色招牌', re: 0 },
+  { by: 5, text: '黄色招牌，我好像知道是哪家了', re: 7 },
+  { by: 6, text: '那条街晚上还有一家烤串也不错', re: 0 },
+  { by: 7, text: '烤串那家是不是只开到十点', re: 9 },
+  { by: 6, text: '周五周六开到十二点', re: 10 },
+  { by: 8, text: '酸一个月的汤，懂的都知道有多难得', re: 0 },
+  { by: 9, text: '我吃不了太酸的，有别的推荐吗', re: 0 },
+  { by: 'op', text: '他家还有清汤的，加点辣油也好吃', re: 13 },
+  { by: 10, text: '今晚加班到十点，准备去', re: 0 },
+  { by: 11, text: '去了回来汇报', re: 15 },
+  { by: 10, text: '汇报：确实好吃，荷包蛋是现煎的', re: 16 },
+  { by: 12, text: '看你们聊得我也想去了', re: 0 },
+  { by: 13, text: '有没有人周末一起，一个人点不了几样', re: 0 },
+  { by: 14, text: '可以啊，周六晚上？', re: 19 },
+  { by: 13, text: '行，到时候发个信号', re: 20 },
+  { by: 15, text: '隔壁桌那个红油小锅是单点的吗', re: 0 },
+  { by: 'op', text: '单点，三十几块，两个人吃刚好', re: 22 },
+  { by: 16, text: '记下了，明天就去', re: 0 },
+  { by: 17, text: '这楼越盖越高了', re: 0 },
+  { by: 18, text: '深夜放毒楼', re: 25 },
+  { by: 19, text: '我刚点了外卖，不是这家，但也算吃上了', re: 0 },
+  { by: 20, text: '第一次见评论区这么热闹', re: 0 },
+]
+
+/** 热帖随手评论的短语池：单用前半句、单用后半句、或两句拼起来；按固定随机数组合，不连续重复 */
+const BUSY_OPENERS: readonly string[] = [
+  '大半夜刷到这个，饿了', '看饿了', '这个点发这个不太厚道', '酸汤面是我的最爱', '荷包蛋就得是溏心的',
+  '二十八一碗还行啊', '辣油那一勺是灵魂', '隔壁那锅看着也太香了', '加班的人表示共鸣', '深夜一碗面真的续命',
+  '我也刚下班', '这汤色绝了', '看完立刻点了外卖', '说好的减肥呢', '老板人真好',
+  '这种小店往往最好吃', '收藏了', '被你种草了', '酸汤配荷包蛋，懂吃', '这家我好像去过',
+  '想起大学门口那家面馆了', '太真实了', '刚吃完泡面看到这个', '又是想吃面的一天', '晚上十一点的面最香',
+  '羡慕能吃辣的', '一个人吃面也挺好', '深夜放毒', '画面感太强了', '多给一勺辣油这个细节好评',
+]
+const BUSY_DETAILS: readonly string[] = [
+  '在哪一块啊', '开到几点', '能免费加面吗', '辣度可以选吗', '下次叫上我',
+  '我一般再加份酥肉', '汤底是番茄的还是贵州那种', '周末人多吗', '求个店名', '排队久不久',
+  '这价钱在这边算良心了', '老板是不是贵州人', '我上次去没开门', '酸汤里放点木姜子更对味', '蛋煎得好看',
+  '记下了', '小锅是什么口味的', '明天中午就去试试', '感觉可以带同事去', '分量看着挺足',
+  '这周必须去一次', '好想喝那口汤', '刚好下班顺路', '先存着', '他家凉菜也不错',
+  '有没有不辣的', '现在还开着吗', '第二张图彻底破防', '下回一起拼一桌', '明晚加班就去这家',
+]
+
+/** 同一个前半句或后半句至少隔这么多条才再用，读起来不像复读 */
+const BUSY_REUSE_GAP = 10
+
+/** 热帖的 125 条随手评论：同一条文案不出现两次，前后 BUSY_REUSE_GAP 条内不共用前半句或后半句 */
+function busyTexts(seed: number): string[] {
+  const rng = createRng(seed)
+  const used = new Set<string>()
+  const texts: string[] = []
+  const recentOpeners: number[] = []
+  const recentDetails: number[] = []
+  const remember = (recent: number[], index: number): void => {
+    recent.push(index)
+    if (recent.length > BUSY_REUSE_GAP) recent.shift()
+  }
+  while (texts.length < BUSY_TOP_LEVEL) {
+    const mode = rng.next()
+    const o = rng.int(0, BUSY_OPENERS.length - 1)
+    const d = rng.int(0, BUSY_DETAILS.length - 1)
+    const useOpener = mode < 0.75
+    const useDetail = mode >= 0.3
+    if ((useOpener && recentOpeners.includes(o)) || (useDetail && recentDetails.includes(d))) continue
+    const text =
+      useOpener && useDetail
+        ? `${BUSY_OPENERS[o]}${rng.next() < 0.8 ? '，' : ' '}${BUSY_DETAILS[d]}`
+        : useOpener
+          ? (BUSY_OPENERS[o] as string)
+          : (BUSY_DETAILS[d] as string)
+    if (used.has(text)) continue
+    used.add(text)
+    texts.push(text)
+    if (useOpener) remember(recentOpeners, o)
+    if (useDetail) remember(recentDetails, d)
+  }
+  return texts
+}
+
+/**
+ * 把一条帖子的评论草稿落成 seed 记录：id 由帖子 id 与序号决定；回复挂在所属一级评论下，回复某条回复时记下被回复的那条。
+ * times 与 drafts 一一对应，调用方保证回复晚于被回复的那条
+ */
+function toSeedComments(
+  postId: string,
+  drafts: readonly CommentDraft[],
+  times: readonly number[],
+  authorOf: (by: 'op' | number) => string,
+  firstIndex = 0,
+): SeedCommentInput[] {
+  const ids = drafts.map((_, i) => `${postId}-c${firstIndex + i}`)
+  const parentOf: (string | null)[] = []
+  return drafts.map((draft, i) => {
+    let parentId: string | null = null
+    let replyToId: string | null = null
+    if (draft.re !== undefined) {
+      const targetId = ids[draft.re]!
+      parentId = parentOf[draft.re] ?? targetId
+      replyToId = targetId
+    }
+    parentOf.push(parentId)
+    return {
+      id: ids[i]!,
+      postId,
+      visitorId: authorOf(draft.by),
+      parentId,
+      replyToId,
+      text: draft.text,
+      isDemo: true,
+      createdAt: new Date(times[i]!).toISOString(),
+    }
+  })
+}
+
+/** n 个落在 (fromMs, toMs) 之间、按下标递增的时刻 */
+function spreadTimes(n: number, fromMs: number, toMs: number, rng: Rng): number[] {
+  const span = toMs - fromMs
+  return Array.from({ length: n }, (_, k) => Math.round(fromMs + (span * (k + 0.2 + 0.6 * rng.next())) / n))
+}
+
+/**
+ * 演示评论（DATA §26.1）：每条帖子 0–8 条（含回复），热帖 125 条随手评论 + 1 条带 28 条回复的一级评论，一条帖子 0 评论。
+ * 时间都在帖子发出之后、nowMs 之前
+ */
+function demoComments(
+  posts: readonly SeedPostInput[],
+  postAuthors: readonly string[],
+  commenterIds: readonly string[],
+  nowMs: number,
+  seed: number,
+): SeedCommentInput[] {
+  const rng = createRng(seed)
+  const result: SeedCommentInput[] = []
+  posts.forEach((post, i) => {
+    const postId = post.id!
+    const postMs = Date.parse(post.createdAt!)
+    const op = postAuthors[i]!
+    const person = (offset: number) => (by: 'op' | number): string =>
+      by === 'op' ? op : commenterIds[(offset + by) % commenterIds.length]!
+    if (i === QUIET_POST_INDEX) return
+    if (i === BUSY_POST_INDEX) {
+      // 随手评论均匀铺在帖子发出之后；作者在评论者里轮着来
+      const texts = busyTexts(seed ^ 0x5bd1e995)
+      const times = spreadTimes(texts.length, postMs, nowMs, rng)
+      const drafts = texts.map((text, k) => ({ by: (k * 7) % commenterIds.length, text }))
+      result.push(...toSeedComments(postId, drafts, times, person(0)))
+      // 那串回复：一级评论在 BUSY_THREAD_MINUTES_AGO 分钟前，回复铺在它之后
+      const threadMs = Math.max(postMs + MINUTE_MS, nowMs - BUSY_THREAD_MINUTES_AGO * MINUTE_MS)
+      const threadTimes = [threadMs, ...spreadTimes(BUSY_THREAD.length - 1, threadMs, nowMs, rng)]
+      result.push(...toSeedComments(postId, BUSY_THREAD, threadTimes, person(20), texts.length))
+      return
+    }
+    const drafts = COMMENT_DRAFTS[i] ?? []
+    result.push(...toSeedComments(postId, drafts, spreadTimes(drafts.length, postMs, nowMs, rng), person(i * 5)))
+  })
+  return result
+}
+
 /** 每个 store 当前的演示帖登记；换城市先清旧的，同城重复调用不重建 */
 const registry = new WeakMap<DemoStore, DemoPostsResult>()
 
@@ -276,8 +579,9 @@ export function clearDemoPosts(store: DemoStore = defaultStore): void {
 }
 
 /**
- * 生成 20 条广场演示帖（只进本机内存，不写公共数据）：幂等，同一城市重复调用不变；换城市先清旧的再建。
+ * 生成 20 条广场演示帖与它们的演示评论（只进本机内存，不写公共数据）：幂等，同一城市重复调用不变；换城市先清旧的再建。
  * 16 条在 cityId 所在城市（约一半附内置地点），4 条在其他城市；createdAt 在过去 72 小时内。
+ * visitorIds 含帖子作者与评论作者（另建的 COMMENTER_COUNT 位演示访客）。
  */
 export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = defaultStore): DemoPostsResult {
   const cityId = CITIES.some((city) => city.id === options.cityId) ? (options.cityId as string) : DEFAULT_CITY_ID
@@ -286,9 +590,11 @@ export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = de
   clearDemoPosts(store)
 
   const rng = createRng(hashString(`posts:${cityId}`))
-  const visitorIds = Array.from({ length: AUTHOR_COUNT }, (_, i) => `demo-pv-${cityId}-${i}`)
+  const authorIds = Array.from({ length: AUTHOR_COUNT }, (_, i) => `demo-pv-${cityId}-${i}`)
+  const commenterIds = Array.from({ length: COMMENTER_COUNT }, (_, i) => `demo-pc-${cityId}-${i}`)
+  const visitorIds = [...authorIds, ...commenterIds]
   const postIds = DRAFTS.map((_, i) => `demo-p-${cityId}-${i}`)
-  // 先登记再写入：中途失败时下次清理也能删干净
+  // 先登记再写入：中途失败时下次清理也能删干净（评论随作者一起清）
   const result: DemoPostsResult = { cityId, postIds, visitorIds }
   registry.set(store, result)
 
@@ -300,7 +606,10 @@ export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = de
     isDemo: true,
   }))
   const seeded = store.seed({ visitors })
-  const nowMs = options.now ?? Date.parse(seeded.visitors[0]?.createdAt ?? '')
+  // 时间基准对齐到整小时：同一小时内（含刷新、换城市再换回）重建出的帖子与评论时间完全相同，
+  // 本人已恢复的评论与回复不会因重建而排到被回复的那条之前。显式传入 now 时原样使用。
+  const clockMs = Date.parse(seeded.visitors[0]?.createdAt ?? '')
+  const nowMs = options.now ?? Math.floor(clockMs / HOUR_MS) * HOUR_MS
   if (Number.isNaN(nowMs)) throw new RangeError('无法读取数据层时钟')
 
   const hereIndex = CITIES.findIndex((city) => city.id === cityId)
@@ -321,7 +630,7 @@ export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = de
     }
     return {
       id: postIds[i]!,
-      visitorId: visitorIds[i % AUTHOR_COUNT]!,
+      visitorId: authorIds[i % AUTHOR_COUNT]!,
       title: draft.title ?? null,
       text: draft.text,
       images: draft.images,
@@ -335,6 +644,8 @@ export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = de
       createdAt: new Date(nowMs - draft.minutesAgo * MINUTE_MS).toISOString(),
     }
   })
-  store.seed({ posts })
+  const postAuthors = posts.map((post) => post.visitorId)
+  const comments = demoComments(posts, postAuthors, commenterIds, nowMs, hashString(`comments:${cityId}`))
+  store.seed({ posts, comments })
   return result
 }

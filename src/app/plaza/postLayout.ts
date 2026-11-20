@@ -98,3 +98,15 @@ export function useWideLayout(): boolean {
   }, [])
   return useSyncExternalStore(subscribe, () => window.matchMedia(WIDE_QUERY).matches, () => false)
 }
+
+const DESKTOP_QUERY = '(min-width: 1024px)'
+
+/** 电脑三栏（≥1024）：帖子详情的评论区放进右栏（DESIGN §8 评论区） */
+export function useDesktopLayout(): boolean {
+  const subscribe = useCallback((onChange: () => void) => {
+    const mq = window.matchMedia(DESKTOP_QUERY)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  return useSyncExternalStore(subscribe, () => window.matchMedia(DESKTOP_QUERY).matches, () => false)
+}

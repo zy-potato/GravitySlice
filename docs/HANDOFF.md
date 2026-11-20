@@ -2,31 +2,28 @@
 
 > 新会话只需读：本文件 + docs/STATUS.md 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
-## 当前位置（2026-11-17 更新）
-- **M3.5-3a 已完成并提交**（同感、收藏与帖子安全，local）。四道全绿（负责人亲自跑：单测 1477 过 9 跳过；E2E 514 过 4 跳过）。code 首轮可合并、补审可合并；design 首轮需修改（必改 4 条）→ 返工 1 轮 → 复审可合并。未 push。
+## 当前位置（2026-11-20 更新）
+- **M3.5-3b 已完成并提交**（评论与回复，local）。四道全绿（负责人亲自跑：单测 1557 过 10 跳过；E2E 全量 561 过 1 失败 8 跳过，失败为 site-mobile `site-buddy.spec.ts:102` 房间消息数 1≠2，单独重跑 3 遍全过，qa 全量 562 过，按并跑抖动处理，失败产物在 scratchpad）。code 首轮可合并、补审可合并；design 首轮需修改（必改 1）→ 返工 1 轮（新开 Opus 前端，必改、建议、低全改）→ 复审可合并。未 push。
 - M3-6 清单第 5 项（搜乱码显示「没找到」）仍待用户更新站点函数后复验。
-- 下一个小里程碑：**M3.5-3b 评论与回复**，用 `/run-milestone M3.5-3b` 启动。
+- 下一个小里程碑：**M3.5-3c 转成信号**，用 `/run-milestone M3.5-3c` 启动。
 
-## 已完成（M3.5-3a）
-- 契约 DATA §25（§25.1 接口、§25.2 本机保留、§25.3 界面、§25.4 实现登记）；§9.5 加本机键 `gs.postMarks.<visitorId>`。用户定的六条见 DECISIONS 2026-11-16。
-- 后端：`PostView.liked/favorited`、`setPostLike`、`setPostFavorite`、`listMarkedPosts`、举报帖子（举报人立刻不可见，3 人隐藏，作者仍可见）、`normalizePostText`（去看不见的字符，表情用的保留）、敏感词带 `field`、发帖频控 10 帖/小时、`restoreLocalPostMarks`/`exportLocalPostMarks`；修 M3.5-1 code L-2（`prune` 保留真实访客的拉黑与标记）。站点适配器全部转本机。
-- 前端：`src/app/plaza/PostActions.tsx`（操作条、卡片同感按钮）、`usePostToggles.ts`、`src/app/me/MarkedPostsPage.tsx`（`/me/liked`、`/me/favorites`）、「我的」页「广场」一组、SafetySheet 的帖子理由、发帖敏感词与频控提示、同感收藏的本机保留。
-- 测试：tests/e2e/plaza-marks.spec.ts（13 条 × 2 项目）、tests/unit/posts.marks.contract.test.ts、posts.marks.restore.test.ts、posts.normalize.test.ts。报告 reports/test-2026-11-16.md「M3.5-3a 单测」、reports/test-2026-11-17.md「M3.5-3a E2E」。
-- 审查：reviews/code-2026-11-16-m3.5-3a.md（含「补审」）、reviews/design-2026-11-17-m3.5-3a.md（含「复审」）。
+## 已完成（M3.5-3b）
+- 契约 DATA §26（§26.4 实现登记已补）；用户定的七条见 DECISIONS 2026-11-17，界面取舍见 DECISIONS 2026-11-20。
+- 后端：`commentCount`、`createComment`/`deleteComment`/`listComments`/`listReplies`、评论举报与 3 人隐藏、`canSeeComment`、`normalizeCommentText`、敏感词与频控（5/分钟、30/小时）、`prune` 与删帖连带、演示评论（热帖 126 条一级 + 一条 28 条回复）、`restoreLocalComments`/`exportLocalComments`，站点适配器转本机。修 S-1（演示时间对齐整点）、L-6。
+- 前端：`PostComments.tsx`、`CommentComposer.tsx`、`useComments.ts`、`railSlot.ts`（≥1024 评论区 portal 到右栏）、操作条「评论 N」、本机保留 `gs.comments.<id>`、`QuietTag`（「我」「作者」）、`@utility fade-in`。
+- 测试：tests/unit/comments.contract/restore/demo.test.ts；tests/e2e/plaza-comments.spec.ts（C1–C22b）。报告 reports/test-2026-11-17.md「M3.5-3b 单测」「M3.5-3b E2E」。
+- 审查：reviews/code-2026-11-17-m3.5-3b.md（含补审）、reviews/design-2026-11-17-m3.5-3b.md（含 2026-11-20 复审）。
 
 ## 本轮没做的
-- **解除拉黑与拉黑名单没做**：数据层没有接口，补它要加站点接口并做平台验证。负责人对齐时误写过「可在『我的』里解除」，已向用户更正；是否补、放在哪一轮待用户定。拉黑记录刷新后失效（本机持久化在 M4-1）。
-- **code 补审在 design 返工之前做**。返工只动了 `PostDetailPage.tsx`、`PostActions.tsx`、`AppToaster.tsx` 的布局、提示位置与焦点，没有再过 code 审查；M4-4 终审带上。
-- 分享链接：自己发的帖子只在本机，别人打不开（界面有提示）；演示帖的链接在别的城市的访客那里也打不开。帖子上站点（M3.5-4）后解决。直接打开 `/plaza/<id>` 依赖站点部署在根路径，用户下次在 Qoder 更新站点时顺手点一个分享链接确认。
-- 剪贴板内容只在 chromium 断言，webkit 只断言提示。
-- 记进 STATUS 的 M4-1 行：design L2、L4、L5 与纯文字帖删除确认的旧文案；code L-5、L-6、L-8、L-9。留给 M3.5-4：code L-3a（清单外的看不见字符）、L-4（可见性判断遍历全部举报）、频控换 `rate_events`。
-- 本轮没有站点改动，所以没有 Qoder 验证清单；用户想在线上看，只需重新发布前端。
-- 上一轮留下的不变：**M3.5-4 的硬约束**（站点上传视频前必须去掉容器元数据里的位置信息并有测试验证；媒体引用由服务端生成）；M3.5-4b 的 `ref` 白名单与补本机访客入口；M3.5-2c 的 `PostVideoPlayer.tsx` 返工部分未过 code 审查（M4-4 带上）；用户上传的 MP4/MOV 无自动化覆盖、iOS 真机未验；长截图、全景图没有用真实长图发过。
+- **design 返工部分没有再过 code 审查**（PostComments、CommentComposer、PostDetailPage、RightRail、DemoBadge、index.css），M4-4 终审带上。
+- 遗留登记：M4-1 行加了 design 新-低 1（Esc 焦点）与 code F-1~F-3、L-2、L-4、L-5；M3.5-4c 行加了 code S-2、L-1、L-3 与 not_found 竞态的双访客用例。E2E 没有断言「输入区只淡入不缩放」。
+- 本轮没有站点改动，没有 Qoder 验证清单。
+- 上轮留下的不变：解除拉黑与拉黑名单待用户定；**M3.5-4 的硬约束**（站点上传视频前必须去掉容器元数据里的位置信息并有测试验证；媒体引用由服务端生成）；M3.5-4b 的 `ref` 白名单与补本机访客入口；M3.5-2c `PostVideoPlayer.tsx` 与 M3.5-3a 返工部分未过 code 审查（M4-4 带上）；用户上传的 MP4/MOV 无自动化覆盖、iOS 真机未验；分享链接只在本机有效。
 
 ## 下一步（按顺序）
-1. 用户本地看（`pnpm dev`，打开 /plaza）：卡片上点同感；进详情点同感、收藏、分享、「更多」里举报与拉黑；「我的」里看「我的同感」「我的收藏」；刷新后还在；发一条标题带「赌博」的帖子看提示。
-2. 用户定：解除拉黑要不要做、放哪一轮。
-3. M3.5-3b 评论与回复。
+1. 用户本地看（`pnpm dev`，打开 /plaza 的热帖）：手机宽度点「评论」写一条、回复一条演示评论、回复的回复、删除、举报、展开 28 条回复、加载更多、刷新后还在；电脑宽度看右栏评论区。
+2. 用户定：解除拉黑要不要做、放哪一轮（上轮遗留）。
+3. M3.5-3c 转成信号。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。
@@ -57,6 +54,7 @@
 - 成员在工具调用里写 `\uXXXX` 可能被写成真实的不可见字符进文件；测试与源码里的不可见字符一律用转义，写完检查。
 
 ## 未决事项
+- 2026-11-20 负责人全量 E2E 出现 1 条 site-mobile `site-buddy.spec.ts:102`（房间消息数 1≠2）失败，单独 3 遍全过；产物在本会话 scratchpad/e2e-fail-site-buddy。再出现要查站点模式房间轮询在负载下的时序。
 - M3-6 清单第 5 项待用户更新站点函数后复验（见上）。
 - 用户曾把高德 Key 贴在对话里，已建议重新生成后只填在站点设置；仓库里没有这个 Key。
 - 手机视口搭子全流程 E2E 在并跑时 1/40 次不明失败，单独 20/20 通过；再出现要保留 test-results。

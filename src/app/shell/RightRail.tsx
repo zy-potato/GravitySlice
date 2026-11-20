@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { ChevronRight, MapPin } from 'lucide-react'
 import { MAX_ACTIVE_SIGNALS } from '@/data'
 import { locationLabelOf, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
+import { POST_DETAIL_PATH, setRailSlot } from '@/app/shell/railSlot'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
 import { responseSummary, responsesFor } from '@/app/shell/useResponses'
 import { HowToPlay } from '@/components/HowToPlay'
@@ -24,12 +25,20 @@ function RailSection({ id, title, children }: { id: string; title: string; child
 
 /**
  * 电脑右栏（≥1024）：位置卡（与附近页同一份原点和半径）→ 我的当前信号 → 怎么玩 → 演示模式说明。
+ * 帖子详情 `/plaza/:id` 例外：整栏是这篇帖子的评论区（DATA §26.3，1280 下一进来就看得到评论）。
  * 只放说明与入口，不放第二套半径控件；右栏有了演示说明，电脑宽度下附近页不再显示顶部演示提示条。
  */
 export function RightRail() {
   const { location, radius, openPlacePicker } = useShell()
+  const { pathname } = useLocation()
   const label = locationLabelOf(location)
   const range = scopeLabelOf(radius, location)
+
+  // 帖子详情：右栏整栏给评论区（详情页 portal 进来，见 railSlot），与中栏同高、各自滚动。
+  // 这里只做容器、不另设地标：里面的评论区 section 已经以区头「评论」命名，套一层 aside 读屏会连念两遍「评论」
+  if (POST_DETAIL_PATH.test(pathname)) {
+    return <div ref={setRailSlot} data-testid="rail-comments" className="sticky top-0 hidden h-dvh flex-col lg:flex" />
+  }
 
   return (
     <aside

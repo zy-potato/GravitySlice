@@ -3,7 +3,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SLICES, createMemoryStore, store as singleton, type PostView, type SliceKey } from '@/data'
 import { DEMO_POST_MEDIA, DEMO_POST_VIDEOS, clearDemoPosts, ensureDemoPosts } from '@/demo'
@@ -475,5 +475,22 @@ describe('演示素材文件（public/demo/plaza，DATA §20.4、§24.1）', () 
       else if (size.width !== v.width || size.height !== v.height) wrong.push(`${key}: 封面 ${size.width}×${size.height}，视频 ${v.width}×${v.height}`)
     }
     expect(wrong).toEqual([])
+  })
+})
+
+describe('演示帖时间对齐到整点（DATA §26.3）', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('同一小时内两次重建，各帖 createdAt 完全相同；跨小时则不同', () => {
+    vi.useFakeTimers()
+    const snap = (iso: string): string => {
+      vi.setSystemTime(new Date(iso))
+      const store = createMemoryStore()
+      store.seed({ visitors: [{ id: 'v', ageConfirmedAt: iso }] })
+      ensureDemoPosts({ cityId: 'sh' }, store)
+      return store.listPosts('v').items.map((p) => p.createdAt).join()
+    }
+    expect(snap('2026-11-17T10:05:00Z')).toBe(snap('2026-11-17T10:55:00Z'))
+    expect(snap('2026-11-17T10:05:00Z')).not.toBe(snap('2026-11-17T11:05:00Z'))
   })
 })

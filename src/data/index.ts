@@ -1,11 +1,15 @@
 import { createLocalApi, type DataApi } from './api'
 import {
+  COMMENT_TEXT_MAX,
   createMemoryStore,
   isPostAspect,
+  normalizeCommentText,
   normalizePostText,
   POST_TITLE_MAX,
   type PostVideo,
   type PostView,
+  type StoredComment,
+  type StoredComments,
   type StoredPost,
   type StoredPostMarks,
 } from './store'
@@ -60,6 +64,10 @@ export const data: DataApi = {
   setPostLike: (...a) => current.setPostLike(...a),
   setPostFavorite: (...a) => current.setPostFavorite(...a),
   listMarkedPosts: (...a) => current.listMarkedPosts(...a),
+  createComment: (...a) => current.createComment(...a),
+  deleteComment: (...a) => current.deleteComment(...a),
+  listComments: (...a) => current.listComments(...a),
+  listReplies: (...a) => current.listReplies(...a),
 }
 
 const RESTORED_ID_MAX = 64
@@ -161,4 +169,58 @@ export function restoreLocalPostMarks(visitorId: string, marks: StoredPostMarks)
 export function exportLocalPostMarks(visitorId: string): StoredPostMarks {
   if (store.getVisitor(visitorId) === null) return { liked: [], favorited: [], hidden: [] }
   return store.exportPostMarks(visitorId)
+}
+
+/** 本人评论与评论举报隐藏各最多恢复几条（DATA §26.2） */
+const RESTORED_COMMENTS_MAX = 500
+
+/** 关联 id（帖子、父评论、被回复的评论）：不超过 64 位的非空字符串或 null；演示帖、演示评论的 id 也收 */
+function isRestorableRef(id: unknown): id is string | null {
+  return id === null || isMarkedPostId(id)
+}
+
+/** 逐条校验本人评论；同一 id 只收第一条，合规的最多收 RESTORED_COMMENTS_MAX 条 */
+function restorableComments(raw: unknown): StoredComment[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const result: StoredComment[] = []
+  for (const entry of raw as unknown[]) {
+    if (result.length >= RESTORED_COMMENTS_MAX) break
+    if (typeof entry !== 'object' || entry === null) continue
+    const { id, postId, parentId, replyToId, text, createdAt } = entry as Record<string, unknown>
+    // 本人评论的 id 不能冒充演示评论（demo- 开头会顶掉同 id 的演示评论）
+    if (!isRestorableId(id) || seen.has(id) || !isMarkedPostId(postId)) continue
+    if (!isRestorableRef(parentId) || !isRestorableRef(replyToId) || !isRestorableCreatedAt(createdAt)) continue
+    if (typeof text !== 'string') continue
+    const normalized = normalizeCommentText(text)
+    if (normalized.length < 1 || normalized.length > COMMENT_TEXT_MAX) continue
+    seen.add(id)
+    result.push({ id, postId, parentId, replyToId, text: normalized.text, createdAt })
+  }
+  return result
+}
+
+/**
+ * 刷新后把本机保留的本人评论与评论举报隐藏恢复进本机 store（DATA §26.2），在 restoreLocalPostMarks 之后调。
+ * 幂等：同 id 不重复。单条不合规只丢那条；不过敏感词与频控。帖子或父评论此刻不存在的也收下，等它们出现后生效。
+ * 访客在本机 store 里不存在时什么都不做。
+ */
+export function restoreLocalComments(visitorId: string, stored: StoredComments): void {
+  if (store.getVisitor(visitorId) === null) return
+  if (typeof stored !== 'object' || stored === null) return
+  const raw = stored as { mine?: unknown; hidden?: unknown }
+  const hidden: string[] = []
+  if (Array.isArray(raw.hidden)) {
+    for (const commentId of new Set(raw.hidden as unknown[])) {
+      if (hidden.length >= RESTORED_COMMENTS_MAX) break
+      if (isMarkedPostId(commentId)) hidden.push(commentId)
+    }
+  }
+  store.importComments(visitorId, { mine: restorableComments(raw.mine), hidden })
+}
+
+/** 导出本人现存的评论（新的在前）与评论举报隐藏，前端存到本机（DATA §26.2）；访客不存在时两类都为空 */
+export function exportLocalComments(visitorId: string): StoredComments {
+  if (store.getVisitor(visitorId) === null) return { mine: [], hidden: [] }
+  return store.exportComments(visitorId)
 }

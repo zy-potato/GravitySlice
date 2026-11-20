@@ -1,0 +1,277 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { DataError, data, type CommentThread, type CommentView } from '@/data'
+import { persistComments } from '@/app/plaza/localPosts'
+
+export const COMMENTS_TITLE_ID = 'post-comments-title'
+
+/** 每条评论的 DOM id：发出、展开、加载更多之后按它找到那一条（滚到可见、交焦点） */
+export function commentDomId(id: string): string {
+  return `comment-${id}`
+}
+
+/** 一组评论在界面上的状态：一级评论 + 已拿到的回复 + 本次新发、还没在展开页里出现的回复 */
+export interface ThreadState {
+  comment: CommentView
+  /** 按数据层顺序（时间升序）：起初是预览的前 3 条，展开后是 listReplies 翻到的全部 */
+  replies: CommentView[]
+  /** 本次新发的回复，排在这一组末尾；展开时数据层翻到了同一条就从这里挪走 */
+  added: CommentView[]
+  replyCount: number
+  /** 调过 listReplies 没有：第一次展开从第 1 条取（含预览），整体替换 */
+  expanded: boolean
+  replyCursor: string | null
+  repliesState: 'idle' | 'loading' | 'error'
+}
+
+export type CommentsStatus = 'loading' | 'error' | 'ready'
+
+export interface CommentsController {
+  status: CommentsStatus
+  errorReason: string
+  threads: ThreadState[]
+  nextCursor: string | null
+  moreState: 'idle' | 'loading' | 'error'
+  moreReason: string
+  /** 首次加载失败后重试，或拉黑后重取（回到第一页） */
+  reload: () => void
+  /** 加载下一页一级评论；返回新出现的第一条的 id（给焦点用），失败或没有新条目返回 null */
+  loadMore: () => Promise<string | null>
+  /** 展开一组的其余回复；返回新出现的第一条回复的 id */
+  expandReplies: (topId: string) => Promise<string | null>
+  /** 发评论：成功返回新评论（已插到正确位置），失败抛出 DataError 由调用方按 field / code 处理 */
+  create: (text: string, replyTo: CommentView | null) => Promise<CommentView>
+  /** 删自己的评论：成功返回 true；失败返回 reason */
+  remove: (comment: CommentView) => Promise<true | string>
+  /** 举报成功后：这条对本人立刻不可见，就地去掉 */
+  drop: (comment: CommentView) => void
+}
+
+function reasonOf(error: unknown, fallback: string): string {
+  return error instanceof DataError ? error.reason : fallback
+}
+
+function toState(thread: CommentThread): ThreadState {
+  return {
+    comment: thread.comment,
+    replies: thread.replies,
+    added: [],
+    replyCount: thread.replyCount,
+    expanded: false,
+    replyCursor: null,
+    repliesState: 'idle',
+  }
+}
+
+/** 这组还有多少条回复没显示 */
+export function remainingOf(thread: ThreadState): number {
+  return Math.max(0, thread.replyCount - thread.replies.length - thread.added.length)
+}
+
+/** 还能不能往下展开：展开过且游标到头了就不再给按钮（数量对不上时也不给一个点了没反应的按钮） */
+export function canExpand(thread: ThreadState): boolean {
+  return remainingOf(thread) > 0 && !(thread.expanded && thread.replyCursor === null)
+}
+
+/** 从一组里去掉一条（一级评论连带整组），返回新的列表 */
+function without(threads: ThreadState[], comment: CommentView): ThreadState[] {
+  if (comment.parentId === null) return threads.filter((thread) => thread.comment.id !== comment.id)
+  return threads.map((thread) => {
+    if (thread.comment.id !== comment.parentId) return thread
+    const replies = thread.replies.filter((reply) => reply.id !== comment.id)
+    const added = thread.added.filter((reply) => reply.id !== comment.id)
+    const removed = thread.replies.length + thread.added.length - replies.length - added.length
+    return { ...thread, replies, added, replyCount: Math.max(0, thread.replyCount - removed) }
+  })
+}
+
+/**
+ * 帖子评论区的数据（DATA §26.1、§26.3）：一级评论分页、每组回复展开、发、删、举报后就地更新。
+ * 数量以数据层为准：每次列表或改动之后都用 getPost 取一次 commentCount 交给 onCount（区头、操作条用同一个值）。
+ * 发、删、举报成功后把本人的评论整份存进本机（§26.2）。
+ */
+export function useComments(
+  visitorId: string,
+  postId: string,
+  onCount: (count: number) => void,
+): CommentsController {
+  const [status, setStatus] = useState<CommentsStatus>('loading')
+  const [errorReason, setErrorReason] = useState('')
+  const [threads, setThreads] = useState<ThreadState[]>([])
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const [moreState, setMoreState] = useState<'idle' | 'loading' | 'error'>('idle')
+  const [moreReason, setMoreReason] = useState('')
+  const [tick, setTick] = useState(0)
+  // 回调里读最新的列表（展开、加载更多之后要算「新出现的第一条」）
+  const threadsRef = useRef(threads)
+  const onCountRef = useRef(onCount)
+  useLayoutEffect(() => {
+    threadsRef.current = threads
+    onCountRef.current = onCount
+  })
+  /** 换帖子或重取时作废在途的分页结果 */
+  const generation = useRef(0)
+
+  const refreshCount = useCallback(() => {
+    data.getPost(visitorId, postId).then(
+      (post) => {
+        if (post) onCountRef.current(post.commentCount)
+      },
+      () => undefined,
+    )
+  }, [visitorId, postId])
+
+  useEffect(() => {
+    let alive = true
+    const mine = ++generation.current
+    data.listComments(visitorId, postId).then(
+      (page) => {
+        if (!alive) return
+        setThreads(page.threads.map(toState))
+        setNextCursor(page.nextCursor)
+        setMoreState('idle')
+        setStatus('ready')
+        onCountRef.current(page.total)
+      },
+      (error: unknown) => {
+        if (!alive || generation.current !== mine) return
+        setErrorReason(reasonOf(error, '网络开小差了，请稍后重试'))
+        setStatus('error')
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [visitorId, postId, tick])
+
+  const reload = useCallback(() => {
+    setStatus((prev) => (prev === 'error' ? 'loading' : prev))
+    setTick((n) => n + 1)
+  }, [])
+
+  const loadMore = useCallback(async () => {
+    if (!nextCursor || moreState === 'loading') return null
+    const mine = generation.current
+    setMoreState('loading')
+    try {
+      const page = await data.listComments(visitorId, postId, { cursor: nextCursor })
+      if (generation.current !== mine) return null
+      const known = new Set(threadsRef.current.map((thread) => thread.comment.id))
+      const fresh = page.threads.filter((thread) => !known.has(thread.comment.id)).map(toState)
+      setThreads((prev) => [...prev, ...fresh])
+      setNextCursor(page.nextCursor)
+      setMoreState('idle')
+      onCountRef.current(page.total)
+      return fresh[0]?.comment.id ?? null
+    } catch (error) {
+      if (generation.current !== mine) return null
+      setMoreReason(reasonOf(error, '网络开小差了，请稍后重试'))
+      setMoreState('error')
+      return null
+    }
+  }, [visitorId, postId, nextCursor, moreState])
+
+  const expandReplies = useCallback(
+    async (topId: string) => {
+      const current = threadsRef.current.find((thread) => thread.comment.id === topId)
+      if (!current || current.repliesState === 'loading' || !canExpand(current)) return null
+      const mine = generation.current
+      const patch = (change: (thread: ThreadState) => ThreadState) =>
+        setThreads((prev) => prev.map((thread) => (thread.comment.id === topId ? change(thread) : thread)))
+      patch((thread) => ({ ...thread, repliesState: 'loading' }))
+      try {
+        const page = await data.listReplies(
+          visitorId,
+          topId,
+          current.expanded && current.replyCursor ? { cursor: current.replyCursor } : {},
+        )
+        if (generation.current !== mine) return null
+        const shown = new Set([...current.replies, ...current.added].map((reply) => reply.id))
+        const firstNew = page.replies.find((reply) => !shown.has(reply.id))?.id ?? null
+        patch((thread) => {
+          // 第一次展开从第 1 条开始（含预览的 3 条），整体替换；之后接在后面
+          const base = thread.expanded ? thread.replies : []
+          const seen = new Set(base.map((reply) => reply.id))
+          const replies = [...base, ...page.replies.filter((reply) => !seen.has(reply.id))]
+          const inList = new Set(replies.map((reply) => reply.id))
+          return {
+            ...thread,
+            replies,
+            added: thread.added.filter((reply) => !inList.has(reply.id)),
+            expanded: true,
+            replyCursor: page.nextCursor,
+            repliesState: 'idle',
+          }
+        })
+        return firstNew
+      } catch (error) {
+        if (generation.current !== mine) return null
+        patch((thread) => ({ ...thread, repliesState: 'error' }))
+        // 这一组已经不在了（被删、被隐藏）：重取一次列表
+        if (error instanceof DataError && error.code === 'not_found') reload()
+        return null
+      }
+    },
+    [visitorId, reload],
+  )
+
+  const create = useCallback(
+    async (text: string, replyTo: CommentView | null) => {
+      const comment = await data.createComment(visitorId, {
+        postId,
+        text,
+        ...(replyTo ? { replyToId: replyTo.id } : {}),
+      })
+      setThreads((prev) => {
+        if (comment.parentId === null) return [toState({ comment, replies: [], replyCount: 0 }), ...prev]
+        return prev.map((thread) =>
+          thread.comment.id === comment.parentId
+            ? { ...thread, added: [...thread.added, comment], replyCount: thread.replyCount + 1 }
+            : thread,
+        )
+      })
+      void persistComments(visitorId)
+      refreshCount()
+      return comment
+    },
+    [visitorId, postId, refreshCount],
+  )
+
+  const remove = useCallback(
+    async (comment: CommentView): Promise<true | string> => {
+      try {
+        await data.deleteComment(visitorId, comment.id)
+      } catch (error) {
+        // 已经不在了：同样就地去掉，数量重取
+        if (!(error instanceof DataError && error.code === 'not_found')) return reasonOf(error, '没删掉，请稍后重试')
+      }
+      setThreads((prev) => without(prev, comment))
+      void persistComments(visitorId)
+      refreshCount()
+      return true
+    },
+    [visitorId, refreshCount],
+  )
+
+  const drop = useCallback(
+    (comment: CommentView) => {
+      setThreads((prev) => without(prev, comment))
+      refreshCount()
+    },
+    [refreshCount],
+  )
+
+  return {
+    status,
+    errorReason,
+    threads,
+    nextCursor,
+    moreState,
+    moreReason,
+    reload,
+    loadMore,
+    expandReplies,
+    create,
+    remove,
+    drop,
+  }
+}

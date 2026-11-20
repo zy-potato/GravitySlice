@@ -33,3 +33,37 @@ function getSnapshot() {
 export function useNow(): number {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
+
+/**
+ * 分钟级共享时钟：「刚刚 / n 分钟前」这类相对时间用它。一屏上百条评论各订阅秒表会每秒重渲染上百次，
+ * 这里 30 秒才走一次，同样只有一个 setInterval。
+ */
+const minuteListeners = new Set<() => void>()
+let minuteTimer: ReturnType<typeof setInterval> | null = null
+let minuteNow = Date.now()
+
+function subscribeMinute(listener: () => void) {
+  minuteListeners.add(listener)
+  if (minuteTimer === null) {
+    minuteNow = Date.now()
+    minuteTimer = setInterval(() => {
+      minuteNow = Date.now()
+      minuteListeners.forEach((l) => l())
+    }, 30_000)
+  }
+  return () => {
+    minuteListeners.delete(listener)
+    if (minuteListeners.size === 0 && minuteTimer !== null) {
+      clearInterval(minuteTimer)
+      minuteTimer = null
+    }
+  }
+}
+
+function getMinuteSnapshot() {
+  return minuteNow
+}
+
+export function useMinuteNow(): number {
+  return useSyncExternalStore(subscribeMinute, getMinuteSnapshot, getMinuteSnapshot)
+}

@@ -1,4 +1,11 @@
-import { RADIUS_OPTIONS, SLICES, type RadiusMeters, type SliceKey, type StoredPostMarks } from '@/data'
+import {
+  RADIUS_OPTIONS,
+  SLICES,
+  type RadiusMeters,
+  type SliceKey,
+  type StoredComments,
+  type StoredPostMarks,
+} from '@/data'
 import { isAvatarSeed, isVisitorId, isVisitorKey } from '@/lib/id'
 import { findPlace } from '@/lib/location'
 
@@ -36,6 +43,8 @@ const KEYS = {
   demoBannerClosed: 'gs.demoBannerClosed',
   /** 后接访客 id：每位访客一份（DATA §25.2） */
   postMarksPrefix: 'gs.postMarks.',
+  /** 后接访客 id：本人的评论与评论举报隐藏（DATA §26.2） */
+  commentsPrefix: 'gs.comments.',
 } as const
 
 function readRaw(key: string): string | null {
@@ -218,5 +227,23 @@ export const storage = {
   /** 存不下（配额满、隐私窗口）时静默失败：只是刷新后不保留 */
   setPostMarks(visitorId: string, marks: StoredPostMarks) {
     write(KEYS.postMarksPrefix + visitorId, marks)
+  },
+
+  /**
+   * 本人的评论与评论举报隐藏（DATA §26.2）：按访客 id 分开存。只看外层形状，逐条校验交给 restoreLocalComments；
+   * 不是对象时视为没有。只存本人写的评论，不存别人的。
+   */
+  getComments(visitorId: string): StoredComments | null {
+    const value = read(KEYS.commentsPrefix + visitorId)
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+    const v = value as Record<string, unknown>
+    return {
+      mine: Array.isArray(v.mine) ? (v.mine as StoredComments['mine']) : [],
+      hidden: Array.isArray(v.hidden) ? (v.hidden as string[]) : [],
+    }
+  },
+  /** 存不下时静默失败：只是刷新后不保留 */
+  setComments(visitorId: string, stored: StoredComments) {
+    write(KEYS.commentsPrefix + visitorId, stored)
   },
 }

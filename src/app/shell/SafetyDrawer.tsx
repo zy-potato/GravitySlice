@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { DataError, REPORT_REASON_MAX, data } from '@/data'
-import { persistPostMarks } from '@/app/plaza/localPosts'
+import { persistComments, persistPostMarks } from '@/app/plaza/localPosts'
 import { useShell } from '@/app/shell/ShellContext'
 import { SafetySheet, type SafetySubject } from '@/components/SafetySheet'
 
@@ -13,6 +13,8 @@ export interface SafetyTarget extends SafetySubject {
   signalId?: string
   /** kind = post 时举报的帖子 id（DATA §25.1） */
   postId?: string
+  /** kind = comment 时举报的评论 id（DATA §26.1） */
+  commentId?: string
 }
 
 export interface SafetyDrawerProps {
@@ -47,14 +49,16 @@ export function SafetyDrawer({ open, onOpenChange, target, onBlocked, onReported
     if (!target) return false
     const signalId = target.kind === 'signal' ? target.signalId : undefined
     const postId = target.kind === 'post' ? target.postId : undefined
+    const commentId = target.kind === 'comment' ? target.commentId : undefined
     try {
       await data.report(visitorId, {
-        targetType: postId ? 'post' : signalId ? 'signal' : 'visitor',
-        targetId: postId ?? signalId ?? target.visitorId,
+        targetType: commentId ? 'comment' : postId ? 'post' : signalId ? 'signal' : 'visitor',
+        targetId: commentId ?? postId ?? signalId ?? target.visitorId,
         reason: reason.slice(0, REPORT_REASON_MAX),
       })
-      // 举报帖子：本人的举报隐藏存进本机，刷新后那篇仍然看不到（DATA §25.2）
+      // 举报帖子 / 评论：本人的举报隐藏存进本机，刷新后仍然看不到（DATA §25.2、§26.2）
       if (postId) void persistPostMarks(visitorId)
+      if (commentId) void persistComments(visitorId)
       toast.success('已收到举报', { id: 'safety-report' })
       onReported?.()
       return true

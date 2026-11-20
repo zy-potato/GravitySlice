@@ -1,5 +1,5 @@
-import { useState, type ReactNode, type Ref } from 'react'
-import { Heart, MoreHorizontal, Share, Star, type LucideIcon } from 'lucide-react'
+import { useState, type MouseEvent, type ReactNode, type Ref } from 'react'
+import { Heart, MessageSquare, MoreHorizontal, Share, Star, type LucideIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 
 /**
@@ -85,7 +85,7 @@ function ActionButton({
   /** 看得见的字 */
   visible: ReactNode
   testId: string
-  onClick: () => void
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void
   buttonRef?: Ref<HTMLButtonElement>
 }) {
   return (
@@ -97,7 +97,8 @@ function ActionButton({
       onClick={onClick}
       ref={buttonRef}
       className={cx(
-        'focus-ring flex h-11 min-w-11 cursor-pointer items-center justify-center gap-1.5 rounded-card px-3 text-sm',
+        // 手机 5 个按钮放一行：左右 8（容器也是 8，第一个图标仍与正文对齐 16）；≥640 左右 12
+        'focus-ring flex h-11 min-w-11 cursor-pointer items-center justify-center gap-1.5 rounded-card px-2 text-sm sm:px-3',
         // 点亮只换颜色不换字重：字宽不变，按钮不跳
         lit ? 'text-text' : 'text-text-secondary hover:text-text',
         press,
@@ -116,6 +117,10 @@ export interface PostActionBarProps {
   onLike: () => void
   onFavorite: () => void
   onShare: () => void
+  /** 评论数（DATA §26.1 commentCount）与「评论」按钮：点了去评论区并聚焦输入框（DATA §26.3） */
+  commentCount: number
+  /** 拿到按钮本身：Esc 收起输入区时焦点还给它 */
+  onComment: (event: MouseEvent<HTMLButtonElement>) => void
   /** 不传 = 没有「更多」（自己的帖子：举报、拉黑都不适用，删除在元信息下方） */
   onMore?: () => void
   /** 分享按钮：手动复制框关掉后把焦点还给它 */
@@ -123,10 +128,12 @@ export interface PostActionBarProps {
   className?: string
   /** 放在按钮行上方的内容（复制不了时给出的地址） */
   children?: ReactNode
+  /** 有值时换掉按钮行（<1024 写评论时，输入区占操作条的位置，DESIGN §8 评论区） */
+  composer?: ReactNode
 }
 
 /**
- * 帖子操作条（DATA §25.3，DESIGN §8）：同感（带数量）· 收藏 · 分享，「更多」靠右。
+ * 帖子操作条（DATA §25.3、§26.3，DESIGN §8）：同感（带数量）· 收藏 · 评论（带数量）· 分享，「更多」靠右。
  * 全部中性色：点过的是实心图形 + 主文字色，没点过是描边 + 次级色；不用强调色、不用红心。
  * 只管外观，数据接线在 PostDetailPage；/design 页也直接用它。
  */
@@ -137,14 +144,18 @@ export function PostActionBar({
   onLike,
   onFavorite,
   onShare,
+  commentCount,
+  onComment,
   onMore,
   shareRef,
   className,
   children,
+  composer,
 }: PostActionBarProps) {
   return (
-    <div className={className} data-testid="post-actions">
+    <div className={className} data-testid="post-actions" data-composing={composer ? true : undefined}>
       {children}
+      {composer ?? (
       <div role="group" aria-label="帖子操作" className="flex items-center">
         <ActionButton
           icon={Heart}
@@ -165,6 +176,15 @@ export function PostActionBar({
           testId="post-favorite"
           onClick={onFavorite}
         />
+        <ActionButton
+          icon={MessageSquare}
+          lit={false}
+          label={commentCount > 0 ? `评论，${commentCount} 条` : '评论'}
+          // 同同感：至少两个字宽，「评论」↔ 数字来回切时后面的按钮不挪
+          visible={<span className="inline-block min-w-[2em] text-left tnum">{commentCount > 0 ? commentCount : '评论'}</span>}
+          testId="post-comment"
+          onClick={onComment}
+        />
         <ActionButton icon={Share} lit={false} label="分享" visible="分享" testId="post-share" onClick={onShare} buttonRef={shareRef} />
         {onMore ? (
           <button
@@ -182,6 +202,7 @@ export function PostActionBar({
           </button>
         ) : null}
       </div>
+      )}
     </div>
   )
 }

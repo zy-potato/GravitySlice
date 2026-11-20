@@ -404,9 +404,9 @@ function PostActionsDemo() {
     <>
       <h3 className="mt-8 mb-2 text-sm font-medium">帖子操作条 PostActionBar</h3>
       <p className="mb-3 text-xs text-text-secondary">
-        同感 · 收藏 · 分享，「更多」靠右；点亮 = 实心 + 主文字色，只在点亮时轻弹一下（减弱动效下不弹）；全部中性色
+        同感 · 收藏 · 评论 · 分享，「更多」靠右；点亮 = 实心 + 主文字色，只在点亮时轻弹一下（减弱动效下不弹）；全部中性色
       </p>
-      <div className="rounded-card bg-surface px-1" data-testid="design-post-actions">
+      <div className="rounded-card bg-surface px-2 sm:px-1" data-testid="design-post-actions">
         <PostActionBar
           liked={liked}
           likeCount={base + (liked ? 1 : 0)}
@@ -414,6 +414,8 @@ function PostActionsDemo() {
           onLike={() => setLiked((v) => !v)}
           onFavorite={() => setFavorited((v) => !v)}
           onShare={() => toast.success('链接已复制')}
+          commentCount={154}
+          onComment={() => toast('这里去评论区并聚焦输入框（演示）')}
           onMore={() => toast('这里打开举报与拉黑（演示）')}
         />
       </div>

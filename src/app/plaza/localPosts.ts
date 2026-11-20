@@ -1,6 +1,8 @@
 import {
   data,
+  exportLocalComments,
   exportLocalPostMarks,
+  restoreLocalComments,
   restoreLocalPostMarks,
   restoreLocalPosts,
   type PostView,
@@ -199,15 +201,20 @@ async function ensureLocalAuthor(visitorId: string, anyPostId: string): Promise<
  */
 const marksReady = new Set<string>()
 
+/** 同上，本人评论（DATA §26.2）：恢复生效之后才往本机写 */
+const commentsReady = new Set<string>()
+
 /**
- * 顺序固定（DATA §25.2、code 审查 P-1）：先确保访客在本机 store 里（site 模式借帖子接口补建）→ 恢复帖子 → 恢复标记。
- * 标记恢复后核对一次：存着的有内容、导出却是空的，说明访客没补上、恢复没生效，不放行写入。
+ * 顺序固定（DATA §25.2、§26.2、code 审查 P-1）：先确保访客在本机 store 里（site 模式借帖子接口补建）→ 恢复帖子 → 恢复标记 → 恢复评论。
+ * 标记、评论恢复后各核对一次：存着的有内容、导出却是空的，说明访客没补上、恢复没生效，不放行写入。
  */
 async function restore(visitorId: string): Promise<void> {
   const records = await readRecords(visitorId)
   const marks = storage.getPostMarks(visitorId)
+  const comments = storage.getComments(visitorId)
   const hasMarks = marks !== null && (marks.liked.length > 0 || marks.favorited.length > 0 || marks.hidden.length > 0)
-  if (records.length > 0 || hasMarks) await ensureLocalAuthor(visitorId, records[0]?.id ?? 'restore')
+  const hasComments = comments !== null && (comments.mine.length > 0 || comments.hidden.length > 0)
+  if (records.length > 0 || hasMarks || hasComments) await ensureLocalAuthor(visitorId, records[0]?.id ?? 'restore')
   if (records.length > 0) restoreLocalPosts(visitorId, records)
   if (marks && hasMarks) {
     restoreLocalPostMarks(visitorId, marks)
@@ -215,6 +222,13 @@ async function restore(visitorId: string): Promise<void> {
     if (back.liked.length > 0 || back.favorited.length > 0 || back.hidden.length > 0) marksReady.add(visitorId)
   } else {
     marksReady.add(visitorId)
+  }
+  if (comments && hasComments) {
+    restoreLocalComments(visitorId, comments)
+    const back = exportLocalComments(visitorId)
+    if (back.mine.length > 0 || back.hidden.length > 0) commentsReady.add(visitorId)
+  } else {
+    commentsReady.add(visitorId)
   }
   await pruneOrphanImages()
 }
@@ -228,6 +242,16 @@ export async function persistPostMarks(visitorId: string): Promise<void> {
   await restoreLocalPostsOnce(visitorId)
   if (!marksReady.has(visitorId)) return
   storage.setPostMarks(visitorId, exportLocalPostMarks(visitorId))
+}
+
+/**
+ * 发评论、删评论、举报评论、删帖成功之后调（DATA §26.2）：把本人此刻的评论与评论举报隐藏整份存进本机。
+ * 同 persistPostMarks：先等恢复做完，恢复没成就不写；存不下时静默失败。
+ */
+export async function persistComments(visitorId: string): Promise<void> {
+  await restoreLocalPostsOnce(visitorId)
+  if (!commentsReady.has(visitorId)) return
+  storage.setComments(visitorId, exportLocalComments(visitorId))
 }
 
 const restoring = new Map<string, Promise<void>>()

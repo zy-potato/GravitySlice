@@ -492,6 +492,7 @@ export function clearDemoSignals(store?: DemoStore): void
 | `gs.slice` | `SliceKey` | 上次切片，缺省 `'fresh-air'` |
 | `gs.demoHidden` | boolean | 隐藏演示数据开关，缺省 `false`（显示） |
 | `gs.postMarks.<visitorId>` | `StoredPostMarks`（§25.2） | M3.5-3a 新增：本人的同感、收藏、举报过的帖子 id；按访客分开，读出后经 `restoreLocalPostMarks` 校验 |
+| `gs.comments.<visitorId>` | `StoredComments`（§26.2） | M3.5-3b 新增：本人发的评论与举报过的评论 id；按访客分开，读出后经 `restoreLocalComments` 校验 |
 | `gs.demoBannerClosed` | boolean | 顶部演示提示条是否已关闭，缺省 `false` |
 
 禁止存精确坐标、禁止存他人数据（信号内容、访客代号等一律不进 localStorage）。
@@ -1653,3 +1654,105 @@ exportLocalPostMarks(visitorId: string): StoredPostMarks
 - **本机保留**（frontend，`src/app/plaza/localPosts.ts`、`src/app/storage.ts`）：键 `gs.postMarks.<visitorId>`。恢复顺序 `ensureLocalAuthor` → `restoreLocalPosts` → `restoreLocalPostMarks`；恢复生效之前不写本机（code P-1：否则空导出会盖掉存着的记录）；同感、收藏、举报帖子、删帖成功后各存一次。
 - **界面与契约的出入（已接受，design 复审同意）**：手机详情页收起底部标签栏与「发起」浮钮，操作条贴底；≥768 操作条同样贴底、限在中栏；手机详情页的轻提示在顶部；自己的帖子操作条没有「更多」，「删除」在元信息之后、操作条之前；在「我的同感 / 收藏」页的卡片上取消后先留在原处，下次打开才消失；举报或拉黑成功后退回上一页（直接打开链接的才回 `/plaza`）；「我的」里是 `/me/liked`、`/me/favorites` 两页。
 - **登记不改**：改本机存储可以给自己看不到的帖子加 1 个同感（只影响自己的设备，code L-7）；多个标签页同时开着时后写的覆盖先写的（L-9）；存着的标记全部不合规时这台设备的「刷新后保留」会一直失效（L-8，M4-1：让 `restoreLocalPostMarks` 返回是否已导入）；清单外还有 U+2800 等看不见的字符（L-3a，M3.5-4）；每次判断可见性遍历全部举报（L-4，M3.5-4 前改）；自己发的帖子只在本机，分享链接别人打不开，演示帖的链接在别的城市的访客那里也打不开（帖子上站点后解决）；直接打开 `/plaza/<id>` 依赖站点部署在根路径。
+
+## 26. M3.5-3b 接口契约：评论与回复（local）（2026-11-17，负责人）
+
+> 范围：CHANGES 变更 4 的评论（一级评论 + 回复）、评论数、删自己的评论、评论举报、敏感词与频控、分页加载。只做本机实现，site 模式下这组接口全部走本机实现（M3.5-4 换成站点）。
+> 用户 2026-11-17 定：只有两层，回复的回复平铺在同一条一级评论下并显示「回复 某代号」；单条最多 200 字，每人每分钟 5 条、每小时 30 条；评论举报同帖子（举报人立刻看不到，满 3 个不同举报人对作者以外所有人隐藏）；删一级评论时它下面的回复一起消失；帖子作者不能删别人的评论，只能举报或拉黑；演示帖预置带「演示」标记的评论，其中一条帖子 100 条以上；自己发的评论刷新后保留。
+> **不做**：转成信号（M3.5-3c）；站点表与接口（M3.5-4）；评论通知、评论同感、评论里发图或 @ 人、评论排序选项、定位到某条评论的链接；解除拉黑；演示访客自动回复你的评论；M4-1 遗留项；不发布站点、不 push。
+
+### 26.1 类型与接口（backend；同步进 §2 的 `DataStore` 与 §11.1 的 `DataApi`）
+
+```ts
+// PostView 增加一个字段
+commentCount: number            // 对查看者可见的评论总数（一级 + 回复）
+
+interface CommentView {
+  id: string
+  postId: string
+  parentId: string | null       // null = 一级评论；否则是所属一级评论的 id
+  replyTo: VisitorPublic | null // 只有「回复某条回复」时有值：被回复的那条回复的作者
+  author: VisitorPublic
+  text: string
+  isDemo: boolean
+  isMine: boolean
+  createdAt: string
+}
+interface CommentThread {
+  comment: CommentView          // 一级评论
+  replies: CommentView[]        // 最早的 COMMENT_REPLIES_PREVIEW 条，时间升序
+  replyCount: number            // 这条一级评论下对查看者可见的回复总数
+}
+interface CommentPage  { threads: CommentThread[]; nextCursor: string | null; total: number }  // total 同 commentCount
+interface ReplyPage    { replies: CommentView[]; nextCursor: string | null }
+interface PageOptions  { cursor?: string; limit?: number }
+
+createComment(visitorId: string, input: { postId: string; text: string; replyToId?: string }): CommentView
+deleteComment(visitorId: string, commentId: string): void
+listComments(visitorId: string, postId: string, options?: PageOptions): CommentPage
+listReplies(visitorId: string, commentId: string, options?: PageOptions): ReplyPage
+
+// ReportTargetType 增加 'comment'
+```
+
+常量：`COMMENT_TEXT_MAX = 200`、`COMMENTS_PAGE_SIZE = 20`、`COMMENT_REPLIES_PREVIEW = 3`、`REPLIES_PAGE_SIZE = 20`、`COMMENT_MINUTE_LIMIT = 5`、`COMMENT_HOURLY_LIMIT = 30`、`COMMENT_AUTO_HIDE_REPORTS = 3`。
+
+| 函数 | 行为与权限 | 幂等性 | 错误 |
+| --- | --- | --- | --- |
+| `createComment` | 帖子须对调用者可见（`canSeePost`），否则 `not_found` `帖子不存在`。可以评论自己的帖子、回复自己的评论。`replyToId` 可以是一级评论或回复：目标是一级评论 → `parentId` 为它、`replyTo` 为 null；目标是回复 → `parentId` 为目标所属的一级评论、`replyTo` 为目标作者。目标须属于这条帖子且对调用者可见，否则 `not_found` `评论不存在` | 不幂等（每次调用一条新评论） | 访客不存在 → `unauthorized`（沿用 `身份校验失败，请重新进入`）；空 → `invalid_input` `评论不能为空`；超长 → `invalid_input` `最多 200 字`；敏感词 → `invalid_input` `评论包含敏感词「××」，请修改后重试`；频控 → `rate_limited` `评论得太勤了，过一会儿再说`。`field` 一律为 `comment` |
+| `deleteComment` | 只能删自己的评论，别人的 → `forbidden` `只能删除自己的评论`（帖子作者也不能删别人的）。删一级评论连带删掉它下面的全部回复（含别人的）及这些评论的举报记录 | 已不存在 → `not_found` `评论不存在` | 见左 |
+| `listComments` | 帖子须可见。一级评论按 `createdAt` 降序（新的在前，同刻按 id）；每条带最早的 3 条回复与回复总数。`limit` 默认 20，夹在 1–50 | — | 帖子不可见 → `not_found`；游标不合法 → `invalid_input` `分页参数不正确` |
+| `listReplies` | 一级评论须可见。回复按 `createdAt` 升序；不带游标从第 1 条开始（含预览的那 3 条，前端自行从第 4 条接或整体替换）。`limit` 默认 20，夹在 1–50 | — | 同上（`评论不存在`） |
+
+- **游标**：不透明字符串，编码上一页最后一条的 `(createdAt, id)`；翻页期间有人新发评论或删除评论，后面的页不重复、不漏掉仍存在的条目。
+- **可见性**（集中成一个 `canSeeComment`，列表、计数、回复、举报都走它；不可见与不存在报同一个错）：
+  - 帖子对查看者不可见 → 评论全部不可见。
+  - 评论作者本人总能看到自己的评论（前提是帖子与所属一级评论对他可见）。
+  - 其他人：与评论作者任一方向拉黑、本人举报过这条、或被 3 个不同的人举报后看不到。
+  - 回复所属的一级评论对查看者不可见 → 这条回复也不可见。
+  - `commentCount`、`replyCount`、`total` 都按对查看者可见的条数算，三者与列表实际能翻到的条数一致。任何视图不返回举报数、是否被隐藏、谁举报过。
+- **举报评论**：`report(visitorId, { targetType: 'comment', targetId, reason })`。校验顺序同帖子（§25.4）：类型与理由长度 → 不存在 `not_found` `举报目标不存在` → 本人已举报过返回原记录 → 对本人不可见 `not_found` → 自己的评论 `forbidden` `不能举报自己的评论`。演示评论同样可以举报。
+- **拉黑评论作者**：沿用 `block`，不加接口。
+- **规整**：导出 `normalizeCommentText(text): { text, length }`。去掉 §25.1 列的看不见字符与双向控制字符（表情用的字符同样保留、同样在判空与敏感词时剔除）；连续空白与换行并成一个空格；去首尾空白；再数字数。校验顺序：访客 → 帖子可见 → 回复目标 → 规整后的结构校验 → 敏感词 → 频控。
+- **频控**：按该访客现存评论的 `createdAt` 数（含恢复出来的），滚动 1 分钟 ≥5 或 1 小时 ≥30 即拒；删掉再发可以绕过，本机实现接受（站点实现用 `rate_events`）。`seed` 与 `restoreLocalComments` 不受限。
+- **删帖**：`deletePost` 连带删掉这条帖子的全部评论与评论举报记录。
+- **`prune`**：演示访客被清时，其评论一起清；真实访客写在演示帖下的评论、对演示评论的举报隐藏保留（演示帖与演示评论 id 固定，换城市再换回后仍然生效；父评论此刻不在的回复先挂起，父评论回来后恢复显示）。
+- **演示评论**（`src/demo/posts.ts`，平台无关）：每条演示帖预置 0–8 条评论（含回复，至少两条帖子带「回复的回复」），作者用演示访客，`isDemo: true`，id 固定（由帖子 id 与序号决定）；指定一条演示帖预置 ≥120 条一级评论（文案从短语池按固定随机数组合，不出现连续重复），其中一条一级评论带 ≥25 条回复；另指定一条演示帖 0 评论（空状态）。评论时间落在帖子发出之后、当前之前。演示评论文案过一遍敏感词自检（单测）。
+- **红线**：新增接口与字段都不含坐标；`ViewsContainNoCoordinates` 覆盖 `CommentView`。
+
+### 26.2 本机保留（backend 提供恢复入口，frontend 负责存取）
+
+```ts
+interface StoredComment { id: string; postId: string; parentId: string | null; replyToId: string | null; text: string; createdAt: string }
+interface StoredComments { mine: StoredComment[]; hidden: string[] }   // hidden = 本人举报过的评论 id
+restoreLocalComments(visitorId: string, stored: StoredComments): void
+exportLocalComments(visitorId: string): StoredComments
+```
+
+- 键 `gs.comments.<visitorId>`（§9.5）。前端在 `createComment`、`deleteComment`、举报评论、删帖成功后调 `exportLocalComments` 存一次；访客就绪后恢复，顺序在 `restoreLocalPostMarks` 之后；恢复生效之前不写本机（同 §25.4 的 P-1）。
+- `restoreLocalComments`：幂等（同 id 不重复）；逐条校验（id、`postId`、`parentId`、`replyToId` 为不超过 64 位的非空字符串或 null，`text` 规整后 1–200 字，`createdAt` 严格 ISO 且不晚于当前 24 小时以上），单条不合规只丢那条；`mine` 最多 500 条、`hidden` 最多 500 条；不过敏感词与频控。帖子或父评论此刻不存在的也收下，等它们出现后生效；`replyToId` 指向的评论不存在时 `replyTo` 为 null、评论照常显示。访客在本机不存在时什么都不做。
+- `exportLocalComments` 的 `mine` 只含本人现存的评论（被连带删除的不再导出）。
+
+### 26.3 界面调用约定（frontend）
+
+- **评论区位置**：手机在正文与元信息之后；电脑（≥1024）在右侧栏或正文下方，由前端在 DESIGN.md 定，1280 下不能要评委滚过整篇正文才知道有评论。区头显示「评论 N」。
+- **入口**：详情页操作条加评论按钮（带数量），点了滚到评论区并聚焦输入框。广场卡片不加评论数（保持现有扫读线）。
+- **输入**：单行起、随内容长高到上限后内部滚动；计数用 `normalizeCommentText`，接近上限才显示「n / 200」；发送中禁用，成功后清空并把新评论插到正确位置（一级在最前，回复在该组末尾）并滚到可见；失败保留草稿。敏感词、空、超长的错误显示在输入框旁（`field === 'comment'`），频控用轻提示。手机键盘弹起时输入框不被遮（沿用接头房间的做法）。
+- **回复**：点某条评论的「回复」，输入框上方出现「回复 某代号」可取消；回复「回复」时该条显示「回复 某代号：」前缀（`replyTo`）。
+- **回复展开**：每组先显示 `replies`，`replyCount` 更多时显示「展开其余 N 条回复」，点了用 `listReplies` 分页取。
+- **分页**：一级评论用「加载更多」按钮（不做无限滚动），加载中与失败可重试；新加载的条目不抢焦点、不跳动。
+- **每条评论的操作**：自己的 →「删除」（就地二次确认；一级评论有回复时确认文案说明回复会一起删）；别人的 →「回复」与更多菜单里的「举报」「拉黑」。举报复用 `SafetySheet`（评论适用的理由），成功轻提示「已收到举报」，那条就地消失、数量同步；拉黑复用现有确认，成功后重取评论（对方是帖子作者时按现有逻辑退回）。
+- **数量同步**：发、删、举报后区头、操作条上的数量立刻对上（以接口返回或重取为准）。
+- **极端内容**：200 字无空格长串、连续表情、长代号都不撑破（`overflow-wrap: anywhere`）；120 条评论的演示帖在 375 与 1280 下滚动顺畅；0 评论有一句空状态。
+- **演示标记**：演示评论带「演示」小标（沿用现有徽章，不要每条都很抢眼，样式由前端定并经 design 审查）。
+- **读屏**：评论区是有名字的区域；列表用列表语义；新发的评论与错误有播报；「加载更多」后焦点留在按钮或移到新内容第一条，二选一写进 DESIGN.md。
+- **本机保留**：按 §26.2 存取；存不下时不报错。site 模式照常可用，数据只在本机。
+
+### 26.4 实现登记（2026-11-20，交付后负责人确认）
+
+- **与契约的出入（code 审查同意）**：被回复的那条不存在或对查看者不可见时 `replyTo` 为 null（不可见也给 null，避免泄露）；`DataError.field: 'comment'` 只出现在 `invalid_input` 与 `rate_limited`；删别人的评论先判可见性，不可见报 `not_found`、可见报 `forbidden`（不留存在性探针），删自己的不判可见性；`cursor`、`replyToId` 接受 null；导出常量 `COMMENTS_LIMIT_MAX = 50`。
+- **可见性**集中在 `canSeeComment`；`commentView`、`replyToOf` 的调用方必须先过它（源码注释已写明）。父评论不可见时它下面的回复也不可见，作者本人也一样。
+- **演示评论时间基准**：不传 `now` 时取数据层时钟向下对齐到整小时，同一小时内刷新、换城市再换回，演示评论时间不变（code S-1）。**残留**：跨整点后刷新，演示时间整体后移 1 小时，本人回复可能排到被回复那条之前（code F-4，接受）。
+- **本机保留**（frontend，`localPosts.ts`、`storage.ts`）：键 `gs.comments.<visitorId>`；恢复顺序 帖子 → 标记 → 评论；恢复生效前不写本机；发、删、举报评论与删帖成功后各存一次。
+- **界面与契约的出入（design 复审同意）**：≥1024 整个右栏换成评论区（区头与中栏页头、输入区与操作条对齐，列表单独滚动），详情页不显示「位置与玩法」；<1024 评论区在正文之后，写评论时底部输入区替换操作条，区头下的入口换成一行不可点的说明（「正在写评论 / 正在回复 某代号，在下方输入」），失焦约 150ms 换回；回车直接发送；满 180 字才显示计数；加载更多、展开回复后焦点移到新内容第一条；自己的评论标「我」、帖子作者标「作者」（前端比较 id，不改契约）；回复对象消失而草稿非空时提示一次「你回复的那条已经不在了」，再发送即为一级评论；右栏有只对键盘可见的「写评论」跳转。
+- **登记不改**：本人挂在已被举报或拉黑的一级评论下的回复，本人看不到、别人看得到、界面上删不掉（code S-2，M3.5-4 定：「我的」里列出本人评论，或举报时提示）；清单外的看不见字符、空格、组合附加符、繁体仍能拆开敏感词（code L-1，并入 §25.4 L-3a，M3.5-4）；恢复的评论时间可以在未来 24 小时内并计入频控（L-2，自伤）；`commentCount` 每帖遍历全部评论（L-3，M3.5-4 前建索引）；挂起或看不见的本人评论会一直导出并占额度（L-4）；恢复前没有先截数组长度（L-5）；删一级评论的确认文案里的回复数只数本人看得见的（F-3）；`useMinuteNow` 首帧可能用旧时间、页面隐藏时定时器仍跑（F-1）；输入框没有硬上限（F-2）；「发送返回 not_found 且正在回复」只有间接覆盖，竞态留给 M3.5-4 站点用例。F-1、F-2、F-3、L-2、L-4、L-5 进 M4-1。

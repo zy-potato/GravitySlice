@@ -30,7 +30,7 @@ export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000, 50000]
 
 export type SignalStatus = 'active' | 'collapsed' | 'expired' | 'removed'
 export type ResponseStatus = 'pending' | 'accepted' | 'declined'
-export type ReportTargetType = 'signal' | 'visitor' | 'post'
+export type ReportTargetType = 'signal' | 'visitor' | 'post' | 'comment'
 
 export interface Visitor {
   id: string
@@ -282,6 +282,75 @@ export interface PostView {
   createdAt: string
   /** 统一展示比例（DATA §21.1）；纯文字帖恒 '3:4' */
   aspect: PostAspect
+  /** 对查看者可见的评论总数（一级 + 回复，DATA §26.1）；与 listComments 能翻到的条数一致 */
+  commentCount: number
+}
+
+/** 评论视图（DATA §26.1）：红线——不含坐标，也不含举报数、是否被隐藏、谁举报过 */
+export interface CommentView {
+  id: string
+  postId: string
+  /** null = 一级评论；否则是所属一级评论的 id */
+  parentId: string | null
+  /** 只有「回复某条回复」时有值：被回复的那条回复的作者；那条回复已不在或对查看者不可见时为 null */
+  replyTo: VisitorPublic | null
+  author: VisitorPublic
+  text: string
+  isDemo: boolean
+  isMine: boolean
+  createdAt: string
+}
+
+export interface CommentThread {
+  /** 一级评论 */
+  comment: CommentView
+  /** 最早的 COMMENT_REPLIES_PREVIEW 条回复，时间升序 */
+  replies: CommentView[]
+  /** 这条一级评论下对查看者可见的回复总数 */
+  replyCount: number
+}
+
+export interface CommentPage {
+  threads: CommentThread[]
+  nextCursor: string | null
+  /** 同 PostView.commentCount */
+  total: number
+}
+
+export interface ReplyPage {
+  replies: CommentView[]
+  nextCursor: string | null
+}
+
+export interface PageOptions {
+  /** 上一页返回的 nextCursor；不传或 null 从头开始 */
+  cursor?: string | null
+  /** 缺省按各接口的页大小，夹在 1–COMMENTS_LIMIT_MAX */
+  limit?: number
+}
+
+export interface CreateCommentInput {
+  postId: string
+  text: string
+  /** 回复的目标：一级评论或回复 */
+  replyToId?: string | null
+}
+
+/** 本机保留的一条本人评论（DATA §26.2） */
+export interface StoredComment {
+  id: string
+  postId: string
+  parentId: string | null
+  replyToId: string | null
+  text: string
+  createdAt: string
+}
+
+/** 本机保留的本人评论与举报隐藏（DATA §26.2），由前端存进本机，刷新后经 restoreLocalComments 恢复 */
+export interface StoredComments {
+  mine: StoredComment[]
+  /** 本人举报过的评论 id */
+  hidden: string[]
 }
 
 export type PostMarkKind = 'liked' | 'favorited'
@@ -356,7 +425,13 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof PostVideo
     | keyof PostPage
     | keyof StoredPostMarks
-    | keyof StoredPostMarks['liked'][number],
+    | keyof StoredPostMarks['liked'][number]
+    | keyof CommentView
+    | keyof CommentThread
+    | keyof CommentPage
+    | keyof ReplyPage
+    | keyof StoredComment
+    | keyof StoredComments,
     CoordinateField
   > extends never
     ? true
@@ -369,13 +444,16 @@ export type EmitField = 'slice' | 'note' | 'placeLabel' | 'need' | 'ttl' | 'plac
 /** createPost 敏感词拒绝时出错的字段（DATA §25.1） */
 export type PostField = 'title' | 'text'
 
-export type DataErrorField = EmitField | PostField
+/** createComment 的输入拒绝（空、超长、敏感词）与频控带的字段（DATA §26.1） */
+export type CommentField = 'comment'
+
+export type DataErrorField = EmitField | PostField | CommentField
 
 export class DataError extends Error {
   readonly reason: string
   /** 错误类别（DATA §13.1），如 invalid_input、conflict、unauthorized、rate_limited、network、unavailable（地点搜索的上游不可用，§19.2） */
   readonly code?: string
-  /** emitSignal 的拒绝带 EmitField；createPost 的敏感词拒绝带 PostField */
+  /** emitSignal 的拒绝带 EmitField；createPost 的敏感词拒绝带 PostField；createComment 的输入与频控拒绝带 'comment' */
   readonly field?: DataErrorField
   constructor(reason: string, code?: string, field?: DataErrorField) {
     super(reason)
@@ -457,6 +535,19 @@ export const POST_AUTO_HIDE_REPORTS = 3
 /** 每位访客滚动 1 小时内最多发几帖（DATA §25.1） */
 export const POST_HOURLY_LIMIT = 10
 
+/** 评论与回复（DATA §26.1；两套实现一致） */
+export const COMMENT_TEXT_MAX = 200
+export const COMMENTS_PAGE_SIZE = 20
+export const COMMENT_REPLIES_PREVIEW = 3
+export const REPLIES_PAGE_SIZE = 20
+/** 每页条数 limit 的上限（DATA §26.1「夹在 1–50」） */
+export const COMMENTS_LIMIT_MAX = 50
+/** 每位访客滚动 1 分钟、1 小时内最多发几条评论 */
+export const COMMENT_MINUTE_LIMIT = 5
+export const COMMENT_HOURLY_LIMIT = 30
+/** 不同举报人达到这个数，评论对作者以外的所有人不可见 */
+export const COMMENT_AUTO_HIDE_REPORTS = 3
+
 /** seed 访客可标记为演示访客；公开的 ensureVisitor 不接受 isDemo */
 export interface SeedVisitorInput extends EnsureVisitorInput {
   isDemo?: boolean
@@ -494,10 +585,26 @@ export interface SeedPostInput {
   createdAt?: string
 }
 
+/**
+ * 同 id 已存在则跳过；只做结构校验（作者存在、文字 1–COMMENT_TEXT_MAX 字、时间），不做敏感词与频控（DATA §26.1）。
+ * parentId、replyToId 原样记下，帖子与父评论此刻不在也收（可见性在读取时判断）
+ */
+export interface SeedCommentInput {
+  id?: string
+  postId: string
+  visitorId: string
+  parentId?: string | null
+  replyToId?: string | null
+  text: string
+  isDemo?: boolean
+  createdAt?: string
+}
+
 export interface SeedInput {
   visitors?: SeedVisitorInput[]
   signals?: SeedSignalInput[]
   posts?: SeedPostInput[]
+  comments?: SeedCommentInput[]
 }
 
 export interface SeedResult {
@@ -505,6 +612,8 @@ export interface SeedResult {
   signals: SignalView[]
   /** 本次 seed 涉及的帖子（已存在的同 id 帖子也在其中，便于幂等恢复） */
   posts: PostView[]
+  /** 本次 seed 新写入的评论 id（已存在的同 id 跳过、不在其中） */
+  comments: string[]
 }
 
 export interface DataStore {
@@ -551,6 +660,12 @@ export interface DataStore {
   setPostFavorite(visitorId: string, postId: string, on: boolean): PostView
   listMarkedPosts(visitorId: string, kind: PostMarkKind): PostView[]
 
+  /** 评论与回复（DATA §26.1）；可见性集中在 canSeeComment，计数与列表一致 */
+  createComment(visitorId: string, input: CreateCommentInput): CommentView
+  deleteComment(visitorId: string, commentId: string): void
+  listComments(visitorId: string, postId: string, options?: PageOptions): CommentPage
+  listReplies(visitorId: string, commentId: string, options?: PageOptions): ReplyPage
+
   /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
   seed(input: SeedInput): SeedResult
 }
@@ -565,6 +680,27 @@ export interface MemoryStorePostMarks {
   exportPostMarks(visitorId: string): StoredPostMarks
   /** 已有的同一条标记保持原样（幂等）；访客不存在时什么都不做 */
   importPostMarks(visitorId: string, marks: StoredPostMarks): void
+}
+
+/** 内存实现专属能力：本人评论与评论举报隐藏的导出与导入（DATA §26.2）。入参由 restoreLocalComments 先校验 */
+export interface MemoryStoreComments {
+  exportComments(visitorId: string): StoredComments
+  /** 同 id 已存在的评论跳过（幂等）；访客不存在时什么都不做 */
+  importComments(visitorId: string, stored: StoredComments): void
+}
+
+/** 存储层的评论；replyToId 是被回复的那条评论（一级或回复），视图里的 replyTo 读取时再推出 */
+interface Comment {
+  id: string
+  postId: string
+  authorId: string
+  parentId: string | null
+  replyToId: string | null
+  text: string
+  isDemo: boolean
+  createdAt: string
+  /** createdAt 的毫秒，排序与游标用 */
+  createdAtMs: number
 }
 
 interface Post {
@@ -659,6 +795,70 @@ export function normalizePostText(input: { title?: unknown; text?: unknown }): N
   const title = blankToEmpty(clean(input.title).replace(/\s+/g, ' ').trim())
   const text = blankToEmpty(clean(input.text).trim())
   return { title, text, titleLength: [...title].length, textLength: [...text].length }
+}
+
+export interface NormalizedCommentText {
+  /** 规整后存下来的文本；'' = 空 */
+  text: string
+  /** 按存下来的文本的码点数，界面计数直接用 */
+  length: number
+}
+
+/**
+ * 评论的规整（DATA §26.1）：createComment、seed、restoreLocalComments 共用，界面字数计数也用它。
+ * 先去 STRIPPED_CHARS，连续空白与换行并成一个空格，去首尾空白，再数字数；去掉 EMOJI_GLUE 后为空的按空处理。
+ * 不是字符串的按空处理
+ */
+export function normalizeCommentText(text: unknown): NormalizedCommentText {
+  const raw = typeof text === 'string' ? text.replace(STRIPPED_CHARS, '') : ''
+  const collapsed = raw.replace(/\s+/g, ' ').trim()
+  const value = bareText(collapsed).trim() === '' ? '' : collapsed
+  return { text: value, length: [...value].length }
+}
+
+const COMMENT_PAGE_INVALID = '分页参数不正确'
+
+/** 游标：上一页最后一条的 (createdAt 毫秒, id)，形如 `<毫秒>.<id>`；对调用方不透明 */
+function encodeCursor(comment: { createdAtMs: number; id: string }): string {
+  return `${comment.createdAtMs}.${comment.id}`
+}
+
+function decodeCursor(cursor: unknown): { ms: number; id: string } | null {
+  if (cursor === undefined || cursor === null) return null
+  if (typeof cursor !== 'string' || cursor.length > 100) throw new DataError(COMMENT_PAGE_INVALID, 'invalid_input')
+  const match = /^(\d{1,15})\.([\s\S]{1,64})$/.exec(cursor)
+  if (!match) throw new DataError(COMMENT_PAGE_INVALID, 'invalid_input')
+  return { ms: Number(match[1]), id: match[2] as string }
+}
+
+function pageLimit(limit: unknown, fallback: number): number {
+  if (limit === undefined || limit === null) return fallback
+  if (typeof limit !== 'number' || !Number.isFinite(limit)) throw new DataError(COMMENT_PAGE_INVALID, 'invalid_input')
+  return Math.min(COMMENTS_LIMIT_MAX, Math.max(1, Math.floor(limit)))
+}
+
+/** 一级评论：新的在前，同刻按 id 升序 */
+function compareTopLevel(a: { createdAtMs: number; id: string }, b: { createdAtMs: number; id: string }): number {
+  return b.createdAtMs - a.createdAtMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+}
+
+/** 回复：旧的在前，同刻按 id 升序 */
+function compareReply(a: { createdAtMs: number; id: string }, b: { createdAtMs: number; id: string }): number {
+  return a.createdAtMs - b.createdAtMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+}
+
+/** 按 compare 排好的列表里，严格排在游标之后的一页；游标那条已被删也照样接得上（不重不漏） */
+function pageAfter<T extends { createdAtMs: number; id: string }>(
+  sorted: T[],
+  cursor: { ms: number; id: string } | null,
+  limit: number,
+  compare: (a: { createdAtMs: number; id: string }, b: { createdAtMs: number; id: string }) => number,
+): { items: T[]; nextCursor: string | null } {
+  const key = cursor ? { createdAtMs: cursor.ms, id: cursor.id } : null
+  const rest = key ? sorted.filter((item) => compare(item, key) > 0) : sorted
+  const items = rest.slice(0, limit)
+  const last = items[items.length - 1]
+  return { items, nextCursor: rest.length > limit && last ? encodeCursor(last) : null }
 }
 
 /** 帖子结构校验（createPost 与 seed 共用，restoreLocalPosts 经 seed 也走这里）；返回规整后的字段 */
@@ -820,7 +1020,7 @@ function pairKey(x: string, y: string): string {
 
 export function createMemoryStore(
   options: MemoryStoreOptions = {},
-): DataStore & MemoryStorePrune & MemoryStorePostMarks {
+): DataStore & MemoryStorePrune & MemoryStorePostMarks & MemoryStoreComments {
   const now = options.now ?? ((): number => Date.now())
   const iso = (): string => new Date(now()).toISOString()
 
@@ -843,6 +1043,14 @@ export function createMemoryStore(
   const postLikes = new Map<string, Map<string, string>>()
   const postFavorites = new Map<string, Map<string, string>>()
   const postHides = new Map<string, Set<string>>()
+  /** 评论（DATA §26.1） */
+  const comments = new Map<string, Comment>()
+  /**
+   * 评论举报（评论 id → 举报人 → 举报记录）与举报隐藏（评论 id → 看不到它的访客：举报人与恢复出来的隐藏）。
+   * 同帖子的口径：按评论 id 记，演示评论被清后记录仍在，同 id 重建后照常生效
+   */
+  const commentReports = new Map<string, Map<string, Report>>()
+  const commentHides = new Map<string, Set<string>>()
 
   function requireVisitor(visitorId: string): Visitor {
     const visitor = visitors.get(visitorId)
@@ -981,7 +1189,7 @@ export function createMemoryStore(
     return { ...report }
   }
 
-  /** 这条帖子的全部同感、收藏、举报隐藏与举报记录（deletePost 用） */
+  /** 这条帖子的全部同感、收藏、举报隐藏与举报记录，以及全部评论与评论举报（deletePost 用） */
   function dropPostMarks(postId: string): void {
     postLikes.delete(postId)
     postFavorites.delete(postId)
@@ -989,6 +1197,136 @@ export function createMemoryStore(
     for (const [id, report] of reports) {
       if (report.targetType === 'post' && report.targetId === postId) reports.delete(id)
     }
+    for (const comment of [...comments.values()]) {
+      if (comment.postId === postId) dropComment(comment.id)
+    }
+  }
+
+  // ---- 评论（DATA §26.1）
+
+  /** 删一条评论及其举报与举报隐藏记录（不连带回复；连带由调用方决定） */
+  function dropComment(commentId: string): void {
+    comments.delete(commentId)
+    commentReports.delete(commentId)
+    commentHides.delete(commentId)
+  }
+
+  /**
+   * 评论本身对查看者是否可见，前提是所属帖子已确认对查看者可见（canSeeComment 与按帖子批量计数共用，保证口径唯一）：
+   * 回复要求所属一级评论存在、属于同一帖子、本身是一级评论且对查看者可见；
+   * 作者本人恒可见；其他人在任一方向拉黑、本人举报过、或被 COMMENT_AUTO_HIDE_REPORTS 个不同的人举报后看不到
+   */
+  function commentVisibleOnVisiblePost(comment: Comment, viewerId: string): boolean {
+    if (comment.parentId !== null) {
+      const parent = comments.get(comment.parentId)
+      if (!parent || parent.postId !== comment.postId || parent.parentId !== null) return false
+      if (!commentVisibleOnVisiblePost(parent, viewerId)) return false
+    }
+    if (comment.authorId === viewerId) return true
+    if (isBlocked(viewerId, comment.authorId)) return false
+    if (commentHides.get(comment.id)?.has(viewerId)) return false
+    return (commentReports.get(comment.id)?.size ?? 0) < COMMENT_AUTO_HIDE_REPORTS
+  }
+
+  /** 评论对查看者是否可见（DATA §26.1）：列表、计数、回复、举报、删除都走这里；帖子不可见则评论全部不可见 */
+  function canSeeComment(comment: Comment, viewerId: string): boolean {
+    const post = posts.get(comment.postId)
+    if (!post || !canSeePost(post, viewerId)) return false
+    return commentVisibleOnVisiblePost(comment, viewerId)
+  }
+
+  /** 可见的评论；不存在与不可见不区分 */
+  function requireVisibleComment(commentId: unknown, viewerId: string): Comment {
+    const comment = typeof commentId === 'string' ? comments.get(commentId) : undefined
+    if (!comment || !canSeeComment(comment, viewerId)) throw new DataError('评论不存在', 'not_found')
+    return comment
+  }
+
+  /** 帖子下对查看者可见的全部评论（一级与回复）；帖子不可见时为空 */
+  function visibleCommentsOf(post: Post, viewerId: string): Comment[] {
+    if (!canSeePost(post, viewerId)) return []
+    const result: Comment[] = []
+    for (const comment of comments.values()) {
+      if (comment.postId === post.id && commentVisibleOnVisiblePost(comment, viewerId)) result.push(comment)
+    }
+    return result
+  }
+
+  /** 对查看者可见的评论数：PostView.commentCount 与 CommentPage.total 共用 */
+  function commentCountOf(post: Post, viewerId: string): number {
+    return visibleCommentsOf(post, viewerId).length
+  }
+
+  /**
+   * 回复「某条回复」时被回复的人（DATA §26.1）：目标须是同一条一级评论下的回复，且对查看者可见；
+   * 目标是一级评论、已不在、或查看者看不到它时为 null（不借这个字段透出看不到的人）
+   */
+  // 前提：调用方已确认帖子与该评论对 viewerId 可见（canSeeComment），本函数不再检查帖子可见性
+  function replyToOf(comment: Comment, viewerId: string): VisitorPublic | null {
+    if (comment.parentId === null || comment.replyToId === null) return null
+    const target = comments.get(comment.replyToId)
+    if (!target || target.parentId !== comment.parentId || target.postId !== comment.postId) return null
+    if (!commentVisibleOnVisiblePost(target, viewerId)) return null
+    const author = visitors.get(target.authorId)
+    return author ? publicOf(author) : fallbackPublic(target.authorId)
+  }
+
+  // 前提同 replyToOf：调用方已通过 canSeeComment，新增调用点不得绕过
+  function commentView(comment: Comment, viewerId: string): CommentView {
+    const author = visitors.get(comment.authorId)
+    return {
+      id: comment.id,
+      postId: comment.postId,
+      parentId: comment.parentId,
+      replyTo: replyToOf(comment, viewerId),
+      author: author ? publicOf(author) : fallbackPublic(comment.authorId),
+      text: comment.text,
+      isDemo: comment.isDemo,
+      isMine: comment.authorId === viewerId,
+      createdAt: comment.createdAt,
+    }
+  }
+
+  function hideCommentFor(commentId: string, visitorId: string): void {
+    const hiders = commentHides.get(commentId)
+    if (hiders) hiders.add(visitorId)
+    else commentHides.set(commentId, new Set([visitorId]))
+  }
+
+  /** 举报评论（DATA §26.1）：校验顺序同帖子（§25.4）；举报人立刻看不到；不同举报人够数后对作者以外的所有人不可见 */
+  function reportComment(visitorId: string, input: ReportInput): Report {
+    const comment = comments.get(input.targetId)
+    if (!comment) throw new DataError('举报目标不存在', 'not_found')
+    // 重复举报返回原记录：举报后评论对本人已不可见，所以先查重再看可见性
+    const existing = commentReports.get(comment.id)?.get(visitorId)
+    if (existing) {
+      hideCommentFor(comment.id, visitorId)
+      return { ...existing }
+    }
+    if (!canSeeComment(comment, visitorId)) throw new DataError('举报目标不存在', 'not_found')
+    if (comment.authorId === visitorId) throw new DataError('不能举报自己的评论', 'forbidden')
+    const report: Report = {
+      id: newId(),
+      reporterId: visitorId,
+      targetType: 'comment',
+      targetId: comment.id,
+      reason: input.reason,
+      createdAt: iso(),
+    }
+    const byReporter = commentReports.get(comment.id)
+    if (byReporter) byReporter.set(visitorId, report)
+    else commentReports.set(comment.id, new Map([[visitorId, report]]))
+    hideCommentFor(comment.id, visitorId)
+    return { ...report }
+  }
+
+  /** 访客现存评论里 createdAt 落在 sinceMs 之后的条数（频控用，含恢复出来的） */
+  function recentCommentCount(visitorId: string, sinceMs: number): number {
+    let count = 0
+    for (const comment of comments.values()) {
+      if (comment.authorId === visitorId && comment.createdAtMs > sinceMs) count += 1
+    }
+    return count
   }
 
   function postView(post: Post, viewerId: string): PostView {
@@ -1016,6 +1354,7 @@ export function createMemoryStore(
       isMine: post.authorId === viewerId,
       createdAt: post.createdAt,
       aspect: post.aspect,
+      commentCount: commentCountOf(post, viewerId),
     }
   }
 
@@ -1573,12 +1912,18 @@ export function createMemoryStore(
       expireOverdue()
       requireVisitor(visitorId)
       // 校验顺序与 code 与站点实现一致（DATA §18.4、§18.6）
-      if (input.targetType !== 'signal' && input.targetType !== 'visitor' && input.targetType !== 'post') {
+      if (
+        input.targetType !== 'signal' &&
+        input.targetType !== 'visitor' &&
+        input.targetType !== 'post' &&
+        input.targetType !== 'comment'
+      ) {
         throw new DataError('未知的举报目标类型', 'invalid_input')
       }
       const reasonProblem = lengthProblem(input.reason, REPORT_REASON_MAX, '举报理由')
       if (reasonProblem) throw new DataError(reasonProblem, 'invalid_input')
       if (input.targetType === 'post') return reportPost(visitorId, input)
+      if (input.targetType === 'comment') return reportComment(visitorId, input)
       if (input.targetType === 'signal' ? !signals.has(input.targetId) : !visitors.has(input.targetId)) {
         throw new DataError('举报目标不存在', 'not_found')
       }
@@ -1815,6 +2160,155 @@ export function createMemoryStore(
       for (const postId of marks.hidden) hidePostFor(postId, visitorId)
     },
 
+    createComment(visitorId: string, input: CreateCommentInput): CommentView {
+      // 校验顺序（DATA §26.1）：访客 → 帖子可见 → 回复目标 → 规整后的结构校验 → 敏感词 → 频控
+      requirePostVisitor(visitorId)
+      if (typeof input !== 'object' || input === null) throw new DataError('帖子不存在', 'not_found')
+      const postId = typeof input.postId === 'string' ? input.postId : ''
+      const post = requireVisiblePost(postId, visitorId)
+      let parentId: string | null = null
+      let replyToId: string | null = null
+      if (input.replyToId !== undefined && input.replyToId !== null) {
+        const target = requireVisibleComment(input.replyToId, visitorId)
+        if (target.postId !== post.id) throw new DataError('评论不存在', 'not_found')
+        // 只有两层：回复一级评论挂在它下面；回复某条回复挂在同一条一级评论下，并记下被回复的那条
+        parentId = target.parentId ?? target.id
+        replyToId = target.id
+      }
+      const { text, length } = normalizeCommentText(input.text)
+      if (length === 0) throw new DataError('评论不能为空', 'invalid_input', 'comment')
+      if (length > COMMENT_TEXT_MAX) throw new DataError(`最多 ${COMMENT_TEXT_MAX} 字`, 'invalid_input', 'comment')
+      const hit = containsSensitive(bareText(text))
+      if (hit) throw new DataError(`评论包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'comment')
+      const nowMs = now()
+      if (
+        recentCommentCount(visitorId, nowMs - 60_000) >= COMMENT_MINUTE_LIMIT ||
+        recentCommentCount(visitorId, nowMs - 60 * 60_000) >= COMMENT_HOURLY_LIMIT
+      ) {
+        throw new DataError('评论得太勤了，过一会儿再说', 'rate_limited', 'comment')
+      }
+      const comment: Comment = {
+        id: newId(),
+        postId: post.id,
+        authorId: visitorId,
+        parentId,
+        replyToId,
+        text,
+        isDemo: false,
+        createdAt: new Date(nowMs).toISOString(),
+        createdAtMs: nowMs,
+      }
+      comments.set(comment.id, comment)
+      return commentView(comment, visitorId)
+    },
+
+    deleteComment(visitorId: string, commentId: string): void {
+      requirePostVisitor(visitorId)
+      const comment = typeof commentId === 'string' ? comments.get(commentId) : undefined
+      // 别人的评论：看不到的与不存在不区分；看得到的才说「只能删自己的」
+      if (!comment || (comment.authorId !== visitorId && !canSeeComment(comment, visitorId))) {
+        throw new DataError('评论不存在', 'not_found')
+      }
+      if (comment.authorId !== visitorId) throw new DataError('只能删除自己的评论', 'forbidden')
+      if (comment.parentId === null) {
+        // 删一级评论连带删掉它下面的全部回复（含别人的）及这些回复的举报记录
+        for (const reply of [...comments.values()]) {
+          if (reply.parentId === comment.id) dropComment(reply.id)
+        }
+      }
+      dropComment(comment.id)
+    },
+
+    listComments(visitorId: string, postId: string, options: PageOptions = {}): CommentPage {
+      requirePostVisitor(visitorId)
+      const post = requireVisiblePost(typeof postId === 'string' ? postId : '', visitorId)
+      const opts: PageOptions = typeof options === 'object' && options !== null ? options : {}
+      const cursor = decodeCursor(opts.cursor)
+      const limit = pageLimit(opts.limit, COMMENTS_PAGE_SIZE)
+      const visible = visibleCommentsOf(post, visitorId)
+      const tops: Comment[] = []
+      const repliesByParent = new Map<string, Comment[]>()
+      for (const comment of visible) {
+        if (comment.parentId === null) {
+          tops.push(comment)
+          continue
+        }
+        const group = repliesByParent.get(comment.parentId)
+        if (group) group.push(comment)
+        else repliesByParent.set(comment.parentId, [comment])
+      }
+      tops.sort(compareTopLevel)
+      const page = pageAfter(tops, cursor, limit, compareTopLevel)
+      const threads: CommentThread[] = page.items.map((top) => {
+        const replies = (repliesByParent.get(top.id) ?? []).sort(compareReply)
+        return {
+          comment: commentView(top, visitorId),
+          replies: replies.slice(0, COMMENT_REPLIES_PREVIEW).map((reply) => commentView(reply, visitorId)),
+          replyCount: replies.length,
+        }
+      })
+      return { threads, nextCursor: page.nextCursor, total: visible.length }
+    },
+
+    listReplies(visitorId: string, commentId: string, options: PageOptions = {}): ReplyPage {
+      requirePostVisitor(visitorId)
+      const top = requireVisibleComment(commentId, visitorId)
+      // 只接一级评论：传回复的 id 与不存在同样处理
+      if (top.parentId !== null) throw new DataError('评论不存在', 'not_found')
+      const opts: PageOptions = typeof options === 'object' && options !== null ? options : {}
+      const cursor = decodeCursor(opts.cursor)
+      const limit = pageLimit(opts.limit, REPLIES_PAGE_SIZE)
+      const replies: Comment[] = []
+      for (const comment of comments.values()) {
+        if (comment.parentId === top.id && comment.postId === top.postId && commentVisibleOnVisiblePost(comment, visitorId)) {
+          replies.push(comment)
+        }
+      }
+      replies.sort(compareReply)
+      const page = pageAfter(replies, cursor, limit, compareReply)
+      return { replies: page.items.map((reply) => commentView(reply, visitorId)), nextCursor: page.nextCursor }
+    },
+
+    exportComments(visitorId: string): StoredComments {
+      const mine: StoredComment[] = []
+      for (const comment of comments.values()) {
+        if (comment.authorId !== visitorId) continue
+        const { id, postId, parentId, replyToId, text, createdAt } = comment
+        mine.push({ id, postId, parentId, replyToId, text, createdAt })
+      }
+      // 新的在前：恢复时有条数上限，超出时丢的是最旧的
+      mine.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
+      const hidden: string[] = []
+      for (const [commentId, hiders] of commentHides) {
+        if (hiders.has(visitorId)) hidden.push(commentId)
+      }
+      return { mine, hidden }
+    },
+
+    importComments(visitorId: string, stored: StoredComments): void {
+      if (!visitors.has(visitorId)) return
+      for (const record of stored.mine) {
+        if (comments.has(record.id)) continue
+        const { text, length } = normalizeCommentText(record.text)
+        if (length === 0 || length > COMMENT_TEXT_MAX) continue
+        const createdAtMs = Date.parse(record.createdAt)
+        if (Number.isNaN(createdAtMs)) continue
+        comments.set(record.id, {
+          id: record.id,
+          postId: record.postId,
+          authorId: visitorId,
+          parentId: record.parentId,
+          // 一级评论没有被回复的对象
+          replyToId: record.parentId === null ? null : record.replyToId,
+          text,
+          isDemo: false,
+          createdAt: record.createdAt,
+          createdAtMs,
+        })
+      }
+      for (const commentId of stored.hidden) hideCommentFor(commentId, visitorId)
+    },
+
     prune(input: { signalIds?: string[]; visitorIds?: string[]; postIds?: string[] }): void {
       const postIds = new Set(input.postIds ?? [])
       const signalIds = new Set(input.signalIds ?? [])
@@ -1857,6 +2351,30 @@ export function createMemoryStore(
           if (visitorIds.has(actorId) || (postIds.has(postId) && !keeps(actorId))) hiders.delete(actorId)
         }
         if (hiders.size === 0) postHides.delete(postId)
+      }
+      // 评论（DATA §26.1）：被移除访客的评论一起清；被清帖子下非真实访客的评论也清。
+      // 真实访客写在演示帖下的评论、对演示评论的举报与举报隐藏保留——演示帖与演示评论 id 固定，重建后照常生效；
+      // 父评论此刻不在的回复读取时不可见（挂起），父评论回来后恢复显示
+      const removedComments = new Set<string>()
+      for (const [id, comment] of comments) {
+        if (visitorIds.has(comment.authorId) || (postIds.has(comment.postId) && !keeps(comment.authorId))) {
+          removedComments.add(id)
+          comments.delete(id)
+        }
+      }
+      for (const [commentId, byReporter] of commentReports) {
+        for (const reporterId of byReporter.keys()) {
+          if (visitorIds.has(reporterId) || (removedComments.has(commentId) && !keeps(reporterId))) {
+            byReporter.delete(reporterId)
+          }
+        }
+        if (byReporter.size === 0) commentReports.delete(commentId)
+      }
+      for (const [commentId, hiders] of commentHides) {
+        for (const actorId of hiders) {
+          if (visitorIds.has(actorId) || (removedComments.has(commentId) && !keeps(actorId))) hiders.delete(actorId)
+        }
+        if (hiders.size === 0) commentHides.delete(commentId)
       }
       for (const id of visitorIds) visitors.delete(id)
       // 搭子关系与意愿按人记，房间删了仍保留；涉及被移除访客的才删（DATA §18.2）
@@ -1930,7 +2448,35 @@ export function createMemoryStore(
         posts.set(post.id, post)
         createdPosts.push(postView(post, seedPost.visitorId))
       }
-      return { visitors: createdVisitors, signals: createdSignals, posts: createdPosts }
+      const createdComments: string[] = []
+      for (const seedComment of input.comments ?? []) {
+        if (seedComment.id !== undefined && comments.has(seedComment.id)) continue
+        if (!visitors.has(seedComment.visitorId)) throw new DataError('评论作者不存在', 'unauthorized')
+        if (typeof seedComment.postId !== 'string' || seedComment.postId === '') {
+          throw new DataError('评论不存在', 'invalid_input')
+        }
+        const { text, length } = normalizeCommentText(seedComment.text)
+        if (length === 0) throw new DataError('评论不能为空', 'invalid_input', 'comment')
+        if (length > COMMENT_TEXT_MAX) throw new DataError(`最多 ${COMMENT_TEXT_MAX} 字`, 'invalid_input', 'comment')
+        const createdAt = seedComment.createdAt ?? iso()
+        const createdAtMs = Date.parse(createdAt)
+        if (Number.isNaN(createdAtMs)) throw new DataError('createdAt 时间无效', 'invalid_input')
+        const parentId = seedComment.parentId ?? null
+        const comment: Comment = {
+          id: seedComment.id ?? newId(),
+          postId: seedComment.postId,
+          authorId: seedComment.visitorId,
+          parentId,
+          replyToId: parentId === null ? null : (seedComment.replyToId ?? null),
+          text,
+          isDemo: seedComment.isDemo ?? false,
+          createdAt,
+          createdAtMs,
+        }
+        comments.set(comment.id, comment)
+        createdComments.push(comment.id)
+      }
+      return { visitors: createdVisitors, signals: createdSignals, posts: createdPosts, comments: createdComments }
     },
   }
 }
