@@ -1315,7 +1315,7 @@ deletePost(visitorId: string, postId: string): void
 - **分页**：每页 `POSTS_PAGE_SIZE = 60`。内存实现本轮一页放完，`nextCursor` 恒为 `null`；保留字段是为站点实现不改契约。
 - **可见性**：与作者之间存在拉黑（任一方向）的帖子不出现在 `listPosts`，`getPost` 返回 `null`。`getPost` 找不到返回 `null`，不抛错。
 - **删除**：只能删自己的；别人的或不存在的一律 `not_found`（不泄露是否存在）。演示帖不能删。
-- **红线**：帖子不存、不返回任何坐标；地点只有内置城市与内置地点的 id 和名称。`PostView`、`PostImage`、`PostPage` 加进 `ViewsContainNoCoordinates`。`ref` 走白名单（code 审查 M-1，2026-11-14）：整串匹配 `/^idb:[A-Za-z0-9_-]{1,64}$/` 或 `/^\/demo\/plaza\/[a-z0-9-]+\.(webp|svg)$/`，且不超过 200 字；`data:`、`blob:`、`javascript:`、任何第三方地址都不收，不合规按上面的 `内容有误` 处理。M3.5-4 接站点存储时在白名单里加站点存储的固定前缀，不放开成任意地址。
+- **红线**：帖子不存、不返回任何坐标；地点只有内置城市与内置地点的 id 和名称。（2026-11-20 用户定：M3.5-4b 起 site 模式可附高德搜到的地点，只存地点名与城市、仍不存坐标；契约在 M3.5-4b 开工前修订，见 DECISIONS。）`PostView`、`PostImage`、`PostPage` 加进 `ViewsContainNoCoordinates`。`ref` 走白名单（code 审查 M-1，2026-11-14）：整串匹配 `/^idb:[A-Za-z0-9_-]{1,64}$/` 或 `/^\/demo\/plaza\/[a-z0-9-]+\.(webp|svg)$/`，且不超过 200 字；`data:`、`blob:`、`javascript:`、任何第三方地址都不收，不合规按上面的 `内容有误` 处理。M3.5-4 接站点存储时在白名单里加站点存储的固定前缀，不放开成任意地址。
 - **不过敏感词、不频控**：M3.5-3 一起加。
 
 ### 20.2 本机保留（backend 提供恢复入口，frontend 负责存取）
