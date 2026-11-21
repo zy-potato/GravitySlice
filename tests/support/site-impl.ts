@@ -39,6 +39,8 @@ export interface SiteApplicationDeps {
   dev: boolean
   fetch?: typeof fetch
   amapKey?: string
+  imageChunkBytes?: number
+  imageTotalLimit?: number
 }
 export type SiteApplication = (deps: SiteApplicationDeps) => SiteHandler
 
@@ -88,6 +90,9 @@ export interface HarnessOptions {
   fetch?: typeof fetch
   /** 高德 Key（假值）；缺省不配，searchPlaces 返回 503 */
   amapKey?: string
+  /** 图片分块大小（原始字节）与全站图片字节上限，测多块与 503 用 */
+  imageChunkBytes?: number
+  imageTotalLimit?: number
 }
 
 /** 假的外网 fetch：测试里绝不能真的请求高德 */
@@ -143,6 +148,8 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     dev: options.dev ?? true,
     fetch: options.fetch ?? noNetworkFetch,
     amapKey: options.amapKey,
+    imageChunkBytes: options.imageChunkBytes,
+    imageTotalLimit: options.imageTotalLimit,
   })
   const identities = new Map<string, Identity>()
 
@@ -213,6 +220,10 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     const sv = raw as { need: number; remaining?: number; initiator: object; myResponse?: unknown }
     // 站点信号不带引用（DATA §27.4）：sourcePostId 一律 null
     return { ...sv, remaining: sv.remaining ?? sv.need, myResponse: sv.myResponse ?? null, sourcePostId: null, initiator: { ...sv.initiator, isDemo: false } } as never
+  }
+  const asPost = (raw: unknown): never => {
+    const pv = raw as { author: object }
+    return { ...pv, isDemo: false, author: { ...pv.author, isDemo: false } } as never
   }
   const asVisitor = (raw: unknown): Visitor => ({ ...(raw as Visitor), isDemo: false })
 
@@ -324,14 +335,34 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
       const out = (await unwrap(await raw('POST', '/api/places/search', { identity: need(visitorId), body: { q: query } }))) as { items: never[] }
       return out.items
     },
-    // 帖子本轮不上站点（DATA §20，M3.5-4 才做）：线束没有对应路由，调用即报错，防止误用
-    async createPost() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
-    async listPosts() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
-    async getPost() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
-    async deletePost() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
-    async setPostLike() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
-    async setPostFavorite() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
-    async listMarkedPosts() { throw new DataError('站点帖子接口未实现（M3.5-4）') },
+    // 帖子走站点（DATA §29）：服务端视图不带 isDemo，补 author.isDemo / isDemo: false
+    async createPost(visitorId, input) {
+      const { video: _v, ...body } = input as unknown as Record<string, unknown>
+      void _v
+      return asPost(await unwrap(await raw('POST', '/api/posts', { identity: need(visitorId), body: input.video ? input : body })))
+    },
+    async listPosts(visitorId, query = {}) {
+      const out = (await unwrap(await raw('POST', '/api/posts/list', { identity: need(visitorId), body: query }))) as { items: unknown[]; nextCursor: string | null }
+      return { items: out.items.map(asPost), nextCursor: out.nextCursor }
+    },
+    async getPost(visitorId, postId) {
+      const res = await raw('GET', `/api/posts/${postId}`, { identity: need(visitorId) })
+      if (res.status === 404) return null
+      return asPost(await unwrap(res))
+    },
+    async deletePost(visitorId, postId) {
+      await unwrap(await raw('DELETE', `/api/posts/${postId}`, { identity: need(visitorId) }))
+    },
+    async setPostLike(visitorId, postId, on) {
+      return asPost(await unwrap(await raw('POST', `/api/posts/${postId}/like`, { identity: need(visitorId), body: { on } })))
+    },
+    async setPostFavorite(visitorId, postId, on) {
+      return asPost(await unwrap(await raw('POST', `/api/posts/${postId}/favorite`, { identity: need(visitorId), body: { on } })))
+    },
+    async listMarkedPosts(visitorId, kind) {
+      const out = (await unwrap(await raw('GET', `/api/me/marks/${kind}`, { identity: need(visitorId) }))) as { items: Array<{ post: unknown }> }
+      return out.items.map((i) => asPost(i.post))
+    },
     async createComment() { throw new DataError('站点评论接口未实现（M3.5-4）') },
     async deleteComment() { throw new DataError('站点评论接口未实现（M3.5-4）') },
     async listComments() { throw new DataError('站点评论接口未实现（M3.5-4）') },

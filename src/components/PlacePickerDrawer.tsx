@@ -131,9 +131,10 @@ export interface PlacePickerBodyProps {
   currentPlaceId: string | null
   currentCityId: string | null
   recentPlaceIds: readonly string[]
-  locating: boolean
+  locating?: boolean
   onPick: (place: Place) => void
-  onLocate: () => void
+  /** 不传则没有「定位」一组（发帖地点只要名字，用不上定位，DATA §29.5） */
+  onLocate?: () => void
   /** 触屏打开时由外层把焦点放到「用我现在的位置」（不弹键盘） */
   locateRef?: Ref<HTMLButtonElement>
   /** 「用我现在的位置」是否为当前选中（缺省：没有选中内置地点且不在定位中） */
@@ -173,12 +174,13 @@ function isCoarsePointer() {
  * 每次挂载都从干净状态开始（抽屉关闭后内容会卸载），城市默认展开当前原点所在城市。
  * 外层负责给出固定高度的 flex 列容器；搜索框不随列表滚动。
  * site 模式（传了 searchMore）：内置结果照常边输边筛，下方多一行「搜索更多地点」，点它或回车才发一次请求。
+ * 发帖抽屉的「搜索更多地点」视图也用它（DATA §29.5）：不传 onLocate，没有「定位」一组。
  */
 export function PlacePickerBody({
   currentPlaceId,
   currentCityId,
   recentPlaceIds,
-  locating,
+  locating = false,
   onPick,
   onLocate,
   locateRef,
@@ -271,23 +273,25 @@ export function PlacePickerBody({
 
   const browse = (
     <div className="flex flex-col gap-6">
-      <Block title="定位">
-        <div className="overflow-hidden rounded-card bg-surface">
-          <button
-            ref={locateRef}
-            type="button"
-            aria-current={locateSelected ? 'true' : undefined}
-            className={rowClass}
-            onClick={onLocate}
-            disabled={locating}
-          >
-            <LocateFixed size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
-            <span className="flex-1">用我现在的位置</span>
-            {locating ? <span className="text-xs text-text-secondary">定位中…</span> : null}
-            {locateSelected ? <SelectedMark /> : null}
-          </button>
-        </div>
-      </Block>
+      {onLocate ? (
+        <Block title="定位">
+          <div className="overflow-hidden rounded-card bg-surface">
+            <button
+              ref={locateRef}
+              type="button"
+              aria-current={locateSelected ? 'true' : undefined}
+              className={rowClass}
+              onClick={onLocate}
+              disabled={locating}
+            >
+              <LocateFixed size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+              <span className="flex-1">用我现在的位置</span>
+              {locating ? <span className="text-xs text-text-secondary">定位中…</span> : null}
+              {locateSelected ? <SelectedMark /> : null}
+            </button>
+          </div>
+        </Block>
+      ) : null}
 
       {currentSearchedLabel || recentIds.length > 0 ? (
         <Block title="最近使用">

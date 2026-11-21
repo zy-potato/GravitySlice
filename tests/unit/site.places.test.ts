@@ -66,7 +66,7 @@ describe('搜索地点：关键字与地理编码回退', () => {
     expect(items).toHaveLength(1)
     const wgs = gcjToWgs(31.228816, 121.475164)
     expect(items[0]).toEqual({
-      id: 'p1', name: '人民广场', detail: '上海市黄浦区人民大道', ...snapToGrid(wgs.lat, wgs.lng, 100),
+      id: 'p1', name: '人民广场', detail: '上海市黄浦区人民大道', city: '上海市', ...snapToGrid(wgs.lat, wgs.lng, 100),
     })
     expect(amap.calls.map((c) => c.url.pathname)).toEqual(['/v3/place/text']) // 有结果不调地理编码
   })
@@ -371,7 +371,7 @@ describe('搜索地点：隐私与密钥', () => {
   it('返回项不含坐标以外的上游字段（type、tel、adcode、id 原值）', async () => {
     const { search } = await setup({ text: () => json(TEXT_OK) })
     const { items } = await (await search('人民广场')).json()
-    expect(Object.keys(items[0]).sort()).toEqual(['detail', 'id', 'lat', 'lng', 'name'])
+    expect(Object.keys(items[0]).sort()).toEqual(['city', 'detail', 'id', 'lat', 'lng', 'name'])
     expect(JSON.stringify(items)).not.toMatch(/B0FFG|风景名胜/)
     expect(items[0].lat).toBe(snapToGrid(items[0].lat, items[0].lng, 100).lat)
   })

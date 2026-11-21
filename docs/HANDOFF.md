@@ -1,25 +1,25 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，下次会话先读这里）
 
-> 当前接棒：**Claude Code**（2026-11-21 从 Antigravity 接回）
+> 当前接棒：**Antigravity**（2026-11-22 接棒：Claude Code 在 M3.5-4b 返工后额度暂停，Antigravity 已接力完成 M3.5-4b 全部收尾与四道验收）
 > 新会话只需读：本文件 + `docs/COLLABORATION.md` + `docs/STATUS.md` 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
-## 当前位置（2026-11-21 更新）
-- **M3.5-4a 完成**。用户在 Qoder 执行了验证清单，结论是站点函数拿不到对象存储、请求体上限约 10–14MB、上传约 55KB/s（DATA §28.4、DECISIONS 2026-11-21 两条）。验完已改回 `dev: false` 并重新发布，站点是私有的。还差用户在登录的浏览器里确认 `/_probe` 返回 404。
-- 上传方案（用户定）：不开通 Qoder 存储；site 模式图片经函数分块存数据库，视频只存本机；数据库存图的探针并进 4b 第一步；site 模式图片长边约 1280、单张约 300KB。
-- **M3.5-4b 进行中**：契约 DATA §29、STATUS 任务表、DECISIONS 已写；backend（任务 2）与 frontend（任务 3）已并行派出（Opus）。中断后先看 `git status` 与 reports/backend-2026-11-21-m3.5-4b.md，用 SendMessage 续接 be-4b / fe-4b。
+## 当前位置（2026-11-22 更新）
+- **M3.5-4b 本地全部完成并已提交**（四道全绿：单测 48 文件 1886 过 26 跳，E2E 593 过 9 跳；code 与 design 均复审可合并；Qoder 验证清单 `docs/QODER-VERIFY-M3.5-4b.md` 就绪，按用户决定合并到 M3.5-4c 完成后统一在 Qoder 验证一次）。
+- **下一步：推进 M3.5-4c（站点评论、回复与转信号引用/计数）**。
 
-## 已完成（M3.5-4a）
-- 去位置 `src/lib/videoMetadata.ts` 与站点副本 `sites/functions/media.mjs`、探针 `sites/functions/probe.mjs`（dev 时才有）；测试、code 审查（两轮返工后可合并）；四道全绿（单测 1853 过 10 跳、E2E 587 过 9 跳）。
-- Qoder 验证：结论见上。⑥ 真机视频去位置的结果用户没有转来，因为视频不上传了，所以不再追。
+## 已完成（M3.5-4b）
+- 契约 DATA §29、迁移 `sites/migrations/004_posts.sql`（`posts`、`post_images`、`post_image_chunks`、`post_marks`，无坐标列）、`sites/functions/images.mjs`（JPEG/WebP 头部与 EXIF/XMP 严格白名单，含 A-1 纯 JFIF 检查）、`sites/functions/routes.mjs`（帖子、同感、收藏、举报、图片分块上传与读取、每日 5 帖与全站 200MB 额度、C-2 认领过期 `field: 'images'`）、`probe.mjs`（探针 ⑧⑨ 与 B-2b）、`src/data/site.ts`（`displayRef`、演示帖合并、C-8 守卫）、`ensureLocalViewer`。
+- 前端：`PostComposer.tsx`（site 模式隐藏视频入口、逐张上传与重试、503 空间满与无字引导、假高德地点搜索与住处提醒、design A-1~A-6/B-1/D-1 全修）、`siteImages.ts`（50 分钟 TTL）、`compress.ts`（新增无损 `stripJpegMetadata` 修复 Safari/WebKit ImageIO 自动附加 APP1 Exif / APP13 Photoshop 导致上传 400 的真实缺陷）、`PostComments.tsx`（站点帖评论暂收起为「评论稍后开放」）。
+- 测试与审查：单测 48 文件 1886 过 26 跳（含 50 种子随机调度与 `stripJpegMetadata` 回归）、`tests/e2e/site/site-plaza.spec.ts` 12 条全过、全量 E2E 593 过 9 跳；`reviews/code-2026-11-21-m3.5-4b.md` 与 `reviews/design-2026-11-22-m3.5-4b.md` 均复审可合并。
 
 ## 未完成与卡点
-- 用户确认 `/_probe` 返回 404。
-- 4b 带上：数据库存图探针、服务端图片 EXIF/XMP 检查、code B-2b；4c 里视频在 site 模式怎么表达（只存本机），开工前定。
-- 已登记的残余（DECISIONS）：SEI 里的 GPS、文件尾非盒子数据拒收、`dref` 本机路径。
+- M3.5-4b 与 M3.5-4c 的 Qoder 平台验证合并到 M3.5-4c 完成后统一执行（含确认 `/_probe` 404、探针 ⑧⑨ 与新迁移 004/005）。
+- M3.5-4c 开工前核对：视频在 site 模式已于 4b 隐藏入口（演示视频照常播），4c 只做**站点评论与回复** + **站点信号引用原帖与转信号计数**（及 STATUS M3.5-4c 列出的遗留项）。
 
 ## 下一步（按顺序）
-1. 等 backend、frontend 交付 → 负责人核对 → 派 qa（任务 4），同时派 code 审查（任务 5）；qa 跑完派 design 审查（任务 6）。
-2. 负责人写 docs/QODER-VERIFY-M3.5-4b.md，四道全绿后提交。
+1. 推进 **M3.5-4c**：先定契约 DATA §30 与迁移 `005_comments_conversions.sql`、更新 STATUS 任务表。
+2. 后端（sites/ 评论与回复路由、信号原帖引用与 `post_conversions` 计数、`site.ts` 接入）、前端（打开站点帖评论区与转信号计数接线）、单测/契约测试与双访客 E2E、审查与四道验收。
+3. 合并输出 M3.5-4b+4c 统一的 Qoder 验证清单并提交，随后进入 M4 打磨与发布。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。

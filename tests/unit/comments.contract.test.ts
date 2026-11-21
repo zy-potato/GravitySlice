@@ -84,7 +84,8 @@ async function audit(ctx: Ctx, viewer: string, postId: string, limit = 50): Prom
   return new Set(ids)
 }
 
-for (const impl of IMPLS) {
+// 站点帖的评论 M3.5-4c 才上站点（DATA §29.6）：站点夹具下评论契约只在内存实现跑；站点适配器对演示帖评论的分流见文件末尾
+for (const impl of IMPLS.filter((i) => i.kind === 'memory')) {
   describe(`${impl.name}：评论与回复契约（DATA §26.1）`, () => {
     /** 一帖、一位作者、若干访客 */
     async function setup(n = 6) {
@@ -618,3 +619,34 @@ for (const impl of IMPLS) {
     })
   })
 }
+
+describe('站点适配器：评论（4c 前）', () => {
+  const site = IMPLS.find((i) => i.kind === 'site')!
+  const seedDemoPost = (ctx: Ctx) => {
+    ctx.store.seed({ visitors: [{ id: 'demo-author', name: '演示作者', isDemo: true, ageConfirmedAt: iso(T0) }] })
+    ctx.store.seed({ posts: [{ id: 'demo-cp', visitorId: 'demo-author', text: '演示帖', isDemo: true }] })
+  }
+
+  it('站点帖：listComments 空页、listReplies 空、createComment unavailable「这条帖子的评论稍后开放」；帖子 commentCount 恒 0', async () => {
+    const ctx = site.create()
+    const me = await ctx.mk()
+    const p = await ctx.api.createPost(me, { text: '站点帖' })
+    expect(await ctx.api.listComments(me, p.id)).toEqual({ threads: [], nextCursor: null, total: 0 })
+    const err = await errOf(ctx.api.createComment(me, { postId: p.id, text: 'hi' }))
+    expect(err).toMatchObject({ code: 'unavailable', field: 'comment', reason: '这条帖子的评论稍后开放' })
+    expect((await ctx.api.getPost(me, p.id))?.commentCount).toBe(0)
+  })
+
+  it('演示帖的评论照旧走本机，不发任何评论请求到站点', async () => {
+    const ctx = site.create()
+    const me = await ctx.mk()
+    seedDemoPost(ctx)
+    ctx.calls!.length = 0
+    const c = await ctx.api.createComment(me, { postId: 'demo-cp', text: '给演示帖的评论' })
+    expect(c).toMatchObject({ postId: 'demo-cp', parentId: null, isMine: true })
+    const page = await ctx.api.listComments(me, 'demo-cp')
+    expect(page.total).toBe(1)
+    expect(ctx.calls!.filter((x) => /comment/i.test(x.url))).toEqual([])
+    expect(ctx.h!.fake.dump('posts')).toEqual([])
+  })
+})

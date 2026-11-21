@@ -1,5 +1,17 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode, type Ref } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, ImagePlus, LoaderCircle, Video, X, type LucideIcon } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CloudOff,
+  ImageOff,
+  ImagePlus,
+  LoaderCircle,
+  Search,
+  Video,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
@@ -12,18 +24,31 @@ import {
   closestPostAspect,
   data,
   normalizePostText,
+  type PlaceHit,
   type PostAspect,
+  type PostImage,
   type PostView,
   type SliceKey,
 } from '@/data'
 import { newId } from '@/lib/id'
 import { CITIES, findCity, placesInCity, type PlaceKind } from '@/lib/places'
-import { IMAGE_ACCEPT, ImagePickError, prepareImage, renderCrop, type RenderedImage } from '@/app/plaza/compress'
+import { useDataMode } from '@/app/dataMode'
+import { IMAGE_ACCEPT, ImagePickError, SITE_IMAGE_BUDGET, prepareImage, renderCrop, type RenderedImage } from '@/app/plaza/compress'
 import { CROP_DEFAULT, isDefaultCrop, sameCrop, type Crop } from '@/app/plaza/crop'
 import { AspectSwitch, CropEditor, CroppedImage } from '@/app/plaza/CropEditor'
 import { ASPECT_CSS, canPanVideo, focalPosition, formatDuration, spokenDuration } from '@/app/plaza/postLayout'
 import { canPersistLocally, forgetImages, idbRef } from '@/app/plaza/localMedia'
 import { commitLocalPost } from '@/app/plaza/localPosts'
+import {
+  freshUpload,
+  isImagesExpired,
+  uploadFailureOf,
+  uploadPostImage,
+  uploadSignature,
+  uploadedNow,
+  type Upload,
+  type UploadedEntry,
+} from '@/app/plaza/siteImages'
 import {
   POSTER_WIDTH_MAX,
   THUMB_WIDTH_MAX,
@@ -41,6 +66,7 @@ import { PosterSlider, VideoFrameEditor } from '@/app/plaza/VideoEditor'
 import { MediaBadge } from '@/app/plaza/PostCard'
 import { SliceChips } from '@/app/plaza/PlazaFilters'
 import { Button } from '@/components/Button'
+import { PlacePickerBody } from '@/components/PlacePickerDrawer'
 import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
@@ -91,6 +117,21 @@ function revokeVideo(video: DraftVideo | null) {
 /** 视频帖落不了盘时的说法（DATA §23.2，用户 2026-11-16 定）：发布失败、草稿留着 */
 const VIDEO_NOT_SAVED = '本机空间不够，视频没存下'
 
+/** 高德搜到的发帖地点（DATA §29.1）：只把名字与城市交给数据层；detail 只在抽屉里帮人认，不发出去 */
+interface SearchedPlace {
+  name: string
+  city: string
+  detail: string
+}
+
+function searchedLabel(place: SearchedPlace): string {
+  const city = place.city.replace(/市$/, '')
+  return city ? `${city} · ${place.name}` : place.name
+}
+
+/** 选中搜到的地点时的提醒（DATA §29.5） */
+const PLACE_PUBLIC_WARNING = '地点会公开显示，别选住处'
+
 const KIND_LABEL: Record<PlaceKind, string> = { district: '商圈', campus: '高校', landmark: '地标' }
 const KINDS: readonly PlaceKind[] = ['district', 'campus', 'landmark']
 
@@ -112,6 +153,10 @@ function reasonOf(error: unknown, fallback: string): string {
 }
 
 const press = 'transition-transform duration-press ease-soft active:scale-[0.97]'
+
+function smoothScroll(): ScrollBehavior {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+}
 
 /**
  * 发帖抽屉（DATA §20.5，DESIGN §8 发帖）：点「发帖」→ 加图 → 发布，三步上墙；纯文字也能发。
@@ -149,7 +194,9 @@ export function PostComposer({
   }
 }) {
   const returnFocus = useReturnFocus(open)
-  const ids = { images: useId(), mediaNote: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId() }
+  /** site 模式（DATA §29.5）：没有视频入口、图片压小并逐张上传、地点可以搜索；fallback 按本机走 */
+  const siteMode = useDataMode() === 'site'
+  const ids = { images: useId(), mediaNote: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId(), placeNote: useId() }
   const titleRef = useRef<HTMLHeadingElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
   /** 输入法组字中：不截断，组字结束后再裁到上限（DATA §22.3） */
@@ -169,11 +216,19 @@ export function PostComposer({
   const [withSignal, setWithSignal] = useState(false)
   /** null = 还没动过地点，跟着缺省城市走 */
   const [placeChoice, setPlaceChoice] = useState<{ cityId: string | null; placeId: string | null } | null>(null)
+  /** 搜到的地点（仅 site 模式）：有值时盖过上面的城市与内置地点 */
+  const [searched, setSearched] = useState<SearchedPlace | null>(null)
+  /** 「搜索更多地点」视图开着 */
+  const [placeSearch, setPlaceSearch] = useState(false)
+  const placeEntryRef = useRef<HTMLButtonElement>(null)
+  const [upload, setUpload] = useState<Upload>({ phase: 'idle' })
+  /** 已传成功的图（按签名），记下传成功的时刻：约 50 分钟后过期重传（服务端 1 小时清掉没认领的图） */
+  const uploadedRef = useRef(new Map<string, UploadedEntry>())
   const [viewing, setViewing] = useState<string | null>(null)
   const [pickNote, setPickNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  /** 数据层按字段拒绝（敏感词，DATA §25.1）：写在对应输入框下方 */
-  const [fieldError, setFieldError] = useState<{ field: 'title' | 'text'; reason: string } | null>(null)
+  /** 数据层按字段拒绝（敏感词，DATA §25.1；地点敏感词 §29.1）：写在对应输入框下方 */
+  const [fieldError, setFieldError] = useState<{ field: 'title' | 'text' | 'place'; reason: string } | null>(null)
   const titleInputRef = useRef<HTMLInputElement>(null)
   const [submitting, setSubmitting] = useState(false)
   const [persist, setPersist] = useState<boolean | null>(null)
@@ -188,6 +243,10 @@ export function PostComposer({
 
   const cityId = placeChoice ? placeChoice.cityId : defaultCityId
   const placeId = placeChoice ? placeChoice.placeId : null
+  /** 发出去的地点：搜到的地点只给名字与城市，城市与内置地点都传 null（两者同时给数据层会拒绝） */
+  const placeInput = searched
+    ? { cityId: null, placeId: null, searchedPlace: { name: searched.name, city: searched.city } }
+    : { cityId, placeId }
 
   // 卸载时释放还挂着的预览地址
   const imagesRef = useRef(images)
@@ -218,7 +277,7 @@ export function PostComposer({
   }
 
   useEffect(() => {
-    if (!open || persist !== null) return
+    if (!open || persist !== null || siteMode) return
     let alive = true
     void canPersistLocally().then((ok) => {
       if (alive) setPersist(ok)
@@ -226,7 +285,7 @@ export function PostComposer({
     return () => {
       alive = false
     }
-  }, [open, persist])
+  }, [open, persist, siteMode])
 
   const { titleLength, textLength: length } = normalizePostText({ title: postTitle, text })
   const tooLong = length > POST_TEXT_MAX
@@ -454,6 +513,43 @@ export function PostComposer({
     })
   }
 
+  /** 选位置：内置地点（搜索视图里点的）回到城市 + 地点两格；搜到的地点只留名字与城市 */
+  function pickBuiltinPlace(place: { id: string; cityId: string }) {
+    setPlaceChoice({ cityId: place.cityId, placeId: place.id })
+    setSearched(null)
+    if (fieldError?.field === 'place') setFieldError(null)
+    closePlaceSearch()
+  }
+
+  function pickSearchedPlace(hit: PlaceHit) {
+    setSearched({ name: hit.name, city: hit.city, detail: hit.detail })
+    if (fieldError?.field === 'place') setFieldError(null)
+    closePlaceSearch()
+  }
+
+  function clearSearchedPlace() {
+    if (submitting) return
+    setSearched(null)
+    if (fieldError?.field === 'place') setFieldError(null)
+    requestAnimationFrame(() => placeEntryRef.current?.focus())
+  }
+
+  function openPlaceSearch() {
+    if (submitting) return
+    setPlaceSearch(true)
+    // 触屏不自动弹键盘（焦点给标题）；桌面直接进搜索框
+    requestAnimationFrame(() => {
+      const field = document.querySelector<HTMLInputElement>('[data-testid="composer-place-search-view"] input[type="search"]')
+      if (field && !window.matchMedia('(pointer: coarse)').matches) field.focus()
+      else titleRef.current?.focus()
+    })
+  }
+
+  function closePlaceSearch() {
+    setPlaceSearch(false)
+    requestAnimationFrame(() => (placeEntryRef.current ?? titleRef.current)?.focus())
+  }
+
   function resetDraft() {
     // 用 ref 里最新的那份：闭包里的 images 是点「发布」那一刻的，之后进来的图也要释放
     for (const image of imagesRef.current) revokeDraft(image)
@@ -468,15 +564,24 @@ export function PostComposer({
     setSlice(null)
     setWithSignal(false)
     setPlaceChoice(null)
+    setSearched(null)
+    setPlaceSearch(false)
+    setUpload({ phase: 'idle' })
+    uploadedRef.current.clear()
     setViewing(null)
     setPickNote(null)
     setError(null)
     setFieldError(null)
   }
 
-  async function publish() {
+  /**
+   * without：上传失败时点了「去掉这张」，这一次就按去掉它之后的图发（state 要到下一次渲染才更新）。
+   * dropImages：图片空间满了，点了「去掉图片，只发文字」。
+   */
+  async function publish({ without, dropImages = false }: { without?: string; dropImages?: boolean } = {}) {
     if (submitting) return
-    if (images.some((image) => image.status === 'processing')) {
+    const list = dropImages ? [] : without ? images.filter((image) => image.key !== without) : images
+    if (list.some((image) => image.status === 'processing')) {
       setError('图片还在处理，稍等一下')
       return
     }
@@ -485,7 +590,7 @@ export function PostComposer({
       return
     }
     const { title: heading, text: body, textLength: bodyLength } = normalizePostText({ title: postTitle, text })
-    if (!heading && !body && images.length === 0 && !video) {
+    if (!heading && !body && list.length === 0 && !video) {
       setError('写点什么，或者加一张图、一段视频')
       textRef.current?.focus()
       return
@@ -497,11 +602,55 @@ export function PostComposer({
     }
     setError(null)
     setFieldError(null)
+    setUpload({ phase: 'idle' })
     setSubmitting(true)
     // 点「发布」那一刻的开关：发布中表单上锁，之后不会再变
     const alsoSignal = signalOn
-    const ready = images as ReadyImage[]
+    const ready = list as ReadyImage[]
     try {
+      if (siteMode) {
+        // site 模式（DATA §29.5）：逐张压小并上传，已传成功的不重传；全部成功后再建帖。一张失败就停在那张
+        const uploaded: PostImage[] = []
+        for (const [index, image] of ready.entries()) {
+          const crop = cropOf(image.key)
+          const signature = uploadSignature(image.key, aspect, crop)
+          let done = freshUpload(uploadedRef.current.get(signature))
+          if (!done) {
+            setUpload({ phase: 'uploading', index, total: ready.length })
+            try {
+              const rendered = await renderCrop(image.blob, crop, aspect, SITE_IMAGE_BUDGET)
+              if (!mounted.current) return
+              done = await uploadPostImage(visitorId, rendered.blob)
+              if (!mounted.current) return
+            } catch (failure) {
+              if (!mounted.current) return
+              const outcome = uploadFailureOf(failure)
+              setUpload({ phase: 'failed', key: image.key, index, ...outcome })
+              // 出错的那张（带危险色描边）滚进可见区，和下面的提示对上；空间满了与哪张无关，不滚
+              if (!outcome.spaceFull)
+                requestAnimationFrame(() =>
+                  thumbRefs.current.get(image.key)?.scrollIntoView({ block: 'nearest', behavior: smoothScroll() }),
+                )
+              return
+            }
+            // 数据层返回的 ref 原样记下、原样放进 createPost（带不带站点前缀都由数据层认）
+            uploadedRef.current.set(signature, uploadedNow(done))
+          }
+          uploaded.push(done)
+        }
+        setUpload({ phase: 'idle' })
+        const post = await data.createPost(visitorId, {
+          title: heading || null,
+          text: body,
+          images: uploaded.map(({ ref, width, height }) => ({ ref, width, height })),
+          aspect: ready.length > 0 ? aspect : POST_ASPECT_DEFAULT,
+          slice,
+          ...placeInput,
+        })
+        resetDraft()
+        onPublished(post, { savedLocally: true, withSignal: alsoSignal })
+        return
+      }
       if (readyVideo) {
         // 封面帧按所选时刻取整帧（不按展示框裁），宽 ≤1080；卡片上与视频用同一组焦点摆
         const posterKey = newId()
@@ -570,6 +719,17 @@ export function PostComposer({
         const field = failure.field
         setFieldError({ field, reason: failure.reason })
         requestAnimationFrame(() => (field === 'title' ? titleInputRef.current : textRef.current)?.focus())
+      } else if (isImagesExpired(failure)) {
+        // 图片在服务端过期或被清掉了（code 审查 C-2）：记下的都不算数，下次发布整篇重传；原因写在按钮上方，草稿留着
+        uploadedRef.current.clear()
+        setError(failure.reason)
+      } else if (failure instanceof DataError && failure.field === 'place') {
+        // 地点敏感词（DATA §29.1）：写在地点下方，焦点给地点入口去换一个
+        setFieldError({ field: 'place', reason: failure.reason })
+        requestAnimationFrame(() => placeEntryRef.current?.focus())
+      } else if (failure instanceof DataError && failure.code === 'rate_limited' && siteMode) {
+        // 每天上限（DATA §29.3）：明天才能再发，就地写在按钮上方，不用一闪而过的轻提示；草稿原样留着
+        setError(failure.reason)
       } else if (failure instanceof DataError && failure.code === 'rate_limited') {
         // 频控：草稿原样留着，过一会儿再发；抽屉开着，提示放顶部不盖住按钮
         toast.error(failure.reason, { id: 'post-rate-limited', position: 'top-center' })
@@ -581,8 +741,40 @@ export function PostComposer({
     }
   }
 
+  /** 上传失败时去掉出错的那张，接着发剩下的；整篇比例先定下来，免得去掉第一张后别的图换了裁法要重传 */
+  function dropFailedImage(key: string) {
+    if (submitting) return
+    setAspectChoice((prev) => prev ?? aspect)
+    removeImage(key)
+    void publish({ without: key })
+  }
+
+  /** 图片空间满了：草稿里的图全部去掉，只发文字 */
+  function dropAllImagesAndPublish() {
+    if (submitting) return
+    for (const image of imagesRef.current) revokeDraft(image)
+    imagesRef.current = []
+    setImages([])
+    setAspectChoice(null)
+    setCrops({})
+    setPickNote(null)
+    void publish({ dropImages: true })
+  }
+
+  /** 失败提示只跟着还在草稿里的那张；那张被删掉了就不再显示 */
+  const uploadFailure = upload.phase === 'failed' && images.some((image) => image.key === upload.key) ? upload : null
+  /** 怪到某一张图上的失败（描边、读屏「没传上去」只给它）；图片空间满了跟哪张都无关（design A-2） */
+  const failedKey = uploadFailure && !uploadFailure.spaceFull ? uploadFailure.key : null
+  /** 有没有字可发：图片空间满时，没字就不提供「去掉图片，只发文字」，先引导写几句（design B-1） */
+  const hasWords = (() => {
+    const normalized = normalizePostText({ title: postTitle, text })
+    return Boolean(normalized.title || normalized.text)
+  })()
+
   const note =
-    persist === false
+    siteMode
+      ? '发出后，广场上的人都能看到。图片会压缩后上传。'
+      : persist === false
       ? '图片、视频和文字只存在这台设备上，只有你自己看得到。这个浏览器存不下来，刷新后这篇帖子就没了。'
       : '图片、视频和文字只存在这台设备上，只有你自己看得到。'
   const mediaLocked = images.length > 0 || video !== null
@@ -594,7 +786,7 @@ export function PostComposer({
     signalOn && slice
       ? (() => {
           const { title: heading, text: body } = normalizePostText({ title: postTitle, text })
-          const preview = signalPreview({ title: heading || null, text: body, slice, placeId })
+          const preview = signalPreview({ title: heading || null, text: body, slice, placeId: searched ? null : placeId })
           return [sliceMeta(slice).name, preview.note, preview.placeLabel, '缺 1 人', '30 分钟']
         })()
       : null
@@ -625,7 +817,43 @@ export function PostComposer({
         >
           <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
 
-          {viewedVideo ? (
+          {placeSearch ? (
+            <>
+              <header className="flex shrink-0 items-start gap-1 px-2 pt-2 pb-3">
+                <button
+                  type="button"
+                  onClick={closePlaceSearch}
+                  aria-label="返回发帖"
+                  className={cx(
+                    'focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary',
+                    press,
+                  )}
+                >
+                  <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
+                </button>
+                <div className="min-w-0 pt-2.5 pr-2">
+                  <Drawer.Title ref={titleRef} tabIndex={-1} className="text-base font-semibold outline-none">
+                    选地点
+                  </Drawer.Title>
+                  <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty">
+                    {PLACE_PUBLIC_WARNING}。
+                  </Drawer.Description>
+                </div>
+              </header>
+              {/* 复用选位置的主体（DATA §29.5）：内置地点边输边筛，「搜索更多地点」点了或回车才查高德；发帖用不上定位 */}
+              <div data-testid="composer-place-search-view" className="flex min-h-0 flex-1 flex-col">
+                <PlacePickerBody
+                  currentPlaceId={searched ? null : placeId}
+                  currentCityId={cityId}
+                  recentPlaceIds={[]}
+                  onPick={pickBuiltinPlace}
+                  searchMore={(query) => data.searchPlaces(visitorId, query)}
+                  onPickHit={pickSearchedPlace}
+                  currentSearchedLabel={searched ? searchedLabel(searched) : undefined}
+                />
+              </div>
+            </>
+          ) : viewedVideo ? (
             <>
               <header className="flex shrink-0 items-start gap-1 px-2 pt-2 pb-3">
                 <button
@@ -840,11 +1068,20 @@ export function PostComposer({
                 )}
               >
                 <FieldLabel id={ids.images} aside={video ? null : `${images.length} / ${POST_IMAGES_MAX}`}>
-                  图片或视频
+                  {siteMode ? '图片' : '图片或视频'}
                 </FieldLabel>
                 <ul aria-labelledby={ids.images} data-testid="composer-images" className="grid grid-cols-4 gap-2 md:grid-cols-6">
                   {images.map((image, index) => (
-                    <li key={image.key} className="relative" style={{ aspectRatio: ASPECT_CSS[aspect] }}>
+                    <li
+                      key={image.key}
+                      data-upload-failed={failedKey === image.key || undefined}
+                      className={cx(
+                        'relative rounded-card',
+                        // 没传上去的那张：危险色描边，和下面的失败提示对应
+                        failedKey === image.key && 'ring-2 ring-danger ring-offset-2 ring-offset-bg',
+                      )}
+                      style={{ aspectRatio: ASPECT_CSS[aspect] }}
+                    >
                       {image.status === 'processing' ? (
                         <span
                           role="img"
@@ -867,8 +1104,9 @@ export function PostComposer({
                               setMoveNote('')
                               setViewing(image.key)
                             }}
-                            aria-label={`第 ${index + 1} 张${index === 0 ? '（封面）' : ''}，裁剪、调整顺序或删除`}
-                            className={cx('focus-ring relative block size-full cursor-pointer overflow-hidden rounded-card bg-subtle', press)}
+                            aria-label={`第 ${index + 1} 张${index === 0 ? '（封面）' : ''}${failedKey === image.key ? '，没传上去' : ''}，裁剪、调整顺序或删除`}
+                            // scroll-my-2：上传失败滚进可见区时，危险色描边不被滚动容器裁掉
+                            className={cx('focus-ring relative block size-full scroll-my-2 cursor-pointer overflow-hidden rounded-card bg-subtle', press)}
                           >
                             <CroppedImage
                               src={image.thumbUrl}
@@ -969,7 +1207,8 @@ export function PostComposer({
                       />
                     </li>
                   ) : null}
-                  {video ? null : (
+                  {/* site 模式没有视频入口：视频只存本机，不上站点（用户 2026-11-21 定） */}
+                  {video || siteMode ? null : (
                     <li style={{ aspectRatio: ASPECT_CSS[aspect] }}>
                       <EntryTile
                         testId="composer-add-video"
@@ -984,16 +1223,18 @@ export function PostComposer({
                     </li>
                   )}
                 </ul>
-                <input
-                  ref={videoInputRef}
-                  type="file"
-                  accept={VIDEO_ACCEPT}
-                  tabIndex={-1}
-                  aria-hidden
-                  data-testid="composer-video-file"
-                  onChange={onPickVideo}
-                  className="sr-only"
-                />
+                {siteMode ? null : (
+                  <input
+                    ref={videoInputRef}
+                    type="file"
+                    accept={VIDEO_ACCEPT}
+                    tabIndex={-1}
+                    aria-hidden
+                    data-testid="composer-video-file"
+                    onChange={onPickVideo}
+                    className="sr-only"
+                  />
+                )}
                 <input
                   ref={inputRef}
                   type="file"
@@ -1005,7 +1246,7 @@ export function PostComposer({
                   onChange={onPick}
                   className="sr-only"
                 />
-                {mediaLocked ? (
+                {mediaLocked && !siteMode ? (
                   <p id={ids.mediaNote} data-testid="composer-media-note" className="mt-2 px-1 text-xs text-text-secondary text-pretty">
                     图片和视频只能选一种
                   </p>
@@ -1148,52 +1389,131 @@ export function PostComposer({
                 <FieldLabel id={ids.place} className="mt-6">
                   地点（选填）
                 </FieldLabel>
-                <div role="group" aria-labelledby={ids.place} className="grid grid-cols-2 gap-2">
-                  <SelectField
-                    label="城市"
-                    testId="composer-city"
-                    value={cityId ?? ''}
-                    display={cityId ? (findCity(cityId)?.name ?? '不附地点') : '不附地点'}
-                    onChange={(value) => setPlaceChoice({ cityId: value || null, placeId: null })}
+                {searched ? (
+                  // 搜到的地点（site 模式）：一行名字 + 地址，「换一个」回到搜索，叉号不用它（回到城市与内置地点）
+                  <div
+                    role="group"
+                    aria-labelledby={ids.place}
+                    aria-describedby={ids.placeNote}
+                    data-testid="composer-place-searched"
+                    className={cx(
+                      'state-in flex items-center gap-1 rounded-card bg-subtle py-1 pl-3',
+                      fieldError?.field === 'place' && 'shadow-[inset_0_0_0_1.5px_var(--danger)]',
+                    )}
                   >
-                    <option value="">不附地点</option>
-                    {CITIES.map((city) => (
-                      <option key={city.id} value={city.id}>
-                        {city.name}
-                      </option>
-                    ))}
-                  </SelectField>
-                  <SelectField
-                    label="具体地点"
-                    testId="composer-place"
-                    value={placeId ?? ''}
-                    disabled={!cityId}
-                    display={
-                      placeId && cityId
-                        ? (placesInCity(cityId).find((place) => place.id === placeId)?.name ?? '只写城市')
-                        : '只写城市'
-                    }
-                    onChange={(value) => setPlaceChoice({ cityId, placeId: value || null })}
-                  >
-                    <option value="">只写城市</option>
-                    {cityId
-                      ? KINDS.map((kind) => {
-                          const places = placesInCity(cityId).filter((place) => place.kind === kind)
-                          return places.length > 0 ? (
-                            <optgroup key={kind} label={KIND_LABEL[kind]}>
-                              {places.map((place) => (
-                                <option key={place.id} value={place.id}>
-                                  {place.name}
-                                </option>
-                              ))}
-                            </optgroup>
-                          ) : null
-                        })
-                      : null}
-                  </SelectField>
-                </div>
-                <p className="mt-2 px-1 text-xs text-text-secondary text-pretty">
-                  别人只看到城市和地点的名字，不显示距离和位置。
+                    <div className="min-w-0 flex-1 py-1.5">
+                      {/* 店名可能很长：最多两行，超出省略（design 审查） */}
+                      <p className="line-clamp-2 text-sm break-words text-pretty">{searchedLabel(searched)}</p>
+                      {searched.detail ? (
+                        <p className="mt-0.5 truncate text-xs text-text-secondary">{searched.detail}</p>
+                      ) : null}
+                    </div>
+                    <Button
+                      ref={placeEntryRef}
+                      variant="plain"
+                      className="shrink-0 px-3"
+                      data-testid="composer-place-change"
+                      onClick={openPlaceSearch}
+                    >
+                      换一个
+                    </Button>
+                    <button
+                      type="button"
+                      aria-label="不用这个地点"
+                      data-testid="composer-place-clear"
+                      onClick={clearSearchedPlace}
+                      className={cx(
+                        'focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary',
+                        press,
+                      )}
+                    >
+                      <X size={18} strokeWidth={1.5} aria-hidden />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div role="group" aria-labelledby={ids.place} className="grid grid-cols-2 gap-2">
+                      <SelectField
+                        label="城市"
+                        testId="composer-city"
+                        value={cityId ?? ''}
+                        display={cityId ? (findCity(cityId)?.name ?? '不附地点') : '不附地点'}
+                        onChange={(value) => setPlaceChoice({ cityId: value || null, placeId: null })}
+                      >
+                        <option value="">不附地点</option>
+                        {CITIES.map((city) => (
+                          <option key={city.id} value={city.id}>
+                            {city.name}
+                          </option>
+                        ))}
+                      </SelectField>
+                      <SelectField
+                        label="具体地点"
+                        testId="composer-place"
+                        value={placeId ?? ''}
+                        disabled={!cityId}
+                        display={
+                          placeId && cityId
+                            ? (placesInCity(cityId).find((place) => place.id === placeId)?.name ?? '只写城市')
+                            : '只写城市'
+                        }
+                        onChange={(value) => setPlaceChoice({ cityId, placeId: value || null })}
+                      >
+                        <option value="">只写城市</option>
+                        {cityId
+                          ? KINDS.map((kind) => {
+                              const places = placesInCity(cityId).filter((place) => place.kind === kind)
+                              return places.length > 0 ? (
+                                <optgroup key={kind} label={KIND_LABEL[kind]}>
+                                  {places.map((place) => (
+                                    <option key={place.id} value={place.id}>
+                                      {place.name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ) : null
+                            })
+                          : null}
+                      </SelectField>
+                    </div>
+                    {siteMode ? (
+                      // 内置城市与地点之外（DATA §29.5）：进「选地点」视图搜高德；与发起抽屉的「搜索更多地点」同一说法
+                      <button
+                        ref={placeEntryRef}
+                        type="button"
+                        data-testid="composer-place-search"
+                        onClick={openPlaceSearch}
+                        className={cx(
+                          'focus-ring mt-2 flex h-11 w-full cursor-pointer items-center gap-3 rounded-card bg-subtle px-3 text-left text-sm',
+                          press,
+                        )}
+                      >
+                        <Search size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+                        <span className="shrink-0">搜索更多地点</span>
+                        <span className="min-w-0 flex-1 truncate text-right text-xs text-text-secondary">店名、地址都能搜</span>
+                      </button>
+                    ) : null}
+                  </>
+                )}
+                {fieldError?.field === 'place' ? (
+                  <FieldError id={`${ids.place}-error`} testId="composer-place-error">
+                    {fieldError.reason}
+                  </FieldError>
+                ) : null}
+                {/* 选中搜到的地点时换成提醒（DATA §29.5）；role=status 让读屏在切换时念一遍 */}
+                <p
+                  id={ids.placeNote}
+                  role="status"
+                  data-testid="composer-place-note"
+                  className="mt-2 px-1 text-xs text-text-secondary text-pretty"
+                >
+                  {searched ? (
+                    <span data-testid="composer-place-warning" className="font-medium text-text">
+                      {PLACE_PUBLIC_WARNING}。
+                    </span>
+                  ) : (
+                    '别人只看到城市和地点的名字，不显示距离和位置。'
+                  )}
                 </p>
 
                 <div className="mt-6 overflow-hidden rounded-card bg-surface">
@@ -1232,31 +1552,61 @@ export function PostComposer({
                 </div>
               </div>
 
-              {error ? (
-                <p
-                  id={ids.error}
-                  role="alert"
-                  data-testid="composer-error"
-                  className="shrink-0 px-5 pt-2 text-xs text-danger text-pretty"
-                >
-                  {error}
-                </p>
-              ) : null}
+              <div className="shrink-0 border-t border-line">
+                {error ? (
+                  <p
+                    id={ids.error}
+                    role="alert"
+                    data-testid="composer-error"
+                    className="px-5 pt-2 text-xs text-danger text-pretty"
+                  >
+                    {error}
+                  </p>
+                ) : null}
 
-              <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
-                <Button variant="text" onClick={() => onOpenChange(false)}>
-                  收起
-                </Button>
-                <Button
-                  className="px-6"
-                  data-testid="composer-publish"
-                  aria-disabled={submitting || undefined}
-                  aria-busy={submitting || undefined}
-                  onClick={() => void publish()}
-                >
-                  {submitting ? '正在发布…' : '发布'}
-                </Button>
-              </footer>
+                {/* site 模式逐张上传的进度（DATA §29.5）；数字等宽，n 变化时不跳 */}
+                {upload.phase === 'uploading' ? (
+                  <p
+                    role="status"
+                    data-testid="composer-upload-progress"
+                    className="flex items-center gap-2 px-5 pt-2 text-xs text-text-secondary tnum"
+                  >
+                    <LoaderCircle size={14} strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" aria-hidden />
+                    正在上传第 {upload.index + 1}/共 {upload.total} 张
+                  </p>
+                ) : null}
+                {uploadFailure ? (
+                  <UploadFailedNotice
+                    title={uploadFailure.spaceFull ? '图片传不上去' : `第 ${uploadFailure.index + 1} 张没传上去`}
+                    reason={uploadFailure.reason}
+                    network={uploadFailure.retryable || uploadFailure.spaceFull}
+                    onRetry={uploadFailure.retryable ? () => void publish() : undefined}
+                    onDrop={
+                      !uploadFailure.spaceFull
+                        ? { label: '去掉这张', run: () => dropFailedImage(uploadFailure.key) }
+                        : hasWords
+                          ? { label: '去掉图片，只发文字', run: dropAllImagesAndPublish }
+                          : // 没有字可发：不先丢图，焦点给正文框去写几句，写了按钮就换成「去掉图片，只发文字」
+                            { label: '先写几句话', run: () => textRef.current?.focus() }
+                    }
+                  />
+                ) : null}
+
+                <footer className="flex items-center justify-between gap-3 px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+                  <Button variant="text" onClick={() => onOpenChange(false)}>
+                    收起
+                  </Button>
+                  <Button
+                    className="px-6"
+                    data-testid="composer-publish"
+                    aria-disabled={submitting || undefined}
+                    aria-busy={submitting || undefined}
+                    onClick={() => void publish()}
+                  >
+                    {upload.phase === 'uploading' ? '正在上传…' : submitting ? '正在发布…' : '发布'}
+                  </Button>
+                </footer>
+              </div>
             </>
           )}
         </Drawer.Content>
@@ -1372,6 +1722,55 @@ function SelectField({
         {children}
       </select>
     </label>
+  )
+}
+
+/**
+ * 上传失败的一条提示（DATA §29.5）：标题（「第 n 张没传上去」，空间满了是「图片传不上去」）与原因各占一行，
+ * 给「去掉这张」与「重试」（网络类才有重试）。与地点搜索失败的提示条同规格：中性底 + 描边，原因不用危险色。
+ * 图标：网络类与空间满用 CloudOff，图片本身的问题（太大、格式、带位置信息）用 ImageOff（design A-4）。
+ */
+function UploadFailedNotice({
+  title,
+  reason,
+  network,
+  onRetry,
+  onDrop,
+}: {
+  title: string
+  reason: string
+  network: boolean
+  onRetry?: () => void
+  onDrop: { label: string; run: () => void }
+}) {
+  const Icon = network ? CloudOff : ImageOff
+  return (
+    // 标题、原因分两行（不在词中间断开，design A-1）；放不下时按钮折到下一行靠右
+    <div
+      role="alert"
+      data-testid="composer-upload-failed"
+      className="state-in mx-4 mt-2 flex shrink-0 flex-wrap items-center gap-x-1 rounded-card border border-line bg-surface py-1 pr-1 pl-3"
+    >
+      <p className="flex min-w-[min(100%,14em)] flex-1 items-center gap-2 py-2 text-xs">
+        <Icon size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+        <span className="min-w-0">
+          <span className="block font-medium tnum" data-testid="composer-upload-failed-title">
+            {title}
+          </span>
+          <span className="mt-0.5 block text-text-secondary text-pretty">{reason}</span>
+        </span>
+      </p>
+      <span className="ml-auto flex shrink-0">
+        <Button variant="text" className="px-3" data-testid="composer-upload-drop" onClick={onDrop.run}>
+          {onDrop.label}
+        </Button>
+        {onRetry ? (
+          <Button variant="plain" className="px-3" data-testid="composer-upload-retry" onClick={onRetry}>
+            重试
+          </Button>
+        ) : null}
+      </span>
+    </div>
   )
 }
 

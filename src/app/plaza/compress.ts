@@ -13,6 +13,8 @@ import { fitSize, outputSize, sourceRect, type Crop } from '@/app/plaza/crop'
  *    原图解码出的位图用完立刻释放，不留在内存里。
  * 2. 发布时 `renderCrop`：逐张把工作副本按裁剪结果画进 1080 宽的画布（3:4 → 1080×1440、1:1 → 1080×1080、
  *    4:3 → 1080×810），WebP 0.82，不支持 WebP 编码时 JPEG。一次只解一张，画完就释放位图和画布。
+ *    site 模式另给一个上限（DATA §29.5，`SITE_IMAGE_BUDGET`）：长边 ≤1280、单张 ≤300KB，质量逐级降到满足为止，
+ *    最低一档还超就把尺寸再缩一圈重来；local 模式不传，参数不变。
  *
  * 失败一律抛 ImagePickError，reason 是能直接给人看的一句话。
  */
@@ -25,6 +27,19 @@ const THUMB_LIMIT = { short: 320, long: 640, maxLong: 2048 }
 const WORK_QUALITY = 0.9
 const THUMB_QUALITY = 0.8
 const OUTPUT_QUALITY = 0.82
+
+/** 输出上限（site 模式）：长边像素与单张字节 */
+export interface ImageBudget {
+  longMax: number
+  maxBytes: number
+}
+
+/** site 模式发帖图片（DATA §29.5）：服务端体上限 400KB，前端压到 300KB 留余量 */
+export const SITE_IMAGE_BUDGET: ImageBudget = { longMax: 1280, maxBytes: 300 * 1024 }
+/** 超出预算时依次试的质量；最低一档还超就缩尺寸 */
+const BUDGET_QUALITIES = [OUTPUT_QUALITY, 0.74, 0.66, 0.58, 0.5, 0.42] as const
+const BUDGET_SHRINK = 0.8
+const BUDGET_SHRINK_ROUNDS = 3
 
 const ACCEPTED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'])
 
@@ -134,6 +149,91 @@ function toBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promi
 /** 浏览器能不能编 WebP：试过一次就记住，不支持的浏览器（Safari）不必每张都先白编一份 PNG */
 let webpEncodes: boolean | null = null
 
+const JPEG_SOF = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf])
+
+function jpegAscii(bytes: Uint8Array, from: number, to: number): string {
+  return String.fromCharCode(...bytes.subarray(from, to))
+}
+
+function nextJpegMarker(bytes: Uint8Array, from: number): number {
+  for (let i = from; i + 1 < bytes.length; i += 1) {
+    if (bytes[i] !== 0xff) continue
+    const m = bytes[i + 1]
+    if (m === undefined || m === 0x00 || m === 0xff || (m >= 0xd0 && m <= 0xd7)) continue
+    return i
+  }
+  return -1
+}
+
+/**
+ * 去掉 canvas 导出的 JPEG 里平台自带的元数据段（macOS / iOS WebKit 的 ImageIO 会在 canvas.toBlob('image/jpeg')
+ * 里自动塞入 APP1 Exif 与 APP13 Photoshop 3.0，会被服务端白名单拒收）。
+ * 只保留图像必需段与安全色彩段（纯 JFIF APP0、ICC_PROFILE APP2、APP14、DQT/DHT/DRI/DAC/SOFn/SOS/EOI），
+ * 不重编码像素；结构异常时原样返回。
+ */
+export function stripJpegMetadata(bytes: Uint8Array): Uint8Array {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return bytes
+  const parts: Uint8Array[] = [bytes.subarray(0, 2)]
+  let changed = false
+  let i = 2
+  for (;;) {
+    if (i + 1 >= bytes.length || bytes[i] !== 0xff) return bytes
+    let start = i
+    while (start + 1 < bytes.length && bytes[start + 1] === 0xff) start += 1
+    const marker = bytes[start + 1]
+    if (marker === undefined) return bytes
+    if (marker === 0xd9) {
+      parts.push(bytes.subarray(start, start + 2))
+      if (start + 2 < bytes.length) changed = true
+      break
+    }
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) return bytes
+    if (start + 4 > bytes.length) return bytes
+    const hi = bytes[start + 2]
+    const lo = bytes[start + 3]
+    if (hi === undefined || lo === undefined) return bytes
+    const length = (hi << 8) | lo
+    const end = start + 2 + length
+    if (length < 2 || end > bytes.length) return bytes
+    if (marker === 0xda) {
+      const next = nextJpegMarker(bytes, end)
+      if (next < 0) return bytes
+      parts.push(bytes.subarray(start, next))
+      i = next
+      continue
+    }
+    const payload = start + 4
+    const thumbW = bytes[payload + 12]
+    const thumbH = bytes[payload + 13]
+    const keep =
+      marker === 0xdb ||
+      marker === 0xc4 ||
+      marker === 0xdd ||
+      marker === 0xcc ||
+      JPEG_SOF.has(marker) ||
+      marker === 0xee ||
+      (marker === 0xe0 &&
+        length >= 16 &&
+        thumbW !== undefined &&
+        thumbH !== undefined &&
+        jpegAscii(bytes, payload, payload + 5) === 'JFIF\0' &&
+        length === 16 + 3 * thumbW * thumbH) ||
+      (marker === 0xe2 && jpegAscii(bytes, payload, Math.min(end, payload + 12)) === 'ICC_PROFILE\0')
+    if (keep) parts.push(bytes.subarray(start, end))
+    else changed = true
+    i = end
+  }
+  if (!changed) return bytes
+  const total = parts.reduce((sum, p) => sum + p.length, 0)
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const part of parts) {
+    out.set(part, offset)
+    offset += part.length
+  }
+  return out
+}
+
 export async function encode(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, quality: number): Promise<Blob> {
   if (webpEncodes !== false) {
     const blob = await toBlob(canvas, 'image/webp', quality)
@@ -151,7 +251,9 @@ export async function encode(canvas: HTMLCanvasElement, ctx: CanvasRenderingCont
   ctx.globalCompositeOperation = 'source-over'
   const blob = await toBlob(canvas, 'image/jpeg', quality)
   if (!blob) throw new ImagePickError('有一张图没处理好，换一张试试')
-  return blob
+  const raw = new Uint8Array(await blob.arrayBuffer())
+  const cleaned = stripJpegMetadata(raw)
+  return cleaned === raw ? blob : new Blob([cleaned as BlobPart], { type: 'image/jpeg' })
 }
 
 export async function prepareImage(file: File): Promise<PreparedImage> {
@@ -185,20 +287,45 @@ export async function prepareImage(file: File): Promise<PreparedImage> {
   }
 }
 
-/** 发布时按裁剪结果输出一张（宽 1080，高由比例定）；一次只处理一张，位图与画布用完即放 */
-export async function renderCrop(source: Blob, crop: Crop, aspect: PostAspect): Promise<RenderedImage> {
+/**
+ * 发布时按裁剪结果输出一张（宽 1080，高由比例定）；一次只处理一张，位图与画布用完即放。
+ * 给了 budget（site 模式）：先把长边缩到 longMax 以内，再按 BUDGET_QUALITIES 逐级降质量直到不超过 maxBytes；
+ * 最低一档还超就把尺寸乘 0.8 重画再试，最多缩 3 圈，还不行就报错（实际照片在第一圈内就够了）。
+ */
+export async function renderCrop(source: Blob, crop: Crop, aspect: PostAspect, budget?: ImageBudget): Promise<RenderedImage> {
   const decoded = await decode(source)
-  let target: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null
+  /** 当前这张画布（缩尺寸重画时先放掉上一张） */
+  const held: { target: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null } = { target: null }
   try {
-    const { width, height } = outputSize(aspect)
+    const base = outputSize(aspect)
     const { sx, sy, sw, sh } = sourceRect(crop, decoded.width, decoded.height, aspect)
-    target = makeCanvas(width, height)
-    target.ctx.drawImage(decoded.source, sx, sy, sw, sh, 0, 0, width, height)
-    decoded.close()
-    const blob = await encode(target.canvas, target.ctx, OUTPUT_QUALITY)
-    return { blob, width, height }
+    const draw = (scale: number) => {
+      if (held.target) releaseCanvas(held.target.canvas)
+      const width = Math.max(1, Math.round(base.width * scale))
+      const height = Math.max(1, Math.round(base.height * scale))
+      const target = makeCanvas(width, height)
+      held.target = target
+      target.ctx.drawImage(decoded.source, sx, sy, sw, sh, 0, 0, width, height)
+      return target
+    }
+    if (!budget) {
+      const { canvas, ctx } = draw(1)
+      decoded.close()
+      const blob = await encode(canvas, ctx, OUTPUT_QUALITY)
+      return { blob, width: canvas.width, height: canvas.height }
+    }
+    let scale = Math.min(1, budget.longMax / Math.max(base.width, base.height))
+    for (let round = 0; round <= BUDGET_SHRINK_ROUNDS; round += 1) {
+      const { canvas, ctx } = draw(scale)
+      for (const quality of BUDGET_QUALITIES) {
+        const blob = await encode(canvas, ctx, quality)
+        if (blob.size <= budget.maxBytes) return { blob, width: canvas.width, height: canvas.height }
+      }
+      scale *= BUDGET_SHRINK
+    }
+    throw new ImagePickError('有一张图压不到能上传的大小，换一张试试')
   } finally {
     decoded.close()
-    if (target) releaseCanvas(target.canvas)
+    if (held.target) releaseCanvas(held.target.canvas)
   }
 }

@@ -481,3 +481,50 @@ export function PostComments({
     </section>
   )
 }
+
+/** 站点帖评论还没开放时的一句话（DATA §29，4c 才上站点；演示帖照旧可评） */
+export const COMMENTS_CLOSED = '评论稍后开放'
+
+/**
+ * site 模式下站点帖的评论区（M3.5-4c 之前）：只留区头「评论」和一行「评论稍后开放」，不放输入框与入口。
+ * 两种布局与 PostComments 同一外壳（手机在正文之后、电脑右栏），换回开放版时版面不跳。
+ */
+export function PostCommentsClosed({ layout, headingRef }: { layout: 'rail' | 'inline'; headingRef?: Ref<HTMLHeadingElement> }) {
+  const heading = (
+    <h2
+      ref={headingRef}
+      id={COMMENTS_TITLE_ID}
+      tabIndex={-1}
+      data-testid="comments-title"
+      className="text-base font-semibold outline-none"
+    >
+      评论
+    </h2>
+  )
+  const note = (
+    <p className="text-sm text-text-secondary" data-testid="comments-closed">
+      {COMMENTS_CLOSED}
+    </p>
+  )
+  if (layout === 'rail') {
+    return (
+      <section aria-labelledby={COMMENTS_TITLE_ID} data-testid="post-comments" data-layout="rail" data-closed="" className="flex h-full min-h-0 flex-col">
+        <header className="flex h-14 shrink-0 items-center border-b border-line px-4">{heading}</header>
+        <div className="px-4 py-4">{note}</div>
+      </section>
+    )
+  }
+  return (
+    <section
+      aria-labelledby={COMMENTS_TITLE_ID}
+      id="post-comments"
+      data-testid="post-comments"
+      data-layout="inline"
+      data-closed=""
+      className="mx-4 mt-6 scroll-mt-16 border-t border-line pt-4"
+    >
+      {heading}
+      <div className="mt-2">{note}</div>
+    </section>
+  )
+}

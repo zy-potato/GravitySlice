@@ -1498,12 +1498,14 @@ export function defineContractSuite(impl: ContractImpl): void {
         expect(await api.searchPlaces(v.id, placeQueries.none)).toEqual([])
       })
 
-      test('返回项只有 id/name/detail/lat/lng，坐标在 100m 网格上，名称不超 40 字、detail 不超 60 字', async ({ api, makeVisitor, placeQueries }) => {
+      test('返回项只有 city/id/name/detail/lat/lng（city 为高德 cityname，DATA §29.1），坐标在 100m 网格上，名称不超 40 字、detail 不超 60 字', async ({ api, makeVisitor, placeQueries }) => {
         const v = await makeVisitor('searcher')
         const hits = await api.searchPlaces(v.id, placeQueries.some)
         expect(hits.length).toBeGreaterThan(0)
         for (const h of hits) {
-          expect(Object.keys(h).sort()).toEqual(['detail', 'id', 'lat', 'lng', 'name'])
+          expect(Object.keys(h).sort()).toEqual(['city', 'detail', 'id', 'lat', 'lng', 'name'])
+          expect(typeof h.city).toBe('string')
+          expect([...h.city].length).toBeLessThanOrEqual(20)
           expect(h.name.length).toBeGreaterThan(0)
           expect([...h.name].length).toBeLessThanOrEqual(40)
           expect([...h.detail].length).toBeLessThanOrEqual(60)

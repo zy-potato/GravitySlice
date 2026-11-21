@@ -1,5 +1,14 @@
 import { useSyncExternalStore } from 'react'
-import { DataError, configureData, createSiteApi, localData, type DataApi } from '@/data'
+import {
+  DataError,
+  configureData,
+  createSiteApi,
+  createSitePostImageUploader,
+  exportLocalPostMarks,
+  localData,
+  type DataApi,
+  type SitePostImageUploader,
+} from '@/data'
 import { withDemoPartner } from '@/demo'
 import { storage } from '@/app/storage'
 
@@ -17,6 +26,14 @@ export type DataMode = 'local' | 'site' | 'fallback'
 export type FallbackReason = 'busy' | 'offline'
 
 const SITE_BUILD = import.meta.env.VITE_DATA_MODE === 'site'
+
+/** 站点函数的地址前缀：Qoder 网关只把 /functions/v1/app/* 转给站点函数，/api/* 一律 404（2026-11-12 实测） */
+const SITE_API_BASE = '/functions/v1/app/api'
+
+/** 密钥只按当前访客 id 取：id 对不上（换过身份）就当没有，适配器会以 unauthorized 拒绝 */
+function siteKeyOf(visitorId: string): string | null {
+  return storage.getVisitorId() === visitorId ? storage.getVisitorKey() : null
+}
 
 let mode: DataMode = SITE_BUILD ? 'site' : 'local'
 const modeListeners = new Set<() => void>()
@@ -57,19 +74,27 @@ if (SITE_BUILD) {
   configureData(
     watchUnauthorized(
       createSiteApi({
-        // Qoder 网关只把 /functions/v1/app/* 转给站点函数，/api/* 一律 404（2026-11-12 实测）
-        baseUrl: '/functions/v1/app/api',
-        // 密钥只按当前访客 id 取：id 对不上（换过身份）就当没有，适配器会以 unauthorized 拒绝
-        getKey: (visitorId) => (storage.getVisitorId() === visitorId ? storage.getVisitorKey() : null),
+        baseUrl: SITE_API_BASE,
+        getKey: siteKeyOf,
         getVisitorId: () => storage.getVisitorId(),
         // 站点模式下演示伙伴只碰本机演示数据：访客发的真实信号在站点上，它不回应（红线：演示数据不写进公共数据）
         demo: localWithPartner,
+        // 「我的同感 / 收藏」里演示帖按本机记下的时刻与站点帖合并排序（DATA §29.2）
+        demoPostMarks: exportLocalPostMarks,
       }),
     ),
   )
 } else {
   configureData(localWithPartner)
 }
+
+/**
+ * site 模式发帖图片的上传（DATA §29.3）：上传不在 DataApi 里，与站点适配器同一个地址前缀与密钥来源；
+ * local 构建为 null（发帖抽屉只在 site 模式走上传）。返回的 ref 是规范形式，原样放进 createPost。
+ */
+export const uploadSitePostImage: SitePostImageUploader | null = SITE_BUILD
+  ? createSitePostImageUploader({ baseUrl: SITE_API_BASE, getKey: siteKeyOf })
+  : null
 
 function setMode(next: DataMode) {
   if (mode === next) return

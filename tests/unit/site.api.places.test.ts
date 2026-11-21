@@ -31,7 +31,7 @@ describe('createSiteApi.searchPlaces', () => {
   it('POST /places/search，搜索词在体里不在 URL；返回合法条目', async () => {
     const { api, seen } = apiReturning(ok({ items: [good] }))
     const hits = await api.searchPlaces(VID, '人民广场 secret')
-    expect(hits).toEqual([{ ...good, ...snapToGrid(good.lat, good.lng, 100) }])
+    expect(hits).toEqual([{ ...good, city: '', ...snapToGrid(good.lat, good.lng, 100) }])
     expect(seen).toHaveLength(1)
     expect(seen[0]!.method).toBe('POST')
     expect(seen[0]!.url).toMatch(/\/places\/search$/)
@@ -54,7 +54,7 @@ describe('createSiteApi.searchPlaces', () => {
   it('detail 可以是空串（保留）；返回项只留 id/name/detail/lat/lng，多余字段不透传，坐标再吸附到 100m 网格', async () => {
     const { api } = apiReturning(ok({ items: [{ ...good, detail: '', lat: 31.230499, lng: 121.473711, tel: '13800000000', extra: 1 }] }))
     const [hit] = await api.searchPlaces(VID, 'x')
-    expect(Object.keys(hit!).sort()).toEqual(['detail', 'id', 'lat', 'lng', 'name'])
+    expect(Object.keys(hit!).sort()).toEqual(['city', 'detail', 'id', 'lat', 'lng', 'name'])
     expect(hit!.detail).toBe('')
     expect(snapToGrid(hit!.lat, hit!.lng, 100)).toEqual({ lat: hit!.lat, lng: hit!.lng })
   })

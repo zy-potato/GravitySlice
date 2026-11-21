@@ -4,90 +4,23 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { createLocalApi, type DataApi } from '@/data/api'
-import { createSiteApi } from '@/data/site'
+import { type DataApi } from '@/data/api'
 import {
   DataError,
   POSTS_PAGE_SIZE,
-  createMemoryStore,
-  type DataStore,
-  type MemoryStorePrune,
   type PostImage,
   type PostVideo,
 } from '@/data/store'
 import { PLACES } from '@/lib/places'
+import { errOf, memoryImpl, siteImpl as sharedSiteImpl } from '../support/posts-impl'
 
 const T0 = Date.UTC(2026, 10, 14, 4, 0, 0)
 const IMG: PostImage = { ref: '/demo/plaza/coffee-1.webp', width: 960, height: 1280 }
 const VID: PostVideo = { ref: 'idb:vid1', posterRef: 'idb:poster1', width: 1080, height: 1920, durationMs: 12_000, focalX: 0.5, focalY: 0.5 }
 const SH_PLACE = PLACES.find((p) => p.cityId === 'sh')!
 const BJ_PLACE = PLACES.find((p) => p.cityId === 'bj')!
-const UUID_A = '11111111-1111-4111-8111-111111111111'
-const UUID_B = '22222222-2222-4222-8222-222222222222'
 
-interface Ctx {
-  api: DataApi
-  store: (DataStore & MemoryStorePrune)
-  advance: (ms: number) => void
-  /** 站点适配器才有：被调用的请求 */
-  calls: Array<{ url: string; method: string; body: unknown }> | null
-  mk: (id?: string) => Promise<string>
-}
-
-interface Impl {
-  name: string
-  create: () => Ctx
-}
-
-function memoryImpl(): Impl {
-  return {
-    name: '内存实现',
-    create() {
-      let t = T0
-      const store = createMemoryStore({ now: () => t })
-      const api = createLocalApi(store)
-      let n = 0
-      return {
-        api, store, calls: null,
-        advance: (ms) => { t += ms },
-        mk: async (id) => (await api.ensureVisitor({ id: id ?? `v${++n}`, ageConfirmedAt: new Date(t).toISOString() })).id,
-      }
-    },
-  }
-}
-
-function siteImpl(): Impl {
-  return {
-    name: '站点适配器（帖子走本机）',
-    create() {
-      let t = T0
-      const store = createMemoryStore({ now: () => t })
-      const calls: NonNullable<Ctx['calls']> = []
-      let current: string | null = null
-      const api = createSiteApi({
-        getKey: () => 'k'.repeat(43),
-        getVisitorId: () => current,
-        demo: createLocalApi(store),
-        fetch: (async (input: unknown, init?: RequestInit) => {
-          calls.push({ url: String(input), method: init?.method ?? 'GET', body: init?.body })
-          throw new TypeError('network down')
-        }) as typeof fetch,
-      })
-      let n = 0
-      return {
-        api, store, calls,
-        advance: (ms) => { t += ms },
-        mk: async (id) => {
-          // 站点访客在本机 store 里先建好（不经过网络），再做帖子操作
-          const vid = id ?? `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`
-          current = vid
-          await createLocalApi(store).ensureVisitor({ id: vid, ageConfirmedAt: new Date(t).toISOString() })
-          return vid
-        },
-      }
-    },
-  }
-}
+const siteImpl = sharedSiteImpl
 
 const reasonOf = async (p: Promise<unknown>): Promise<{ reason: string; code: string | undefined }> => {
   const err = await p.then(() => null, (e: unknown) => e)
@@ -107,6 +40,9 @@ function keysDeep(value: unknown, out = new Set<string>()): Set<string> {
 const COORD_KEYS = ['lat', 'lng', 'latitude', 'longitude', 'lon', 'coords', 'location', 'position', 'geo', 'x', 'y', 'cellLat', 'cellLng']
 
 for (const impl of [memoryImpl(), siteImpl()]) {
+  const isSite = impl.kind === 'site'
+  /** 站点拒收 idb: 引用（别的访客看不到，DATA §29.3），用同样合法的演示图引用代替；内存实现保持 idb: */
+  const localRef = (key: string) => (isSite ? `/demo/plaza/${key}.webp` : `idb:${key}`)
   describe(`${impl.name}：帖子契约（DATA §20.1）`, () => {
     describe('createPost 校验', () => {
       it('纯文字、纯图、图文都能发；文字去首尾空白；返回视图字段齐全', async () => {
@@ -121,7 +57,7 @@ for (const impl of [memoryImpl(), siteImpl()]) {
         const b = await api.createPost(me, { images: [IMG] })
         expect(b.text).toBe('')
         expect(b.images).toEqual([IMG])
-        const c = await api.createPost(me, { text: '图文', images: [IMG, { ref: 'idb:abc', width: 1, height: 4096 }], slice: 'coffee' })
+        const c = await api.createPost(me, { text: '图文', images: [IMG, { ref: localRef('abc'), width: 1, height: 4096 }], slice: 'coffee' })
         expect(c.images).toHaveLength(2)
         expect(c.slice).toBe('coffee')
         expect(new Set([a.id, b.id, c.id]).size).toBe(3)
@@ -157,16 +93,16 @@ for (const impl of [memoryImpl(), siteImpl()]) {
         const { api, mk } = impl.create()
         const me = await mk()
         const input = [
-          { ref: 'idb:a', width: 10, height: 20 },
-          { ref: 'idb:b', width: 30, height: 40 },
-          { ref: 'idb:c', width: 50, height: 60 },
+          { ref: localRef('a'), width: 10, height: 20 },
+          { ref: localRef('b'), width: 30, height: 40 },
+          { ref: localRef('c'), width: 50, height: 60 },
         ]
         const post = await api.createPost(me, { images: input })
-        expect(post.images.map((i) => i.ref)).toEqual(['idb:a', 'idb:b', 'idb:c'])
+        expect(post.images.map((i) => i.ref)).toEqual([localRef('a'), localRef('b'), localRef('c')])
         post.images[0]!.ref = 'tampered'
         input[1]!.ref = 'tampered'
         const again = await api.getPost(me, post.id)
-        expect(again!.images.map((i) => i.ref)).toEqual(['idb:a', 'idb:b', 'idb:c'])
+        expect(again!.images.map((i) => i.ref)).toEqual([localRef('a'), localRef('b'), localRef('c')])
       })
 
       it('图片字段不合规一律「内容有误，换一个再试」：ref 空、超 200 字、data:/blob:、宽高越界/非整数/缺失/NaN', async () => {
@@ -210,11 +146,12 @@ for (const impl of [memoryImpl(), siteImpl()]) {
         }
         // 边界：白名单内恰 200 字的 ref（201 字在上面的反例里）、64 位 idb key、宽高 1 与 4096 可以
         await api.createPost(me, { images: [{ ref: `/demo/plaza/${'a'.repeat(183)}.webp`, width: 1, height: 4096 }] })
-        await api.createPost(me, { images: [{ ref: `idb:${'a-_Z9'.repeat(12)}abcd`, width: 1, height: 1 }] })
+        if (!isSite) await api.createPost(me, { images: [{ ref: `idb:${'a-_Z9'.repeat(12)}abcd`, width: 1, height: 1 }] })
         // 一张坏则整条不发
-        expect((await api.listPosts(me)).items).toHaveLength(2)
+        const before = isSite ? 1 : 2
+        expect((await api.listPosts(me)).items).toHaveLength(before)
         await reasonOf(api.createPost(me, { images: [IMG, { ref: 'data:x', width: 1, height: 1 }] }))
-        expect((await api.listPosts(me)).items).toHaveLength(2)
+        expect((await api.listPosts(me)).items).toHaveLength(before)
       })
 
       it('slice、cityId、placeId 不存在：「内容有误，换一个再试」', async () => {
@@ -313,7 +250,7 @@ for (const impl of [memoryImpl(), siteImpl()]) {
         expect(await api.listPosts(me)).toEqual({ items: [], nextCursor: null })
       })
 
-      it('nextCursor 恒为 null；cursor 参数被忽略不报错', async () => {
+      it.skipIf(isSite)('nextCursor 恒为 null；cursor 参数被忽略不报错', async () => {
         const { api, mk } = impl.create()
         const me = await mk()
         await api.createPost(me, { text: 'x' })
@@ -322,7 +259,7 @@ for (const impl of [memoryImpl(), siteImpl()]) {
         expect(page.items).toHaveLength(1)
       })
 
-      it(`一页最多 ${POSTS_PAGE_SIZE} 条，取最新的；其余不返回，nextCursor 仍为 null`, async () => {
+      it.skipIf(isSite)(`一页最多 ${POSTS_PAGE_SIZE} 条，取最新的；其余不返回，nextCursor 仍为 null`, async () => {
         const { api, mk, advance } = impl.create()
         const me = await mk()
         // 每人 1 小时最多 10 帖（DATA §25.1 频控）：每 10 帖换一位作者
@@ -339,6 +276,32 @@ for (const impl of [memoryImpl(), siteImpl()]) {
         expect(page.nextCursor).toBeNull()
       })
 
+      it.runIf(isSite)(`站点：一页最多 ${POSTS_PAGE_SIZE} 条且有 nextCursor；翻页不重不漏；坏 cursor 报「分页参数不正确」`, async () => {
+        const { api, mk, advance } = impl.create()
+        const me = await mk()
+        // 站点每人每天 5 帖（DATA §29.3）：每 5 帖换一位作者
+        let author = me
+        const texts: string[] = []
+        for (let i = 0; i < POSTS_PAGE_SIZE + 5; i++) {
+          if (i > 0 && i % 5 === 0) author = await mk()
+          texts.push(`p${i}`)
+          await api.createPost(author, { text: `p${i}` })
+          advance(1000)
+        }
+        const first = await api.listPosts(me)
+        expect(first.items.length).toBeLessThanOrEqual(POSTS_PAGE_SIZE)
+        expect(first.nextCursor).not.toBeNull()
+        const seen = first.items.map((p) => p.text)
+        let cursor = first.nextCursor
+        for (let n = 0; cursor && n < 5; n++) {
+          const page = await api.listPosts(me, { cursor })
+          seen.push(...page.items.map((p) => p.text))
+          cursor = page.nextCursor
+        }
+        expect(seen).toEqual([...texts].reverse())
+        expect((await reasonOf(api.listPosts(me, { cursor: 'whatever' }))).code).toBe('invalid_input')
+      })
+
       it('isMine 按查看者区分', async () => {
         const { api, mk } = impl.create()
         const a = await mk()
@@ -353,14 +316,15 @@ for (const impl of [memoryImpl(), siteImpl()]) {
 
     describe('拉黑与 getPost', () => {
       it('拉黑任一方向：双方互相看不到对方的帖子（listPosts 不出现，getPost 返回 null）；第三人不受影响', async () => {
-        const { api, mk, store } = impl.create()
+        const ctx = impl.create()
+        const { api, mk } = ctx
         const a = await mk()
         const b = await mk()
         const c = await mk()
         const pa = await api.createPost(a, { text: 'a' })
         const pb = await api.createPost(b, { text: 'b' })
         expect((await api.listPosts(a)).items).toHaveLength(2)
-        store.block(a, b) // 站点适配器的 block 走网络，这里直接在本机 store 上拉黑
+        await ctx.block(a, b)
         // a 拉黑了 b：a 看不到 b 的；b 也看不到 a 的
         expect((await api.listPosts(a)).items.map((p) => p.id)).toEqual([pa.id])
         expect((await api.listPosts(b)).items.map((p) => p.id)).toEqual([pb.id])
@@ -415,8 +379,8 @@ for (const impl of [memoryImpl(), siteImpl()]) {
       it('缺省：有图按第一张图的比例，无图 3:4；listPosts 与 getPost 都带 aspect', async () => {
         const { api, mk } = impl.create()
         const me = await mk()
-        const wide = await api.createPost(me, { images: [{ ref: 'idb:w', width: 1600, height: 900 }, IMG] })
-        const sq = await api.createPost(me, { images: [{ ref: 'idb:s', width: 500, height: 500 }] })
+        const wide = await api.createPost(me, { images: [{ ref: localRef('w'), width: 1600, height: 900 }, IMG] })
+        const sq = await api.createPost(me, { images: [{ ref: localRef('s'), width: 500, height: 500 }] })
         const tall = await api.createPost(me, { images: [IMG] })
         const text = await api.createPost(me, { text: '纯文字' })
         expect([wide.aspect, sq.aspect, tall.aspect, text.aspect]).toEqual(['4:3', '1:1', '3:4', '3:4'])
@@ -460,8 +424,9 @@ for (const impl of [memoryImpl(), siteImpl()]) {
           const b = await api.createPost(me, { title: empty, text: 'x' })
           expect(b.title, JSON.stringify(empty)).toBeNull()
         }
-        expect((await api.createPost(me, { text: 'x' })).title).toBeNull()
-        expect((await api.createPost(me, { text: 'x', title: null })).title).toBeNull()
+        const me2 = isSite ? await mk() : me // 站点每人每天 5 帖（DATA §29.3）
+        expect((await api.createPost(me2, { text: 'x' })).title).toBeNull()
+        expect((await api.createPost(me2, { text: 'x', title: null })).title).toBeNull()
       })
 
       it('按 [...title].length 计 20 字上限：恰好 20 通过，21 报「标题最多 20 字」；表情按一个字', async () => {
@@ -474,7 +439,8 @@ for (const impl of [memoryImpl(), siteImpl()]) {
           expect(r, bad).toEqual({ reason: '标题最多 20 字', code: 'invalid_input' })
         }
         // 规整后才计数：首尾空白与重复空白不占名额
-        expect((await api.createPost(me, { title: `  ${'字'.repeat(20)}  ` })).title).toBe('字'.repeat(20))
+        const me2 = isSite ? await mk() : me // 站点每人每天 5 帖
+        expect((await api.createPost(me2, { title: `  ${'字'.repeat(20)}  ` })).title).toBe('字'.repeat(20))
       })
 
       it('类型不对：invalid_input「内容有误，换一个再试」', async () => {
@@ -513,7 +479,18 @@ for (const impl of [memoryImpl(), siteImpl()]) {
       })
     })
 
-    describe('video（DATA §23.1）', () => {
+    describe.runIf(isSite)('video：站点不收（DATA §29.1，视频只留本机）', () => {
+      it('带 video 的帖子被拒：invalid_input「视频暂时只能留在本机，先发图片或文字吧」，不写入', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const r = await reasonOf(api.createPost(me, { video: VID }))
+        expect(r).toEqual({ reason: '视频暂时只能留在本机，先发图片或文字吧', code: 'invalid_input' })
+        expect((await api.listPosts(me)).items).toHaveLength(0)
+        expect((await api.createPost(me, { text: 'x', video: null })).video).toBeNull()
+      })
+    })
+
+    describe.skipIf(isSite)('video（DATA §23.1）', () => {
       it('只有视频能发：video 原样返回（focal 保留），text 空、images 空、aspect 由宽高得出；getPost、listPosts 一致', async () => {
         const { api, mk } = impl.create()
         const me = await mk()
@@ -635,6 +612,108 @@ for (const impl of [memoryImpl(), siteImpl()]) {
       })
     })
 
+    describe('searchedPlace（DATA §29.1）', () => {
+      it('只存名字与城市：placeId 为 null、placeLabel =「城市 · 名字」（对上内置城市用内置城市名，如「上海」而非「上海市」）；城市按「去掉末尾市后同名」匹配内置城市，匹配不上 cityId 为 null', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const sh = await api.createPost(me, { text: 'x', searchedPlace: { name: '某书店', city: '上海市' } })
+        expect(sh).toMatchObject({ placeId: null, cityId: 'sh', placeLabel: '上海 · 某书店' }) // 对上内置城市时用内置城市名（design 2026-11-22）
+        const bj = await api.createPost(me, { text: 'x', searchedPlace: { name: '某咖啡', city: '北京' } }) // 本身不带「市」也匹配
+        expect(bj).toMatchObject({ placeId: null, cityId: 'bj', placeLabel: '北京 · 某咖啡' })
+        const far = await api.createPost(me, { text: 'x', searchedPlace: { name: '某处', city: '乌鲁木齐市' } })
+        expect(far).toMatchObject({ placeId: null, cityId: null, placeLabel: '乌鲁木齐市 · 某处' })
+        const noCity = await api.createPost(me, { text: 'x', searchedPlace: { name: '只有名字', city: '' } })
+        expect(noCity).toMatchObject({ placeId: null, cityId: null, placeLabel: '只有名字' })
+        // 读回一致；按城市筛选能筛到
+        expect((await api.getPost(me, sh.id))?.placeLabel).toBe('上海 · 某书店')
+        expect((await api.listPosts(me, { cityId: 'sh' })).items.map((p) => p.id)).toEqual([sh.id])
+      })
+
+      it('名字与城市规整同标题：去首尾空白与不可见字符、双向控制字符；name 1–40 字、city 0–20 字', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const p = await api.createPost(me, { text: 'x', searchedPlace: { name: '  \u200b某\u202e咖啡\u2066店 ', city: ' 上海市\u200b ' } })
+        expect(p.placeLabel).toBe('上海 · 某咖啡店')
+        expect((await api.createPost(me, { text: 'x', searchedPlace: { name: '字'.repeat(40), city: '城'.repeat(20) } })).placeLabel).toBe(`${'城'.repeat(20)} · ${'字'.repeat(40)}`)
+        for (const bad of [
+          { name: '', city: '上海市' }, { name: '   ', city: '' }, { name: '\u200b', city: '' },
+          { name: '字'.repeat(41), city: '' }, { name: '某', city: '城'.repeat(21) },
+          { name: 42, city: '' }, { name: '某', city: 7 }, { city: '上海市' }, 'x', 7, [],
+        ]) {
+          const out = await reasonOf(api.createPost(me, { text: 'x', searchedPlace: bad as never }))
+          expect(out, JSON.stringify(bad)).toEqual({ reason: '内容有误，换一个再试', code: 'invalid_input' })
+        }
+      })
+
+      it('与 placeId 同时给：invalid_input「内容有误，换一个再试」；null 与 undefined 都按没给', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        expect(await reasonOf(api.createPost(me, { text: 'x', placeId: SH_PLACE.id, searchedPlace: { name: '某', city: '' } }))).toEqual({
+          reason: '内容有误，换一个再试', code: 'invalid_input',
+        })
+        expect((await api.createPost(me, { text: 'x', placeId: SH_PLACE.id, searchedPlace: null })).placeId).toBe(SH_PLACE.id)
+        expect((await api.createPost(me, { text: 'x', searchedPlace: undefined })).placeLabel).toBeNull()
+      })
+
+      it('敏感词：invalid_input、field=place、文案「地点包含敏感词「××」，请换一个」；名字与城市都查；不写入', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        for (const searchedPlace of [{ name: '赌博俱乐部', city: '' }, { name: '某处', city: '赌博市' }]) {
+          const err = await errOf(api.createPost(me, { text: 'x', searchedPlace }))
+          expect(err).toMatchObject({ code: 'invalid_input', field: 'place', reason: '地点包含敏感词「赌博」，请换一个' })
+        }
+        expect((await api.listPosts(me)).items).toHaveLength(0)
+      })
+
+      it('不收坐标：多出的 lat/lng/location 等字段丢弃，不存、不回显；视图里没有坐标字段', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const p = await api.createPost(me, {
+          text: 'x',
+          searchedPlace: { name: '某书店', city: '上海市', lat: 31.23041234, lng: 121.47371234, location: '121.4737,31.2304', id: 'B0FFG' } as never,
+        })
+        for (const value of [p, await api.getPost(me, p.id), await api.listPosts(me)]) {
+          const keys = keysDeep(value)
+          for (const k of COORD_KEYS) expect(keys.has(k), `出现字段 ${k}`).toBe(false)
+          expect(JSON.stringify(value)).not.toMatch(/31\.2304|121\.4737|B0FFG/)
+        }
+        expect(p.placeLabel).toBe('上海 · 某书店')
+      })
+    })
+
+    describe('图片 ref 白名单（DATA §29.1）', () => {
+      const UUID = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
+      it('不收 data:、blob:、第三方、协议相对、路径穿越、带多余后缀、大写与非 uuid 的 /api/post-images/ 引用', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const bad = [
+          'data:image/png;base64,AAAA', 'blob:http://localhost/abc', 'https://evil.example/a.webp', 'http://evil.example/api/post-images/' + UUID,
+          '//evil.example/api/post-images/' + UUID, `/api/post-images/${UUID}/x`, `/api/post-images/${UUID}?x=1`, `/api/post-images/${UUID}\n`,
+          `/api/post-images/${UUID.toUpperCase()}`, '/api/post-images/not-a-uuid', '/api/post-images/', '/api/post-images/../x',
+          `/api/post-images/${UUID.slice(0, -1)}`, `/functions/v1/app/api/post-images/${UUID}x`, `https://x.test/api/post-images/${UUID}`,
+        ]
+        for (const ref of bad) {
+          const out = await reasonOf(api.createPost(me, { text: 'x', images: [{ ref, width: 10, height: 10 }] }))
+          expect(out, ref).toEqual({ reason: '内容有误，换一个再试', code: 'invalid_input' })
+        }
+        expect((await api.listPosts(me)).items).toHaveLength(0)
+      })
+
+      it.runIf(!isSite)('内存实现：/api/post-images/<uuid> 只做格式校验，收下并原样返回', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const p = await api.createPost(me, { images: [{ ref: `/api/post-images/${UUID}`, width: 10, height: 20 }] })
+        expect(p.images).toEqual([{ ref: `/api/post-images/${UUID}`, width: 10, height: 20 }])
+      })
+
+      it.runIf(isSite)('站点：格式合法但不是自己上传过的 uuid（过期或从没传过）→ field images「图片已过期，请重新添加」（C-2）', async () => {
+        const { api, mk } = impl.create()
+        const me = await mk()
+        const err = await errOf(api.createPost(me, { images: [{ ref: `/api/post-images/${UUID}`, width: 10, height: 20 }] }))
+        expect(err).toMatchObject({ code: 'invalid_input', field: 'images', reason: '图片已过期，请重新添加' })
+      })
+    })
+
     describe('红线：视图里没有任何坐标字段', () => {
       it('PostView、PostImage、PostPage 递归键名不含坐标类字段；地点只有 id 与名称', async () => {
         const { api, mk } = impl.create()
@@ -642,11 +721,14 @@ for (const impl of [memoryImpl(), siteImpl()]) {
         const created = await api.createPost(me, { text: 'x', images: [IMG], slice: 'meal', placeId: SH_PLACE.id })
         const got = await api.getPost(me, created.id)
         const page = await api.listPosts(me)
-        const comment = await api.createComment(me, { postId: created.id, text: '评论' })
-        const reply = await api.createComment(me, { postId: created.id, text: '回复', replyToId: comment.id })
-        const commentPage = await api.listComments(me, created.id)
-        const replyPage = await api.listReplies(me, comment.id)
-        for (const value of [created, got, page, comment, reply, commentPage, replyPage]) {
+        // 站点帖的评论 4c 前不开放（createComment 报 unavailable），只在内存实现里检查评论视图
+        const extra: unknown[] = []
+        if (!isSite) {
+          const comment = await api.createComment(me, { postId: created.id, text: '评论' })
+          const reply = await api.createComment(me, { postId: created.id, text: '回复', replyToId: comment.id })
+          extra.push(comment, reply, await api.listComments(me, created.id), await api.listReplies(me, comment.id))
+        }
+        for (const value of [created, got, page, ...extra]) {
           const keys = keysDeep(value)
           for (const k of COORD_KEYS) expect(keys.has(k), `出现字段 ${k}`).toBe(false)
         }
@@ -663,41 +745,58 @@ for (const impl of [memoryImpl(), siteImpl()]) {
   })
 }
 
-describe('站点适配器：帖子只在本机，不发任何网络请求', () => {
-  it('访客在本机已存在：四个接口全部走完，fetch 零调用', async () => {
+describe('站点适配器：帖子走站点（DATA §29.2）', () => {
+  it('站点帖只存在于假数据库，不进本机 store；删帖后两边都没有', async () => {
     const ctx = siteImpl().create()
     const me = await ctx.mk()
-    const p = await ctx.api.createPost(me, { text: '本机帖', images: [IMG], slice: 'coffee', placeId: SH_PLACE.id })
-    expect((await ctx.api.listPosts(me)).items).toHaveLength(1)
+    const p = await ctx.api.createPost(me, { text: '站点帖', images: [IMG], slice: 'coffee', placeId: SH_PLACE.id })
+    expect(ctx.h!.fake.dump('posts').map((r) => r.id)).toEqual([p.id])
+    expect(ctx.store.listPosts(me).items.map((x) => x.id)).not.toContain(p.id)
+    expect((await ctx.api.listPosts(me)).items.map((x) => x.id)).toEqual([p.id])
     expect((await ctx.api.getPost(me, p.id))?.id).toBe(p.id)
     await ctx.api.deletePost(me, p.id)
     expect(await ctx.api.getPost(me, p.id)).toBeNull()
-    expect(ctx.calls).toEqual([])
+    expect(ctx.h!.fake.dump('posts')).toHaveLength(0)
   })
 
-  it('站点访客在本机不存在（刷新后直接进入）：仍能发帖、列表、取、删；没有任何写请求、请求里不含帖子内容', async () => {
+  it('发帖请求带帖子内容发往站点 /posts（不再是零网络）', async () => {
     const ctx = siteImpl().create()
-    // 不经 mk：本机 store 里没有这位访客；站点又取不到（fetch 全部抛错）
-    const vid = UUID_A
-    const p = await ctx.api.createPost(vid, { text: '机密文字 secret-text', images: [IMG] })
-    expect(p.isMine).toBe(true)
-    expect(p.author.id).toBe(vid)
-    expect((await ctx.api.listPosts(vid)).items.map((x) => x.id)).toEqual([p.id])
-    expect((await ctx.api.getPost(vid, p.id))?.text).toBe('机密文字 secret-text')
-    await ctx.api.deletePost(vid, p.id)
-    expect(await ctx.api.getPost(vid, p.id)).toBeNull()
-    for (const call of ctx.calls!) {
-      expect(call.url).not.toMatch(/\/posts/)
-      expect(String(call.body ?? '')).not.toContain('secret-text')
-      expect(call.method).toBe('GET') // 只允许补访客资料的 GET，不允许任何写
-    }
+    const me = await ctx.mk()
+    ctx.calls!.length = 0
+    await ctx.api.createPost(me, { text: 'hello-site' })
+    const call = ctx.calls!.find((c) => c.method === 'POST' && /\/posts$/.test(c.url))
+    expect(call).toBeDefined()
+    expect(String(call!.body)).toContain('hello-site')
   })
 
-  it('两位站点访客互相在本机看得到对方的帖子（同一台设备）', async () => {
+  it('两位站点访客互相看得到对方的帖子（经站点）', async () => {
     const ctx = siteImpl().create()
-    const a = await ctx.mk(UUID_A)
-    const b = await ctx.mk(UUID_B)
+    const a = await ctx.mk()
+    const b = await ctx.mk()
     await ctx.api.createPost(a, { text: 'a' })
     expect((await ctx.api.listPosts(b)).items).toHaveLength(1)
+  })
+
+  it('每位访客每天最多 5 帖：第 6 帖 rate_limited「今天发得够多了，明天再来」；删帖不退；次日恢复；别人不受影响', async () => {
+    const ctx = siteImpl().create()
+    const a = await ctx.mk()
+    const b = await ctx.mk()
+    const ids: string[] = []
+    for (let i = 0; i < 5; i++) ids.push((await ctx.api.createPost(a, { text: `p${i}` })).id)
+    expect(await reasonOf(ctx.api.createPost(a, { text: 'p6' }))).toEqual({ reason: '今天发得够多了，明天再来', code: 'rate_limited' })
+    await ctx.api.deletePost(a, ids[0]!)
+    expect((await reasonOf(ctx.api.createPost(a, { text: 'p7' }))).code).toBe('rate_limited')
+    expect((await ctx.api.createPost(b, { text: 'b' })).isMine).toBe(true)
+    ctx.advance(12 * 60 * 60 * 1000) // 起点北京 12:00，+12h 即次日 0 点
+    expect((await ctx.api.createPost(a, { text: 'next day' })).isMine).toBe(true)
+  })
+
+  it('站点拒收 idb: 图片引用（别的访客看不到）', async () => {
+    const ctx = siteImpl().create()
+    const me = await ctx.mk()
+    expect(await reasonOf(ctx.api.createPost(me, { text: 'x', images: [{ ref: 'idb:abc', width: 10, height: 10 }] }))).toEqual({
+      reason: '内容有误，换一个再试',
+      code: 'invalid_input',
+    })
   })
 })

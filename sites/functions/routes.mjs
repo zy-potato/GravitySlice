@@ -5,14 +5,18 @@ import {
   BAND_ORDER, ORIGIN_GRID_METERS, SIGNAL_GRID_METERS, boundingBox, distanceBand, gcjToWgs, gridCoord, haversineMeters, latIndexRange,
   parseAmapLocation, snapIndex, validLatLng,
 } from './geo.mjs'
+import { ImageCheckError, base64ToBytes, bytesToBase64, inspectImage } from './images.mjs'
 import {
-  LIMITS, RETENTION_MS, blockExceeded, blockOver, buddyExceeded, buddyOver, emitExceeded, emitOver, messageExceeded, messageOver,
-  originCheck, originOver, registerExceeded, registerOver, renameExceeded, renameOver, reportExceeded, reportOver,
-  respondExceeded, respondOver,
+  LIMITS, RETENTION_MS, blockExceeded, blockOver, buddyExceeded, buddyOver, emitExceeded, emitOver, imageExceeded,
+  imageOver, markExceeded, markOver, messageExceeded, messageOver, originCheck, originOver, postExceeded, postOver, registerExceeded,
+  registerOver, renameExceeded, renameOver, reportExceeded, reportOver, respondExceeded, respondOver,
 } from './limits.mjs'
-import { PLACES } from './places.mjs'
+import { CITIES, PLACES } from './places.mjs'
 import { createProbe } from './probe.mjs'
-import { charLength, isAvatarSeed, isUuid, isVisitorId, isVisitorKey, newAvatarSeed, newUuid, newVisitorName, textProblem } from './text.mjs'
+import {
+  bareText, charLength, containsSensitive, isAvatarSeed, isUuid, isVisitorId, isVisitorKey, newAvatarSeed, newUuid, newVisitorName,
+  normalizeLine, normalizePostText, textProblem,
+} from './text.mjs'
 
 // ---------------------------------------------------------------- 常量
 
@@ -55,7 +59,35 @@ export const PLACE_QUERY_MAX = 40 // 搜索词上限（去首尾空白后，按�
 export const PLACE_HITS_MAX = 10
 const PLACE_NAME_MAX = 40
 const PLACE_DETAIL_MAX = 60
+export const PLACE_CITY_MAX = 20 // PlaceHit.city 与搜到的地点的城市名上限（DATA §29.1）
 const BODY_LIMIT = 8192
+
+// 广场帖子（DATA §20、§25、§29）：常量与 src/data/store.ts 一致
+export const POSTS_PAGE_SIZE = 60
+export const POST_TEXT_MAX = 1000
+export const POST_TITLE_MAX = 20
+export const POST_IMAGES_MAX = 9
+const POST_REF_MAX = 200
+export const POST_AUTO_HIDE_REPORTS = 3
+const POST_ASPECTS = ['3:4', '1:1', '4:3']
+const SEARCHED_NAME_MAX = 40
+const POST_SCAN_BATCH = 100 // 列表每次从库里取多少行
+const POST_SCAN_QUERIES = 16 // 一次列表请求最多查几次库（被过滤得多时宁可少返回几条，带游标让客户端接着翻）
+const POST_TIES_LIMIT = 1000 // 同一毫秒、同一同感数的帖子最多读多少条
+const VIEWER_MARKS_LIMIT = 2000 // 列表时读本人最近多少条同感、收藏（更早的在列表里显示为没点过，详情页准确）
+const MARKED_SCAN_LIMIT = 500 // 「我的同感 / 收藏」最多翻本人多少条标记
+const POST_REPORTS_SCAN_LIMIT = 1000 // 本人最多读多少条帖子举报（列表里隐藏它们）
+const LIKE_SETTLE_ROUNDS = 4
+// 图片（DATA §29.3）：上传体上限、每块原始字节数（探针 ⑧ 定最终值）、全站软上限
+export const POST_IMAGE_MAX_BYTES = 400 * 1024
+export const IMAGE_CHUNK_BYTES = 128 * 1024
+export const IMAGE_TOTAL_LIMIT = 200 * 1024 * 1024
+const IMAGE_PENDING_MS = 60 * 60 * 1000 // 上传后 1 小时还没被帖子认领就清掉
+const IMAGE_CLAIM_STALE_MS = 10 * 60 * 1000 // 认领到一半（claimed）超过 10 分钟：帖子在就补成 attached，不在就清掉
+const IMAGE_SWEEP_LIMIT = 20 // 每次顺手清理最多处理几张
+const IMAGE_SCAN_PAGE = 1000 // 数全站图片字节时每页行数
+const IMAGE_SCAN_PAGES = 50 // 最多翻几页；翻不完按已满处理（宁可拒收）
+const POST_IMAGE_PATH = '/api/post-images/'
 const SLICES = [
   ['fresh-air', '下楼放风'], ['coffee', '咖啡'], ['meal', '饭搭子'],
   ['basketball', '篮球'], ['badminton', '羽毛球'], ['gaming', '开黑'],
@@ -75,6 +107,16 @@ const MSG = {
   placeQueryEmpty: '输入要搜索的地点',
   placeQueryLong: '搜索词太长了',
   placesUnavailable: '搜索暂时用不了，先从下面的地点里选',
+  postInvalid: '内容有误，换一个再试',
+  postNotFound: '帖子不存在',
+  postVideo: '视频暂时只能留在本机，先发图片或文字吧',
+  imageType: '图片格式不支持，换一张再试',
+  imageUnreadable: '图片读不出来，换一张再试',
+  imageMeta: '图片里带有位置等信息，换一张再试',
+  imageTooLarge: '图片太大了，换一张再试',
+  imageSpaceFull: '图片空间已满，先发纯文字吧',
+  imageNotFound: '图片不存在',
+  imageExpired: '图片已过期，请重新添加',
 }
 
 class Fail extends Error {
@@ -397,6 +439,136 @@ function createStore(db) {
       ok('rate_events.delete', await db.from('rate_events').delete().eq('id', row.id))
     },
 
+    async reportsOfVisitorOn(reporterId, targetType) {
+      return ok('reports.select',
+        await db.from('reports').select('target_id').eq('reporter_id', reporterId).eq('target_type', targetType)
+          .order('created_at', { ascending: false }).limit(POST_REPORTS_SCAN_LIMIT))
+    },
+    async deleteReportsOn(targetType, targetId) {
+      ok('reports.delete', await db.from('reports').delete().eq('target_type', targetType).eq('target_id', targetId))
+    },
+
+    // posts（DATA §29）
+    async postById(id) {
+      return ok('posts.select', await db.from('posts').select('*').eq('id', id).limit(1))[0] ?? null
+    },
+    async postsByIds(ids) {
+      return eachById(ids, (id) => db.from('posts').select('*').eq('id', id).limit(1), 'posts.select')
+    },
+    /**
+     * 列表扫描用的一次查询：f 里的 cityId、slice、likeEq、likeLte、createdEq、createdLte 都是可选的等值或上界；
+     * byLikes 为真时先按 like_count 降序，再一律按 created_at 降序（同毫秒的先后由调用方按 id 排）
+     */
+    async postsWhere(f, { byLikes = false, limit }) {
+      let q = db.from('posts').select('*')
+      if (f.cityId) q = q.eq('city_id', f.cityId)
+      if (f.slice) q = q.eq('slice', f.slice)
+      if (f.likeEq !== undefined) q = q.eq('like_count', f.likeEq)
+      if (f.likeLte !== undefined) q = q.lte('like_count', f.likeLte)
+      if (f.createdEq !== undefined) q = q.eq('created_at', f.createdEq)
+      if (f.createdLte !== undefined) q = q.lte('created_at', f.createdLte)
+      if (byLikes) q = q.order('like_count', { ascending: false })
+      return ok('posts.select', await q.order('created_at', { ascending: false }).limit(limit))
+    },
+    async insertPost(row) {
+      ok('posts.insert', await db.from('posts').insert(row))
+    },
+    async updatePost(id, patch) {
+      ok('posts.update', await db.from('posts').update(patch).eq('id', id))
+    },
+    async deletePostRow(id) {
+      ok('posts.delete', await db.from('posts').delete().eq('id', id))
+    },
+
+    // post_marks
+    async markOf(postId, visitorId, kind) {
+      return ok('post_marks.select',
+        await db.from('post_marks').select('*').eq('post_id', postId).eq('visitor_id', visitorId).eq('kind', kind).limit(1))[0] ?? null
+    },
+    insertMark(row) {
+      return tryInsert('post_marks', row, async () => (await store.markOf(row.post_id, row.visitor_id, row.kind)) !== null)
+    },
+    async deleteMark(postId, visitorId, kind) {
+      ok('post_marks.delete', await db.from('post_marks').delete().eq('post_id', postId).eq('visitor_id', visitorId).eq('kind', kind))
+    },
+    /** 本人最近的同感与收藏（新的在前） */
+    async marksOfVisitor(visitorId, limit = VIEWER_MARKS_LIMIT) {
+      return ok('post_marks.select',
+        await db.from('post_marks').select('post_id,kind,created_at').eq('visitor_id', visitorId).order('created_at', { ascending: false }).limit(limit))
+    },
+    async marksOfVisitorKind(visitorId, kind) {
+      return ok('post_marks.select',
+        await db.from('post_marks').select('post_id,created_at').eq('visitor_id', visitorId).eq('kind', kind)
+          .order('created_at', { ascending: false }).limit(MARKED_SCAN_LIMIT))
+    },
+    /** 同感人数（权威值）：用 count: 'exact'；平台没给 count 时退回数行 */
+    async likeCount(postId) {
+      const result = await db.from('post_marks').select('visitor_id', { count: 'exact' }).eq('post_id', postId).eq('kind', 'liked').limit(1)
+      ok('post_marks.select', result)
+      if (typeof result.count === 'number') return result.count
+      return ok('post_marks.select',
+        await db.from('post_marks').select('visitor_id').eq('post_id', postId).eq('kind', 'liked').range(0, 99999)).length
+    },
+    async deleteMarksOfPost(postId) {
+      ok('post_marks.delete', await db.from('post_marks').delete().eq('post_id', postId))
+    },
+
+    // post_images 与 post_image_chunks
+    async imageById(id) {
+      return ok('post_images.select', await db.from('post_images').select('*').eq('id', id).limit(1))[0] ?? null
+    },
+    async insertImage(row) {
+      ok('post_images.insert', await db.from('post_images').insert(row))
+    },
+    /** 带条件改一张图：where 是额外的等值条件（status、uploader_id、post_id）；返回受影响行数 */
+    async updateImageWhere(id, where, patch) {
+      let q = db.from('post_images').update(patch).eq('id', id)
+      for (const [col, value] of Object.entries(where)) q = q.eq(col, value)
+      return ok('post_images.update', await q.select('id')).length
+    },
+    async imagesOfPost(postId) {
+      return ok('post_images.select', await db.from('post_images').select('*').eq('post_id', postId).limit(POST_IMAGES_MAX * 4))
+    },
+    async markImagesOfPost(postId, patch) {
+      ok('post_images.update', await db.from('post_images').update(patch).eq('post_id', postId))
+    },
+    async imagesStale(status, beforeIso, column = 'created_at') {
+      return ok('post_images.select',
+        await db.from('post_images').select('*').eq('status', status).lte(column, beforeIso).limit(IMAGE_SWEEP_LIMIT))
+    },
+    async imagesWithStatus(status, limit) {
+      return ok('post_images.select', await db.from('post_images').select('*').eq('status', status).limit(limit))
+    },
+    /** 全站图片字节：按 id 升序翻页读 (id, bytes)；翻不完返回 null */
+    async imageByteRows() {
+      const rows = []
+      let after = null
+      for (let page = 0; page < IMAGE_SCAN_PAGES; page += 1) {
+        let q = db.from('post_images').select('id,bytes')
+        if (after) q = q.gte('id', after)
+        const got = ok('post_images.select', await q.order('id', { ascending: true }).limit(IMAGE_SCAN_PAGE + 1))
+        const fresh = after ? got.filter((r) => r.id !== after) : got
+        rows.push(...fresh.slice(0, IMAGE_SCAN_PAGE))
+        if (got.length <= IMAGE_SCAN_PAGE) return rows
+        after = fresh[IMAGE_SCAN_PAGE - 1]?.id ?? null
+        if (!after) return rows
+      }
+      return null
+    },
+    async insertChunk(row) {
+      ok('post_image_chunks.insert', await db.from('post_image_chunks').insert(row))
+    },
+    async chunksOf(imageId, count) {
+      return ok('post_image_chunks.select',
+        await db.from('post_image_chunks').select('seq,data').eq('image_id', imageId).order('seq', { ascending: true }).limit(count + 1))
+    },
+    async deleteChunks(imageId) {
+      ok('post_image_chunks.delete', await db.from('post_image_chunks').delete().eq('image_id', imageId))
+    },
+    async deleteImageRow(id) {
+      ok('post_images.delete', await db.from('post_images').delete().eq('id', id))
+    },
+
     // settings
     async setting(key) {
       return ok('settings.select', await db.from('settings').select('value').eq('key', key).limit(1))[0]?.value ?? null
@@ -677,6 +849,8 @@ function poiCandidates(body) {
     return {
       name: amapText(poi.name),
       detail: joinPlaceParts([amapText(poi.pname), amapText(poi.cityname), amapText(poi.adname), amapText(poi.address)]),
+      // 城市名（DATA §29.1）：cityname，直辖市的 cityname 就是市名；没有时退回省名
+      city: amapText(poi.cityname) || amapText(poi.pname),
       location: poi.location,
     }
   })
@@ -690,7 +864,7 @@ function geocodeCandidates(body) {
     const region = joinPlaceParts([amapText(geo.province), amapText(geo.city), amapText(geo.district)])
     const full = amapText(geo.formatted_address) || joinPlaceParts([region, amapText(geo.street), amapText(geo.number)])
     const name = region && full.startsWith(region) && full.length > region.length ? full.slice(region.length) : full
-    return { name, detail: full, location: geo.location }
+    return { name, detail: full, city: amapText(geo.city) || amapText(geo.province), location: geo.location }
   })
 }
 
@@ -711,7 +885,8 @@ function placeHits(candidates) {
     if (seen.has(dedupeKey)) continue
     seen.add(dedupeKey)
     const { lat, lng } = gridCoord(latIdx, lngIdx, ORIGIN_GRID_METERS)
-    items.push({ id: `p${items.length + 1}`, name, detail: clip(candidate.detail, PLACE_DETAIL_MAX), lat, lng })
+    const city = clip(candidate.city ?? '', PLACE_CITY_MAX)
+    items.push({ id: `p${items.length + 1}`, name, detail: clip(candidate.detail, PLACE_DETAIL_MAX), city, lat, lng })
   }
   return items
 }
@@ -727,6 +902,225 @@ function amapServiceFailure(infocode) {
   return /^[14]\d{4}$/.test(code)
 }
 
+// ---------------------------------------------------------------- 广场帖子：校验、视图与列表顺序（DATA §20、§25、§29）
+
+/** 图片引用白名单：站点图片（服务端发的同源路径）与内置演示图；本机图 idb: 只在本机有意义，站点不收 */
+const SITE_IMAGE_REF = /^\/api\/post-images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
+const DEMO_IMAGE_REF = /^\/demo\/plaza\/[a-z0-9-]+\.(webp|svg)$/
+const postBad = () => bad(MSG.postInvalid)
+const imageExpired = () => bad(MSG.imageExpired, 'images')
+const imageSideOk = (n) => Number.isInteger(n) && n >= 1 && n <= 4096
+const ASPECT_RATIO = { '3:4': 3 / 4, '1:1': 1, '4:3': 4 / 3 }
+
+/** 与 src/data closestPostAspect 相同：取对数距离最近的比例，相等取靠前的 */
+function closestAspect(width, height) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return POST_ASPECTS[0]
+  const target = Math.log(width / height)
+  let best = POST_ASPECTS[0]
+  let bestDiff = Infinity
+  for (const aspect of POST_ASPECTS) {
+    const diff = Math.abs(target - Math.log(ASPECT_RATIO[aspect]))
+    if (diff < bestDiff - 1e-12) {
+      best = aspect
+      bestDiff = diff
+    }
+  }
+  return best
+}
+
+/** 搜到的地点的城市名去掉末尾「市」后与内置城市同名 → 该城市 id（DATA §29.1） */
+function cityIdByName(name) {
+  const key = name.replace(/市$/, '')
+  if (!key) return null
+  return CITIES.find((city) => city.name.replace(/市$/, '') === key)?.id ?? null
+}
+
+/** 搜到的地点：只取 name、city 两个字段（多出的一律丢弃，不收坐标）；规整同标题；name 1–40 字，city 0–20 字 */
+function searchedPlaceOf(raw) {
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw postBad()
+  if (typeof raw.name !== 'string') throw postBad()
+  if (raw.city !== undefined && raw.city !== null && typeof raw.city !== 'string') throw postBad()
+  const name = normalizeLine(raw.name)
+  const city = normalizeLine(raw.city ?? '')
+  const nameLength = charLength(name)
+  if (nameLength < 1 || nameLength > SEARCHED_NAME_MAX || charLength(city) > PLACE_CITY_MAX) throw postBad()
+  return { name, city }
+}
+
+/**
+ * 发帖的结构校验（与 src/data normalizePost 同口径与同文案）；返回规整后的字段。
+ * images 里上传的图带 uploadId，宽高稍后换成服务端读出的值
+ */
+function postFields(body) {
+  const rawTitle = body.title ?? null
+  if (rawTitle !== null && typeof rawTitle !== 'string') throw postBad()
+  const rawText = body.text ?? ''
+  if (typeof rawText !== 'string') throw postBad()
+  const { title, text, titleLength, textLength } = normalizePostText({ title: rawTitle, text: rawText })
+  if (titleLength > POST_TITLE_MAX) throw bad(`标题最多 ${POST_TITLE_MAX} 字`)
+  if (textLength > POST_TEXT_MAX) throw bad(`最多 ${POST_TEXT_MAX} 字`)
+  const rawImages = body.images ?? []
+  if (!Array.isArray(rawImages)) throw postBad()
+  if (rawImages.length > POST_IMAGES_MAX) throw bad(`最多 ${POST_IMAGES_MAX} 张图`)
+  // 视频在站点模式不上传（用户 2026-11-21 定）
+  if ((body.video ?? null) !== null) throw bad(MSG.postVideo)
+  if (title === '' && text === '' && rawImages.length === 0) throw bad('写点什么，或者加一张图、一段视频')
+  const images = rawImages.map((image) => {
+    const ref = image?.ref
+    if (typeof ref !== 'string' || ref.length > POST_REF_MAX || !imageSideOk(image.width) || !imageSideOk(image.height)) throw postBad()
+    const uploaded = SITE_IMAGE_REF.exec(ref)
+    if (!uploaded && !DEMO_IMAGE_REF.test(ref)) throw postBad()
+    return { ref, width: image.width, height: image.height, uploadId: uploaded ? uploaded[1] : null }
+  })
+  const slice = body.slice ?? null
+  if (slice !== null && !sliceName(slice)) throw postBad()
+  let cityId = body.cityId ?? null
+  const placeId = body.placeId ?? null
+  if (cityId !== null && !CITIES.some((city) => city.id === cityId)) throw postBad()
+  const searched = searchedPlaceOf(body.searchedPlace)
+  if (placeId !== null) {
+    if (searched) throw postBad()
+    const place = PLACES.find((item) => item.id === placeId)
+    if (!place) throw postBad()
+    cityId = place.cityId // 两者矛盾按 placeId 为准
+  }
+  if (searched) cityId = cityIdByName(searched.city)
+  if (body.aspect !== undefined && !POST_ASPECTS.includes(body.aspect)) throw postBad()
+  return { title: title === '' ? null : title, text, images, slice, cityId, placeId, searched, aspect: body.aspect }
+}
+
+/** 敏感词（DATA §25.1、§29.1）：标题、正文、地点依次检查，命中带对应 field */
+function checkPostSensitive(fields) {
+  const titleHit = fields.title === null ? null : containsSensitive(bareText(fields.title))
+  if (titleHit) throw bad(`标题包含敏感词「${titleHit}」，请修改后重试`, 'title')
+  const textHit = containsSensitive(bareText(fields.text))
+  if (textHit) throw bad(`正文包含敏感词「${textHit}」，请修改后重试`, 'text')
+  if (fields.searched) {
+    const placeHit = containsSensitive(bareText(fields.searched.name)) ?? containsSensitive(bareText(fields.searched.city))
+    if (placeHit) throw bad(`地点包含敏感词「${placeHit}」，请换一个`, 'place')
+  }
+}
+
+/** 展示用地点：搜到的地点对上内置城市时用内置城市名（「北京 · 三里屯太古里」），对不上用高德的城市名（DATA §29.1） */
+function placeLabelOf(row) {
+  const city = row.city_id ? CITIES.find((item) => item.id === row.city_id) : undefined
+  if (row.place_name) {
+    const cityName = city?.name ?? row.place_city
+    return cityName ? `${cityName} · ${row.place_name}` : row.place_name
+  }
+  if (!city) return null
+  const place = row.place_id ? PLACES.find((item) => item.id === row.place_id) : undefined
+  return place ? `${city.name} · ${place.name}` : city.name
+}
+
+function imagesOut(value) {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((image) => image && typeof image.ref === 'string')
+    .map((image) => ({ ref: image.ref, width: Number(image.width), height: Number(image.height) }))
+}
+
+/**
+ * 帖子视图（与 src/data PostView 同形，author 不带 isDemo，由适配器补）。红线：无坐标；
+ * liked、favorited 只反映查看者本人；不返回举报数、是否被隐藏、谁点过。评论与转信号计数在 M3.5-4c，本轮恒 0
+ */
+function postView(row, author, viewerId, mine) {
+  return {
+    id: row.id,
+    author: visitorPublicOr(author, row.author_id),
+    title: row.title ?? null,
+    text: row.text ?? '',
+    images: imagesOut(row.images),
+    video: null,
+    slice: row.slice ?? null,
+    cityId: row.city_id ?? null,
+    placeId: row.place_id ?? null,
+    placeLabel: placeLabelOf(row),
+    likeCount: countOf(row.like_count),
+    liked: mine.liked,
+    favorited: mine.favorited,
+    isDemo: false,
+    isMine: row.author_id === viewerId,
+    createdAt: isoOf(row.created_at),
+    aspect: POST_ASPECTS.includes(row.aspect) ? row.aspect : POST_ASPECTS[0],
+    commentCount: 0,
+    signalCount: 0,
+  }
+}
+
+// 列表顺序（与内存实现一致）：最新 = createdAt 降序、同刻按 id 升序；最热 = likeCount 降序，再按最新
+const createdMsOf = (row) => msOf(row.created_at)
+const likesOf = (row) => countOf(row.like_count)
+const byLatestRow = (a, b) => createdMsOf(b) - createdMsOf(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+const byHotRow = (a, b) => likesOf(b) - likesOf(a) || byLatestRow(a, b)
+
+/** 游标：最新 `l.<毫秒>.<id>`，最热 `h.<同感数>.<毫秒>.<id>`；都是上一页最后一条（或扫到的最后一行）的位置 */
+function postCursorOf(row, sort) {
+  return sort === 'hot' ? `h.${likesOf(row)}.${createdMsOf(row)}.${row.id}` : `l.${createdMsOf(row)}.${row.id}`
+}
+
+function parsePostCursor(cursor, sort) {
+  if (cursor === undefined || cursor === null) return null
+  const invalid = () => bad('分页参数不正确')
+  if (typeof cursor !== 'string' || cursor.length > 100) throw invalid()
+  const uuid = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'
+  const match = sort === 'hot' ? new RegExp(`^h\\.(\\d{1,9})\\.(\\d{1,15})\\.${uuid}$`).exec(cursor) : new RegExp(`^l\\.(\\d{1,15})\\.${uuid}$`).exec(cursor)
+  if (!match) throw invalid()
+  return sort === 'hot' ? { likes: Number(match[1]), ms: Number(match[2]), id: match[3] } : { ms: Number(match[1]), id: match[2] }
+}
+
+/** 一次列表请求的查库次数用完 */
+class ScanBudget extends Error {}
+
+/**
+ * 按「最新」顺序把 created_at ≤ 上界的帖子逐条交给 emit（emit 返回 false = 够了）；返回 true 表示已经扫完。
+ * 只用 eq 与 lte（平台没确认 lt）：毫秒时间戳减 1 当「严格小于」。一批满了的话，最后那一毫秒可能没取全，
+ * 那一毫秒单独用 eq 整组再取，组内按 id 排。start 给出时从 (ms, id) 之后接着走
+ */
+async function walkLatest(query, f, start, emit) {
+  let upper
+  if (start) {
+    const ties = (await query({ ...f, createdEq: iso(start.ms) }, { limit: POST_TIES_LIMIT })).sort(byLatestRow)
+    for (const row of ties) if (row.id > start.id && !emit(row)) return false
+    upper = start.ms - 1
+  }
+  for (;;) {
+    const rows = await query(upper === undefined ? f : { ...f, createdLte: iso(upper) }, { limit: POST_SCAN_BATCH })
+    if (rows.length < POST_SCAN_BATCH) {
+      for (const row of rows.sort(byLatestRow)) if (!emit(row)) return false
+      return true
+    }
+    const edge = Math.min(...rows.map(createdMsOf))
+    for (const row of rows.filter((r) => createdMsOf(r) > edge).sort(byLatestRow)) if (!emit(row)) return false
+    const group = (await query({ ...f, createdEq: iso(edge) }, { limit: POST_TIES_LIMIT })).sort(byLatestRow)
+    for (const row of group) if (!emit(row)) return false
+    upper = edge - 1
+  }
+}
+
+/** 按「最热」顺序走：同感数相同的一组用 walkLatest 按时间走完，再到下一个更小的同感数（整数，减 1 当严格小于） */
+async function walkHot(query, start, emit) {
+  let upper
+  if (start) {
+    if (!(await walkLatest(query, { likeEq: start.likes }, { ms: start.ms, id: start.id }, emit))) return false
+    upper = start.likes - 1
+    if (upper < 0) return true
+  }
+  for (;;) {
+    const rows = await query(upper === undefined ? {} : { likeLte: upper }, { byLikes: true, limit: POST_SCAN_BATCH })
+    if (rows.length < POST_SCAN_BATCH) {
+      for (const row of rows.sort(byHotRow)) if (!emit(row)) return false
+      return true
+    }
+    const edge = Math.min(...rows.map(likesOf))
+    for (const row of rows.filter((r) => likesOf(r) > edge).sort(byHotRow)) if (!emit(row)) return false
+    if (!(await walkLatest(query, { likeEq: edge }, null, emit))) return false
+    upper = edge - 1
+    if (upper < 0) return true
+  }
+}
+
 // ---------------------------------------------------------------- 应用
 
 export function application({
@@ -737,10 +1131,15 @@ export function application({
   amapKey = '',
   // 平台模块命名空间（index.ts 的 `import * as qoder`），只给 dev 探针看平台能力用（DATA §28.1）；本地测试不传
   platform = null,
+  // 图片分块与全站上限（DATA §29.3）：部署用缺省值；测试可调小，便于测上限与多块
+  imageChunkBytes = IMAGE_CHUNK_BYTES,
+  imageTotalLimit = IMAGE_TOTAL_LIMIT,
 }) {
   const store = createStore(db)
-  // 存储探针只在 dev 时创建；dev=false 时 /_probe/* 走下面的未知路由（DATA §28.1）
-  const probe = dev ? createProbe({ db, platform, randomBytes, now, fetch: fetchImpl }) : null
+  // 存储探针只在 dev 时创建；dev=false 时 /_probe/* 走下面的未知路由（DATA §28.1、§29.4）
+  const probe = dev
+    ? createProbe({ db, platform, randomBytes, now, fetch: fetchImpl, images: { store, imageBytes, dropImage, inspectImage, ImageCheckError } })
+    : null
   const amapKeyValue = typeof amapKey === 'string' ? amapKey.trim() : ''
   let saltCache = null
 
@@ -1701,9 +2100,10 @@ export function application({
   async function report(me, request) {
     const body = await readJson(request)
     const { targetType, targetId, reason } = body
-    if (targetType !== 'signal' && targetType !== 'visitor') throw bad('未知的举报目标类型')
+    if (targetType !== 'signal' && targetType !== 'visitor' && targetType !== 'post') throw bad('未知的举报目标类型')
     if (typeof targetId !== 'string' || typeof reason !== 'string') throw bad('请求内容无效')
     if ([...reason].length > REPORT_REASON_MAX) throw bad(`举报理由不能超过 ${REPORT_REASON_MAX} 字`)
+    if (targetType === 'post') return reportPost(me, targetId, reason)
     const target =
       targetType === 'signal'
         ? isUuid(targetId) ? await store.signalById(targetId) : null
@@ -1858,6 +2258,452 @@ export function application({
     return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
   }
 
+  // ---- 广场帖子（DATA §29）
+
+  /** 查看者的可见性上下文：与谁有拉黑、本人举报过哪些帖子、本人最近的同感与收藏 */
+  async function postViewer(me) {
+    const [blocked, reported, marks] = await Promise.all([
+      blockedPeers(me.id),
+      store.reportsOfVisitorOn(me.id, 'post'),
+      store.marksOfVisitor(me.id),
+    ])
+    const liked = new Set()
+    const favorited = new Set()
+    for (const mark of marks) (mark.kind === 'liked' ? liked : favorited).add(mark.post_id)
+    return { me, blocked, hidden: new Set(reported.map((r) => r.target_id)), liked, favorited }
+  }
+
+  /** 帖子对查看者是否可见（DATA §25.1）：作者本人恒可见；否则任一方向拉黑、本人举报过、被 3 人举报后隐藏都不可见 */
+  function canSeePostRow(row, ctx) {
+    if (row.author_id === ctx.me.id) return true
+    if (ctx.blocked.has(row.author_id) || ctx.hidden.has(row.id)) return false
+    return row.auto_hidden !== true
+  }
+
+  /** 单条：可见才返回行；不存在与不可见不区分 */
+  async function visiblePostRow(me, id) {
+    if (!isUuid(id)) return null
+    const row = await store.postById(id)
+    if (!row) return null
+    if (row.author_id === me.id) return row
+    if (row.auto_hidden === true) return null
+    const [blockedPair, reported] = await Promise.all([isBlockedPair(me.id, row.author_id), store.reportOf(me.id, 'post', row.id)])
+    return blockedPair || reported ? null : row
+  }
+
+  /** 单条视图：本人的同感与收藏按 (帖子, 本人, 类) 单查；likeCount 给出时用它（权威值），否则用缓存列 */
+  async function singlePostView(me, row, likeCount) {
+    const [author, liked, favorited] = await Promise.all([
+      row.author_id === me.id ? me : store.visitorsByIds([row.author_id]).then((rows) => rows[0]),
+      store.markOf(row.id, me.id, 'liked'),
+      store.markOf(row.id, me.id, 'favorited'),
+    ])
+    const counted = likeCount === undefined ? row : { ...row, like_count: likeCount }
+    return postView(counted, author, me.id, { liked: liked !== null, favorited: favorited !== null })
+  }
+
+  /** 一页帖子的视图：作者整批读，同感与收藏用 postViewer 里本人的最近记录 */
+  async function postViews(me, rows, ctx) {
+    const authors = new Map((await store.visitorsByIds(rows.map((r) => r.author_id).filter((id) => id !== me.id))).map((v) => [v.id, v]))
+    authors.set(me.id, me)
+    return rows.map((row) => postView(row, authors.get(row.author_id), me.id, { liked: ctx.liked.has(row.id), favorited: ctx.favorited.has(row.id) }))
+  }
+
+  /**
+   * 同感数缓存（DATA §29.6 计数做法）：重数 → 写 → 再数，两次一致才停（最多 LIKE_SETTLE_ROUNDS 轮）。
+   * 无事务时并发的写可能互相覆盖：每个写入者写完都会再数一遍，不一致就再写，所以最后一次写之后总有一次核对；
+   * 轮数用完仍不一致的，由下一次 getPost 的读时纠正兜底。返回最后数到的权威值
+   */
+  async function settleLikeCount(postId) {
+    let count = await store.likeCount(postId)
+    for (let round = 0; round < LIKE_SETTLE_ROUNDS; round += 1) {
+      await store.updatePost(postId, { like_count: count })
+      const again = await store.likeCount(postId)
+      if (again === count) return count
+      count = again
+    }
+    return count
+  }
+
+  async function getPost(me, id) {
+    const row = await visiblePostRow(me, id)
+    if (!row) throw notFound(MSG.postNotFound)
+    const count = await store.likeCount(row.id)
+    if (count !== likesOf(row)) {
+      try {
+        await store.updatePost(row.id, { like_count: count })
+      } catch {
+        // 只是缓存，下次再纠正
+      }
+    }
+    return json(await singlePostView(me, row, count))
+  }
+
+  async function listPosts(me, request) {
+    const body = await readJson(request, { optional: true })
+    const cityId = body.cityId ?? null
+    const slice = body.slice ?? null
+    const sort = body.sort ?? 'latest'
+    if ((cityId !== null && typeof cityId !== 'string') || (slice !== null && typeof slice !== 'string')) throw postBad()
+    if (sort !== 'latest' && sort !== 'hot') throw postBad()
+    const start = parsePostCursor(body.cursor, sort)
+    const ctx = await postViewer(me)
+
+    const want = POSTS_PAGE_SIZE + 1
+    const items = []
+    let last = null
+    let queries = 0
+    const emit = (row) => {
+      last = row
+      if (canSeePostRow(row, ctx)) items.push(row)
+      return items.length < want
+    }
+    const query = (f, opts) => {
+      queries += 1
+      if (queries > POST_SCAN_QUERIES) throw new ScanBudget()
+      return store.postsWhere({ cityId, slice, ...f }, opts)
+    }
+    let exhausted = false
+    try {
+      exhausted = sort === 'hot' ? await walkHot(query, start, emit) : await walkLatest(query, {}, start, emit)
+    } catch (error) {
+      if (!(error instanceof ScanBudget)) throw error
+    }
+    let page = items
+    let nextCursor = null
+    if (items.length > POSTS_PAGE_SIZE) {
+      page = items.slice(0, POSTS_PAGE_SIZE)
+      nextCursor = postCursorOf(page[page.length - 1], sort)
+    } else if (!exhausted && last) {
+      nextCursor = postCursorOf(last, sort) // 查库次数用完：从扫到的最后一行接着翻（这一页可能不满）
+    }
+    return json({ items: await postViews(me, page, ctx), nextCursor })
+  }
+
+  async function createPost(me, request) {
+    const body = await readJson(request)
+    // 校验顺序（DATA §25.1）：访客 → 结构 → 敏感词 → 频控；图片归属在频控之前读一遍，认领在频控之后
+    const fields = postFields(body)
+    checkPostSensitive(fields)
+    const nowMs = now()
+    await sweepImages(nowMs)
+    const uploads = fields.images.filter((image) => image.uploadId)
+    if (new Set(uploads.map((u) => u.uploadId)).size !== uploads.length) throw postBad()
+    const metas = await Promise.all(uploads.map((u) => store.imageById(u.uploadId)))
+    uploads.forEach((upload, i) => {
+      const meta = metas[i]
+      // 只认上传者本人、已写完、没被别的帖子用过的图（DATA §29.3）；宽高以服务端读出的为准。
+      // 不存在（含超过 1 小时被清掉）、不是本人、已被用过一律报图片过期，带 field 让界面重传（code C-2）
+      if (!meta || meta.uploader_id !== me.id || meta.status !== 'ready' || meta.post_id) throw imageExpired()
+      upload.width = Number(meta.width)
+      upload.height = Number(meta.height)
+    })
+    const images = fields.images.map(({ ref, width, height }) => ({ ref, width, height }))
+    const first = images[0]
+    const aspect = fields.aspect ?? (first ? closestAspect(first.width, first.height) : POST_ASPECTS[0])
+
+    const release = await claimVisitorBucket('post', postExceeded, postOver, me, nowMs)
+    const row = {
+      id: newUuid(randomBytes),
+      author_id: me.id,
+      title: fields.title,
+      text: fields.text,
+      images,
+      slice: fields.slice,
+      city_id: fields.cityId,
+      place_id: fields.placeId,
+      place_name: fields.searched?.name ?? null,
+      place_city: fields.searched?.city ?? null,
+      aspect,
+      like_count: 0,
+      auto_hidden: false,
+      created_at: iso(nowMs),
+    }
+    const claimed = []
+    try {
+      // 认领：带条件把 ready 改成 claimed，并发的两次发帖只有一次改得到
+      for (const upload of uploads) {
+        const changed = await store.updateImageWhere(
+          upload.uploadId, { status: 'ready', uploader_id: me.id }, { status: 'claimed', post_id: row.id, claimed_at: iso(nowMs) },
+        )
+        if (changed === 0) throw imageExpired() // 预检之后被清理或被并发的另一次发帖认领
+        claimed.push(upload.uploadId)
+      }
+      await store.insertPost(row)
+    } catch (error) {
+      for (const id of claimed) {
+        try {
+          await store.updateImageWhere(id, { status: 'claimed', post_id: row.id }, { status: 'ready', post_id: null, claimed_at: null })
+        } catch {
+          // 认领超过 10 分钟仍无帖子的图由顺手清理删掉
+        }
+      }
+      await release() // 没发成功不占当天额度
+      throw error
+    }
+    if (claimed.length > 0) {
+      try {
+        await store.markImagesOfPost(row.id, { status: 'attached' })
+      } catch {
+        // 帖子已在；claimed 的图由顺手清理补成 attached
+      }
+    }
+    return json(postView(row, me, me.id, { liked: false, favorited: false }), 201)
+  }
+
+  /** 删帖（DATA §29.3）：先让图片读不到，再删帖子行，最后删图片、同感收藏与举报；中途失败留下的 deleting 图由顺手清理删掉 */
+  async function deletePost(me, id) {
+    const row = isUuid(id) ? await store.postById(id) : null
+    if (!row || row.author_id !== me.id) throw notFound(MSG.postNotFound)
+    await store.markImagesOfPost(row.id, { status: 'deleting' })
+    await store.deletePostRow(row.id)
+    for (const image of await store.imagesOfPost(row.id)) await dropImage(image.id)
+    await Promise.all([store.deleteMarksOfPost(row.id), store.deleteReportsOn('post', row.id)])
+    return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
+  }
+
+  /** POST /api/posts/:id/like、/favorite（DATA §25.1）：幂等；只有状态真的变了才计频控 */
+  async function setPostMark(me, id, request, kind) {
+    const body = await readJson(request)
+    if (typeof body.on !== 'boolean') throw postBad()
+    const row = await visiblePostRow(me, id)
+    if (!row) throw notFound(MSG.postNotFound)
+    const nowMs = now()
+    const existing = await store.markOf(row.id, me.id, kind)
+    if (body.on !== (existing !== null)) {
+      const release = await claimVisitorBucket('mark', markExceeded, markOver, me, nowMs)
+      try {
+        if (body.on) {
+          if (!(await store.insertMark({ post_id: row.id, visitor_id: me.id, kind, created_at: iso(nowMs) }))) await release()
+        } else {
+          await store.deleteMark(row.id, me.id, kind)
+        }
+      } catch (error) {
+        await release()
+        throw error
+      }
+    }
+    const likeCount = kind === 'liked' ? await settleLikeCount(row.id) : undefined
+    return json(await singlePostView(me, row, likeCount))
+  }
+
+  /** GET /api/me/marks/:kind：本人点过的帖子，按点的时刻降序，只含此刻可见的；带上 at 供适配器与本机演示帖合并 */
+  async function listMarked(me, kind) {
+    const [marks, ctx] = await Promise.all([store.marksOfVisitorKind(me.id, kind), postViewer(me)])
+    const picked = []
+    for (let i = 0; i < marks.length && picked.length < POSTS_PAGE_SIZE; i += 20) {
+      const batch = marks.slice(i, i + 20)
+      const rows = new Map((await store.postsByIds(batch.map((m) => m.post_id))).map((r) => [r.id, r]))
+      for (const mark of batch) {
+        const row = rows.get(mark.post_id)
+        if (row && canSeePostRow(row, ctx) && picked.length < POSTS_PAGE_SIZE) picked.push({ row, at: isoOf(mark.created_at) })
+      }
+    }
+    const views = await postViews(me, picked.map((p) => p.row), ctx)
+    return json({ items: picked.map((p, i) => ({ at: p.at, post: views[i] })) })
+  }
+
+  /** 不同举报人达到 3 个 → 置 auto_hidden（单向，并发时多写几次也一样） */
+  async function autoHidePost(row) {
+    if (row.auto_hidden === true) return
+    const reporters = new Set((await store.reportersOf('post', row.id)).map((r) => r.reporter_id))
+    if (reporters.size >= POST_AUTO_HIDE_REPORTS) await store.updatePost(row.id, { auto_hidden: true })
+  }
+
+  /** 举报帖子（DATA §25.1、§25.4 的顺序）：不存在 → 已举报过返回原记录 → 不可见 → 自己的帖子 */
+  async function reportPost(me, targetId, reason) {
+    const row = isUuid(targetId) ? await store.postById(targetId) : null
+    if (!row) throw notFound('举报目标不存在')
+    const existing = await store.reportOf(me.id, 'post', row.id)
+    if (existing) {
+      await autoHidePost(row) // 上次请求可能在这一步中断
+      return json(reportOut(existing))
+    }
+    if (row.author_id !== me.id && (row.auto_hidden === true || (await isBlockedPair(me.id, row.author_id)))) {
+      throw notFound('举报目标不存在')
+    }
+    if (row.author_id === me.id) throw forbidden('不能举报自己的帖子')
+    const nowMs = now()
+    const release = await claimVisitorBucket('report', reportExceeded, reportOver, me, nowMs)
+    const report = { id: newUuid(randomBytes), reporter_id: me.id, target_type: 'post', target_id: row.id, reason, created_at: iso(nowMs) }
+    let inserted
+    try {
+      inserted = await store.insertReport(report)
+    } catch (error) {
+      await release()
+      throw error
+    }
+    let out = report
+    if (!inserted) {
+      await release()
+      out = (await store.reportOf(me.id, 'post', row.id)) ?? report
+    }
+    await autoHidePost(row)
+    return json(reportOut(out), inserted ? 201 : 200)
+  }
+
+  // ---- 帖子图片（DATA §29.3）
+
+  /** 读原始字节体，超过 limit 即 413 */
+  async function readRaw(request, limit) {
+    const tooLarge = () => new Fail(413, 'payload_too_large', MSG.imageTooLarge)
+    const declared = Number.parseInt(request.headers.get('content-length') ?? '0', 10)
+    if (declared > limit) throw tooLarge()
+    const reader = request.body?.getReader()
+    if (!reader) throw bad(MSG.imageUnreadable)
+    const chunks = []
+    let size = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.length
+        if (size > limit) {
+          await reader.cancel()
+          throw tooLarge()
+        }
+        chunks.push(value)
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    if (size === 0) throw bad(MSG.imageUnreadable)
+    const bytes = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset)
+      offset += chunk.length
+    }
+    return bytes
+  }
+
+  /** 删一张图：先删分块、后删元数据（中途失败留下的元数据仍计入总量，下次清理再删） */
+  async function dropImage(id) {
+    await store.deleteChunks(id)
+    await store.deleteImageRow(id)
+  }
+
+  /** 带条件转成 deleting 再删：清理与认领并发时，只有一方改得到状态 */
+  async function dropImageIf(image, from, column = 'status') {
+    if ((await store.updateImageWhere(image.id, { [column]: from }, { status: 'deleting' })) > 0) await dropImage(image.id)
+  }
+
+  /**
+   * 顺手清理（不靠定时任务）：上传后 1 小时没被认领的（pending、ready）删掉；认领超过 10 分钟的 claimed，
+   * 帖子在就补成 attached、不在就删；deleting 的直接删。每类最多 IMAGE_SWEEP_LIMIT 张；失败不影响本次请求
+   */
+  async function sweepImages(nowMs) {
+    try {
+      const before = iso(nowMs - IMAGE_PENDING_MS)
+      for (const status of ['pending', 'ready']) {
+        for (const image of await store.imagesStale(status, before)) await dropImageIf(image, status)
+      }
+      for (const image of await store.imagesStale('claimed', iso(nowMs - IMAGE_CLAIM_STALE_MS), 'claimed_at')) {
+        const post = image.post_id ? await store.postById(image.post_id) : null
+        if (post) await store.updateImageWhere(image.id, { status: 'claimed' }, { status: 'attached' })
+        else await dropImageIf(image, 'claimed')
+      }
+      for (const image of await store.imagesWithStatus('deleting', IMAGE_SWEEP_LIMIT)) await dropImage(image.id)
+    } catch {
+      // 下次再清
+    }
+  }
+
+  /** 读回一张图的全部字节；分块缺失、序号不连续、长度对不上返回 null */
+  async function imageBytes(meta) {
+    const count = Number(meta.chunk_count)
+    const total = Number(meta.bytes)
+    if (!Number.isInteger(count) || count < 1 || !Number.isInteger(total) || total < 1) return null
+    const chunks = await store.chunksOf(meta.id, count)
+    if (chunks.length !== count) return null
+    const out = new Uint8Array(total)
+    let offset = 0
+    for (let i = 0; i < count; i += 1) {
+      const part = Number(chunks[i].seq) === i ? base64ToBytes(chunks[i].data) : null
+      if (!part || offset + part.length > total) return null
+      out.set(part, offset)
+      offset += part.length
+    }
+    return offset === total ? out : null
+  }
+
+  /** POST /api/post-images：原始字节体（DATA §29.3） */
+  async function uploadImage(me, request) {
+    const bytes = await readRaw(request, POST_IMAGE_MAX_BYTES)
+    const declared = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+    if (declared !== 'image/webp' && declared !== 'image/jpeg') throw bad(MSG.imageType)
+    let info
+    try {
+      info = inspectImage(bytes, declared)
+    } catch (error) {
+      if (!(error instanceof ImageCheckError)) throw error
+      throw bad(error.kind === 'meta' ? MSG.imageMeta : error.kind === 'type' ? MSG.imageType : MSG.imageUnreadable)
+    }
+    const nowMs = now()
+    const release = await claimVisitorBucket('image', imageExceeded, imageOver, me, nowMs)
+    const chunkBytes = imageChunkBytes
+    const row = {
+      id: newUuid(randomBytes),
+      uploader_id: me.id,
+      content_type: info.type,
+      width: info.width,
+      height: info.height,
+      bytes: bytes.length,
+      chunk_bytes: chunkBytes,
+      chunk_count: Math.ceil(bytes.length / chunkBytes),
+      status: 'pending',
+      post_id: null,
+      created_at: iso(nowMs),
+      claimed_at: null,
+    }
+    try {
+      await sweepImages(nowMs)
+      await store.insertImage(row)
+    } catch (error) {
+      await release()
+      throw error
+    }
+    try {
+      // 全站软上限：先写本行、再数其他行。最后一个数的上传者能看到所有已写的行，所以放行后的总量最多超出一张图；
+      // 被拒的行在删掉之前也可能被别人数到，只会让别人多拒，偏严可接受。翻不完按已满处理
+      const rows = await store.imageByteRows()
+      const others = rows === null ? Infinity : rows.reduce((sum, r) => (r.id === row.id ? sum : sum + countOf(r.bytes)), 0)
+      if (others >= imageTotalLimit) throw new Fail(503, 'unavailable', MSG.imageSpaceFull)
+      for (let seq = 0; seq < row.chunk_count; seq += 1) {
+        const part = bytes.subarray(seq * chunkBytes, (seq + 1) * chunkBytes)
+        await store.insertChunk({ image_id: row.id, seq, data: bytesToBase64(part) })
+      }
+      if ((await store.updateImageWhere(row.id, { status: 'pending' }, { status: 'ready' })) === 0) throw internal()
+    } catch (error) {
+      try {
+        await dropImage(row.id)
+      } catch {
+        // 留下的 pending 行 1 小时后由顺手清理删掉
+      }
+      await release()
+      throw error
+    }
+    return json({ ref: `${POST_IMAGE_PATH}${row.id}`, width: info.width, height: info.height }, 201)
+  }
+
+  /** GET /api/post-images/:id：不要身份头；只给已挂到现存帖子上的图，其余一律 404（不区分原因） */
+  async function readImage(id) {
+    if (!isUuid(id)) throw notFound(MSG.imageNotFound)
+    const meta = await store.imageById(id)
+    if (!meta || meta.status !== 'attached' || !meta.post_id || !(await store.postById(meta.post_id))) throw notFound(MSG.imageNotFound)
+    const bytes = await imageBytes(meta)
+    if (!bytes) throw notFound(MSG.imageNotFound)
+    return new Response(bytes, {
+      status: 200,
+      headers: {
+        'content-type': meta.content_type === 'image/jpeg' ? 'image/jpeg' : 'image/webp',
+        'content-length': String(bytes.length),
+        'cache-control': 'public, max-age=31536000, immutable',
+        'x-content-type-options': 'nosniff',
+      },
+    })
+  }
+
   // ---- 路由表
 
   /** 回应与房间路由（M3-4） */
@@ -1884,6 +2730,19 @@ export function application({
     return false
   }
 
+  /** 广场帖子、同感收藏、图片上传（M3.5-4b）；GET /post-images/:id 不要身份，在 dispatch 里单独分派 */
+  function isPostRoute(method, parts) {
+    const [a, b, c] = parts
+    const n = parts.length
+    if (a === 'posts' && n === 1) return method === 'POST'
+    if (a === 'posts' && b === 'list' && n === 2) return method === 'POST'
+    if (a === 'posts' && b && b !== 'list' && n === 2) return method === 'GET' || method === 'DELETE'
+    if (a === 'posts' && b && (c === 'like' || c === 'favorite') && n === 3) return method === 'POST'
+    if (a === 'me' && b === 'marks' && (c === 'liked' || c === 'favorited') && n === 3) return method === 'GET'
+    if (a === 'post-images' && n === 1) return method === 'POST'
+    return false
+  }
+
   async function dispatch(request, parts) {
     const method = request.method
     checkOrigin(request)
@@ -1896,6 +2755,7 @@ export function application({
       throw notFound('接口不存在')
     }
     if (a === 'visitors' && parts.length === 1 && method === 'POST') return registerVisitor(request)
+    if (a === 'post-images' && b && parts.length === 2 && method === 'GET') return readImage(b)
 
     // 以下都要求有效身份；先校验身份再判断路由是否存在，未登录者探测不到接口细节
     const known =
@@ -1907,7 +2767,8 @@ export function application({
       (a === 'me' && b === 'signals' && parts.length === 2 && method === 'GET') ||
       (a === 'places' && b === 'search' && parts.length === 2 && method === 'POST') ||
       isRoomRoute(method, parts) ||
-      isRelationRoute(method, parts)
+      isRelationRoute(method, parts) ||
+      isPostRoute(method, parts)
     if (!known) throw notFound('接口不存在')
     const me = await authenticate(request)
 
@@ -1916,6 +2777,15 @@ export function application({
     if (a === 'signals' && parts.length === 1) return emit(me, request)
     if (a === 'signals' && c === 'collapse') return collapse(me, b)
     if (a === 'signals' && parts.length === 2) return getSignal(me, b)
+    if (a === 'posts') {
+      if (parts.length === 1) return createPost(me, request)
+      if (b === 'list') return listPosts(me, request)
+      if (c === 'like') return setPostMark(me, b, request, 'liked')
+      if (c === 'favorite') return setPostMark(me, b, request, 'favorited')
+      return method === 'DELETE' ? deletePost(me, b) : getPost(me, b)
+    }
+    if (a === 'me' && b === 'marks') return listMarked(me, c)
+    if (a === 'post-images') return uploadImage(me, request)
     if (a === 'me') return mySignals(me)
     if (a === 'signals' && c === 'responses') return method === 'POST' ? respond(me, b) : listResponses(me, b)
     if (a === 'signals' && c === 'room') return signalRoom(me, b)

@@ -1,5 +1,5 @@
 /**
- * M3.5-3c 转成信号契约（DATA §27）：内存实现与站点适配器（真实 createSiteApi + routes.mjs + 假数据库，帖子走本机）同一组用例。
+ * M3.5-3c 转成信号契约（DATA §27）：内存实现与站点适配器（真实 createSiteApi + routes.mjs + 假数据库，帖子走站点）同一组用例。
  * 站点按 §27.4 断言：信号 sourcePostId 一律 null、帖子计数不变、帖子 id 不进任何站点请求。
  * 后半段是内存实现专属（seed 造已结束、到期、演示的转换；prune；恢复入口；signalDraftFromPost 纯函数）。
  */
@@ -71,7 +71,7 @@ const memoryImpl: Impl = {
 }
 
 const siteImpl: Impl = {
-  name: '站点适配器（createSiteApi + routes.mjs + 假数据库，帖子走本机）',
+  name: '站点适配器（createSiteApi + routes.mjs + 假数据库，帖子走站点）',
   site: true,
   create() {
     const h = createSiteHarness({ application: application as SiteApplication, startMs: T0 })

@@ -1,8 +1,12 @@
-/* global Response, Headers, URL, crypto, fetch, Deno, setTimeout, clearTimeout */
+/* global Response, Headers, URL, crypto, fetch, Deno, setTimeout, clearTimeout, TextDecoder */
 // 站点存储探针（DATA.md §28.1）：只在 application({ dev: true }) 时由 routes.mjs 分派到这里；dev=false 时这些路由与未知路由同响应。
-// 只碰存储桶 gs-probe 里 probe/ 前缀的对象；环境变量只列名字；错误信息去掉查询串、截到 300 字；不写数据库、不记日志。
+// 只碰存储桶 gs-probe 里 probe/ 前缀的对象；环境变量只列名字；错误信息去掉查询串、截到 300 字；不记日志。
+// 数据库只碰 ⑧（DATA §29.4）写的行：post_images 里 status 'probe'、uploader_id 以 'probe-' 开头的行及其分块，
+// 以及页面在 ⑧ 里自己上传、还没挂到帖子上的那一张图（清理时按 id 删）。
 // 平台模块（index.ts 的 `import * as qoder`）经参数 platform 传入；本地 harness 不传时如实报告「无平台模块」。
+import { base64ToBytes, bytesToBase64 } from './images.mjs'
 import { VideoMetaError, scanVideoMetadata, stripVideoLocation } from './media.mjs'
+import { isUuid, newUuid } from './text.mjs'
 
 const BUCKET = 'gs-probe'
 const PREFIX = 'probe'
@@ -37,7 +41,8 @@ const toHex = (buffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).
  * Bearer 与 Basic 认证、JWT、Supabase 新密钥、AWS 访问键、cookie 整行、密钥字段的值、32 位以上的连续串
  */
 const SECRET_PATTERNS = [
-  [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1…@'],
+  // 贪婪匹配到最后一个 @：账号密码里没编码的 / 与多个 @ 也换掉（code B-2b），多换掉一点主机也没关系
+  [/\b([a-z][a-z0-9+.-]*:\/\/)\S+@/gi, '$1…@'],
   [/\?[^\s"'<>]*/g, '?…'],
   [/Bearer\s+[^\s"']+/gi, 'Bearer …'],
   [/\bBasic\s+[A-Za-z0-9+/=]+/gi, 'Basic …'],
@@ -216,7 +221,9 @@ function scanSummary(bytes) {
 
 // ---------------------------------------------------------------- 探针
 
-export function createProbe({ db, platform, randomBytes, now = () => Date.now(), fetch: fetchImpl = (input, init) => fetch(input, init) }) {
+export function createProbe({
+  db, platform, randomBytes, now = () => Date.now(), fetch: fetchImpl = (input, init) => fetch(input, init), images = null,
+}) {
   const hasPlatform = platform !== null && typeof platform === 'object'
 
   function newPath(ext) {
@@ -667,6 +674,114 @@ export function createProbe({ db, platform, randomBytes, now = () => Date.now(),
     }
   }
 
+  // ---- ⑧ 数据库存图（DATA §29.4）
+
+  const CHUNK_KB = [64, 128, 256, 512]
+  const PROBE_CHUNKS = 3
+
+  /** 大块随机字节：随机源一次最多给 64KB */
+  function bigRandom(size) {
+    const out = new Uint8Array(size)
+    for (let i = 0; i < size; i += 65536) out.set(randomBytes(Math.min(65536, size - i)), i)
+    return out
+  }
+
+  /** settle 的结果，或 supabase 风格结果里的 error */
+  const failureOf = (got) => (got.ok ? resultError(got.value) : got.error)
+
+  /** POST /_probe/db/chunks?kb=…：随机字节按该档写 3 块（base64）再读回比对；行留到 ⑧ 的清理 */
+  async function dbChunks(url) {
+    const kb = Number(url.searchParams.get('kb'))
+    if (!CHUNK_KB.includes(kb)) return json({ ok: false, error: { code: 'bad_size', allowed: CHUNK_KB } }, 400)
+    const size = kb * 1024
+    const id = newUuid(randomBytes)
+    const parts = Array.from({ length: PROBE_CHUNKS }, () => bigRandom(size))
+    const meta = {
+      id, uploader_id: `probe-${toHex(randomBytes(4))}`, content_type: 'application/octet-stream', width: 1, height: 1,
+      bytes: size * PROBE_CHUNKS, chunk_bytes: size, chunk_count: PROBE_CHUNKS, status: 'probe', post_id: null,
+      created_at: new Date(now()).toISOString(), claimed_at: null,
+    }
+    const metaFailure = failureOf(await settle(() => db.from('post_images').insert(meta)))
+    if (metaFailure) return json({ ok: false, kb, step: 'meta', error: metaFailure }, 502)
+    const writes = []
+    const writeStarted = now()
+    for (let seq = 0; seq < PROBE_CHUNKS; seq += 1) {
+      const data = bytesToBase64(parts[seq])
+      const started = now()
+      const failure = failureOf(await settle(() => db.from('post_image_chunks').insert({ image_id: id, seq, data })))
+      writes.push({ seq, ms: Math.max(0, now() - started), base64Chars: data.length, ...(failure ? { error: failure } : {}) })
+      if (failure) return json({ ok: false, kb, step: 'write', writes }, 502)
+    }
+    const writeMs = Math.max(0, now() - writeStarted)
+    const readStarted = now()
+    const read = await settle(() =>
+      db.from('post_image_chunks').select('seq,data').eq('image_id', id).order('seq', { ascending: true }).limit(PROBE_CHUNKS + 1))
+    const readMs = Math.max(0, now() - readStarted)
+    const readFailure = failureOf(read)
+    if (readFailure) return json({ ok: false, kb, step: 'read', writeMs, readMs, error: readFailure }, 502)
+    const rows = Array.isArray(read.value?.data) ? read.value.data : []
+    const same = rows.length === PROBE_CHUNKS && rows.every((row, seq) => {
+      const back = Number(row.seq) === seq ? base64ToBytes(row.data) : null
+      return back !== null && back.length === size && back.every((b, i) => b === parts[seq][i])
+    })
+    return json({ ok: same, kb, chunks: PROBE_CHUNKS, writeMs, readMs, rowsBack: rows.length, same })
+  }
+
+  /** GET /_probe/db/image?id=…：按正式读取的同一函数读回一张还没挂到帖子上的图，只回长度与摘要（不回图） */
+  async function dbImage(url) {
+    const id = url.searchParams.get('id')
+    if (!images || !isUuid(id)) return json({ ok: false, error: { code: 'bad_id' } }, 400)
+    const metaGot = await settle(() => images.store.imageById(id))
+    if (!metaGot.ok) return json({ ok: false, step: 'meta', error: metaGot.error }, 502)
+    const meta = metaGot.value
+    if (!meta || (meta.status !== 'ready' && meta.status !== 'attached')) return json({ ok: false, error: { code: 'not_found' } }, 404)
+    const started = now()
+    const got = await settle(() => images.imageBytes(meta))
+    const readMs = Math.max(0, now() - started)
+    if (!got.ok || !got.value) return json({ ok: false, step: 'read', readMs, error: got.ok ? { code: 'corrupt' } : got.error }, 502)
+    const sha256 = toHex(await crypto.subtle.digest('SHA-256', got.value)).slice(0, 16)
+    return json({ ok: true, bytes: got.value.length, sha256, readMs, contentType: meta.content_type, chunks: Number(meta.chunk_count) })
+  }
+
+  /** POST /_probe/db/clean，体 { ids?: [...] }：删全部 probe 行；ids 里只删还没挂到帖子上的（pending、ready） */
+  async function dbClean(request) {
+    if (!images) return json({ ok: false, error: { code: 'no_images' } }, 500)
+    const { bytes } = await readBody(request, 4096)
+    let ids = []
+    try {
+      const parsed = bytes.length ? JSON.parse(new TextDecoder().decode(bytes)) : {}
+      if (Array.isArray(parsed?.ids)) ids = parsed.ids.filter(isUuid).slice(0, 10)
+    } catch {
+      return json({ ok: false, error: { code: 'bad_body' } }, 400)
+    }
+    let removed = 0
+    const errors = []
+    const drop = async (id) => {
+      const got = await settle(() => images.dropImage(id))
+      if (got.ok) removed += 1
+      else errors.push(got.error)
+    }
+    for (let round = 0; round < 10; round += 1) {
+      const listed = await settle(() => db.from('post_images').select('id').eq('status', 'probe').limit(50))
+      const failure = failureOf(listed)
+      if (failure) {
+        errors.push(failure)
+        break
+      }
+      const rows = Array.isArray(listed.value?.data) ? listed.value.data : []
+      if (rows.length === 0) break
+      for (const row of rows) await drop(row.id)
+      if (errors.length > 0) break
+    }
+    for (const id of ids) {
+      const got = await settle(() => images.store.imageById(id))
+      if (got.ok && got.value && (got.value.status === 'pending' || got.value.status === 'ready')) await drop(id)
+    }
+    const left = await settle(() => db.from('post_images').select('id').eq('status', 'probe').limit(50))
+    const leftRows = left.ok && Array.isArray(left.value?.data) ? left.value.data.length : null
+    return json({ ok: errors.length === 0 && leftRows === 0, removed, left: leftRows, ...(errors.length ? { errors } : {}) })
+  }
+
   // ---- 分派：未知子路由返回 null，由 routes.mjs 按未知路由处理
 
   return async function probe(request, parts) {
@@ -679,6 +794,11 @@ export function createProbe({ db, platform, randomBytes, now = () => Date.now(),
     if (a === 'echo' && n === 1 && method === 'POST') return echo(request)
     if (a === 'scan' && n === 1 && method === 'POST') return scan(request)
     if (a === 'strip' && n === 1 && method === 'POST') return strip(request)
+    if (a === 'db' && n === 2) {
+      if (b === 'chunks' && method === 'POST') return dbChunks(url)
+      if (b === 'image' && method === 'GET') return dbImage(url)
+      if (b === 'clean' && method === 'POST') return dbClean(request)
+    }
     if (a === 'storage' && n === 2) {
       if (b === 'put' && method === 'POST') return put(request, url)
       if (b === 'sign-upload' && method === 'POST') return signUpload(url)
@@ -737,7 +857,7 @@ const PAGE = `<!doctype html>
 <main>
   <button id="copy" type="button">复制全部结果</button>
   <h1>存储探针</h1>
-  <p class="hint">只在 dev 时存在。按顺序点 ①–⑦，最后「复制全部结果」发给负责人。页面不显示任何坐标。</p>
+  <p class="hint">只在 dev 时存在。按顺序点 ①–⑨（⑧ ⑨ 与 ①–⑦ 互不依赖，可以单独做），最后「复制全部结果」发给负责人。页面不显示任何坐标。</p>
   <section><button type="button" data-run="platform">① 平台能力</button><pre id="out-platform"></pre></section>
   <section><button type="button" data-run="limit">② 请求体上限</button><pre id="out-limit"></pre></section>
   <section>
@@ -755,6 +875,11 @@ const PAGE = `<!doctype html>
     <p><button type="button" data-run="strip">⑥ 真机视频去位置</button></p><pre id="out-strip"></pre>
   </section>
   <section><button type="button" data-run="clean">⑦ 清理</button><pre id="out-clean"></pre></section>
+  <section>
+    <p class="hint">⑧ 需要本浏览器先在本站首页进入过一次（用它的访客身份传一张约 300KB 的测试图，读回后自动删掉，不发帖）。</p>
+    <button type="button" data-run="db">⑧ 数据库存图</button><pre id="out-db"></pre>
+  </section>
+  <section><button type="button" data-run="speed">⑨ 上传速度复测</button><pre id="out-speed"></pre></section>
   <div id="stage"></div>
 </main>
 <script>
@@ -1099,7 +1224,109 @@ const PAGE = `<!doctype html>
     });
   });
 
-  var runners = { platform: runPlatform, limit: runLimit, put: runPut, read: runRead, play: runPlay, strip: runStrip, clean: runClean };
+  // ⑧ 数据库存图：64/128/256/512KB 一块各写 3 块读回（第一次失败就停）→ 完整上传一张约 300KB 的图并读回 → 清掉探针写的行
+  function sha16(bytes) {
+    return crypto.subtle.digest('SHA-256', bytes).then(function (buf) {
+      return Array.prototype.map.call(new Uint8Array(buf), function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join('').slice(0, 16);
+    });
+  }
+  // 结构合法、内容随机的 JPEG（只有 APP0、SOF0、SOS，熵编码区不含 0xFF），服务端只看结构、不解码
+  function fakeJpegOf(n) {
+    var head = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+      0xff, 0xc0, 0x00, 0x11, 0x08, 0x03, 0x20, 0x04, 0x38, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+      0xff, 0xda, 0x00, 0x0c, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3f, 0x00];
+    var bytes = randomBytes(n);
+    for (var i = 0; i < n; i += 1) if (bytes[i] === 0xff) bytes[i] = 0xfe;
+    bytes.set(head, 0);
+    bytes.set([0xff, 0xd9], n - 2);
+    return bytes;
+  }
+  function identity() {
+    try {
+      var id = localStorage.getItem('gs.visitorId');
+      var key = localStorage.getItem('gs.visitorKey');
+      return id && key ? { id: id, key: key } : null;
+    } catch (e) { return null; }
+  }
+  function runDb() {
+    clear('db');
+    var sizes = [64, 128, 256, 512];
+    var steps = [];
+    var started = clock();
+    function next(i) {
+      if (i >= sizes.length) return Promise.resolve();
+      var t = clock();
+      return post('/db/chunks?kb=' + sizes[i], new Uint8Array(0)).then(function (r) {
+        var ok = !!(r.ok && r.body && r.body.ok);
+        steps.push({ kb: sizes[i], status: r.status, ok: ok, ms: Math.round(clock() - t), body: r.body });
+        return ok ? next(i + 1) : null;
+      });
+    }
+    var uploadedId = null;
+    return next(0).then(function () {
+      var passed = steps.filter(function (s) { return s.ok; });
+      record('db', '数据库存图：分块', passed.length > 0, clock() - started, { maxOkKb: passed.length ? passed[passed.length - 1].kb : 0, steps: steps });
+      var who = identity();
+      if (!who) { record('db', '数据库存图：完整上传与读回', false, 0, { skipped: '本浏览器没有访客身份，先打开本站首页进入一次' }); return; }
+      var api = base.replace(/\\/_probe$/, '');
+      var bytes = fakeJpegOf(300 * 1024);
+      var t0 = clock();
+      return sha16(bytes).then(function (sent) {
+        return fetch(api + '/post-images', {
+          method: 'POST', headers: { 'content-type': 'image/jpeg', 'x-gs-visitor': who.id, 'x-gs-key': who.key }, body: bytes,
+        }).then(function (res) {
+          return res.text().then(function (text) {
+            var body = null;
+            try { body = JSON.parse(text); } catch (e) { body = { text: text.slice(0, 200) }; }
+            var uploadMs = Math.round(clock() - t0);
+            var m = body && typeof body.ref === 'string' ? /([0-9a-f-]{36})$/.exec(body.ref) : null;
+            if (res.status !== 201 || !m) {
+              record('db', '数据库存图：完整上传与读回', false, clock() - t0, { upload: { status: res.status, ms: uploadMs, body: body } });
+              return;
+            }
+            uploadedId = m[1];
+            var t1 = clock();
+            return fetchJson(base + '/db/image?id=' + uploadedId).then(function (g) {
+              var same = !!(g.body && g.body.sha256 === sent && g.body.bytes === bytes.length);
+              record('db', '数据库存图：完整上传与读回', same, clock() - t0, {
+                bytes: bytes.length, upload: { status: res.status, ms: uploadMs, width: body.width, height: body.height },
+                read: { status: g.status, ms: Math.round(clock() - t1), serverReadMs: g.body && g.body.readMs, chunks: g.body && g.body.chunks }, same: same,
+              });
+            });
+          });
+        }, function (e) {
+          record('db', '数据库存图：完整上传与读回', false, clock() - t0, { error: errText(e) });
+        });
+      });
+    }).then(function () {
+      return post('/db/clean', JSON.stringify({ ids: uploadedId ? [uploadedId] : [] }), 'application/json').then(function (c) {
+        record('db', '数据库存图：清理', !!(c.body && c.body.ok), c.ms, { status: c.status, body: c.body });
+      });
+    });
+  }
+
+  // ⑨ 上传速度复测：200KB、1MB 各发一次 echo（只经函数、不写库），对照 ② 与 ⑧ 区分平台慢还是网络慢
+  function runSpeed() {
+    clear('speed');
+    var sizes = [200 * 1024, 1024 * 1024];
+    var steps = [];
+    var started = clock();
+    return sizes.reduce(function (p, size) {
+      return p.then(function () {
+        var t = clock();
+        return post('/echo', randomBytes(size)).then(function (r) {
+          var ms = Math.round(clock() - t);
+          steps.push({ bytes: size, status: r.status, ok: !!(r.body && r.body.bytes === size), ms: ms, kbPerSec: ms > 0 ? Math.round(size / 1024 / (ms / 1000)) : null, serverMs: r.body && r.body.ms });
+        }, function (e) {
+          steps.push({ bytes: size, ok: false, error: errText(e) });
+        });
+      });
+    }, Promise.resolve()).then(function () {
+      record('speed', '上传速度复测', steps.every(function (s) { return s.ok; }), clock() - started, { steps: steps });
+    });
+  }
+
+  var runners = { platform: runPlatform, limit: runLimit, put: runPut, read: runRead, play: runPlay, strip: runStrip, clean: runClean, db: runDb, speed: runSpeed };
   Array.prototype.forEach.call(document.querySelectorAll('button[data-run]'), function (button) {
     button.addEventListener('click', function () {
       var id = button.getAttribute('data-run');

@@ -71,6 +71,27 @@ export const data: DataApi = {
   listReplies: (...a) => current.listReplies(...a),
 }
 
+/**
+ * 本机 store 里补上这位访客（DATA §29.1）：localPosts 恢复本机标记、评论、转换记录之前调。
+ * 本机已有就什么都不做（local 模式恒如此）；没有时经当前实现读一次资料（site 模式即 GET /visitors/:id）补进本机 store。
+ * 读不到或出错都静默返回：恢复入口见访客不在本机就什么都不做，不会报错
+ */
+export async function ensureLocalViewer(visitorId: string): Promise<void> {
+  if (store.getVisitor(visitorId) !== null) return
+  try {
+    const visitor = await current.getVisitor(visitorId)
+    if (!visitor || visitor.id !== visitorId || store.getVisitor(visitorId) !== null) return
+    store.ensureVisitor({
+      id: visitor.id,
+      name: visitor.name,
+      avatarSeed: visitor.avatarSeed,
+      ageConfirmedAt: visitor.ageConfirmedAt,
+    })
+  } catch {
+    // 站点读不到：本次不恢复，刷新后再试
+  }
+}
+
 const RESTORED_ID_MAX = 64
 /** 本机时钟回拨、跨设备时差的容忍度；再往后的 createdAt 视为写坏 */
 const RESTORED_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000

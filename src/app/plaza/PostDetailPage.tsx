@@ -13,6 +13,7 @@ import { ChevronLeft, CloudOff, FileQuestion, MapPin } from 'lucide-react'
 import { toast } from 'sonner'
 import { clsx as cx } from 'clsx'
 import { DataError, data, type CommentView, type PostView } from '@/data'
+import { useDataMode } from '@/app/dataMode'
 import { storage } from '@/app/storage'
 import { CommentComposer } from '@/app/plaza/CommentComposer'
 import {
@@ -24,7 +25,7 @@ import {
 } from '@/app/plaza/localPosts'
 import { PostActionBar } from '@/app/plaza/PostActions'
 import { PostCarousel } from '@/app/plaza/PostCarousel'
-import { PostComments, type CommentHandlers } from '@/app/plaza/PostComments'
+import { PostComments, PostCommentsClosed, type CommentHandlers } from '@/app/plaza/PostComments'
 import {
   carouselWidth,
   firstLine,
@@ -243,6 +244,10 @@ function PostBody({
   /** 举报或拉黑成功：这篇对本人不再可见 */
   onGone: () => void
 }) {
+  /** 自己的帖子只在本机（local / fallback）；site 模式帖子在站点上，别人打得开（DATA §29.2） */
+  const onDevice = useDataMode() !== 'site'
+  /** site 模式的站点帖：评论到 M3.5-4c 才上站点，这之前评论区收起成一行说明（演示帖在本机，照旧可评） */
+  const commentsClosed = !onDevice && !post.isDemo
   const { visitorId } = useShell()
   const { toggleLike, toggleFavorite } = usePostToggles(visitorId, onPatch)
   const [safetyOpen, setSafetyOpen] = useState(false)
@@ -343,6 +348,12 @@ function PostBody({
 
   function onCommentButton(event: ReactMouseEvent<HTMLElement>) {
     const section = document.getElementById('post-comments')
+    if (commentsClosed) {
+      // 评论没开放：不开输入区，把评论区（那句「评论稍后开放」）滚进来并把焦点给区头
+      section?.scrollIntoView({ block: 'start', behavior: smoothScroll() })
+      headingRef.current?.focus({ preventScroll: true })
+      return
+    }
     // 评论区区头滚到页头下面（scroll-mt），区头、入口与最新的几条都在键盘上方
     openComposer(undefined, event.currentTarget, section ? { el: section, block: 'start' } : null)
   }
@@ -517,7 +528,9 @@ function PostBody({
     />
   )
 
-  const commentsSection = (
+  const commentsSection = commentsClosed ? (
+    <PostCommentsClosed layout={inRail ? 'rail' : 'inline'} headingRef={headingRef} />
+  ) : (
     <PostComments
       layout={inRail ? 'rail' : 'inline'}
       count={post.commentCount}
@@ -587,8 +600,8 @@ function PostBody({
       toast.success('链接已复制', {
         id: 'post-share',
         // 自己发的帖子只在本机：别人打开是「这篇帖子不在了」，先说清楚
-        description: post.isMine ? '这条帖子只存在这台设备上，别人暂时打不开' : undefined,
-        style: post.isMine ? { borderRadius: 'var(--radius-card)' } : undefined,
+        description: post.isMine && onDevice ? '这条帖子只存在这台设备上，别人暂时打不开' : undefined,
+        style: post.isMine && onDevice ? { borderRadius: 'var(--radius-card)' } : undefined,
         classNames: { description: 'text-xs! text-text-secondary!' },
       })
     } catch {
@@ -689,7 +702,7 @@ function PostBody({
         {manualUrl ? (
           <ManualCopy
             url={manualUrl}
-            isMine={post.isMine}
+            isMine={post.isMine && onDevice}
             onClose={() => {
               setManualUrl(null)
               requestAnimationFrame(() => shareRef.current?.focus())
@@ -844,6 +857,7 @@ function SignalCount({ post }: { post: PostView }) {
  * 这一段在贴底的操作条正上方：展开后变高的部分会落到操作条后面，所以展开时把整段滚到操作条之上（scroll-mb 让出操作条的高度）
  */
 function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => void }) {
+  const onDevice = useDataMode() !== 'site'
   const { visitorId } = useShell()
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -893,7 +907,11 @@ function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => v
     >
       {confirming ? (
         <div className="state-in">
-          <p className="text-xs text-text-secondary text-pretty">删除这篇帖子？{post.video ? '视频' : '图片'}也会从这台设备上删掉，删了找不回来。</p>
+          <p className="text-xs text-text-secondary text-pretty">
+            {onDevice
+              ? `删除这篇帖子？${post.video ? '视频' : '图片'}也会从这台设备上删掉，删了找不回来。`
+              : '删除这篇帖子？图片也会一起删掉，删了找不回来。'}
+          </p>
           <div className="mt-2 flex justify-end gap-2">
             <Button
               ref={cancelRef}
@@ -918,7 +936,7 @@ function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => v
         </div>
       ) : (
         <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-text-secondary">这篇是你发的，只存在这台设备上。</p>
+          <p className="text-xs text-text-secondary">{onDevice ? '这篇是你发的，只存在这台设备上。' : '这篇是你发的。'}</p>
           <Button
             ref={deleteRef}
             variant="text"

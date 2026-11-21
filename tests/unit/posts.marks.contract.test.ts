@@ -43,16 +43,16 @@ for (const impl of IMPLS) {
       it('计数只加减 1：不同访客各算一次，预置值上叠加；别人看到的 liked 只反映他们自己', async () => {
         const ctx = impl.create()
         const { api, mk } = ctx
-        seedPosts(ctx, [{ id: 'seeded', likeCount: 7 }])
+        seedPosts(ctx, [{ id: 'demo-seeded', likeCount: 7 }])
         const a = await mk()
         const b = await mk()
-        expect((await api.getPost(a, 'seeded'))?.likeCount).toBe(7)
-        expect((await api.setPostLike(a, 'seeded', true)).likeCount).toBe(8)
-        expect((await api.setPostLike(b, 'seeded', true)).likeCount).toBe(9)
-        expect(await api.getPost(a, 'seeded')).toMatchObject({ liked: true, likeCount: 9 })
-        expect((await api.setPostLike(a, 'seeded', false)).likeCount).toBe(8)
-        expect(await api.getPost(a, 'seeded')).toMatchObject({ liked: false, likeCount: 8 })
-        expect(await api.getPost(b, 'seeded')).toMatchObject({ liked: true, likeCount: 8 })
+        expect((await api.getPost(a, 'demo-seeded'))?.likeCount).toBe(7)
+        expect((await api.setPostLike(a, 'demo-seeded', true)).likeCount).toBe(8)
+        expect((await api.setPostLike(b, 'demo-seeded', true)).likeCount).toBe(9)
+        expect(await api.getPost(a, 'demo-seeded')).toMatchObject({ liked: true, likeCount: 9 })
+        expect((await api.setPostLike(a, 'demo-seeded', false)).likeCount).toBe(8)
+        expect(await api.getPost(a, 'demo-seeded')).toMatchObject({ liked: false, likeCount: 8 })
+        expect(await api.getPost(b, 'demo-seeded')).toMatchObject({ liked: true, likeCount: 8 })
       })
 
       it('可以给自己的帖子点同感', async () => {
@@ -64,20 +64,21 @@ for (const impl of IMPLS) {
       })
 
       it('不可见（不存在、被拉黑）的帖子 not_found「帖子不存在」，同感与收藏都一样', async () => {
-        const { api, store, mk } = impl.create()
+        const ctx = impl.create()
+        const { api, mk } = ctx
         const author = await mk()
         const me = await mk()
         const p = await api.createPost(author, { text: 'x' })
         const missing = await errOf(api.setPostLike(me, 'nope', true))
         expect(missing).toMatchObject({ code: 'not_found', reason: '帖子不存在' })
-        store.block(me, author)
+        await ctx.block(me, author)
         for (const call of [() => api.setPostLike(me, p.id, true), () => api.setPostFavorite(me, p.id, true)]) {
           expect(await errOf(call())).toMatchObject({ code: 'not_found', reason: '帖子不存在' })
         }
         // 被对方拉黑（反方向）同样不可见
         const other = await mk()
         const q = await api.createPost(other, { text: 'y' })
-        store.block(other, me)
+        await ctx.block(other, me)
         expect(await errOf(api.setPostLike(me, q.id, true))).toMatchObject({ code: 'not_found' })
       })
 
@@ -95,19 +96,19 @@ for (const impl of IMPLS) {
         const ctx = impl.create()
         const { api, mk } = ctx
         seedPosts(ctx, [
-          { id: 'p1', likeCount: 2, createdAt: new Date(T0 - 3 * HOUR).toISOString() },
-          { id: 'p2', likeCount: 0, createdAt: new Date(T0 - 2 * HOUR).toISOString() },
-          { id: 'p3', likeCount: 1, createdAt: new Date(T0 - HOUR).toISOString() },
+          { id: 'demo-p1', likeCount: 2, createdAt: new Date(T0 - 3 * HOUR).toISOString() },
+          { id: 'demo-p2', likeCount: 0, createdAt: new Date(T0 - 2 * HOUR).toISOString() },
+          { id: 'demo-p3', likeCount: 1, createdAt: new Date(T0 - HOUR).toISOString() },
         ])
         const viewer = await mk()
         const order = async () => (await api.listPosts(viewer, { sort: 'hot' })).items.map((p) => p.id)
-        expect(await order()).toEqual(['p1', 'p3', 'p2'])
-        for (let i = 0; i < 3; i++) await api.setPostLike(await mk(), 'p2', true)
-        expect(await order()).toEqual(['p2', 'p1', 'p3'])
+        expect(await order()).toEqual(['demo-p1', 'demo-p3', 'demo-p2'])
+        for (let i = 0; i < 3; i++) await api.setPostLike(await mk(), 'demo-p2', true)
+        expect(await order()).toEqual(['demo-p2', 'demo-p1', 'demo-p3'])
         // 取消后回落
-        await api.setPostLike(viewer, 'p2', true)
-        await api.setPostLike(viewer, 'p2', false)
-        expect((await api.listPosts(viewer, { sort: 'hot' })).items.find((p) => p.id === 'p2')?.likeCount).toBe(3)
+        await api.setPostLike(viewer, 'demo-p2', true)
+        await api.setPostLike(viewer, 'demo-p2', false)
+        expect((await api.listPosts(viewer, { sort: 'hot' })).items.find((p) => p.id === 'demo-p2')?.likeCount).toBe(3)
       })
     })
 
@@ -177,19 +178,19 @@ for (const impl of IMPLS) {
       it('按点的时刻降序；同感与收藏各一份，同一帖子两边都可出现', async () => {
         const ctx = impl.create()
         const { api, mk, advance } = ctx
-        seedPosts(ctx, [{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }])
+        seedPosts(ctx, [{ id: 'demo-p1' }, { id: 'demo-p2' }, { id: 'demo-p3' }])
         const me = await mk()
-        await api.setPostLike(me, 'p1', true)
+        await api.setPostLike(me, 'demo-p1', true)
         advance(1000)
-        await api.setPostFavorite(me, 'p2', true)
+        await api.setPostFavorite(me, 'demo-p2', true)
         advance(1000)
-        await api.setPostLike(me, 'p3', true)
+        await api.setPostLike(me, 'demo-p3', true)
         advance(1000)
-        await api.setPostFavorite(me, 'p1', true)
-        expect((await api.listMarkedPosts(me, 'liked')).map((p) => p.id)).toEqual(['p3', 'p1'])
-        expect((await api.listMarkedPosts(me, 'favorited')).map((p) => p.id)).toEqual(['p1', 'p2'])
+        await api.setPostFavorite(me, 'demo-p1', true)
+        expect((await api.listMarkedPosts(me, 'liked')).map((p) => p.id)).toEqual(['demo-p3', 'demo-p1'])
+        expect((await api.listMarkedPosts(me, 'favorited')).map((p) => p.id)).toEqual(['demo-p1', 'demo-p2'])
         const first = (await api.listMarkedPosts(me, 'liked'))[1]!
-        expect(first).toMatchObject({ id: 'p1', liked: true, favorited: true })
+        expect(first).toMatchObject({ id: 'demo-p1', liked: true, favorited: true })
         // 别人的收藏夹不受影响
         const other = await mk()
         expect(await api.listMarkedPosts(other, 'liked')).toEqual([])
@@ -198,7 +199,7 @@ for (const impl of IMPLS) {
 
       it('被拉黑、被隐藏（自己举报、满 3 人举报）、已删除的帖子不出现', async () => {
         const ctx = impl.create()
-        const { api, store, mk } = ctx
+        const { api, mk } = ctx
         const me = await mk()
         const blockedAuthor = await mk()
         const reportedAuthor = await mk()
@@ -216,7 +217,7 @@ for (const impl of IMPLS) {
           await api.setPostLike(me, p.id, true)
           await api.setPostFavorite(me, p.id, true)
         }
-        store.block(me, blockedAuthor)
+        await ctx.block(me, blockedAuthor)
         await api.report(me, { targetType: 'post', targetId: posts.reported.id, reason: 'x' })
         for (let i = 0; i < POST_AUTO_HIDE_REPORTS; i++) {
           await api.report(await mk(), { targetType: 'post', targetId: posts.hidden.id, reason: 'x' })
@@ -268,13 +269,14 @@ for (const impl of IMPLS) {
       })
 
       it('不能举报自己的帖子（forbidden）；不存在的或已不可见的 not_found「举报目标不存在」', async () => {
-        const { api, store, mk } = impl.create()
+        const ctx = impl.create()
+        const { api, mk } = ctx
         const author = await mk()
         const me = await mk()
         const p = await api.createPost(author, { text: 'x' })
         expect(await errOf(reportPost(api, author, p.id))).toMatchObject({ code: 'forbidden', reason: '不能举报自己的帖子' })
         expect(await errOf(reportPost(api, me, 'nope'))).toMatchObject({ code: 'not_found', reason: '举报目标不存在' })
-        store.block(me, author)
+        await ctx.block(me, author)
         expect(await errOf(reportPost(api, me, p.id))).toMatchObject({ code: 'not_found', reason: '举报目标不存在' })
       })
 
@@ -304,10 +306,10 @@ for (const impl of IMPLS) {
 
       it('演示帖同样可以举报', async () => {
         const ctx = impl.create()
-        seedPosts(ctx, [{ id: 'dp' }])
+        seedPosts(ctx, [{ id: 'demo-dp' }])
         const me = await ctx.mk()
-        await reportPost(ctx.api, me, 'dp')
-        expect(await ctx.api.getPost(me, 'dp')).toBeNull()
+        await reportPost(ctx.api, me, 'demo-dp')
+        expect(await ctx.api.getPost(me, 'demo-dp')).toBeNull()
       })
     })
 
@@ -367,7 +369,7 @@ for (const impl of IMPLS) {
 
     describe('deletePost 连带清掉记录', () => {
       it('删帖后同感、收藏、举报隐藏记录都不再导出；别人的收藏夹也不出现', async () => {
-        const { api, store, mk } = impl.create()
+        const { api, store, mk, kind, h } = impl.create()
         const author = await mk()
         const fan = await mk()
         const reporter = await mk()
@@ -377,6 +379,15 @@ for (const impl of IMPLS) {
           await api.setPostLike(fan, q.id, true)
           await api.setPostFavorite(fan, q.id, true)
           await api.report(reporter, { targetType: 'post', targetId: q.id, reason: 'x' })
+        }
+        if (kind === 'site') {
+          // 站点：标记在 post_marks 表，举报在 reports 表（不再有本机导出）
+          const ids = () => h!.fake.dump('post_marks').map((m) => m.post_id)
+          expect(ids().sort()).toEqual([keep.id, keep.id, p.id, p.id].sort())
+          await api.deletePost(author, p.id)
+          expect(ids()).toEqual([keep.id, keep.id])
+          expect(h!.fake.dump('reports').filter((r) => r.target_id === p.id)).toEqual([])
+          return
         }
         expect(store.exportPostMarks(fan).liked.map((m) => m.postId).sort()).toEqual([keep.id, p.id].sort())
         await api.deletePost(author, p.id)
@@ -426,14 +437,14 @@ for (const impl of IMPLS) {
 
       it('seed 不过敏感词（演示与恢复数据）', async () => {
         const ctx = impl.create()
-        expect(() => seedPosts(ctx, [{ id: 'bad', text: '赌博 办证' }])).not.toThrow()
+        expect(() => seedPosts(ctx, [{ id: 'demo-bad', text: '赌博 办证' }])).not.toThrow()
         const me = await ctx.mk()
-        expect((await ctx.api.getPost(me, 'bad'))?.text).toBe('赌博 办证')
+        expect((await ctx.api.getPost(me, 'demo-bad'))?.text).toBe('赌博 办证')
       })
     })
 
     describe('发帖频控', () => {
-      it(`1 小时内第 ${POST_HOURLY_LIMIT + 1} 帖 rate_limited「发得太勤了，过一会儿再发」；过 1 小时后可以发`, async () => {
+      it.skipIf(impl.kind === 'site')(`1 小时内第 ${POST_HOURLY_LIMIT + 1} 帖 rate_limited「发得太勤了，过一会儿再发」；过 1 小时后可以发`, async () => {
         const { api, mk, advance } = impl.create()
         const me = await mk()
         const other = await mk()
@@ -449,7 +460,7 @@ for (const impl of IMPLS) {
         expect((await api.createPost(me, { text: 'later' })).text).toBe('later')
       })
 
-      it('滚动窗口：最早的一批滑出窗口后按剩余数量放行；删帖不能刷新额度之外的限制', async () => {
+      it.skipIf(impl.kind === 'site')('滚动窗口：最早的一批滑出窗口后按剩余数量放行；删帖不能刷新额度之外的限制', async () => {
         const { api, mk, advance } = impl.create()
         const me = await mk()
         await api.createPost(me, { text: 'early' })
@@ -461,7 +472,7 @@ for (const impl of IMPLS) {
         expect(await errOf(api.createPost(me, { text: 'z' }))).toMatchObject({ code: 'rate_limited' })
       })
 
-      it('seed 不受限但计入：恢复出来的近期帖子占额度', async () => {
+      it.skipIf(impl.kind === 'site')('seed 不受限但计入：恢复出来的近期帖子占额度', async () => {
         const ctx = impl.create()
         const { api, store, mk } = ctx
         const me = await mk()

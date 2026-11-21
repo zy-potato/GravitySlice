@@ -5,7 +5,6 @@ import { toast } from 'sonner'
 import { DataError, MAX_ACTIVE_SIGNALS, data, type PostView, type SliceKey } from '@/data'
 import { snapToGrid } from '@/lib/grid'
 import { findCity } from '@/lib/places'
-import { useDataMode } from '@/app/dataMode'
 import { storage } from '@/app/storage'
 import { persistPostConversions, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { PlazaFilters } from '@/app/plaza/PlazaFilters'
@@ -45,12 +44,11 @@ function cardOf(postId: string): HTMLElement | null {
 /**
  * 广场（`/plaza`，DATA §20.5）：图文帖子列表。手机双列瀑布流、≥768 卡片网格（PostFeed）；
  * 城市 / 话题 / 最新最热筛选；「发帖」在标题行右侧（中性按钮，和外壳的「发起」信号分开，见 DESIGN §8.1）。
- * 帖子与图片本轮只在本机（local 与 site 模式都是），site 模式页面上说明一句。
+ * local 模式帖子与图片只在本机；site 模式帖子在站点上，演示帖仍只在本机生成（DATA §29.2）。
  */
 export function PlazaPage() {
   const { visitorId, location, mySignals, refreshMySignals, addMySignal, setSlice, composeFromPost } = useShell()
   const navigate = useNavigate()
-  const mode = useDataMode()
   const originCityId = location.origin?.city?.id ?? null
   /** 演示帖按哪个城市建：与附近页同一套规则（demoPostCityOf），不用上面这个筛选缺省值 */
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
@@ -242,20 +240,10 @@ export function PlazaPage() {
       </PageHeader>
 
       <div className="px-4 pt-2">
-        {mode === 'site' ? (
-          <p
-            role="note"
-            data-testid="plaza-local-note"
-            className="mb-3 flex items-center gap-2 rounded-card bg-subtle px-3 py-2 text-xs text-text-secondary"
-          >
-            <CloudOff size={16} strokeWidth={1.5} className="shrink-0" aria-hidden />
-            广场内容暂时只存在这台设备上，别人看不到
-          </p>
-        ) : (
-          <p data-testid="plaza-intro" className="mb-4 text-xs text-text-secondary text-pretty">
-            附近的人在分享什么。看到想一起做的，点进去「转成信号」。
-          </p>
-        )}
+        {/* site 模式的帖子在站点上（DATA §29.2），不再说明「只存在这台设备上」 */}
+        <p data-testid="plaza-intro" className="mb-4 text-xs text-text-secondary text-pretty">
+          附近的人在分享什么。看到想一起做的，点进去「转成信号」。
+        </p>
 
         <PlazaFilters value={filters} onChange={updateFilters} />
 

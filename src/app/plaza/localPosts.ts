@@ -1,5 +1,5 @@
 import {
-  data,
+  ensureLocalViewer,
   exportLocalComments,
   exportLocalPostConversions,
   exportLocalPostMarks,
@@ -10,12 +10,14 @@ import {
   type PostView,
   type StoredPost,
 } from '@/data'
+import { getDataMode } from '@/app/dataMode'
 import { storage } from '@/app/storage'
 import { forgetImages, idbKeyOf, rememberImages, toStoredImage } from '@/app/plaza/localMedia'
 import { BY_VISITOR, IMAGES, POSTS, openPlazaDb, runTx } from '@/app/plaza/plazaDb'
 
 /**
- * 自己发的帖子刷新后保留（DATA §20.2）：浏览器专属适配文件。
+ * 自己发的帖子刷新后保留（DATA §20.2）：浏览器专属适配文件。只在 local（与 fallback）模式存取帖子；
+ * site 模式帖子在站点上，这里只管演示帖的标记、评论与转换记录（DATA §29.2）。
  * createPost 成功后把图片和记录一起落盘；访客就绪后读出并交给 restoreLocalPosts 放回本机 store；deletePost 成功后一起删掉。
  * IndexedDB 不可用时这些都静默跳过：照常发帖，只是刷新后不保留（发帖抽屉里有一句说明）。
  *
@@ -188,16 +190,6 @@ async function pruneOrphanImages(): Promise<void> {
 }
 
 /**
- * site 模式下，本机 store 里要先有这位访客，restoreLocalPosts 才认（DATA §20.2），否则它静默返回空数组。
- * 目前没有专门的入口，借的是帖子接口的副作用：site 适配器的帖子接口会先把访客补进本机 store，所以随便查一篇即可。
- * 这层隐式依赖只留在这一个函数里。M3.5-4 帖子接口换成站点实现后 getPost 不再补访客，
- * 届时由 backend 提供明确入口（例如 restoreLocalPosts 自己补），这里改成调它。
- */
-async function ensureLocalAuthor(visitorId: string, anyPostId: string): Promise<void> {
-  await data.getPost(visitorId, anyPostId).catch(() => null)
-}
-
-/**
  * 本机保留的标记已经恢复进本机 store 的访客（code 审查 P-1）：只有在这里的访客才往本机写标记。
  * 恢复没成（本机 store 里没补上这位访客等）就一直不写，免得一份空导出盖掉存着的同感、收藏、举报隐藏。
  */
@@ -210,19 +202,23 @@ const commentsReady = new Set<string>()
 const conversionsReady = new Set<string>()
 
 /**
- * 顺序固定（DATA §25.2、§26.2、§27.2、code 审查 P-1）：先确保访客在本机 store 里（site 模式借帖子接口补建）→ 恢复帖子 → 恢复标记 → 恢复评论 → 恢复转换记录。
+ * 顺序固定（DATA §25.2、§26.2、§27.2、§29.1、code 审查 P-1）：先确保访客在本机 store 里（ensureLocalViewer：site 模式补本机访客，
+ * local 模式什么都不做）→ 恢复帖子 → 恢复标记 → 恢复评论 → 恢复转换记录。
+ * site 模式的帖子在站点上（DATA §29.2）：不读、不恢复本机帖子记录；演示帖上的标记、评论、转换记录照旧本机保留。
+ * fallback（退回本机演示）按 local 处理：帖子发在本机，照常存取。
  * 标记、评论恢复后各核对一次：存着的有内容、导出却是空的，说明访客没补上、恢复没生效，不放行写入。
  */
 async function restore(visitorId: string): Promise<void> {
-  const records = await readRecords(visitorId)
+  const records = getDataMode() === 'site' ? [] : await readRecords(visitorId)
   const marks = storage.getPostMarks(visitorId)
   const comments = storage.getComments(visitorId)
   const hasMarks = marks !== null && (marks.liked.length > 0 || marks.favorited.length > 0 || marks.hidden.length > 0)
   const hasComments = comments !== null && (comments.mine.length > 0 || comments.hidden.length > 0)
   const conversions = storage.getPostConversions(visitorId)
   const hasConversions = conversions !== null && conversions.length > 0
+  // 补不上（站点暂时连不上）也往下走：后面的核对会发现没生效，不放行写入
   if (records.length > 0 || hasMarks || hasComments || hasConversions)
-    await ensureLocalAuthor(visitorId, records[0]?.id ?? 'restore')
+    await ensureLocalViewer(visitorId).catch(() => undefined)
   if (records.length > 0) restoreLocalPosts(visitorId, records)
   if (marks && hasMarks) {
     restoreLocalPostMarks(visitorId, marks)

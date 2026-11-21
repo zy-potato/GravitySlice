@@ -71,6 +71,25 @@ export class TestBackendError extends Error {
 
 /** docs/DATA.md §12.3 的表。改 sites/migrations 时同步这里（契约测试里另有一致性检查可加） */
 export const SITE_SCHEMA: Record<string, TableSchema> = {
+  posts: {
+    columns: {
+      id: 'uuid', author_id: 'text', title: 'text', text: 'text', images: 'jsonb', slice: 'text', city_id: 'text', place_id: 'text',
+      place_name: 'text', place_city: 'text', aspect: 'text', like_count: 'integer', auto_hidden: 'boolean', created_at: 'timestamptz',
+    },
+    primaryKey: ['id'],
+  },
+  post_images: {
+    columns: {
+      id: 'uuid', uploader_id: 'text', content_type: 'text', width: 'integer', height: 'integer', bytes: 'integer', chunk_bytes: 'integer',
+      chunk_count: 'integer', status: 'text', post_id: 'uuid', created_at: 'timestamptz', claimed_at: 'timestamptz',
+    },
+    primaryKey: ['id'],
+  },
+  post_image_chunks: { columns: { image_id: 'uuid', seq: 'integer', data: 'text' }, unique: [['image_id', 'seq']] },
+  post_marks: {
+    columns: { post_id: 'uuid', visitor_id: 'text', kind: 'text', created_at: 'timestamptz' },
+    unique: [['post_id', 'visitor_id', 'kind']],
+  },
   visitors: {
     columns: {
       id: 'text',

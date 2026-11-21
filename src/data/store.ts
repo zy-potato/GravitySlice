@@ -209,12 +209,14 @@ export interface PlaceHit {
   name: string
   /** 省市区 + 地址拼成的一行，最长 PLACE_DETAIL_MAX 字，可为 '' */
   detail: string
+  /** 城市名（DATA §29.1）：高德 cityname（直辖市给市名），内存实现给内置城市名；没有给 ''，最长 PLACE_CITY_MAX 字 */
+  city: string
   /** WGS-84，已吸附 100m */
   lat: number
   lng: number
 }
 
-/** 广场帖子的一张图（DATA §20.1）。ref 是不透明引用：演示图是静态路径，本机图是 'idb:<key>'，站点以后是存储地址 */
+/** 广场帖子的一张图（DATA §20.1）。ref 是不透明引用：演示图是静态路径，本机图是 'idb:<key>'，站点图是 '/api/post-images/<uuid>'（§29.1） */
 export interface PostImage {
   ref: string
   /** 压缩后的像素宽高，整数 1–4096；界面据此预留占位 */
@@ -382,6 +384,12 @@ export interface StoredPostConversion {
   at: string
 }
 
+/** 高德搜到的地点（DATA §29.1）：只存名字与城市，不存坐标 */
+export interface SearchedPlace {
+  name: string
+  city: string
+}
+
 export interface CreatePostInput {
   title?: string | null
   text?: string
@@ -391,6 +399,8 @@ export interface CreatePostInput {
   cityId?: string | null
   placeId?: string | null
   aspect?: PostAspect
+  /** 与 placeId 互斥；给了时 placeId 为 null，cityId 取同名的内置城市（去掉末尾「市」后相等），匹配不上为 null */
+  searchedPlace?: SearchedPlace | null
 }
 
 export interface PostQuery {
@@ -461,8 +471,8 @@ export type ViewsContainNoCoordinates = AssertTrue<
 /** emitSignal 拒绝时出错的字段，界面据此定位（DATA §13.1） */
 export type EmitField = 'slice' | 'note' | 'placeLabel' | 'need' | 'ttl' | 'place'
 
-/** createPost 敏感词拒绝时出错的字段（DATA §25.1） */
-export type PostField = 'title' | 'text'
+/** createPost 拒绝时出错的字段（DATA §25.1）：标题、正文、搜到的地点（§29.1）；'images' 是站点图片已过期或不可用（code C-2） */
+export type PostField = 'title' | 'text' | 'place' | 'images'
 
 /** createComment 的输入拒绝（空、超长、敏感词）与频控带的字段（DATA §26.1） */
 export type CommentField = 'comment'
@@ -555,6 +565,10 @@ export const PLACE_QUERY_MAX = 40
 export const PLACE_HITS_MAX = 10
 export const PLACE_NAME_MAX = 40
 export const PLACE_DETAIL_MAX = 60
+/** PlaceHit.city 与搜到的地点的城市名上限（DATA §29.1） */
+export const PLACE_CITY_MAX = 20
+/** 搜到的地点名上限（DATA §29.1） */
+export const SEARCHED_PLACE_NAME_MAX = 40
 export const POSTS_PAGE_SIZE = 60
 export const POST_TEXT_MAX = 1000
 export const POST_TITLE_MAX = 20
@@ -616,6 +630,7 @@ export interface SeedPostInput {
   cityId?: string | null
   placeId?: string | null
   aspect?: PostAspect
+  searchedPlace?: SearchedPlace | null
   likeCount?: number
   /** 「已促成 N 个信号」的预置值（DATA §27.3）；缺省 0 */
   signalCount?: number
@@ -759,6 +774,9 @@ interface Post {
   slice: SliceKey | null
   cityId: string | null
   placeId: string | null
+  /** 搜到的地点（DATA §29.1）；有它时 placeId 为 null */
+  placeName: string | null
+  placeCity: string | null
   likeCount: number
   /** 「已促成 N 个信号」的预置值（演示帖的种子值，自己发的为 0） */
   signalCount: number
@@ -778,16 +796,20 @@ interface PostConversion {
 const POST_INVALID = '内容有误，换一个再试'
 
 /**
- * 图片引用白名单（DATA §20.1 红线）：只认本机图 'idb:<key>' 与内置演示图路径，整串匹配。
+ * 图片引用白名单（DATA §20.1 红线）：只认本机图 'idb:<key>'、内置演示图路径与站点图片的同源路径（§29.1），整串匹配。
  * 用白名单而不是拦 data:/blob:，因为 URL 解析会吞掉控制字符和协议名里的空白，黑名单拦不住；
- * 也挡住第三方地址（查看者的浏览器会去请求，等于跟踪像素）。站点存储的前缀到 M3.5-4 再加。
+ * 也挡住第三方地址（查看者的浏览器会去请求，等于跟踪像素）。内存实现对站点图片只做格式校验
  */
 const IDB_REF = /^idb:[A-Za-z0-9_-]{1,64}$/
 const DEMO_REF = /^\/demo\/plaza\/[a-z0-9-]+\.(webp|svg)$/
 const DEMO_VIDEO_REF = /^\/demo\/plaza\/[a-z0-9-]+\.(mp4|webm)$/
+/** 站点图片的引用（DATA §29.1）：'/api/post-images/<uuid>' */
+export const SITE_IMAGE_REF = /^\/api\/post-images\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 function isPostImageRef(ref: unknown): ref is string {
-  return typeof ref === 'string' && ref.length <= POST_REF_MAX && (IDB_REF.test(ref) || DEMO_REF.test(ref))
+  return (
+    typeof ref === 'string' && ref.length <= POST_REF_MAX && (IDB_REF.test(ref) || DEMO_REF.test(ref) || SITE_IMAGE_REF.test(ref))
+  )
 }
 
 function isPostVideoRef(ref: unknown): ref is string {
@@ -1000,6 +1022,35 @@ function pageAfter<T extends { createdAtMs: number; id: string }>(
   return { items, nextCursor: rest.length > limit && last ? encodeCursor(last) : null }
 }
 
+/** 单行文字（搜到的地点名、城市名，DATA §29.1）：规整同标题（去看不见的字符、空白折成一个空格、去首尾），只剩组成表情的字符按空 */
+function normalizeLine(value: unknown): string {
+  const line = (typeof value === 'string' ? value.replace(STRIPPED_CHARS, '') : '').replace(/\s+/g, ' ').trim()
+  return bareText(line).trim() === '' ? '' : line
+}
+
+/** 搜到的地点的城市名去掉末尾「市」后与内置城市同名 → 该城市 id（DATA §29.1） */
+function cityIdByName(name: string): string | null {
+  const key = name.replace(/市$/, '')
+  if (!key) return null
+  return CITIES.find((city) => city.name.replace(/市$/, '') === key)?.id ?? null
+}
+
+/** 搜到的地点（DATA §29.1）：只取 name、city（多出的字段丢弃，不收坐标）；name 1–40 字、city 0–20 字 */
+function normalizeSearchedPlace(raw: unknown): SearchedPlace | null {
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new DataError(POST_INVALID, 'invalid_input')
+  const { name: rawName, city: rawCity } = raw as { name?: unknown; city?: unknown }
+  if (typeof rawName !== 'string') throw new DataError(POST_INVALID, 'invalid_input')
+  if (rawCity !== undefined && rawCity !== null && typeof rawCity !== 'string') throw new DataError(POST_INVALID, 'invalid_input')
+  const name = normalizeLine(rawName)
+  const city = normalizeLine(rawCity ?? '')
+  const nameLength = [...name].length
+  if (nameLength < 1 || nameLength > SEARCHED_PLACE_NAME_MAX || [...city].length > PLACE_CITY_MAX) {
+    throw new DataError(POST_INVALID, 'invalid_input')
+  }
+  return { name, city }
+}
+
 /** 帖子结构校验（createPost 与 seed 共用，restoreLocalPosts 经 seed 也走这里）；返回规整后的字段 */
 function normalizePost(input: CreatePostInput): {
   title: string | null
@@ -1009,6 +1060,8 @@ function normalizePost(input: CreatePostInput): {
   slice: SliceKey | null
   cityId: string | null
   placeId: string | null
+  placeName: string | null
+  placeCity: string | null
   aspect: PostAspect
 } {
   const rawTitle = input.title ?? null
@@ -1040,11 +1093,14 @@ function normalizePost(input: CreatePostInput): {
   let cityId = input.cityId ?? null
   const placeId = input.placeId ?? null
   if (cityId !== null && !CITIES.some((city) => city.id === cityId)) throw new DataError(POST_INVALID, 'invalid_input')
+  const searched = normalizeSearchedPlace(input.searchedPlace)
   if (placeId !== null) {
+    if (searched) throw new DataError(POST_INVALID, 'invalid_input') // 与 searchedPlace 互斥
     const place = PLACES.find((item) => item.id === placeId)
     if (!place) throw new DataError(POST_INVALID, 'invalid_input')
     cityId = place.cityId // 两者矛盾按 placeId 为准
   }
+  if (searched) cityId = cityIdByName(searched.city)
   if (input.aspect !== undefined && !isPostAspect(input.aspect)) throw new DataError(POST_INVALID, 'invalid_input')
   const video = rawVideo === null ? null : normalizeVideo(rawVideo)
   const first = images[0]
@@ -1055,7 +1111,18 @@ function normalizePost(input: CreatePostInput): {
       : video
         ? closestPostAspect(video.width, video.height)
         : POST_ASPECT_DEFAULT)
-  return { title: title === '' ? null : title, text, images, video, slice, cityId, placeId, aspect }
+  return {
+    title: title === '' ? null : title,
+    text,
+    images,
+    video,
+    slice,
+    cityId,
+    placeId,
+    placeName: searched?.name ?? null,
+    placeCity: searched?.city ?? null,
+    aspect,
+  }
 }
 
 export interface MemoryStoreOptions {
@@ -1525,7 +1592,17 @@ export function createMemoryStore(
     const author = visitors.get(post.authorId)
     const city = post.cityId ? CITIES.find((item) => item.id === post.cityId) : undefined
     const place = post.placeId ? PLACES.find((item) => item.id === post.placeId) : undefined
-    const placeLabel = city ? (place ? `${city.name} · ${place.name}` : city.name) : null
+    // 搜到的地点（DATA §29.1）：对上内置城市时用内置城市名（「北京 · 三里屯太古里」），对不上用高德的城市名
+    const searchedCity = city?.name ?? post.placeCity
+    const placeLabel = post.placeName
+      ? searchedCity
+        ? `${searchedCity} · ${post.placeName}`
+        : post.placeName
+      : city
+        ? place
+          ? `${city.name} · ${place.name}`
+          : city.name
+        : null
     const likers = postLikes.get(post.id)
     return {
       id: post.id,
@@ -2246,7 +2323,7 @@ export function createMemoryStore(
         if (seen.has(dedupeKey)) continue
         seen.add(dedupeKey)
         const city = CITIES.find((item) => item.id === place.cityId)?.name ?? ''
-        hits.push({ id: place.id, name, detail: clipChars(city, PLACE_DETAIL_MAX), lat, lng })
+        hits.push({ id: place.id, name, detail: clipChars(city, PLACE_DETAIL_MAX), city: clipChars(city, PLACE_CITY_MAX), lat, lng })
       }
       return hits
     },
@@ -2259,6 +2336,10 @@ export function createMemoryStore(
       if (titleHit) throw new DataError(`标题包含敏感词「${titleHit}」，请修改后重试`, 'invalid_input', 'title')
       const textHit = containsSensitive(bareText(fields.text))
       if (textHit) throw new DataError(`正文包含敏感词「${textHit}」，请修改后重试`, 'invalid_input', 'text')
+      if (fields.placeName !== null) {
+        const placeHit = containsSensitive(bareText(fields.placeName)) ?? containsSensitive(bareText(fields.placeCity ?? ''))
+        if (placeHit) throw new DataError(`地点包含敏感词「${placeHit}」，请换一个`, 'invalid_input', 'place')
+      }
       // 按该访客现存帖子数（含恢复出来的），刷新后仍然生效
       const since = now() - 60 * 60 * 1000
       let recent = 0

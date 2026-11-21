@@ -1943,7 +1943,7 @@ interface CreatePostInput {
   searchedPlace?: { name: string; city: string } | null   // 新增：高德搜到的地点，只存名字与城市
 }
 // PostView 不加字段：searchedPlace 时 placeId = null，cityId = 内置城市里同名的那个（按「去掉末尾『市』后相等」匹配），匹配不上为 null；
-// placeLabel = city 非空 ? `${city} · ${name}` : name
+// placeLabel = 对上内置城市时用内置城市名（'北京 · 三里屯太古里'），否则 city 非空 ? `${city} · ${name}` : name（design 2026-11-22，统一「北京市」与「北京」）
 ```
 
 - `searchedPlace` 与 `placeId` 同时给 → `invalid_input` `内容有误，换一个再试`。`name` 去首尾空白后 1–40 字、`city` 0–20 字，规整同 `normalizePostText`（去不可见与双向控制字符），过敏感词（命中 → `field: 'place'`，`地点包含敏感词「××」，请换一个`）。**不收坐标**：输入里多出的字段一律丢弃，不存、不回显。
@@ -1976,8 +1976,16 @@ interface CreatePostInput {
 - site 模式发帖：隐藏视频入口；图片压到长边 ≤1280、单张 ≤300KB（WebP，质量逐级降到满足为止；local 模式参数不变）；发布时逐张上传，显示「正在上传第 n/共 m 张」，某张失败可重试或去掉这张，已传成功的不重传；全部成功后再调 `createPost`。
 - site 模式地点：在现有内置城市与地点之外加「搜索更多地点」（复用 `PlacePickerBody` 的搜索交互，结果显示 `name` 与 `detail`）；选中搜到的地点时提示「地点会公开显示，别选住处」。
 - 新错误文案（每日上限、图片空间已满、图片带位置信息、地点敏感词）就地显示，不丢已填内容。
-- 图片显示：`ref` 是 `/api/post-images/…` 时直接作 `<img src>`（同源），与演示图同样处理；`idb:` 的读法不变。
+- 图片显示：库里与上传返回的 `ref` 规范形式是 `/api/post-images/<uuid>`；`site.ts` 给界面的视图里换成 `${baseUrl}/post-images/<uuid>`（Qoder 网关上是 `/functions/v1/app/api/post-images/<uuid>`，网关的 `/api/*` 会 404），发帖时两种形式都认。界面直接作 `<img src>`，不另外换算；上传只用数据层的 `createSitePostImageUploader`。（2026-11-22 负责人定）
 
 ### 29.6 实现登记（交付后负责人确认）
 
-（待填：迁移列设计、分块常量最终值、计数做法、合并分页细节。）
+- 详见 reports/backend-2026-11-21-m3.5-4b.md。迁移 004：`posts`、`post_images`、`post_image_chunks`、`post_marks`（无坐标列）；帖子举报沿用 `reports`，每日额度沿用 `rate_events`。
+- 分块 128KB 原始字节（`application` 可选参数 `imageChunkBytes`，⑧ 定最终值）；图片状态 pending → ready → claimed → attached，发帖带条件认领。
+- 额度另加：传图每小时 60 张（`传图太频繁了，稍后再试`）、同感收藏每 10 分钟 120 次；每日 5 帖删帖不退。
+- `likeCount` 缓存：重数 → 写 → 再数，最多 4 轮，读详情时再纠正一次；全站上限先写本行再数，最多超一张。
+- 上传不进 `DataApi`：`createSitePostImageUploader({ baseUrl, getKey })`。
+- 站点帖的评论（4c 前）：`listComments` 返回空页，`createComment` 报 `unavailable`「这条帖子的评论稍后开放」；界面在站点帖详情页收起成一行「评论稍后开放」（负责人定）。
+- 站点也收内置演示图 `ref`，不收 `idb:`；宽高以服务端读出的为准。site 模式第一页可能超过 60 条（站点 60 + 演示帖），接受。
+- 图片认领失败（过期、非本人、已用过）回 `invalid_input`、`field: 'images'`、「图片已过期，请重新添加」（`DataErrorField` 增加 `'images'`，前端上传缓存 TTL 50 分钟，code C-2）。
+- 浏览器端 `src/app/plaza/compress.ts` 对 `canvas.toBlob('image/jpeg')` 输出执行无损 `stripJpegMetadata`，剥离 Safari/WebKit ImageIO 自动写入的 `APP1 Exif` / `APP13 Photoshop 3.0`，确保不放宽服务端 EXIF/XMP 白名单即可通过上传检查。

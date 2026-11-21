@@ -4,11 +4,14 @@ import type { DataApi } from './api'
 import {
   DataError,
   NEARBY_LIMIT,
+  PLACE_CITY_MAX,
+  POSTS_PAGE_SIZE,
   compareNearby,
   normalizeSourcePostId,
   type BuddyState,
   type BuddyView,
-  type EmitField,
+  type CreatePostInput,
+  type DataErrorField,
   type EnsureVisitorInput,
   type MeetMessage,
   type MeetRoom,
@@ -16,7 +19,11 @@ import {
   type MeetRoomView,
   type NearbySignal,
   type PlaceHit,
+  type PostImage,
+  type PostView,
   type Response as SignalResponse,
+  type SearchedPlace,
+  type StoredPostMarks,
   type ResponseView,
   type SignalView,
   type Visitor,
@@ -40,6 +47,11 @@ export interface SiteApiOptions {
   fetch?: typeof fetch
   /** 缺省 10000 */
   timeoutMs?: number
+  /**
+   * 本机演示帖上本人同感、收藏的时刻（DATA §25.2 的 exportLocalPostMarks），「我的同感 / 收藏」合并排序用；
+   * 不给时演示帖排在站点帖之后
+   */
+  demoPostMarks?: (visitorId: string) => StoredPostMarks
 }
 
 const SIGNAL_GRID_METERS = 200
@@ -51,14 +63,33 @@ const REASON = {
   network: '没能连上，请稍后重试',
   badLocation: '定位坐标无效，请重新定位或手动选择地标',
   roomNotFound: '接头房间不存在',
+  postInvalid: '内容有误，换一个再试',
+  commentsLater: '这条帖子的评论稍后开放',
 }
 
-const EMIT_FIELDS: readonly string[] = ['slice', 'note', 'placeLabel', 'need', 'ttl', 'place'] satisfies EmitField[]
+/** 站点图片引用的规范前缀（DATA §29.1） */
+const SITE_IMAGE_PREFIX = '/api/post-images/'
+const SITE_IMAGE_UUID = /^\/api\/post-images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
+
+/** 规范 ref → 显示地址 `${baseUrl}/post-images/<uuid>`（DATA §29.5）；不是站点图片的（演示图等）原样返回 */
+function siteImageDisplayRef(ref: string, baseUrl: string): string {
+  const match = typeof ref === 'string' ? SITE_IMAGE_UUID.exec(ref) : null
+  return match ? `${baseUrl}/post-images/${match[1]}` : ref
+}
+
+/** 帖子排序（与内存实现一致）：最新 = createdAt 降序再按 id；最热 = likeCount 降序再按最新 */
+const byLatestPost = (a: PostView, b: PostView): number => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)
+const byHotPost = (a: PostView, b: PostView): number => b.likeCount - a.likeCount || byLatestPost(a, b)
+
+/** 站点错误体里认的 field：发信号的各字段、发帖的标题正文、地点与图片（DATA §29.1、code C-2）、评论 */
+const ERROR_FIELDS: readonly string[] = [
+  'slice', 'note', 'placeLabel', 'need', 'ttl', 'place', 'title', 'text', 'images', 'comment',
+] satisfies DataErrorField[]
 
 interface ErrorBody {
   code: string
   reason: string
-  field?: EmitField
+  field?: DataErrorField
 }
 
 /** 约定形状 { error: { code, reason, field? } }；其余一律视为不认识 */
@@ -68,7 +99,7 @@ function errorBodyOf(parsed: unknown): ErrorBody | null {
   if (typeof error !== 'object' || error === null) return null
   const { code, reason, field } = error as { code?: unknown; reason?: unknown; field?: unknown }
   if (typeof code !== 'string' || !code || typeof reason !== 'string' || !reason) return null
-  return typeof field === 'string' && EMIT_FIELDS.includes(field) ? { code, reason, field: field as EmitField } : { code, reason }
+  return typeof field === 'string' && ERROR_FIELDS.includes(field) ? { code, reason, field: field as DataErrorField } : { code, reason }
 }
 
 /** 按状态码与响应体还原 DataError（DATA §13.1 映射表） */
@@ -217,7 +248,7 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
   }
 
   /** 举报、拉黑的目标是演示数据：id 以 demo- 开头（演示数据生成的 id），或在本机演示库里（DATA §17.6） */
-  const looksDemo = (id: string): boolean => id.startsWith('demo-')
+  const looksDemo = (id: unknown): boolean => typeof id === 'string' && id.startsWith('demo-')
 
   /** 站点访客都是真实访客：isDemo 恒为 false，站点表不存这一列（DATA §16.2） */
   const realVisitor = <T extends VisitorPublic>(visitor: T): T => ({ ...visitor, isDemo: false })
@@ -231,6 +262,52 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     initiator: realVisitor(signal.initiator),
     sourcePostId: null,
   })
+
+  /**
+   * 站点图片的显示地址（DATA §29.5，负责人 2026-11-22 定）：库里与站点响应里的 ref 是规范形式 '/api/post-images/<uuid>'，
+   * 但 Qoder 网关只转发 baseUrl 之下的路径（'/api/*' 直接 404，2026-11-12 实测），所以给界面的视图一律换成
+   * `${baseUrl}/post-images/<uuid>`，界面原样作 <img src>、不再换算；baseUrl 缺省 '/api' 时不变。
+   * 发帖时两种形式都认，发往站点前换回规范形式
+   */
+  const imageSrcPrefix = `${baseUrl}/post-images/`
+  const displayRef = (ref: string): string => siteImageDisplayRef(ref, baseUrl)
+  const canonicalRef = (ref: unknown): unknown =>
+    typeof ref === 'string' && imageSrcPrefix !== SITE_IMAGE_PREFIX && ref.startsWith(imageSrcPrefix)
+      ? `${SITE_IMAGE_PREFIX}${ref.slice(imageSrcPrefix.length)}`
+      : ref
+
+  /** 站点帖子：作者是真实访客；视频、评论数、转信号计数本轮站点不支持（M3.5-4c），恒为 null / 0 */
+  const fromSitePost = (post: PostView): PostView => ({
+    ...post,
+    author: realVisitor(post.author),
+    images: (Array.isArray(post.images) ? post.images : []).map((image) => ({ ...image, ref: displayRef(image.ref) })),
+    video: null,
+    isDemo: false,
+    commentCount: 0,
+    signalCount: 0,
+  })
+
+  /** 发帖请求体：只挑契约里的字段；搜到的地点只发名字与城市（多出的字段丢弃，不发坐标） */
+  function postBody(input: CreatePostInput): Record<string, unknown> {
+    const raw = (input ?? {}) as CreatePostInput
+    const images = Array.isArray(raw.images)
+      ? raw.images.map((image) => ({ ref: canonicalRef(image?.ref), width: image?.width, height: image?.height }))
+      : raw.images
+    const searched = raw.searchedPlace
+    const searchedPlace =
+      searched && typeof searched === 'object' ? { name: (searched as SearchedPlace).name, city: (searched as SearchedPlace).city } : searched
+    return {
+      title: raw.title,
+      text: raw.text,
+      images,
+      video: raw.video,
+      slice: raw.slice,
+      cityId: raw.cityId,
+      placeId: raw.placeId,
+      aspect: raw.aspect,
+      searchedPlace,
+    }
+  }
 
   /** 站点房间的对方是真实访客（DATA §17.6）；met/myWish/isBuddy 用站点值（DATA §18.6） */
   const roomFromSite = (room: MeetRoomView): MeetRoomView => ({ ...room, isDemo: false, peer: realVisitor(room.peer) })
@@ -458,8 +535,12 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     },
 
     async report(visitorId, input) {
-      // 帖子与评论只在本机（DATA §25.1、§26.1）：举报帖子、评论一律走本机，帖子与评论 id 不发到站点
-      if (input.targetType === 'post' || input.targetType === 'comment') {
+      // 目标 id 不是字符串：按输入无效拒绝，不往下走（code C-8）
+      if (typeof (input as { targetId?: unknown } | null)?.targetId !== 'string') {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      // 演示帖与评论只在本机（DATA §26.1、§29.2）：举报它们走本机，id 不发到站点；站点帖的举报走站点
+      if ((input.targetType === 'post' && looksDemo(input.targetId)) || input.targetType === 'comment') {
         await ensureLocalAuthor(visitorId)
         return demo.report(visitorId, input)
       }
@@ -507,40 +588,93 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       await call<undefined>('DELETE', `/buddies/${seg(peerId)}`, { as: visitorId, empty: true })
     },
 
-    // ---- 地点搜索（DATA §19）：直接走站点，不经本机演示库；搜索词只进 POST 体，不进 URL。
-    // 站点 503 的响应体是约定形状 { code: 'unavailable' }，经 errorFromResponse 原样还原成 code unavailable
-    // ---- 广场帖子（DATA §20，M3.5-1）：全部走本机实现；site 模式的访客先补进本机 store
+    // ---- 广场帖子（DATA §29.2）：站点帖走站点；演示帖只在本机生成，演示帖上的同感、收藏、举报继续走本机。
+    // 演示帖的 id 以 demo- 开头，站点帖是 UUID，按 id 分流
+
     async createPost(visitorId, input) {
-      await ensureLocalAuthor(visitorId)
-      return demo.createPost(visitorId, input)
+      return fromSitePost(await call<PostView>('POST', '/posts', { as: visitorId, body: postBody(input) }))
     },
-    async listPosts(viewerId, query) {
-      await ensureLocalAuthor(viewerId)
-      return demo.listPosts(viewerId, query)
+
+    async listPosts(viewerId, query = {}) {
+      const sort = query.sort ?? 'latest'
+      const cursor = query.cursor ?? null
+      const body = { cityId: query.cityId ?? null, slice: query.slice ?? null, sort, cursor }
+      // 演示帖只出现在第一页：与站点第一页按同一排序合并；之后的页只有站点帖，游标用站点的
+      const [page, demos] = await Promise.all([
+        call<{ items: PostView[]; nextCursor: string | null }>('POST', '/posts/list', { as: viewerId, body }),
+        cursor !== null
+          ? Promise.resolve([] as PostView[])
+          : ensureLocalAuthor(viewerId)
+              .then(() => demo.listPosts(viewerId, { ...query, cursor: null }))
+              .then((local) => local.items.filter((post) => post.isDemo))
+              .catch((): PostView[] => []),
+      ])
+      const items = [...page.items.map(fromSitePost), ...demos].sort(sort === 'hot' ? byHotPost : byLatestPost)
+      return { items, nextCursor: typeof page.nextCursor === 'string' ? page.nextCursor : null }
     },
+
     async getPost(viewerId, postId) {
-      await ensureLocalAuthor(viewerId)
-      return demo.getPost(viewerId, postId)
+      if (looksDemo(postId)) {
+        await ensureLocalAuthor(viewerId)
+        return demo.getPost(viewerId, postId)
+      }
+      const post = await call<PostView | null>('GET', `/posts/${seg(postId)}`, { as: viewerId, nullOn404: true })
+      return post && fromSitePost(post)
     },
+
     async deletePost(visitorId, postId) {
-      await ensureLocalAuthor(visitorId)
-      return demo.deletePost(visitorId, postId)
+      if (looksDemo(postId)) {
+        await ensureLocalAuthor(visitorId)
+        return demo.deletePost(visitorId, postId)
+      }
+      await call<undefined>('DELETE', `/posts/${seg(postId)}`, { as: visitorId, empty: true })
     },
-    // 同感与收藏（DATA §25，M3.5-3a）：同样只在本机，M3.5-4 换成站点
+
     async setPostLike(visitorId, postId, on) {
-      await ensureLocalAuthor(visitorId)
-      return demo.setPostLike(visitorId, postId, on)
+      if (looksDemo(postId)) {
+        await ensureLocalAuthor(visitorId)
+        return demo.setPostLike(visitorId, postId, on)
+      }
+      return fromSitePost(await call<PostView>('POST', `/posts/${seg(postId)}/like`, { as: visitorId, body: { on } }))
     },
+
     async setPostFavorite(visitorId, postId, on) {
-      await ensureLocalAuthor(visitorId)
-      return demo.setPostFavorite(visitorId, postId, on)
+      if (looksDemo(postId)) {
+        await ensureLocalAuthor(visitorId)
+        return demo.setPostFavorite(visitorId, postId, on)
+      }
+      return fromSitePost(await call<PostView>('POST', `/posts/${seg(postId)}/favorite`, { as: visitorId, body: { on } }))
     },
+
     async listMarkedPosts(visitorId, kind) {
-      await ensureLocalAuthor(visitorId)
-      return demo.listMarkedPosts(visitorId, kind)
+      if (kind !== 'liked' && kind !== 'favorited') throw new DataError(REASON.postInvalid, 'invalid_input')
+      const [remote, local] = await Promise.all([
+        call<{ items: Array<{ at: string; post: PostView }> }>('GET', `/me/marks/${kind}`, { as: visitorId }),
+        ensureLocalAuthor(visitorId)
+          .then(() => demo.listMarkedPosts(visitorId, kind))
+          .then((list) => list.filter((post) => post.isDemo))
+          .catch((): PostView[] => []),
+      ])
+      // 按点的时刻合并：演示帖的时刻来自本机保留的标记（options.demoPostMarks）；拿不到时排在站点帖之后、保持本机顺序
+      const demoAt = new Map<string, string>()
+      try {
+        for (const mark of options.demoPostMarks?.(visitorId)[kind] ?? []) demoAt.set(mark.postId, mark.at)
+      } catch {
+        // 没有时刻就按缺省顺序
+      }
+      const merged = [
+        ...remote.items.map((item) => ({ at: typeof item.at === 'string' ? item.at : '', post: fromSitePost(item.post) })),
+        ...local.map((post) => ({ at: demoAt.get(post.id) ?? '', post })),
+      ]
+      merged.sort((a, b) => b.at.localeCompare(a.at))
+      return merged.slice(0, POSTS_PAGE_SIZE).map((item) => item.post)
     },
-    // 评论与回复（DATA §26，M3.5-3b）：同样只在本机，评论与帖子 id 不发到站点，M3.5-4 换成站点
+
+    // 评论与回复（DATA §26）：本轮仍只在本机（站点评论在 M3.5-4c）。演示帖的评论照旧；
+    // 站点帖在本机没有，评论区按空返回、发评论报 unavailable，评论与帖子 id 不发到站点
     async createComment(visitorId, input) {
+      const postId = (input as { postId?: unknown } | null)?.postId
+      if (typeof postId === 'string' && !looksDemo(postId)) throw new DataError(REASON.commentsLater, 'unavailable', 'comment')
       await ensureLocalAuthor(visitorId)
       return demo.createComment(visitorId, input)
     },
@@ -548,15 +682,18 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       await ensureLocalAuthor(visitorId)
       return demo.deleteComment(visitorId, commentId)
     },
-    async listComments(visitorId, postId, options) {
+    async listComments(visitorId, postId, pageOptions) {
+      if (typeof postId === 'string' && !looksDemo(postId)) return { threads: [], nextCursor: null, total: 0 }
       await ensureLocalAuthor(visitorId)
-      return demo.listComments(visitorId, postId, options)
+      return demo.listComments(visitorId, postId, pageOptions)
     },
-    async listReplies(visitorId, commentId, options) {
+    async listReplies(visitorId, commentId, pageOptions) {
       await ensureLocalAuthor(visitorId)
-      return demo.listReplies(visitorId, commentId, options)
+      return demo.listReplies(visitorId, commentId, pageOptions)
     },
 
+    // ---- 地点搜索（DATA §19）：直接走站点，不经本机演示库；搜索词只进 POST 体，不进 URL。
+    // 站点 503 的响应体是约定形状 { code: 'unavailable' }，经 errorFromResponse 原样还原成 code unavailable
     async searchPlaces(visitorId, query) {
       const { items } = await call<{ items: unknown }>('POST', '/places/search', { as: visitorId, body: { q: query } })
       if (!Array.isArray(items)) throw new DataError(REASON.network, 'network')
@@ -564,12 +701,84 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       const hits: PlaceHit[] = []
       for (const item of items as unknown[]) {
         if (typeof item !== 'object' || item === null) continue
-        const { id, name, detail, lat, lng } = item as Record<string, unknown>
+        const { id, name, detail, city, lat, lng } = item as Record<string, unknown>
         if (typeof id !== 'string' || !id || typeof name !== 'string' || !name || typeof detail !== 'string') continue
         if (typeof lat !== 'number' || typeof lng !== 'number' || !validLatLng(lat, lng)) continue
-        hits.push({ id, name, detail, ...snapToGrid(lat, lng, ORIGIN_GRID_METERS) })
+        // 城市名（DATA §29.1）：不是字符串按 ''，超长截断
+        const cityName = typeof city === 'string' ? [...city].slice(0, PLACE_CITY_MAX).join('') : ''
+        hits.push({ id, name, detail, city: cityName, ...snapToGrid(lat, lng, ORIGIN_GRID_METERS) })
       }
       return hits
     },
+  }
+}
+
+export interface SitePostImageUploaderOptions {
+  /** 缺省 '/api'；与 createSiteApi 的 baseUrl 相同 */
+  baseUrl?: string
+  getKey: (visitorId: string) => string | null
+  fetch?: typeof fetch
+  /** 缺省 60000：上传实测约 55KB/s（DATA §28.4），300KB 一张要 5–6 秒 */
+  timeoutMs?: number
+}
+
+/** 上传的图片：原始字节与类型（只收 WebP、JPEG） */
+export type SitePostImageBody = Blob | ArrayBuffer | Uint8Array
+
+export type SitePostImageUploader = (
+  visitorId: string,
+  body: SitePostImageBody,
+  contentType: 'image/webp' | 'image/jpeg',
+) => Promise<PostImage>
+
+/**
+ * site 模式逐张上传帖子图片（DATA §29.3、§29.5）：POST {baseUrl}/post-images，请求体是图片原始字节。
+ * 成功返回 { ref: `${baseUrl}/post-images/<uuid>`, width, height }（显示形式，原样作 <img src> 并放进 createPost 的 images）；宽高是服务端读出的。
+ * 失败以 DataError reject：413 → payload_too_large，400 → invalid_input（含「图片里带有位置等信息」），
+ * 503 → unavailable（「图片空间已满」），429 → rate_limited，连不上或超时 → network
+ */
+export function createSitePostImageUploader(options: SitePostImageUploaderOptions): SitePostImageUploader {
+  const baseUrl = (options.baseUrl ?? '/api').replace(/\/+$/, '')
+  const timeoutMs = options.timeoutMs ?? 60_000
+  const doFetch: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
+
+  return async (visitorId, body, contentType) => {
+    const key = visitorId ? options.getKey(visitorId) : null
+    if (!visitorId || !key) throw new DataError(REASON.unauthorized, 'unauthorized')
+    if (contentType !== 'image/webp' && contentType !== 'image/jpeg') throw new DataError('图片格式不支持，换一张再试', 'invalid_input')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    let status: number
+    let text: string
+    try {
+      const res = await doFetch(`${baseUrl}/post-images`, {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': contentType, 'x-gs-visitor': visitorId, 'x-gs-key': key },
+        body: body as BodyInit,
+        credentials: 'omit',
+        cache: 'no-store',
+        signal: controller.signal,
+      })
+      status = res.status
+      text = await res.text()
+    } catch {
+      throw new DataError(REASON.network, 'network')
+    } finally {
+      clearTimeout(timer)
+    }
+    let parsed: unknown
+    try {
+      parsed = text ? JSON.parse(text) : undefined
+    } catch {
+      parsed = undefined
+    }
+    if (status !== 201) throw errorFromResponse(status, parsed)
+    const { ref, width, height } = (parsed ?? {}) as { ref?: unknown; width?: unknown; height?: unknown }
+    const side = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 4096
+    if (typeof ref !== 'string' || !SITE_IMAGE_UUID.test(ref) || !side(width) || !side(height)) {
+      throw new DataError(REASON.network, 'network')
+    }
+    // 给显示形式（DATA §29.5）：界面原样作预览与 createPost 的 images，适配器发帖时换回规范形式
+    return { ref: siteImageDisplayRef(ref, baseUrl), width, height }
   }
 }

@@ -71,3 +71,31 @@ export function newVisitorName(randomBytes) {
   const b = randomBytes(2)
   return `${NAME_ADJECTIVES[b[0] % NAME_ADJECTIVES.length]}的${NAME_ANIMALS[b[1] % NAME_ANIMALS.length]}`
 }
+
+// ---- 帖子文字规整（与 src/data/store.ts 的 normalizePostText 同口径，DATA §25.1）
+
+/** 直接从存下来的文本里去掉的看不见的字符与双向控制字符 */
+const STRIPPED_CHARS =
+  /\u034F|[\u00AD\u061C\u115F\u1160\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u3164\uFEFF\uFFA0\u{E0000}-\u{E001F}]/gu
+/** 组成表情用的字符：保留在存下来的文本里，判空与敏感词检查时去掉 */
+const EMOJI_GLUE = /\u200D|[\uFE00-\uFE0F]|[\u{E0020}-\u{E007F}]/gu
+
+/** 判空与敏感词检查用的文本 */
+export function bareText(text) {
+  return text.replace(EMOJI_GLUE, '')
+}
+
+const clean = (value) => (typeof value === 'string' ? value.replace(STRIPPED_CHARS, '') : '')
+const blankToEmpty = (value) => (bareText(value).trim() === '' ? '' : value)
+
+/** 标题：空白折成一个空格后去首尾；正文：去首尾空白。不是字符串的按空处理，类型由调用方另行校验 */
+export function normalizePostText({ title, text }) {
+  const t = blankToEmpty(clean(title).replace(/\s+/g, ' ').trim())
+  const body = blankToEmpty(clean(text).trim())
+  return { title: t, text: body, titleLength: charLength(t), textLength: charLength(body) }
+}
+
+/** 单行文字（搜到的地点名、城市名，DATA §29.1）：同标题的规整 */
+export function normalizeLine(value) {
+  return blankToEmpty(clean(value).replace(/\s+/g, ' ').trim())
+}
