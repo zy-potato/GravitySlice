@@ -21,12 +21,14 @@ export const LIMITS = {
   // 传图与同感收藏：平台不提供业务级限流，防刷在函数里做（上限按正常使用的几倍定）
   image: { windowMs: HOUR, perVisitor: 60, reason: '传图太频繁了，稍后再试' },
   mark: { windowMs: 10 * MINUTE, perVisitor: 120, reason: '操作太频繁了，稍后再试' },
+  // 评论与回复（DATA §26.1）：同一桶里同时查每分钟 5 条、每小时 30 条，拒绝带 field 'comment'
+  comment: { windowMs: HOUR, minuteMs: MINUTE, perMinute: 5, perHour: 30, reason: '评论得太勤了，过一会儿再说', field: 'comment' },
 }
 
 /** 各桶事件的保留时长：rename、post 保留 24 小时，其余 1 小时 */
 export const RETENTION_MS = {
   origin: HOUR, emit: HOUR, visitor: HOUR, rename: DAY, respond: HOUR, message: HOUR, report: HOUR, block: HOUR, buddy: HOUR,
-  post: DAY, image: HOUR, mark: HOUR,
+  post: DAY, image: HOUR, mark: HOUR, comment: HOUR,
 }
 
 const BEIJING_OFFSET_MS = 8 * HOUR
@@ -117,6 +119,15 @@ export const reportExceeded = (events, opts) => visitorCountExceeded('report', e
 export const imageExceeded = (events, opts) => visitorCountExceeded('image', events, opts)
 export const markExceeded = (events, opts) => visitorCountExceeded('mark', events, opts)
 
+/** 评论频控（DATA §26.1）：每分钟 5 条、每小时 30 条同时生效 */
+export function commentExceeded(events, { nowMs, visitorKey }) {
+  const { windowMs, minuteMs, perMinute, perHour } = LIMITS.comment
+  return (
+    countExceeded(events, { bucket: 'comment', key: visitorKey, nowMs, windowMs: minuteMs, max: perMinute }) ||
+    countExceeded(events, { bucket: 'comment', key: visitorKey, nowMs, windowMs, max: perHour })
+  )
+}
+
 /** 今天（北京时间）已有的发帖事件数（不含本次）+ 1 是否超过上限 */
 export function postExceeded(events, { nowMs, visitorKey }) {
   return postsToday(events, nowMs, visitorKey) + 1 > LIMITS.post.perVisitor
@@ -186,6 +197,14 @@ function visitorCountOver(bucket, events, { nowMs, visitorKey }) {
 export const reportOver = (events, opts) => visitorCountOver('report', events, opts)
 export const imageOver = (events, opts) => visitorCountOver('image', events, opts)
 export const markOver = (events, opts) => visitorCountOver('mark', events, opts)
+
+export function commentOver(events, { nowMs, visitorKey }) {
+  const { windowMs, minuteMs, perMinute, perHour } = LIMITS.comment
+  return (
+    countOver(events, { bucket: 'comment', key: visitorKey, nowMs, windowMs: minuteMs, max: perMinute }) ||
+    countOver(events, { bucket: 'comment', key: visitorKey, nowMs, windowMs, max: perHour })
+  )
+}
 
 /** 每日发帖的写后复核（已含本次） */
 export function postOver(events, { nowMs, visitorKey }) {

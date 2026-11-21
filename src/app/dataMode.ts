@@ -4,6 +4,7 @@ import {
   configureData,
   createSiteApi,
   createSitePostImageUploader,
+  exportLocalComments,
   exportLocalPostMarks,
   localData,
   type DataApi,
@@ -81,6 +82,8 @@ if (SITE_BUILD) {
         demo: localWithPartner,
         // 「我的同感 / 收藏」里演示帖按本机记下的时刻与站点帖合并排序（DATA §29.2）
         demoPostMarks: exportLocalPostMarks,
+        // 刷新后识别已恢复到本机的演示帖评论，删除 / 举报 / 展开回复继续走本机，不发到站点（DATA §30）
+        hasDemoComment: (visitorId, commentId) => exportLocalComments(visitorId).mine.some((c) => c.id === commentId),
       }),
     ),
   )

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { MAX_ACTIVE_SIGNALS, NEARBY_LIMIT, SLICES } from '@/data/store'
+import { MAX_ACTIVE_SIGNALS, NEARBY_LIMIT, SLICES, normalizeCommentText } from '@/data/store'
 import { bandOrder, boundingBox, distanceBand } from '@/lib/distance'
 import { snapToGrid } from '@/lib/grid'
 import { haversineMeters } from '@/lib/haversine'
@@ -52,6 +52,15 @@ describe('常量与词表', () => {
     expect(text.textProblem('😀'.repeat(20), 20, '代号')).toBeNull()
     expect(text.textProblem('来赌博吗', 20, '代号')).toBe('代号包含敏感词「赌博」，请修改后重试')
     expect(text.charLength('😀字a')).toBe(3)
+  })
+
+  it('normalizeCommentText 与 sensitiveText 与内存实现一致（3b L-1 空格/盲文空白/组合符拆词拦下）', () => {
+    for (const sample of ['', '  你好\n\t世界  ', 'a\u200Bb\u202Ec\uFEFFd', '\u200D\uFE0F', '😀😀', '\u2800\u17B4', null, 42]) {
+      expect(text.normalizeCommentText(sample), String(sample)).toEqual(normalizeCommentText(sample))
+    }
+    for (const split of ['赌 博', '赌\n博', '赌\u2800博', '赌\u0301博', '赌\u17B4博', '赌\u200B博']) {
+      expect(text.containsSensitive(text.sensitiveText(split)), JSON.stringify(split)).toBe('赌博')
+    }
   })
 
   it('格式校验与 src/lib/id.ts 判定一致；生成的值通过两边校验', () => {
@@ -182,7 +191,22 @@ describe('limits.mjs 频控纯函数', () => {
     expect(limits.LIMITS.rename).toMatchObject({ windowMs: 24 * HOUR, perVisitor: 5, reason: '改得太频繁了，明天再试' })
     expect(limits.LIMITS.respond).toMatchObject({ windowMs: 10 * MIN, perVisitor: 30, reason: '回应得太频繁了，稍后再试' })
     expect(limits.LIMITS.message).toMatchObject({ windowMs: MIN, perVisitor: 20, reason: '发得太快了，稍等一下' })
-    expect(limits.RETENTION_MS).toEqual({ origin: HOUR, emit: HOUR, visitor: HOUR, rename: 24 * HOUR, respond: HOUR, message: HOUR, report: HOUR, block: HOUR, buddy: HOUR, post: 24 * HOUR, image: HOUR, mark: HOUR })
+    expect(limits.LIMITS.comment).toMatchObject({ windowMs: HOUR, minuteMs: MIN, perMinute: 5, perHour: 30, reason: '评论得太勤了，过一会儿再说', field: 'comment' })
+    expect(limits.RETENTION_MS).toEqual({ origin: HOUR, emit: HOUR, visitor: HOUR, rename: 24 * HOUR, respond: HOUR, message: HOUR, report: HOUR, block: HOUR, buddy: HOUR, post: 24 * HOUR, image: HOUR, mark: HOUR, comment: HOUR })
+  })
+
+  it('commentExceeded / commentOver：1 分钟 5 条、1 小时 30 条', () => {
+    const inMin = (n: number) => Array.from({ length: n }, (_, i) => ev('comment', 'v:a', NOW - i * 1000))
+    expect(limits.commentExceeded(inMin(4), { nowMs: NOW, visitorKey: 'v:a' })).toBe(false)
+    expect(limits.commentExceeded(inMin(5), { nowMs: NOW, visitorKey: 'v:a' })).toBe(true)
+    expect(limits.commentOver(inMin(5), { nowMs: NOW, visitorKey: 'v:a' })).toBe(false)
+    expect(limits.commentOver(inMin(6), { nowMs: NOW, visitorKey: 'v:a' })).toBe(true)
+    // 每 90 秒 1 条，共 31 条全落在 1 小时窗内且不触发 1 分钟上限
+    const spread = (n: number) => Array.from({ length: n }, (_, i) => ev('comment', 'v:a', NOW - (i + 1) * 90_000))
+    expect(limits.commentExceeded(spread(29), { nowMs: NOW, visitorKey: 'v:a' })).toBe(false)
+    expect(limits.commentExceeded(spread(30), { nowMs: NOW, visitorKey: 'v:a' })).toBe(true)
+    expect(limits.commentOver(spread(30), { nowMs: NOW, visitorKey: 'v:a' })).toBe(false)
+    expect(limits.commentOver(spread(31), { nowMs: NOW, visitorKey: 'v:a' })).toBe(true)
   })
 
   it('inWindow：窗口左开右闭，未来事件不计', () => {
@@ -253,7 +277,13 @@ describe('limits.mjs 频控纯函数', () => {
 })
 
 describe('建表脚本与假数据库 / 部署限制', () => {
-  const sql = `${read('sites/migrations/001_init.sql')}\n${read('sites/migrations/002_responses_rooms.sql')}\n${read('sites/migrations/003_buddies_blocks.sql')}\n${read('sites/migrations/004_posts.sql')}`
+  const sql = [
+    'sites/migrations/001_init.sql',
+    'sites/migrations/002_responses_rooms.sql',
+    'sites/migrations/003_buddies_blocks.sql',
+    'sites/migrations/004_posts.sql',
+    'sites/migrations/005_comments_conversions.sql',
+  ].map(read).join('\n')
   const noComments = sql.replace(/--.*$/gm, '')
 
   function parseTables() {
@@ -309,6 +339,9 @@ describe('建表脚本与假数据库 / 部署限制', () => {
       'posts(created_at)', 'posts(like_count, created_at)', 'posts(city_id, created_at)', 'posts(slice, created_at)', 'posts(author_id, created_at)',
       'post_images(status, created_at)', 'post_images(post_id)', 'post_images(uploader_id, created_at)',
       'post_marks(visitor_id, created_at)', 'post_marks(post_id, kind)',
+      // 005_comments_conversions（DATA §30）
+      'post_comments(post_id, created_at)', 'post_comments(parent_id, created_at)', 'post_comments(author_id, created_at)',
+      'post_conversions(post_id)',
     ])
   })
 

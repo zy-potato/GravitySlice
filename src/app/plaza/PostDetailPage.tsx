@@ -25,7 +25,7 @@ import {
 } from '@/app/plaza/localPosts'
 import { PostActionBar } from '@/app/plaza/PostActions'
 import { PostCarousel } from '@/app/plaza/PostCarousel'
-import { PostComments, PostCommentsClosed, type CommentHandlers } from '@/app/plaza/PostComments'
+import { PostComments, type CommentHandlers } from '@/app/plaza/PostComments'
 import {
   carouselWidth,
   firstLine,
@@ -246,8 +246,6 @@ function PostBody({
 }) {
   /** 自己的帖子只在本机（local / fallback）；site 模式帖子在站点上，别人打得开（DATA §29.2） */
   const onDevice = useDataMode() !== 'site'
-  /** site 模式的站点帖：评论到 M3.5-4c 才上站点，这之前评论区收起成一行说明（演示帖在本机，照旧可评） */
-  const commentsClosed = !onDevice && !post.isDemo
   const { visitorId } = useShell()
   const { toggleLike, toggleFavorite } = usePostToggles(visitorId, onPatch)
   const [safetyOpen, setSafetyOpen] = useState(false)
@@ -348,12 +346,6 @@ function PostBody({
 
   function onCommentButton(event: ReactMouseEvent<HTMLElement>) {
     const section = document.getElementById('post-comments')
-    if (commentsClosed) {
-      // 评论没开放：不开输入区，把评论区（那句「评论稍后开放」）滚进来并把焦点给区头
-      section?.scrollIntoView({ block: 'start', behavior: smoothScroll() })
-      headingRef.current?.focus({ preventScroll: true })
-      return
-    }
     // 评论区区头滚到页头下面（scroll-mt），区头、入口与最新的几条都在键盘上方
     openComposer(undefined, event.currentTarget, section ? { el: section, block: 'start' } : null)
   }
@@ -528,9 +520,7 @@ function PostBody({
     />
   )
 
-  const commentsSection = commentsClosed ? (
-    <PostCommentsClosed layout={inRail ? 'rail' : 'inline'} headingRef={headingRef} />
-  ) : (
+  const commentsSection = (
     <PostComments
       layout={inRail ? 'rail' : 'inline'}
       count={post.commentCount}

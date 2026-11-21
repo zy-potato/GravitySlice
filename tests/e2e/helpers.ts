@@ -24,7 +24,9 @@ export const ALLOWED_KEYS = [
   'gs.demoHidden',
   'gs.demoBannerClosed',
   'gs.recentPlaces',
-  // 以「.」结尾的是前缀：转成信号的转换记录（DATA §27.2）存在 gs.postConversions.<visitorId>，只含 postId、signalId、at
+  // 以「.」结尾的是前缀：本机保留的演示/本机帖标记（§25.2）、评论（§26.2）与转信号记录（§27.2），都不含坐标
+  'gs.postMarks.',
+  'gs.comments.',
   'gs.postConversions.',
 ] as const
 

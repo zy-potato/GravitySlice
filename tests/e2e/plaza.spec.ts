@@ -376,12 +376,15 @@ test('10. ≥768：发帖成功的轻提示不与「发帖」按钮相交', asyn
   await publish(page, { text: '轻提示位置' })
   const toastBox = page.locator('[data-sonner-toast]').filter({ hasText: '帖子发好了' })
   await expect(toastBox).toBeVisible()
-  const a = await toastBox.boundingBox()
-  const b = await page.getByTestId('plaza-compose').boundingBox()
-  expect(a).not.toBeNull()
-  expect(b).not.toBeNull()
-  const overlap = a!.x < b!.x + b!.width && a!.x + a!.width > b!.x && a!.y < b!.y + b!.height && a!.y + a!.height > b!.y
-  expect(overlap, `轻提示 ${JSON.stringify(a)} 与发帖按钮 ${JSON.stringify(b)} 相交`).toBe(false)
+  // 等 Sonner 顶部滑入动效稳定后再测包围盒，避免动画中途帧 0.3px 抖动
+  await expect
+    .poll(async () => {
+      const a = await toastBox.boundingBox()
+      const b = await page.getByTestId('plaza-compose').boundingBox()
+      if (!a || !b) return true
+      return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+    })
+    .toBe(false)
 })
 
 test('11. 极端比例封面：1:4 竖长图与 4:1 横幅不撑开卡片；手机瀑布流按帖子 aspect（竖长→3:4、横幅→4:3），≥768 网格 3:4 且同一行等高', async ({ page }, testInfo) => {

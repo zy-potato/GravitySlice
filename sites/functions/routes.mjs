@@ -7,15 +7,15 @@ import {
 } from './geo.mjs'
 import { ImageCheckError, base64ToBytes, bytesToBase64, inspectImage } from './images.mjs'
 import {
-  LIMITS, RETENTION_MS, blockExceeded, blockOver, buddyExceeded, buddyOver, emitExceeded, emitOver, imageExceeded,
-  imageOver, markExceeded, markOver, messageExceeded, messageOver, originCheck, originOver, postExceeded, postOver, registerExceeded,
-  registerOver, renameExceeded, renameOver, reportExceeded, reportOver, respondExceeded, respondOver,
+  LIMITS, RETENTION_MS, blockExceeded, blockOver, buddyExceeded, buddyOver, commentExceeded, commentOver, emitExceeded, emitOver,
+  imageExceeded, imageOver, markExceeded, markOver, messageExceeded, messageOver, originCheck, originOver, postExceeded, postOver,
+  registerExceeded, registerOver, renameExceeded, renameOver, reportExceeded, reportOver, respondExceeded, respondOver,
 } from './limits.mjs'
 import { CITIES, PLACES } from './places.mjs'
 import { createProbe } from './probe.mjs'
 import {
-  bareText, charLength, containsSensitive, isAvatarSeed, isUuid, isVisitorId, isVisitorKey, newAvatarSeed, newUuid, newVisitorName,
-  normalizeLine, normalizePostText, textProblem,
+  charLength, containsSensitive, isAvatarSeed, isUuid, isVisitorId, isVisitorKey, newAvatarSeed, newUuid, newVisitorName,
+  normalizeCommentText, normalizeLine, normalizePostText, sensitiveText, textProblem,
 } from './text.mjs'
 
 // ---------------------------------------------------------------- 常量
@@ -78,6 +78,16 @@ const VIEWER_MARKS_LIMIT = 2000 // 列表时读本人最近多少条同感、收
 const MARKED_SCAN_LIMIT = 500 // 「我的同感 / 收藏」最多翻本人多少条标记
 const POST_REPORTS_SCAN_LIMIT = 1000 // 本人最多读多少条帖子举报（列表里隐藏它们）
 const LIKE_SETTLE_ROUNDS = 4
+// 评论与转信号（DATA §26、§27、§30）：常量与 src/data/store.ts 一致
+export const COMMENT_TEXT_MAX = 200
+export const COMMENTS_PAGE_SIZE = 20
+export const COMMENT_REPLIES_PREVIEW = 3
+export const REPLIES_PAGE_SIZE = 20
+export const COMMENTS_LIMIT_MAX = 50
+export const COMMENT_AUTO_HIDE_REPORTS = 3
+export const SOURCE_POST_ID_MAX = 64
+const POST_COMMENTS_SCAN_LIMIT = 5000 // 单帖最多扫描多少条评论
+const COMMENT_PAGE_STEP = 1000 // 平台单次 range 最多 1000 行
 // 图片（DATA §29.3）：上传体上限、每块原始字节数（探针 ⑧ 定最终值）、全站软上限
 export const POST_IMAGE_MAX_BYTES = 400 * 1024
 export const IMAGE_CHUNK_BYTES = 128 * 1024
@@ -133,7 +143,7 @@ const bad = (reason, field) => new Fail(400, 'invalid_input', reason, field)
 const forbidden = (reason) => new Fail(403, 'forbidden', reason)
 const notFound = (reason = '找不到这个内容') => new Fail(404, 'not_found', reason)
 const conflict = (reason, field) => new Fail(409, 'conflict', reason, field)
-const tooMany = (reason) => new Fail(429, 'rate_limited', reason)
+const tooMany = (reason, field) => new Fail(429, 'rate_limited', reason, field)
 const unauthorized = () => new Fail(401, 'unauthorized', MSG.unauthorized)
 const internal = () => new Fail(500, 'internal', MSG.internal)
 /** 地点搜索的上游失败一律如此（DATA §19.2）：不透出上游内容，也不带 URL（URL 里有 Key） */
@@ -569,6 +579,70 @@ function createStore(db) {
       ok('post_images.delete', await db.from('post_images').delete().eq('id', id))
     },
 
+    // post_comments（DATA §30）
+    async commentById(id) {
+      return ok('post_comments.select', await db.from('post_comments').select('*').eq('id', id).limit(1))[0] ?? null
+    },
+    async commentsOfPost(postId) {
+      const rows = []
+      for (let from = 0; from < POST_COMMENTS_SCAN_LIMIT; from += COMMENT_PAGE_STEP) {
+        const batch = ok('post_comments.select',
+          await db.from('post_comments').select('*').eq('post_id', postId).order('created_at', { ascending: true }).range(from, from + COMMENT_PAGE_STEP - 1))
+        rows.push(...batch)
+        if (batch.length < COMMENT_PAGE_STEP) break
+      }
+      return rows
+    },
+    async repliesOfComment(parentId) {
+      const rows = []
+      for (let from = 0; from < POST_COMMENTS_SCAN_LIMIT; from += COMMENT_PAGE_STEP) {
+        const batch = ok('post_comments.select',
+          await db.from('post_comments').select('*').eq('parent_id', parentId).order('created_at', { ascending: true }).range(from, from + COMMENT_PAGE_STEP - 1))
+        rows.push(...batch)
+        if (batch.length < COMMENT_PAGE_STEP) break
+      }
+      return rows
+    },
+    async insertComment(row) {
+      ok('post_comments.insert', await db.from('post_comments').insert(row))
+    },
+    async updateComment(id, patch) {
+      ok('post_comments.update', await db.from('post_comments').update(patch).eq('id', id))
+    },
+    async deleteCommentRow(id) {
+      ok('post_comments.delete', await db.from('post_comments').delete().eq('id', id))
+    },
+    async deleteRepliesOf(parentId) {
+      ok('post_comments.delete', await db.from('post_comments').delete().eq('parent_id', parentId))
+    },
+    async deleteCommentsOfPost(postId) {
+      ok('post_comments.delete', await db.from('post_comments').delete().eq('post_id', postId))
+    },
+    async commentRawCount(postId) {
+      const result = await db.from('post_comments').select('id', { count: 'exact' }).eq('post_id', postId).limit(1)
+      ok('post_comments.select', result)
+      if (typeof result.count === 'number') return result.count
+      return (await store.commentsOfPost(postId)).length
+    },
+
+    // post_conversions（DATA §30）
+    insertConversion(row) {
+      return tryInsert('post_conversions', row, async () => {
+        const rows = ok('post_conversions.select', await db.from('post_conversions').select('signal_id').eq('signal_id', row.signal_id).limit(1))
+        return rows.length > 0
+      })
+    },
+    async conversionCount(postId) {
+      const result = await db.from('post_conversions').select('signal_id', { count: 'exact' }).eq('post_id', postId).limit(1)
+      ok('post_conversions.select', result)
+      if (typeof result.count === 'number') return result.count
+      return ok('post_conversions.select',
+        await db.from('post_conversions').select('signal_id').eq('post_id', postId).range(0, 99999)).length
+    },
+    async deleteConversionsOfPost(postId) {
+      ok('post_conversions.delete', await db.from('post_conversions').delete().eq('post_id', postId))
+    },
+
     // settings
     async setting(key) {
       return ok('settings.select', await db.from('settings').select('value').eq('key', key).limit(1))[0]?.value ?? null
@@ -633,6 +707,7 @@ function signalView(row, initiator, nowMs, stats = {}) {
     responseCount: stats.responseCount ?? countOf(row.response_count),
     myResponse: stats.myResponse ?? null,
     initiatorIsBuddy: stats.initiatorIsBuddy ?? false,
+    sourcePostId: stats.sourcePostId ?? null,
     expiresAt: isoOf(row.expires_at),
     endedAt,
     createdAt: isoOf(row.created_at),
@@ -990,14 +1065,14 @@ function postFields(body) {
   return { title: title === '' ? null : title, text, images, slice, cityId, placeId, searched, aspect: body.aspect }
 }
 
-/** 敏感词（DATA §25.1、§29.1）：标题、正文、地点依次检查，命中带对应 field */
+/** 敏感词（DATA §25.1、§29.1；code 3b L-1/L-3a）：标题、正文、地点依次检查，命中带对应 field */
 function checkPostSensitive(fields) {
-  const titleHit = fields.title === null ? null : containsSensitive(bareText(fields.title))
+  const titleHit = fields.title === null ? null : containsSensitive(sensitiveText(fields.title))
   if (titleHit) throw bad(`标题包含敏感词「${titleHit}」，请修改后重试`, 'title')
-  const textHit = containsSensitive(bareText(fields.text))
+  const textHit = containsSensitive(sensitiveText(fields.text))
   if (textHit) throw bad(`正文包含敏感词「${textHit}」，请修改后重试`, 'text')
   if (fields.searched) {
-    const placeHit = containsSensitive(bareText(fields.searched.name)) ?? containsSensitive(bareText(fields.searched.city))
+    const placeHit = containsSensitive(sensitiveText(fields.searched.name)) ?? containsSensitive(sensitiveText(fields.searched.city))
     if (placeHit) throw bad(`地点包含敏感词「${placeHit}」，请换一个`, 'place')
   }
 }
@@ -1044,9 +1119,35 @@ function postView(row, author, viewerId, mine) {
     isMine: row.author_id === viewerId,
     createdAt: isoOf(row.created_at),
     aspect: POST_ASPECTS.includes(row.aspect) ? row.aspect : POST_ASPECTS[0],
-    commentCount: 0,
-    signalCount: 0,
+    commentCount: mine.commentCount ?? countOf(row.comment_count),
+    signalCount: mine.signalCount ?? countOf(row.signal_count),
   }
+}
+
+// 评论游标与排序（与 src/data/store.ts §26.1 一致）
+const COMMENT_PAGE_INVALID = '分页参数不正确'
+const encodeCommentCursor = (row) => `${createdMsOf(row)}.${row.id}`
+function decodeCommentCursor(cursor) {
+  if (cursor === undefined || cursor === null) return null
+  if (typeof cursor !== 'string' || cursor.length > 100) throw bad(COMMENT_PAGE_INVALID)
+  const match = /^(\d{1,15})\.([\s\S]{1,64})$/.exec(cursor)
+  if (!match) throw bad(COMMENT_PAGE_INVALID)
+  return { ms: Number(match[1]), id: match[2] }
+}
+function commentPageLimit(raw, fallback) {
+  if (raw === undefined || raw === null || raw === '') return fallback
+  const n = Number(raw)
+  if (!Number.isFinite(n)) throw bad(COMMENT_PAGE_INVALID)
+  return Math.min(COMMENTS_LIMIT_MAX, Math.max(1, Math.floor(n)))
+}
+const compareTopComment = (a, b) => createdMsOf(b) - createdMsOf(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+const compareReplyComment = (a, b) => createdMsOf(a) - createdMsOf(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+function pageAfterComments(sorted, cursor, limit, compare) {
+  const start = cursor ? sorted.findIndex((row) => compare(row, { created_at: iso(cursor.ms), id: cursor.id }) > 0) : 0
+  if (start < 0) return { items: [], nextCursor: null }
+  const slice = sorted.slice(start, start + limit)
+  const nextCursor = start + limit < sorted.length && slice.length > 0 ? encodeCommentCursor(slice[slice.length - 1]) : null
+  return { items: slice, nextCursor }
 }
 
 // 列表顺序（与内存实现一致）：最新 = createdAt 降序、同刻按 id 升序；最热 = likeCount 降序，再按最新
@@ -1176,7 +1277,7 @@ export function application({
    * 先写后验（并发防绕过）：写入本次事件 → 重读 → over(events) 为真则删掉自己写的行并 429。
    * 返回 release()：调用方后续步骤失败时撤销本次计数。
    */
-  async function claim({ bucket, keys, watch = keys, cell, nowMs, over, keepOnOver = false }) {
+  async function claim({ bucket, keys, watch = keys, cell, nowMs, over, keepOnOver = false, field = LIMITS[bucket].field }) {
     const rows = keys.filter(Boolean).map((key) => ({ id: newUuid(randomBytes), bucket, key, cell, at: iso(nowMs) }))
     for (const row of rows) await store.insertRateEvent(row)
     let released = false
@@ -1201,7 +1302,7 @@ export function application({
       if (over(events)) {
         // origin 桶超限时保留自己的行：否则并发里先看到这行的请求会把它当成「已出现过的格」放行，而库里却无记录
         if (keepOnOver) released = true
-        throw tooMany(LIMITS[bucket].reason)
+        throw tooMany(LIMITS[bucket].reason, field)
       }
     } catch (error) {
       await release()
@@ -1534,16 +1635,21 @@ export function application({
         isoOf(b.row.created_at).localeCompare(isoOf(a.row.created_at)),
     )
     const top = hits.slice(0, NEARBY_LIMIT)
-    // 计数用信号上的缓存列；本人的回应一次按 visitor_id 查出再对照，不逐条查（DATA §17.5）
-    const [initiatorRows, myResponses] = await Promise.all([
+    // 计数用信号上的缓存列；本人的回应一次按 visitor_id 查出再对照，不逐条查（DATA §17.5）；原帖引用按查看者可见性折算（DATA §30）
+    const [initiatorRows, myResponses, visibleSources] = await Promise.all([
       store.visitorsByIds([...new Set(top.map((h) => h.row.visitor_id))]),
       top.length > 0 ? store.responsesOfVisitor(me.id) : [],
+      resolveSourcePostIds(me, top.map((h) => h.row), blocked),
     ])
     const initiators = new Map(initiatorRows.map((v) => [v.id, v]))
     const mine = new Map(myResponses.map((r) => [r.signal_id, r.status]))
     return json({
       items: top.map((h) => ({
-        ...signalView(h.row, initiators.get(h.row.visitor_id), nowMs, { myResponse: mine.get(h.row.id) ?? null, initiatorIsBuddy: h.buddy }),
+        ...signalView(h.row, initiators.get(h.row.visitor_id), nowMs, {
+          myResponse: mine.get(h.row.id) ?? null,
+          initiatorIsBuddy: h.buddy,
+          sourcePostId: h.row.source_post_id && visibleSources.has(h.row.source_post_id) ? h.row.source_post_id : null,
+        }),
         distanceBand: h.band,
       })),
     })
@@ -1584,6 +1690,12 @@ export function application({
     checkLatLng(body.lat, body.lng, 'place')
     if (!Number.isInteger(body.need) || body.need < 1 || body.need > 9) throw bad('还缺的人数需要是 1–9 的整数', 'need')
     if (!TTL_MINUTES.includes(body.ttlMinutes)) throw bad('有效期只能是 15/30/60/120 分钟', 'ttl')
+    // 原帖引用结构校验（DATA §27.1、§30）：不带 field；缺省/null/空串 → null；超长或非字符串 → 400
+    let sourcePostId = null
+    if (body.sourcePostId !== undefined && body.sourcePostId !== null) {
+      if (typeof body.sourcePostId !== 'string' || body.sourcePostId.length > SOURCE_POST_ID_MAX) throw postBad()
+      sourcePostId = body.sourcePostId === '' ? null : body.sourcePostId
+    }
 
     const nowMs = now()
     const visitorKey = visitorKeyOf(me)
@@ -1595,14 +1707,14 @@ export function application({
       bucket: 'emit', keys: [visitorKey, ipKey], cell: '', nowMs, over: (ev) => emitOver(ev, { nowMs, visitorKey, ipKey }),
     })
     try {
-      return await placeSignal(me, body, { note, placeLabel, nowMs })
+      return await placeSignal(me, body, { note, placeLabel, sourcePostId, nowMs })
     } catch (error) {
       await release() // 没发成功就不占发信号额度
       throw error
     }
   }
 
-  async function placeSignal(me, body, { note, placeLabel, nowMs }) {
+  async function placeSignal(me, body, { note, placeLabel, sourcePostId, nowMs }) {
     await reconcileSlots(me, nowMs)
 
     const signalId = newUuid(randomBytes)
@@ -1622,6 +1734,13 @@ export function application({
     }
     if (slotNo === 0) throw conflict(`最多同时进行 ${MAX_ACTIVE_SIGNALS} 条信号，先结束一条再发`, 'slice')
 
+    // 解析原帖可见性（DATA §27.1）：帖子不存在或对发起人不可见时照发、sourcePostId 为 null、不登记转换
+    let resolvedSourcePostId = null
+    if (sourcePostId && isUuid(sourcePostId)) {
+      const sourcePost = await visiblePostRow(me, sourcePostId)
+      if (sourcePost) resolvedSourcePostId = sourcePost.id
+    }
+
     const grid = snapIndex(body.lat, body.lng, SIGNAL_GRID_METERS)
     const row = {
       id: signalId,
@@ -1634,6 +1753,7 @@ export function application({
       lat_grid: grid.latIdx,
       lng_grid: grid.lngIdx,
       status: 'active',
+      source_post_id: resolvedSourcePostId,
       created_at: iso(nowMs),
       expires_at: expiresAt,
       ended_at: null,
@@ -1648,7 +1768,11 @@ export function application({
       }
       throw error
     }
-    return json(signalView(row, me, nowMs), 201)
+    if (resolvedSourcePostId) {
+      await store.insertConversion({ signal_id: row.id, post_id: resolvedSourcePostId, visitor_id: me.id, created_at: row.created_at })
+      await settleSignalCount(resolvedSourcePostId)
+    }
+    return json(signalView(row, me, nowMs, { sourcePostId: resolvedSourcePostId }), 201)
   }
 
   function requireSignalId(id) {
@@ -1681,19 +1805,29 @@ export function application({
     if (!mine && row.status === 'removed') throw notFound('信号不存在')
     // 非本人且双方有拉黑关系：与不存在不可区分（DATA §2.1）
     if (!mine && (await isBlockedPair(me.id, row.visitor_id))) throw notFound('信号不存在')
-    const [initiator, stats, buddy] = await Promise.all([
+    const [initiator, stats, buddy, visibleSources] = await Promise.all([
       mine ? me : store.visitorsByIds([row.visitor_id]).then((rows) => rows[0]),
       liveStats(row, mine ? null : me.id),
       mine ? null : store.buddyOf(me.id, row.visitor_id),
+      resolveSourcePostIds(me, [row]),
     ])
     await syncCounts(row, stats)
-    return json(signalView(row, initiator, nowMs, { ...stats, initiatorIsBuddy: buddy !== null }))
+    return json(signalView(row, initiator, nowMs, {
+      ...stats,
+      initiatorIsBuddy: buddy !== null,
+      sourcePostId: row.source_post_id && visibleSources.has(row.source_post_id) ? row.source_post_id : null,
+    }))
   }
 
   async function mySignals(me) {
     const nowMs = now()
     const rows = await store.signalsOfVisitor(me.id)
-    return json({ items: rows.map((row) => signalView(row, me, nowMs)) })
+    const visibleSources = await resolveSourcePostIds(me, rows)
+    return json({
+      items: rows.map((row) => signalView(row, me, nowMs, {
+        sourcePostId: row.source_post_id && visibleSources.has(row.source_post_id) ? row.source_post_id : null,
+      })),
+    })
   }
 
   // ---- 回应计数（DATA §17.3：缓存列只给列表用，权威值是回应表与占位表）
@@ -2059,11 +2193,11 @@ export function application({
   // ---- 举报与拉黑（DATA §2.1、§18.5、§18.6）
 
   /** 访客键计数桶：预判 → 先写后验；返回 release() */
-  async function claimVisitorBucket(bucket, exceeded, over, me, nowMs) {
+  async function claimVisitorBucket(bucket, exceeded, over, me, nowMs, field = LIMITS[bucket].field) {
     const visitorKey = visitorKeyOf(me)
     const events = await loadEvents(bucket, [visitorKey], LIMITS[bucket].windowMs, nowMs)
-    if (exceeded(events, { nowMs, visitorKey })) throw tooMany(LIMITS[bucket].reason)
-    return claim({ bucket, keys: [visitorKey], cell: '', nowMs, over: (ev) => over(ev, { nowMs, visitorKey }) })
+    if (exceeded(events, { nowMs, visitorKey })) throw tooMany(LIMITS[bucket].reason, field)
+    return claim({ bucket, keys: [visitorKey], cell: '', nowMs, field, over: (ev) => over(ev, { nowMs, visitorKey }) })
   }
 
   function reportOut(row) {
@@ -2100,10 +2234,11 @@ export function application({
   async function report(me, request) {
     const body = await readJson(request)
     const { targetType, targetId, reason } = body
-    if (targetType !== 'signal' && targetType !== 'visitor' && targetType !== 'post') throw bad('未知的举报目标类型')
+    if (targetType !== 'signal' && targetType !== 'visitor' && targetType !== 'post' && targetType !== 'comment') throw bad('未知的举报目标类型')
     if (typeof targetId !== 'string' || typeof reason !== 'string') throw bad('请求内容无效')
     if ([...reason].length > REPORT_REASON_MAX) throw bad(`举报理由不能超过 ${REPORT_REASON_MAX} 字`)
     if (targetType === 'post') return reportPost(me, targetId, reason)
+    if (targetType === 'comment') return reportComment(me, targetId, reason)
     const target =
       targetType === 'signal'
         ? isUuid(targetId) ? await store.signalById(targetId) : null
@@ -2291,22 +2426,116 @@ export function application({
     return blockedPair || reported ? null : row
   }
 
-  /** 单条视图：本人的同感与收藏按 (帖子, 本人, 类) 单查；likeCount 给出时用它（权威值），否则用缓存列 */
-  async function singlePostView(me, row, likeCount) {
-    const [author, liked, favorited] = await Promise.all([
+  /**
+   * 信号的原帖引用按查看者可见性折算（DATA §27.1、§30；code 3c L-4）：
+   * 批次里没有任何带引用的信号时 0 次查库；有引用时批量读原帖，只对非本人且未自动隐藏、未拉黑的原帖查本人举报记录。
+   */
+  async function resolveSourcePostIds(me, signalRows, existingBlocked) {
+    const ids = [...new Set(signalRows.map((r) => r.source_post_id).filter((id) => typeof id === 'string' && isUuid(id)))]
+    if (ids.length === 0) return new Set()
+    const [posts, blocked] = await Promise.all([
+      store.postsByIds(ids),
+      existingBlocked ? Promise.resolve(existingBlocked) : blockedPeers(me.id),
+    ])
+    const candidates = []
+    const visible = new Set()
+    for (const post of posts) {
+      if (post.author_id === me.id) {
+        visible.add(post.id)
+      } else if (post.auto_hidden !== true && !blocked.has(post.author_id)) {
+        candidates.push(post)
+      }
+    }
+    if (candidates.length > 0) {
+      const checks = await Promise.all(candidates.map((p) => store.reportOf(me.id, 'post', p.id)))
+      candidates.forEach((p, i) => {
+        if (!checks[i]) visible.add(p.id)
+      })
+    }
+    return visible
+  }
+
+  /** 查看者的评论可见性上下文（拉黑 + 本人举报过的评论 id） */
+  async function commentViewer(me, existingBlocked) {
+    const [blocked, reported] = await Promise.all([
+      existingBlocked ? Promise.resolve(existingBlocked) : blockedPeers(me.id),
+      store.reportsOfVisitorOn(me.id, 'comment'),
+    ])
+    return { me, blocked, hidden: new Set(reported.map((r) => r.target_id)) }
+  }
+
+  /** 帖子已确认对查看者可见时，过滤该帖对查看者可见的全部评论（与 src/data/store.ts §26.1 同口径） */
+  function visibleCommentsOnPost(rows, ctx) {
+    const byId = new Map(rows.map((r) => [r.id, r]))
+    const ownVisible = (row) => {
+      if (row.author_id === ctx.me.id) return true
+      if (ctx.blocked.has(row.author_id) || ctx.hidden.has(row.id)) return false
+      return row.auto_hidden !== true
+    }
+    const visible = []
+    for (const row of rows) {
+      if (row.parent_id !== null) {
+        const parent = byId.get(row.parent_id)
+        if (!parent || parent.post_id !== row.post_id || parent.parent_id !== null) continue
+        if (!ownVisible(parent)) continue
+      }
+      if (ownVisible(row)) visible.push(row)
+    }
+    return visible
+  }
+
+  /** 按查看者可见性计算一批帖子的评论数：comment_count 为 0 的帖子 0 次查库，其余按批读评论后按查看者过滤 */
+  async function commentCountsForPosts(me, rows, existingBlocked) {
+    const active = rows.filter((r) => countOf(r.comment_count) > 0)
+    const counts = new Map()
+    if (active.length === 0) return counts
+    const ctx = await commentViewer(me, existingBlocked)
+    for (let i = 0; i < active.length; i += 10) {
+      const batch = active.slice(i, i + 10)
+      const lists = await Promise.all(batch.map((p) => store.commentsOfPost(p.id)))
+      batch.forEach((p, idx) => {
+        counts.set(p.id, visibleCommentsOnPost(lists[idx], ctx).length)
+      })
+    }
+    return counts
+  }
+
+  /** 单条视图：本人的同感与收藏按 (帖子, 本人, 类) 单查；likeCount/commentCount/signalCount 给出时用权威值 */
+  async function singlePostView(me, row, stats = {}) {
+    const [author, liked, favorited, commentCount] = await Promise.all([
       row.author_id === me.id ? me : store.visitorsByIds([row.author_id]).then((rows) => rows[0]),
       store.markOf(row.id, me.id, 'liked'),
       store.markOf(row.id, me.id, 'favorited'),
+      stats.commentCount !== undefined
+        ? Promise.resolve(stats.commentCount)
+        : countOf(row.comment_count) > 0
+          ? Promise.all([store.commentsOfPost(row.id), commentViewer(me)]).then(([rows, ctx]) => visibleCommentsOnPost(rows, ctx).length)
+          : Promise.resolve(0),
     ])
-    const counted = likeCount === undefined ? row : { ...row, like_count: likeCount }
-    return postView(counted, author, me.id, { liked: liked !== null, favorited: favorited !== null })
+    const counted = stats.likeCount === undefined ? row : { ...row, like_count: stats.likeCount }
+    return postView(counted, author, me.id, {
+      liked: liked !== null,
+      favorited: favorited !== null,
+      commentCount,
+      signalCount: stats.signalCount,
+    })
   }
 
-  /** 一页帖子的视图：作者整批读，同感与收藏用 postViewer 里本人的最近记录 */
+  /** 一页帖子的视图：作者整批读，同感与收藏用 postViewer 里本人的最近记录，评论数按查看者可见性算 */
   async function postViews(me, rows, ctx) {
-    const authors = new Map((await store.visitorsByIds(rows.map((r) => r.author_id).filter((id) => id !== me.id))).map((v) => [v.id, v]))
+    const [authorRows, commentCounts] = await Promise.all([
+      store.visitorsByIds(rows.map((r) => r.author_id).filter((id) => id !== me.id)),
+      commentCountsForPosts(me, rows, ctx.blocked),
+    ])
+    const authors = new Map(authorRows.map((v) => [v.id, v]))
     authors.set(me.id, me)
-    return rows.map((row) => postView(row, authors.get(row.author_id), me.id, { liked: ctx.liked.has(row.id), favorited: ctx.favorited.has(row.id) }))
+    return rows.map((row) =>
+      postView(row, authors.get(row.author_id), me.id, {
+        liked: ctx.liked.has(row.id),
+        favorited: ctx.favorited.has(row.id),
+        commentCount: commentCounts.get(row.id) ?? 0,
+      }),
+    )
   }
 
   /**
@@ -2325,18 +2554,52 @@ export function application({
     return count
   }
 
+  /** 帖子评论总数缓存（未删行数，用于列表跳过 0 评论帖的查库；读详情与评论列表始终走权威行） */
+  async function settleCommentCount(postId) {
+    let count = await store.commentRawCount(postId)
+    for (let round = 0; round < LIKE_SETTLE_ROUNDS; round += 1) {
+      await store.updatePost(postId, { comment_count: count })
+      const again = await store.commentRawCount(postId)
+      if (again === count) return count
+      count = again
+    }
+    return count
+  }
+
+  /** 转信号计数缓存（权威值是 post_conversions 行数，DATA §30） */
+  async function settleSignalCount(postId) {
+    let count = await store.conversionCount(postId)
+    for (let round = 0; round < LIKE_SETTLE_ROUNDS; round += 1) {
+      await store.updatePost(postId, { signal_count: count })
+      const again = await store.conversionCount(postId)
+      if (again === count) return count
+      count = again
+    }
+    return count
+  }
+
   async function getPost(me, id) {
     const row = await visiblePostRow(me, id)
     if (!row) throw notFound(MSG.postNotFound)
-    const count = await store.likeCount(row.id)
-    if (count !== likesOf(row)) {
+    const [likeCount, signalCount, allComments, cCtx] = await Promise.all([
+      store.likeCount(row.id),
+      store.conversionCount(row.id),
+      store.commentsOfPost(row.id),
+      commentViewer(me),
+    ])
+    const patch = {}
+    if (likeCount !== likesOf(row)) patch.like_count = likeCount
+    if (signalCount !== countOf(row.signal_count)) patch.signal_count = signalCount
+    if (allComments.length !== countOf(row.comment_count)) patch.comment_count = allComments.length
+    if (Object.keys(patch).length > 0) {
       try {
-        await store.updatePost(row.id, { like_count: count })
+        await store.updatePost(row.id, patch)
       } catch {
         // 只是缓存，下次再纠正
       }
     }
-    return json(await singlePostView(me, row, count))
+    const commentCount = visibleCommentsOnPost(allComments, cCtx).length
+    return json(await singlePostView(me, row, { likeCount, commentCount, signalCount }))
   }
 
   async function listPosts(me, request) {
@@ -2416,6 +2679,8 @@ export function application({
       place_city: fields.searched?.city ?? null,
       aspect,
       like_count: 0,
+      comment_count: 0,
+      signal_count: 0,
       auto_hidden: false,
       created_at: iso(nowMs),
     }
@@ -2448,17 +2713,31 @@ export function application({
         // 帖子已在；claimed 的图由顺手清理补成 attached
       }
     }
-    return json(postView(row, me, me.id, { liked: false, favorited: false }), 201)
+    return json(postView(row, me, me.id, { liked: false, favorited: false, commentCount: 0, signalCount: 0 }), 201)
   }
 
-  /** 删帖（DATA §29.3）：先让图片读不到，再删帖子行，最后删图片、同感收藏与举报；中途失败留下的 deleting 图由顺手清理删掉 */
+  /** 分批删评论举报（每批 10 条），避免热门帖删帖/删楼时并发打爆连接池 */
+  async function deleteCommentReports(commentIds) {
+    for (let i = 0; i < commentIds.length; i += 10) {
+      await Promise.all(commentIds.slice(i, i + 10).map((id) => store.deleteReportsOn('comment', id)))
+    }
+  }
+
+  /** 删帖（DATA §29.3、§30）：先让图片读不到，再删帖子行，最后删图片、同感收藏、评论与举报、转信号记录 */
   async function deletePost(me, id) {
     const row = isUuid(id) ? await store.postById(id) : null
     if (!row || row.author_id !== me.id) throw notFound(MSG.postNotFound)
     await store.markImagesOfPost(row.id, { status: 'deleting' })
+    const postComments = await store.commentsOfPost(row.id)
     await store.deletePostRow(row.id)
     for (const image of await store.imagesOfPost(row.id)) await dropImage(image.id)
-    await Promise.all([store.deleteMarksOfPost(row.id), store.deleteReportsOn('post', row.id)])
+    await Promise.all([
+      store.deleteMarksOfPost(row.id),
+      store.deleteReportsOn('post', row.id),
+      store.deleteCommentsOfPost(row.id),
+      store.deleteConversionsOfPost(row.id),
+    ])
+    if (postComments.length > 0) await deleteCommentReports(postComments.map((c) => c.id))
     return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
   }
 
@@ -2484,7 +2763,7 @@ export function application({
       }
     }
     const likeCount = kind === 'liked' ? await settleLikeCount(row.id) : undefined
-    return json(await singlePostView(me, row, likeCount))
+    return json(await singlePostView(me, row, { likeCount }))
   }
 
   /** GET /api/me/marks/:kind：本人点过的帖子，按点的时刻降序，只含此刻可见的；带上 at 供适配器与本机演示帖合并 */
@@ -2540,6 +2819,247 @@ export function application({
     }
     await autoHidePost(row)
     return json(reportOut(out), inserted ? 201 : 200)
+  }
+
+  // ---- 站点评论与回复（DATA §26、§30）
+
+  function commentViewOut(row, authors, replyToMap, viewerId) {
+    const replyToAuthorId = replyToMap.get(row.id) ?? null
+    return {
+      id: row.id,
+      postId: row.post_id,
+      parentId: row.parent_id ?? null,
+      replyTo: replyToAuthorId ? visitorPublicOr(authors.get(replyToAuthorId), replyToAuthorId) : null,
+      author: visitorPublicOr(authors.get(row.author_id), row.author_id),
+      text: row.text,
+      isDemo: false,
+      isMine: row.author_id === viewerId,
+      createdAt: isoOf(row.created_at),
+    }
+  }
+
+  /** 计算可见评论集合里每条回复的 replyTo 作者 id：目标须是同组可见回复，否则 null（不透出看不到的人） */
+  function buildReplyToMap(visibleRows) {
+    const byId = new Map(visibleRows.map((r) => [r.id, r]))
+    const out = new Map()
+    for (const row of visibleRows) {
+      if (row.parent_id === null || !row.reply_to_id) continue
+      const target = byId.get(row.reply_to_id)
+      if (target && target.parent_id === row.parent_id && target.post_id === row.post_id) {
+        out.set(row.id, target.author_id)
+      }
+    }
+    return out
+  }
+
+  /** 判断单条评论对查看者是否可见（需同时满足帖子可见、父评论可见与本条可见） */
+  async function isCommentVisibleTo(row, me) {
+    const post = await visiblePostRow(me, row.post_id)
+    if (!post) return false
+    const ctx = await commentViewer(me)
+    const ownVisible = (c) =>
+      c.author_id === me.id || (!ctx.blocked.has(c.author_id) && !ctx.hidden.has(c.id) && c.auto_hidden !== true)
+    if (row.parent_id !== null) {
+      const parent = await store.commentById(row.parent_id)
+      if (!parent || parent.post_id !== row.post_id || parent.parent_id !== null || !ownVisible(parent)) return false
+    }
+    return ownVisible(row)
+  }
+
+  async function autoHideComment(row) {
+    if (row.auto_hidden === true) return
+    const reporters = new Set((await store.reportersOf('comment', row.id)).map((r) => r.reporter_id))
+    if (reporters.size >= COMMENT_AUTO_HIDE_REPORTS) await store.updateComment(row.id, { auto_hidden: true })
+  }
+
+  /** 举报评论（DATA §26.1）：不存在 → 已举报返回原记录 → 不可见 → 自己的评论 */
+  async function reportComment(me, targetId, reason) {
+    const row = isUuid(targetId) ? await store.commentById(targetId) : null
+    if (!row) throw notFound('举报目标不存在')
+    const existing = await store.reportOf(me.id, 'comment', row.id)
+    if (existing) {
+      await autoHideComment(row)
+      return json(reportOut(existing))
+    }
+    if (!(await isCommentVisibleTo(row, me))) throw notFound('举报目标不存在')
+    if (row.author_id === me.id) throw forbidden('不能举报自己的评论')
+    const nowMs = now()
+    const release = await claimVisitorBucket('report', reportExceeded, reportOver, me, nowMs)
+    const report = { id: newUuid(randomBytes), reporter_id: me.id, target_type: 'comment', target_id: row.id, reason, created_at: iso(nowMs) }
+    let inserted
+    try {
+      inserted = await store.insertReport(report)
+    } catch (error) {
+      await release()
+      throw error
+    }
+    let out = report
+    if (!inserted) {
+      await release()
+      out = (await store.reportOf(me.id, 'comment', row.id)) ?? report
+    }
+    await autoHideComment(row)
+    return json(reportOut(out), inserted ? 201 : 200)
+  }
+
+  /** POST /api/posts/:id/comments（DATA §26.1、§30） */
+  async function createComment(me, postId, request) {
+    const body = await readJson(request)
+    const post = await visiblePostRow(me, postId)
+    if (!post) throw notFound(MSG.postNotFound)
+    let parentId = null
+    let replyToId = null
+    let replyToAuthor = null
+    if (body.replyToId !== undefined && body.replyToId !== null) {
+      const target = typeof body.replyToId === 'string' && isUuid(body.replyToId) ? await store.commentById(body.replyToId) : null
+      if (!target || target.post_id !== post.id || !(await isCommentVisibleTo(target, me))) throw notFound('评论不存在')
+      parentId = target.parent_id ?? target.id
+      replyToId = target.id
+      // 只有回复某条回复时才返回 replyTo（DATA §26.1）
+      if (target.parent_id !== null) {
+        replyToAuthor = target.author_id === me.id ? me : (await store.visitorsByIds([target.author_id]))[0] ?? null
+      }
+    }
+    const { text, length } = normalizeCommentText(body.text)
+    if (length === 0) throw bad('评论不能为空', 'comment')
+    if (length > COMMENT_TEXT_MAX) throw bad(`最多 ${COMMENT_TEXT_MAX} 字`, 'comment')
+    const hit = containsSensitive(sensitiveText(text))
+    if (hit) throw bad(`评论包含敏感词「${hit}」，请修改后重试`, 'comment')
+
+    const nowMs = now()
+    const release = await claimVisitorBucket('comment', commentExceeded, commentOver, me, nowMs, 'comment')
+    const row = {
+      id: newUuid(randomBytes),
+      post_id: post.id,
+      author_id: me.id,
+      parent_id: parentId,
+      reply_to_id: replyToId,
+      text,
+      auto_hidden: false,
+      created_at: iso(nowMs),
+    }
+    try {
+      await store.insertComment(row)
+    } catch (error) {
+      await release()
+      throw error
+    }
+    // 并发保护：回复写入期间父评论或帖子已被删时立刻清理，不留孤儿行也不占频控名额
+    if (parentId !== null && !(await store.commentById(parentId))) {
+      await store.deleteCommentRow(row.id)
+      await release()
+      throw notFound('评论不存在')
+    }
+    await settleCommentCount(post.id)
+    const authors = new Map([[me.id, me]])
+    const replyToMap = new Map()
+    if (replyToAuthor) {
+      authors.set(replyToAuthor.id, replyToAuthor)
+      replyToMap.set(row.id, replyToAuthor.id)
+    } else if (parentId !== null && replyToId && replyToId !== parentId) {
+      // 目标作者查不到时用占位
+      const target = await store.commentById(replyToId)
+      if (target) replyToMap.set(row.id, target.author_id)
+    }
+    return json(commentViewOut(row, authors, replyToMap, me.id), 201)
+  }
+
+  /** DELETE /api/comments/:id（DATA §26.1、§30）：只能删自己的，删一级评论连带删其下全部回复与举报 */
+  async function deleteComment(me, id) {
+    const row = isUuid(id) ? await store.commentById(id) : null
+    if (!row || (row.author_id !== me.id && !(await isCommentVisibleTo(row, me)))) {
+      throw notFound('评论不存在')
+    }
+    if (row.author_id !== me.id) throw forbidden('只能删除自己的评论')
+    const replies = row.parent_id === null ? await store.repliesOfComment(row.id) : []
+    await store.deleteCommentRow(row.id)
+    await Promise.all([
+      store.deleteReportsOn('comment', row.id),
+      ...(row.parent_id === null ? [store.deleteRepliesOf(row.id)] : []),
+    ])
+    if (replies.length > 0) await deleteCommentReports(replies.map((r) => r.id))
+    await settleCommentCount(row.post_id)
+    return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
+  }
+
+  /** GET /api/posts/:id/comments（DATA §26.1、§30） */
+  async function listComments(me, postId, request) {
+    const post = await visiblePostRow(me, postId)
+    if (!post) throw notFound(MSG.postNotFound)
+    const params = new URL(request.url).searchParams
+    const cursor = decodeCommentCursor(params.get('cursor'))
+    const limit = commentPageLimit(params.get('limit'), COMMENTS_PAGE_SIZE)
+    const [allRows, ctx] = await Promise.all([store.commentsOfPost(post.id), commentViewer(me)])
+    if (allRows.length !== countOf(post.comment_count)) {
+      try {
+        await store.updatePost(post.id, { comment_count: allRows.length })
+      } catch {
+        // 缓存纠正失败不影响返回
+      }
+    }
+    const visible = visibleCommentsOnPost(allRows, ctx)
+    const replyToMap = buildReplyToMap(visible)
+    const tops = []
+    const repliesByParent = new Map()
+    for (const row of visible) {
+      if (row.parent_id === null) {
+        tops.push(row)
+        continue
+      }
+      const list = repliesByParent.get(row.parent_id)
+      if (list) list.push(row)
+      else repliesByParent.set(row.parent_id, [row])
+    }
+    tops.sort(compareTopComment)
+    const page = pageAfterComments(tops, cursor, limit, compareTopComment)
+    const neededVisitors = new Set()
+    const previews = page.items.map((top) => {
+      neededVisitors.add(top.author_id)
+      const replies = (repliesByParent.get(top.id) ?? []).sort(compareReplyComment)
+      const preview = replies.slice(0, COMMENT_REPLIES_PREVIEW)
+      for (const r of preview) {
+        neededVisitors.add(r.author_id)
+        const targetAuthor = replyToMap.get(r.id)
+        if (targetAuthor) neededVisitors.add(targetAuthor)
+      }
+      return { top, preview, replyCount: replies.length }
+    })
+    neededVisitors.delete(me.id)
+    const authors = new Map((await store.visitorsByIds([...neededVisitors])).map((v) => [v.id, v]))
+    authors.set(me.id, me)
+    const threads = previews.map(({ top, preview, replyCount }) => ({
+      comment: commentViewOut(top, authors, replyToMap, me.id),
+      replies: preview.map((r) => commentViewOut(r, authors, replyToMap, me.id)),
+      replyCount,
+    }))
+    return json({ threads, nextCursor: page.nextCursor, total: visible.length })
+  }
+
+  /** GET /api/comments/:id/replies（DATA §26.1、§30） */
+  async function listReplies(me, commentId, request) {
+    const top = isUuid(commentId) ? await store.commentById(commentId) : null
+    if (!top || top.parent_id !== null || !(await isCommentVisibleTo(top, me))) throw notFound('评论不存在')
+    const params = new URL(request.url).searchParams
+    const cursor = decodeCommentCursor(params.get('cursor'))
+    const limit = commentPageLimit(params.get('limit'), REPLIES_PAGE_SIZE)
+    const [rawReplies, ctx] = await Promise.all([store.repliesOfComment(top.id), commentViewer(me)])
+    const visibleAll = visibleCommentsOnPost([top, ...rawReplies], ctx).filter((r) => r.parent_id === top.id)
+    const replyToMap = buildReplyToMap(visibleAll)
+    visibleAll.sort(compareReplyComment)
+    const page = pageAfterComments(visibleAll, cursor, limit, compareReplyComment)
+    const neededVisitors = new Set()
+    for (const r of page.items) {
+      neededVisitors.add(r.author_id)
+      const targetAuthor = replyToMap.get(r.id)
+      if (targetAuthor) neededVisitors.add(targetAuthor)
+    }
+    neededVisitors.delete(me.id)
+    const authors = new Map((await store.visitorsByIds([...neededVisitors])).map((v) => [v.id, v]))
+    authors.set(me.id, me)
+    return json({
+      replies: page.items.map((r) => commentViewOut(r, authors, replyToMap, me.id)),
+      nextCursor: page.nextCursor,
+    })
   }
 
   // ---- 帖子图片（DATA §29.3）
@@ -2730,7 +3250,7 @@ export function application({
     return false
   }
 
-  /** 广场帖子、同感收藏、图片上传（M3.5-4b）；GET /post-images/:id 不要身份，在 dispatch 里单独分派 */
+  /** 广场帖子、同感收藏、图片上传、评论与回复（M3.5-4b、4c）；GET /post-images/:id 不要身份，在 dispatch 里单独分派 */
   function isPostRoute(method, parts) {
     const [a, b, c] = parts
     const n = parts.length
@@ -2738,6 +3258,9 @@ export function application({
     if (a === 'posts' && b === 'list' && n === 2) return method === 'POST'
     if (a === 'posts' && b && b !== 'list' && n === 2) return method === 'GET' || method === 'DELETE'
     if (a === 'posts' && b && (c === 'like' || c === 'favorite') && n === 3) return method === 'POST'
+    if (a === 'posts' && b && c === 'comments' && n === 3) return method === 'GET' || method === 'POST'
+    if (a === 'comments' && b && n === 2) return method === 'DELETE'
+    if (a === 'comments' && b && c === 'replies' && n === 3) return method === 'GET'
     if (a === 'me' && b === 'marks' && (c === 'liked' || c === 'favorited') && n === 3) return method === 'GET'
     if (a === 'post-images' && n === 1) return method === 'POST'
     return false
@@ -2782,7 +3305,12 @@ export function application({
       if (b === 'list') return listPosts(me, request)
       if (c === 'like') return setPostMark(me, b, request, 'liked')
       if (c === 'favorite') return setPostMark(me, b, request, 'favorited')
+      if (c === 'comments') return method === 'POST' ? createComment(me, b, request) : listComments(me, b, request)
       return method === 'DELETE' ? deletePost(me, b) : getPost(me, b)
+    }
+    if (a === 'comments') {
+      if (c === 'replies') return listReplies(me, b, request)
+      return deleteComment(me, b)
     }
     if (a === 'me' && b === 'marks') return listMarked(me, c)
     if (a === 'post-images') return uploadImage(me, request)

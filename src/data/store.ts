@@ -845,12 +845,17 @@ function normalizeVideo(raw: unknown): PostVideo {
  * 只在判空与敏感词检查时按去掉后的文本算
  */
 const STRIPPED_CHARS =
-  /\u034F|[\u00AD\u061C\u115F\u1160\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u3164\uFEFF\uFFA0\u{E0000}-\u{E001F}]/gu
+  /\u034F|\u17B4|\u17B5|[\u00AD\u061C\u115F\u1160\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u2800\u3164\uFEFF\uFFA0\u{E0000}-\u{E001F}]/gu
 const EMOJI_GLUE = /\u200D|[\uFE00-\uFE0F]|[\u{E0020}-\u{E007F}]/gu
 
-/** 判空与敏感词检查用的文本：再去掉 EMOJI_GLUE */
+/** 判空用的文本：再去掉 EMOJI_GLUE */
 function bareText(text: string): string {
   return text.replace(EMOJI_GLUE, '')
+}
+
+/** 敏感词检查用的文本（code 3b L-1 / L-3a）：先去掉不可见与表情连接符，再去空白、格式控制与组合附标，防止拆字绕过 */
+function sensitiveText(text: string): string {
+  return bareText(text.replace(STRIPPED_CHARS, '')).replace(/(?:\s|\p{Cf}|\p{Mn})+/gu, '')
 }
 
 export interface NormalizedPostText {
@@ -958,7 +963,10 @@ export function signalDraftFromPost(post: Pick<PostView, 'title' | 'text' | 'sli
   const source = typeof post === 'object' && post !== null ? post : ({} as Partial<PostView>)
   const isBlank = (value: string): boolean => bareText(value).trim() === ''
   const collapse = (value: string): string => value.replace(/\s+/g, ' ').trim()
-  const clean = (value: unknown): string => (typeof value === 'string' ? value.replace(STRIPPED_CHARS, '') : '')
+  // 去掉不可见字符与 C0/C1 控制字符（保留 \t\r\n 与 U+0085 供切行与折空白，code 3c L-1）
+  // eslint-disable-next-line no-control-regex
+  const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u0084\u0086-\u009F]/g
+  const clean = (value: unknown): string => (typeof value === 'string' ? value.replace(STRIPPED_CHARS, '').replace(CONTROL_CHARS, '') : '')
   let line = collapse(clean(source.title))
   if (isBlank(line)) {
     line = ''
@@ -2332,12 +2340,12 @@ export function createMemoryStore(
       // 校验顺序（DATA §25.1）：访客 → 结构 → 敏感词 → 频控
       requirePostVisitor(visitorId)
       const fields = normalizePost(input)
-      const titleHit = fields.title === null ? null : containsSensitive(bareText(fields.title))
+      const titleHit = fields.title === null ? null : containsSensitive(sensitiveText(fields.title))
       if (titleHit) throw new DataError(`标题包含敏感词「${titleHit}」，请修改后重试`, 'invalid_input', 'title')
-      const textHit = containsSensitive(bareText(fields.text))
+      const textHit = containsSensitive(sensitiveText(fields.text))
       if (textHit) throw new DataError(`正文包含敏感词「${textHit}」，请修改后重试`, 'invalid_input', 'text')
       if (fields.placeName !== null) {
-        const placeHit = containsSensitive(bareText(fields.placeName)) ?? containsSensitive(bareText(fields.placeCity ?? ''))
+        const placeHit = containsSensitive(sensitiveText(fields.placeName)) ?? containsSensitive(sensitiveText(fields.placeCity ?? ''))
         if (placeHit) throw new DataError(`地点包含敏感词「${placeHit}」，请换一个`, 'invalid_input', 'place')
       }
       // 按该访客现存帖子数（含恢复出来的），刷新后仍然生效
@@ -2466,7 +2474,7 @@ export function createMemoryStore(
       const { text, length } = normalizeCommentText(input.text)
       if (length === 0) throw new DataError('评论不能为空', 'invalid_input', 'comment')
       if (length > COMMENT_TEXT_MAX) throw new DataError(`最多 ${COMMENT_TEXT_MAX} 字`, 'invalid_input', 'comment')
-      const hit = containsSensitive(bareText(text))
+      const hit = containsSensitive(sensitiveText(text))
       if (hit) throw new DataError(`评论包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'comment')
       const nowMs = now()
       if (

@@ -10,6 +10,9 @@ import {
   normalizeSourcePostId,
   type BuddyState,
   type BuddyView,
+  type CommentPage,
+  type CommentThread,
+  type CommentView,
   type CreatePostInput,
   type DataErrorField,
   type EnsureVisitorInput,
@@ -18,9 +21,11 @@ import {
   type MeetRoomSnapshot,
   type MeetRoomView,
   type NearbySignal,
+  type PageOptions,
   type PlaceHit,
   type PostImage,
   type PostView,
+  type ReplyPage,
   type Response as SignalResponse,
   type SearchedPlace,
   type StoredPostMarks,
@@ -52,6 +57,8 @@ export interface SiteApiOptions {
    * 不给时演示帖排在站点帖之后
    */
   demoPostMarks?: (visitorId: string) => StoredPostMarks
+  /** 识别已恢复到本机的演示帖评论，避免刷新后删除/举报/展开演示帖评论误发往站点（DATA §30） */
+  hasDemoComment?: (visitorId: string, commentId: string) => boolean
 }
 
 const SIGNAL_GRID_METERS = 200
@@ -64,7 +71,6 @@ const REASON = {
   badLocation: '定位坐标无效，请重新定位或手动选择地标',
   roomNotFound: '接头房间不存在',
   postInvalid: '内容有误，换一个再试',
-  commentsLater: '这条帖子的评论稍后开放',
 }
 
 /** 站点图片引用的规范前缀（DATA §29.1） */
@@ -105,7 +111,7 @@ function errorBodyOf(parsed: unknown): ErrorBody | null {
 /** 按状态码与响应体还原 DataError（DATA §13.1 映射表） */
 function errorFromResponse(status: number, parsed: unknown): DataError {
   const body = errorBodyOf(parsed)
-  if (status === 429) return new DataError(body?.reason ?? REASON.rateLimited, 'rate_limited')
+  if (status === 429) return new DataError(body?.reason ?? REASON.rateLimited, 'rate_limited', body?.field)
   // 非约定形状（平台网关页、HTML 错误页等）不当成身份失效，免得反复清身份
   if (!body) return new DataError(REASON.network, 'network')
   if (status === 401) return new DataError(body.reason, 'unauthorized')
@@ -133,9 +139,10 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
   // 不以 options 为 this 调用：浏览器的 fetch 绑到别的对象上会抛 Illegal invocation
   const doFetch: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
 
-  /** 演示信号上产生的回应、房间留在本机，按 id 记下以便后续按 id 路由回 demo */
+  /** 演示信号上产生的回应、房间、演示帖评论留在本机，按 id 记下以便后续按 id 路由回 demo */
   const demoResponseIds = new Set<string>()
   const demoRoomIds = new Set<string>()
+  const demoCommentIds = new Set<string>()
   /** 本次会话里站点确认存在、且该访客可见的房间（按访客区分）；消息正文只发往这些房间（DATA §17.6，负责人 2026-11-13） */
   const siteRoomIds = new Set<string>()
   const siteRoomKey = (visitorId: string, roomId: string): string => `${visitorId}:${roomId}`
@@ -249,19 +256,52 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
 
   /** 举报、拉黑的目标是演示数据：id 以 demo- 开头（演示数据生成的 id），或在本机演示库里（DATA §17.6） */
   const looksDemo = (id: unknown): boolean => typeof id === 'string' && id.startsWith('demo-')
+  const isDemoComment = (visitorId: string, commentId: unknown): boolean =>
+    typeof commentId === 'string' &&
+    (looksDemo(commentId) || demoCommentIds.has(commentId) || Boolean(options.hasDemoComment?.(visitorId, commentId)))
 
   /** 站点访客都是真实访客：isDemo 恒为 false，站点表不存这一列（DATA §16.2） */
   const realVisitor = <T extends VisitorPublic>(visitor: T): T => ({ ...visitor, isDemo: false })
 
   /**
-   * 站点返回的信号已带 myResponse、remaining、responseCount、initiatorIsBuddy（DATA §17.5、§18.6）；发起人强制 isDemo: false。
-   * 站点信号不带引用（DATA §27.4，M3.5-4c 前）：sourcePostId 一律 null，站点返回什么都不认
+   * 站点返回的信号已带 myResponse、remaining、responseCount、initiatorIsBuddy、sourcePostId（DATA §17.5、§18.6、§30）；
+   * 发起人强制 isDemo: false
    */
   const fromSite = <T extends SignalView>(signal: T): T => ({
     ...signal,
     initiator: realVisitor(signal.initiator),
-    sourcePostId: null,
+    sourcePostId: typeof signal.sourcePostId === 'string' ? signal.sourcePostId : null,
   })
+
+  /** 站点评论视图：作者与 replyTo 强制 isDemo: false */
+  const fromSiteComment = (comment: CommentView): CommentView => ({
+    ...comment,
+    author: realVisitor(comment.author),
+    replyTo: comment.replyTo ? realVisitor(comment.replyTo) : null,
+    isDemo: false,
+  })
+
+  const fromSiteThread = (thread: CommentThread): CommentThread => ({
+    comment: fromSiteComment(thread.comment),
+    replies: (Array.isArray(thread.replies) ? thread.replies : []).map(fromSiteComment),
+    replyCount: typeof thread.replyCount === 'number' ? thread.replyCount : 0,
+  })
+
+  /** 评论/回复分页参数拼成查询串；类型不对与内存实现同口径报 invalid_input「分页参数不正确」 */
+  function commentPageQuery(pageOptions?: PageOptions): string {
+    const opts = typeof pageOptions === 'object' && pageOptions !== null ? pageOptions : {}
+    const params = new URLSearchParams()
+    if (opts.cursor !== undefined && opts.cursor !== null) {
+      if (typeof opts.cursor !== 'string') throw new DataError('分页参数不正确', 'invalid_input')
+      params.set('cursor', opts.cursor)
+    }
+    if (opts.limit !== undefined && opts.limit !== null) {
+      if (typeof opts.limit !== 'number' || !Number.isFinite(opts.limit)) throw new DataError('分页参数不正确', 'invalid_input')
+      params.set('limit', String(Math.floor(opts.limit)))
+    }
+    const qs = params.toString()
+    return qs ? `?${qs}` : ''
+  }
 
   /**
    * 站点图片的显示地址（DATA §29.5，负责人 2026-11-22 定）：库里与站点响应里的 ref 是规范形式 '/api/post-images/<uuid>'，
@@ -276,15 +316,15 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       ? `${SITE_IMAGE_PREFIX}${ref.slice(imageSrcPrefix.length)}`
       : ref
 
-  /** 站点帖子：作者是真实访客；视频、评论数、转信号计数本轮站点不支持（M3.5-4c），恒为 null / 0 */
+  /** 站点帖子：作者是真实访客；视频在 site 模式不上传（恒 null）；commentCount、signalCount 来自站点（DATA §30） */
   const fromSitePost = (post: PostView): PostView => ({
     ...post,
     author: realVisitor(post.author),
     images: (Array.isArray(post.images) ? post.images : []).map((image) => ({ ...image, ref: displayRef(image.ref) })),
     video: null,
     isDemo: false,
-    commentCount: 0,
-    signalCount: 0,
+    commentCount: typeof post.commentCount === 'number' ? post.commentCount : 0,
+    signalCount: typeof post.signalCount === 'number' ? post.signalCount : 0,
   })
 
   /** 发帖请求体：只挑契约里的字段；搜到的地点只发名字与城市（多出的字段丢弃，不发坐标） */
@@ -403,10 +443,10 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     async emitSignal(visitorId, input) {
       // 发出位置先吸附 200m 再进请求体；isDemo 不上传（演示数据只在本机）
       if (!validLatLng(input.lat, input.lng)) throw new DataError(REASON.badLocation, 'invalid_input', 'place')
-      // 引用只做与本机一致的结构校验，随后丢掉：帖子 id 不进任何站点请求，不登记转换记录（DATA §27.4）
-      normalizeSourcePostId(input.sourcePostId)
+      // 引用做结构校验（DATA §27.1、§30）：演示帖 id 不发往站点，站点帖 id 随信号发出并登记转换计数
+      const sourcePostId = normalizeSourcePostId(input.sourcePostId)
       const at = snapToGrid(input.lat, input.lng, SIGNAL_GRID_METERS)
-      const body = {
+      const body: Record<string, unknown> = {
         slice: input.slice,
         lat: at.lat,
         lng: at.lng,
@@ -415,6 +455,7 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         need: input.need,
         ttlMinutes: input.ttlMinutes,
       }
+      if (sourcePostId && !looksDemo(sourcePostId)) body.sourcePostId = sourcePostId
       return fromSite(await call<SignalView>('POST', '/signals', { as: visitorId, body }))
     },
 
@@ -539,8 +580,11 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       if (typeof (input as { targetId?: unknown } | null)?.targetId !== 'string') {
         throw new DataError('请求内容无效', 'invalid_input')
       }
-      // 演示帖与评论只在本机（DATA §26.1、§29.2）：举报它们走本机，id 不发到站点；站点帖的举报走站点
-      if ((input.targetType === 'post' && looksDemo(input.targetId)) || input.targetType === 'comment') {
+      // 演示帖与演示帖上的评论只在本机（DATA §26.1、§29.2、§30）：举报它们走本机，id 不发到站点；站点帖与站点评论走站点
+      if (
+        (input.targetType === 'post' && looksDemo(input.targetId)) ||
+        (input.targetType === 'comment' && isDemoComment(visitorId, input.targetId))
+      ) {
         await ensureLocalAuthor(visitorId)
         return demo.report(visitorId, input)
       }
@@ -670,26 +714,59 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       return merged.slice(0, POSTS_PAGE_SIZE).map((item) => item.post)
     },
 
-    // 评论与回复（DATA §26）：本轮仍只在本机（站点评论在 M3.5-4c）。演示帖的评论照旧；
-    // 站点帖在本机没有，评论区按空返回、发评论报 unavailable，评论与帖子 id 不发到站点
+    // 评论与回复（DATA §26、§30）：演示帖的评论走本机，站点帖的评论走站点
     async createComment(visitorId, input) {
-      const postId = (input as { postId?: unknown } | null)?.postId
-      if (typeof postId === 'string' && !looksDemo(postId)) throw new DataError(REASON.commentsLater, 'unavailable', 'comment')
-      await ensureLocalAuthor(visitorId)
-      return demo.createComment(visitorId, input)
+      if (typeof input !== 'object' || input === null) throw new DataError('帖子不存在', 'not_found')
+      const postId = typeof input.postId === 'string' ? input.postId : ''
+      if (looksDemo(postId)) {
+        await ensureLocalAuthor(visitorId)
+        const created = await demo.createComment(visitorId, input)
+        demoCommentIds.add(created.id)
+        return created
+      }
+      const body: Record<string, unknown> = { text: input.text }
+      if (input.replyToId !== undefined) body.replyToId = input.replyToId
+      return fromSiteComment(await call<CommentView>('POST', `/posts/${seg(postId || '_')}/comments`, { as: visitorId, body }))
     },
     async deleteComment(visitorId, commentId) {
-      await ensureLocalAuthor(visitorId)
-      return demo.deleteComment(visitorId, commentId)
+      if (isDemoComment(visitorId, commentId)) {
+        await ensureLocalAuthor(visitorId)
+        return demo.deleteComment(visitorId, commentId)
+      }
+      const id = typeof commentId === 'string' && commentId ? commentId : '_'
+      await call<undefined>('DELETE', `/comments/${seg(id)}`, { as: visitorId, empty: true })
     },
     async listComments(visitorId, postId, pageOptions) {
-      if (typeof postId === 'string' && !looksDemo(postId)) return { threads: [], nextCursor: null, total: 0 }
-      await ensureLocalAuthor(visitorId)
-      return demo.listComments(visitorId, postId, pageOptions)
+      if (typeof postId === 'string' && looksDemo(postId)) {
+        await ensureLocalAuthor(visitorId)
+        const page = await demo.listComments(visitorId, postId, pageOptions)
+        for (const thread of page.threads) {
+          demoCommentIds.add(thread.comment.id)
+          for (const reply of thread.replies) demoCommentIds.add(reply.id)
+        }
+        return page
+      }
+      const id = typeof postId === 'string' && postId ? postId : '_'
+      const page = await call<CommentPage>('GET', `/posts/${seg(id)}/comments${commentPageQuery(pageOptions)}`, { as: visitorId })
+      return {
+        threads: (Array.isArray(page.threads) ? page.threads : []).map(fromSiteThread),
+        nextCursor: typeof page.nextCursor === 'string' ? page.nextCursor : null,
+        total: typeof page.total === 'number' ? page.total : 0,
+      }
     },
     async listReplies(visitorId, commentId, pageOptions) {
-      await ensureLocalAuthor(visitorId)
-      return demo.listReplies(visitorId, commentId, pageOptions)
+      if (isDemoComment(visitorId, commentId)) {
+        await ensureLocalAuthor(visitorId)
+        const page = await demo.listReplies(visitorId, commentId, pageOptions)
+        for (const reply of page.replies) demoCommentIds.add(reply.id)
+        return page
+      }
+      const id = typeof commentId === 'string' && commentId ? commentId : '_'
+      const page = await call<ReplyPage>('GET', `/comments/${seg(id)}/replies${commentPageQuery(pageOptions)}`, { as: visitorId })
+      return {
+        replies: (Array.isArray(page.replies) ? page.replies : []).map(fromSiteComment),
+        nextCursor: typeof page.nextCursor === 'string' ? page.nextCursor : null,
+      }
     },
 
     // ---- 地点搜索（DATA §19）：直接走站点，不经本机演示库；搜索词只进 POST 体，不进 URL。

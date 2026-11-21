@@ -109,7 +109,7 @@ describe('状态码与路由（§18.6、§18.9）', () => {
     expect((await body(r2)).id).toBe((await body(r1)).id)
     expect(h.fake.dump('reports')).toHaveLength(1)
     expect((await rep(a.identity, { targetType: 'signal', targetId: '00000000-0000-4000-8000-000000000000', reason: 'x' })).status).toBe(404)
-    expect((await rep(a.identity, { targetType: 'comment', targetId: s.id, reason: 'x' })).status).toBe(400)
+    expect((await rep(a.identity, { targetType: 'unknown', targetId: s.id, reason: 'x' })).status).toBe(400)
     expect((await rep(a.identity, { targetType: 'signal', targetId: s.id, reason: '长'.repeat(201) })).status).toBe(400)
     expect((await rep(b.identity, { targetType: 'signal', targetId: s.id, reason: 'x' })).status).toBe(403)
     expect((await rep(a.identity, { targetType: 'visitor', targetId: a.visitor.id, reason: 'x' })).status).toBe(403)

@@ -72,17 +72,22 @@ export function newVisitorName(randomBytes) {
   return `${NAME_ADJECTIVES[b[0] % NAME_ADJECTIVES.length]}的${NAME_ANIMALS[b[1] % NAME_ANIMALS.length]}`
 }
 
-// ---- 帖子文字规整（与 src/data/store.ts 的 normalizePostText 同口径，DATA §25.1）
+// ---- 帖子与评论文字规整（与 src/data/store.ts 的 normalizePostText / normalizeCommentText 同口径，DATA §25.1、§26.1）
 
-/** 直接从存下来的文本里去掉的看不见的字符与双向控制字符 */
+/** 直接从存下来的文本里去掉的看不见的字符与双向控制字符（含 U+17B4/17B5、U+2800，code 3b L-1 / L-3a） */
 const STRIPPED_CHARS =
-  /\u034F|[\u00AD\u061C\u115F\u1160\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u3164\uFEFF\uFFA0\u{E0000}-\u{E001F}]/gu
+  /\u034F|\u17B4|\u17B5|[\u00AD\u061C\u115F\u1160\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u2800\u3164\uFEFF\uFFA0\u{E0000}-\u{E001F}]/gu
 /** 组成表情用的字符：保留在存下来的文本里，判空与敏感词检查时去掉 */
 const EMOJI_GLUE = /\u200D|[\uFE00-\uFE0F]|[\u{E0020}-\u{E007F}]/gu
 
-/** 判空与敏感词检查用的文本 */
+/** 判空用的文本：去掉表情连接字符 */
 export function bareText(text) {
   return text.replace(EMOJI_GLUE, '')
+}
+
+/** 敏感词检查用的文本（code 3b L-1 / L-3a）：先去掉不可见与表情连接符，再去空白、格式控制与组合附标，防止拆字绕过 */
+export function sensitiveText(text) {
+  return bareText(clean(text)).replace(/(?:\s|\p{Cf}|\p{Mn})+/gu, '')
 }
 
 const clean = (value) => (typeof value === 'string' ? value.replace(STRIPPED_CHARS, '') : '')
@@ -93,6 +98,13 @@ export function normalizePostText({ title, text }) {
   const t = blankToEmpty(clean(title).replace(/\s+/g, ' ').trim())
   const body = blankToEmpty(clean(text).trim())
   return { title: t, text: body, titleLength: charLength(t), textLength: charLength(body) }
+}
+
+/** 评论（DATA §26.1）：去看不见的字符，连续空白与换行并成一个空格，去首尾空白，再数字数 */
+export function normalizeCommentText(text) {
+  const collapsed = clean(text).replace(/\s+/g, ' ').trim()
+  const value = blankToEmpty(collapsed)
+  return { text: value, length: charLength(value) }
 }
 
 /** 单行文字（搜到的地点名、城市名，DATA §29.1）：同标题的规整 */

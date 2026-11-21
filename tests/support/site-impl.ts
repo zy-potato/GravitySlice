@@ -215,15 +215,29 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     return identity
   }
 
-  /** 与 src/data createSiteApi 一致（DATA §16.1、§16.2）：站点返回补 remaining = need，发起人与访客补 isDemo: false */
+  /** 与 src/data createSiteApi 一致（DATA §16.1、§16.2、§30）：站点返回补 remaining = need，发起人与访客补 isDemo: false */
   const asSignal = (raw: unknown): never => {
-    const sv = raw as { need: number; remaining?: number; initiator: object; myResponse?: unknown }
-    // 站点信号不带引用（DATA §27.4）：sourcePostId 一律 null
-    return { ...sv, remaining: sv.remaining ?? sv.need, myResponse: sv.myResponse ?? null, sourcePostId: null, initiator: { ...sv.initiator, isDemo: false } } as never
+    const sv = raw as { need: number; remaining?: number; initiator: object; myResponse?: unknown; sourcePostId?: unknown }
+    return {
+      ...sv,
+      remaining: sv.remaining ?? sv.need,
+      myResponse: sv.myResponse ?? null,
+      sourcePostId: typeof sv.sourcePostId === 'string' ? sv.sourcePostId : null,
+      initiator: { ...sv.initiator, isDemo: false },
+    } as never
   }
   const asPost = (raw: unknown): never => {
     const pv = raw as { author: object }
     return { ...pv, isDemo: false, author: { ...pv.author, isDemo: false } } as never
+  }
+  const asComment = (raw: unknown): never => {
+    const cv = raw as { author: object; replyTo?: object | null }
+    return {
+      ...cv,
+      isDemo: false,
+      author: { ...cv.author, isDemo: false },
+      replyTo: cv.replyTo ? { ...cv.replyTo, isDemo: false } : null,
+    } as never
   }
   const asVisitor = (raw: unknown): Visitor => ({ ...(raw as Visitor), isDemo: false })
 
@@ -264,8 +278,7 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
       return out.items.map(asSignal)
     },
     async emitSignal(visitorId, input: EmitSignalInput) {
-      // 帖子 id 不进站点请求（DATA §27.4）：与真实 createSiteApi 一致，去掉 sourcePostId
-      const { isDemo: _ignored, sourcePostId: _dropped, ...body } = input
+      const { isDemo: _ignored, ...body } = input
       return asSignal(await unwrap(await raw('POST', '/api/signals', { identity: need(visitorId), body })))
     },
     async collapseSignal(visitorId, signalId) {
@@ -363,10 +376,41 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
       const out = (await unwrap(await raw('GET', `/api/me/marks/${kind}`, { identity: need(visitorId) }))) as { items: Array<{ post: unknown }> }
       return out.items.map((i) => asPost(i.post))
     },
-    async createComment() { throw new DataError('站点评论接口未实现（M3.5-4）') },
-    async deleteComment() { throw new DataError('站点评论接口未实现（M3.5-4）') },
-    async listComments() { throw new DataError('站点评论接口未实现（M3.5-4）') },
-    async listReplies() { throw new DataError('站点评论接口未实现（M3.5-4）') },
+    async createComment(visitorId, input) {
+      const body: Record<string, unknown> = { text: input.text }
+      if (input.replyToId !== undefined) body.replyToId = input.replyToId
+      return asComment(await unwrap(await raw('POST', `/api/posts/${encodeURIComponent(input.postId || '_')}/comments`, { identity: need(visitorId), body })))
+    },
+    async deleteComment(visitorId, commentId) {
+      await unwrap(await raw('DELETE', `/api/comments/${encodeURIComponent(commentId || '_')}`, { identity: need(visitorId) }))
+    },
+    async listComments(visitorId, postId, opts = {}) {
+      const qs = new URLSearchParams()
+      if (opts.cursor !== undefined && opts.cursor !== null) qs.set('cursor', String(opts.cursor))
+      if (opts.limit !== undefined && opts.limit !== null) qs.set('limit', String(opts.limit))
+      const q = qs.toString() ? `?${qs}` : ''
+      const out = (await unwrap(await raw('GET', `/api/posts/${encodeURIComponent(postId || '_')}/comments${q}`, { identity: need(visitorId) }))) as {
+        threads: Array<{ comment: unknown; replies: unknown[]; replyCount: number }>
+        nextCursor: string | null
+        total: number
+      }
+      return {
+        threads: out.threads.map((t) => ({ comment: asComment(t.comment), replies: t.replies.map(asComment), replyCount: t.replyCount })),
+        nextCursor: out.nextCursor,
+        total: out.total,
+      }
+    },
+    async listReplies(visitorId, commentId, opts = {}) {
+      const qs = new URLSearchParams()
+      if (opts.cursor !== undefined && opts.cursor !== null) qs.set('cursor', String(opts.cursor))
+      if (opts.limit !== undefined && opts.limit !== null) qs.set('limit', String(opts.limit))
+      const q = qs.toString() ? `?${qs}` : ''
+      const out = (await unwrap(await raw('GET', `/api/comments/${encodeURIComponent(commentId || '_')}/replies${q}`, { identity: need(visitorId) }))) as {
+        replies: unknown[]
+        nextCursor: string | null
+      }
+      return { replies: out.replies.map(asComment), nextCursor: out.nextCursor }
+    },
   }
 
   return {

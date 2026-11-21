@@ -29,7 +29,7 @@ import {
 import { demoPostSourceFor, generateDemoSignals } from '@/demo'
 import { SLICE_PHRASES } from '@/demo/phrases'
 import { BASE } from '../support/contract-suite'
-import { createSiteHarness, handlerFetch, type SiteApplication } from '../support/site-impl'
+import { createSiteHarness, handlerFetch, type SiteApplication, type SiteHarness } from '../support/site-impl'
 
 type Store = DataStore & MemoryStorePrune & MemoryStorePostMarks & MemoryStorePostConversions
 
@@ -41,10 +41,12 @@ interface Ctx {
   api: DataApi
   store: Store
   mk: () => Promise<string>
+  block: (by: string, target: string) => Promise<void>
   advance: (ms: number) => void
   now: () => number
-  /** 站点适配器才有：发往站点的请求（URL、方法、体） */
+  /** 站点适配器才有：发往站点的请求（URL、方法、体）与测试线束 */
   calls: Array<{ url: string; method: string; body: string }> | null
+  h?: SiteHarness
 }
 
 interface Impl {
@@ -63,6 +65,7 @@ const memoryImpl: Impl = {
     let n = 0
     return {
       api, store, calls: null,
+      block: async (by, target) => { store.block(by, target) },
       now: () => t,
       advance: (ms) => { t += ms },
       mk: async () => (await api.ensureVisitor({ id: `v${++n}`, ageConfirmedAt: new Date(t).toISOString() })).id,
@@ -71,7 +74,7 @@ const memoryImpl: Impl = {
 }
 
 const siteImpl: Impl = {
-  name: '站点适配器（createSiteApi + routes.mjs + 假数据库，帖子走站点）',
+  name: '站点适配器（createSiteApi + routes.mjs + 假数据库，帖子与转换走站点）',
   site: true,
   create() {
     const h = createSiteHarness({ application: application as SiteApplication, startMs: T0 })
@@ -89,7 +92,8 @@ const siteImpl: Impl = {
       }) as typeof fetch,
     })
     return {
-      api, store, calls,
+      api, store, calls, h,
+      block: async (by, target) => { await api.block(by, target) },
       now: h.now,
       advance: h.advance,
       mk: async () => {
@@ -119,20 +123,19 @@ async function errOf(p: Promise<unknown>) {
 
 for (const impl of IMPLS) {
   describe(`${impl.name}：转成信号（DATA §27）`, () => {
-    it('带引用发信号：本机按可见性读回 id（nearby、getSignal、listMySignals、emit 返回一致）；站点一律 null', async () => {
+    it('带引用发信号：按可见性读回 id（nearby、getSignal、listMySignals、emit 返回一致）', async () => {
       const { api, mk } = impl.create()
       const author = await mk()
       const owner = await mk()
       const viewer = await mk()
       const post = await api.createPost(author, { text: '周末想去喝咖啡', slice: 'coffee' })
       const emitted = await api.emitSignal(owner, signalInput('coffee', post.id))
-      const expected = impl.site ? null : post.id
-      expect(emitted.sourcePostId).toBe(expected)
-      expect((await api.getSignal(viewer, emitted.id))?.sourcePostId).toBe(expected)
-      expect((await api.listMySignals(owner))[0]?.sourcePostId).toBe(expected)
+      expect(emitted.sourcePostId).toBe(post.id)
+      expect((await api.getSignal(viewer, emitted.id))?.sourcePostId).toBe(post.id)
+      expect((await api.listMySignals(owner))[0]?.sourcePostId).toBe(post.id)
       const list = await nearby(api, viewer)
       expect(list).toHaveLength(1)
-      expect(list[0]?.sourcePostId).toBe(expected)
+      expect(list[0]?.sourcePostId).toBe(post.id)
     })
 
     it('没有引用的信号 sourcePostId 为 null（缺省、null、空串都一样）', async () => {
@@ -145,7 +148,7 @@ for (const impl of IMPLS) {
     })
 
     it('帖子不存在、被举报隐藏、与作者拉黑（两个方向）：照发不带引用，不报错，计数不变', async () => {
-      const { api, store, mk } = impl.create()
+      const { api, store, block, mk } = impl.create()
       const author = await mk()
       const me = await mk()
       const missing = await api.emitSignal(me, signalInput('coffee', 'no-such-post'))
@@ -161,13 +164,13 @@ for (const impl of IMPLS) {
       await api.collapseSignal(me, second.id)
 
       const mine = await api.createPost(author, { text: '我拉黑了作者' })
-      store.block(me, author)
+      await block(me, author)
       expect((await api.emitSignal(me, signalInput('meal', mine.id))).sourcePostId).toBeNull()
-      store.prune({ visitorIds: [] })
+      if (!impl.site) store.prune({ visitorIds: [] })
       // 对方拉黑我（反方向）
       const other = await mk()
       const post2 = await api.createPost(other, { text: '被对方拉黑' })
-      store.block(other, me)
+      await block(other, me)
       expect((await api.emitSignal(me, signalInput('basketball', post2.id))).sourcePostId).toBeNull()
       // 不可见帖子不登记转换：计数都是 0（用作者自己看，作者没拉黑自己）
       expect(await countOf(api, author, mine.id)).toBe(0)
@@ -185,7 +188,7 @@ for (const impl of IMPLS) {
       await api.emitSignal(me, signalInput('meal', post.id))
       expect(await errOf(api.emitSignal(me, signalInput('basketball', post.id)))).toMatchObject({ code: 'conflict' })
       // 被拒的发出不登记转换
-      if (!impl.site) expect(await countOf(api, author, post.id)).toBe(3)
+      expect(await countOf(api, author, post.id)).toBe(3)
     })
 
     it(`引用结构不合法（超过 ${SOURCE_POST_ID_MAX} 位、非字符串）：invalid_input「${BAD_REF}」，不带 field；恰好 ${SOURCE_POST_ID_MAX} 位照发`, async () => {
@@ -202,7 +205,7 @@ for (const impl of IMPLS) {
       expect(ok.sourcePostId).toBeNull() // 帖子不存在
     })
 
-    it('计数：转出后加 1，多个访客各算一次；收起或到期后仍计入；站点不加', async () => {
+    it('计数：转出后加 1，多个访客各算一次；收起或到期后仍计入', async () => {
       const ctx = impl.create()
       const { api, mk } = ctx
       const author = await mk()
@@ -211,49 +214,47 @@ for (const impl of IMPLS) {
       const post = await api.createPost(author, { text: '热帖', slice: 'coffee' })
       expect(post.signalCount).toBe(0)
       const first = await api.emitSignal(a, signalInput('coffee', post.id))
-      const add = impl.site ? 0 : 1
-      expect(await countOf(api, b, post.id)).toBe(add)
+      expect(await countOf(api, b, post.id)).toBe(1)
       await api.emitSignal(b, signalInput('coffee', post.id))
-      expect(await countOf(api, author, post.id)).toBe(add * 2)
+      expect(await countOf(api, author, post.id)).toBe(2)
       // 同一个人换一个切片再转，是另一条信号，累计
       await api.emitSignal(a, signalInput('fresh-air', post.id))
-      expect(await countOf(api, author, post.id)).toBe(add * 3)
+      expect(await countOf(api, author, post.id)).toBe(3)
       // 收起、到期都不减
       await api.collapseSignal(a, first.id)
       ctx.advance(31 * MIN)
-      expect(await countOf(api, author, post.id)).toBe(add * 3)
+      expect(await countOf(api, author, post.id)).toBe(3)
       // 列表视图里的计数一致
       const listed = (await api.listPosts(author, { sort: 'latest' })).items.find((p) => p.id === post.id)
-      expect(listed?.signalCount).toBe(add * 3)
+      expect(listed?.signalCount).toBe(3)
     })
 
     it('拉黑转出者不影响计数（总数口径，不暴露是谁）', async () => {
-      const { api, store, mk } = impl.create()
+      const { api, block, mk } = impl.create()
       const author = await mk()
       const a = await mk()
       const viewer = await mk()
       const post = await api.createPost(author, { text: 'x', slice: 'coffee' })
       await api.emitSignal(a, signalInput('coffee', post.id))
-      store.block(author, a)
-      store.block(viewer, a)
-      expect(await countOf(api, viewer, post.id)).toBe(impl.site ? 0 : 1)
+      await block(author, a)
+      await block(viewer, a)
+      expect(await countOf(api, viewer, post.id)).toBe(1)
     })
 
     it('原帖被举报隐藏或拉黑后，信号读成 null、信号照在；删帖后读成 null 且信号不受影响、计数随帖子消失', async () => {
-      const { api, store, mk } = impl.create()
+      const { api, block, mk } = impl.create()
       const author = await mk()
       const owner = await mk()
       const viewer = await mk()
       const post = await api.createPost(author, { text: '原帖', slice: 'coffee' })
       const sig = await api.emitSignal(owner, signalInput('coffee', post.id))
-      const exp = impl.site ? null : post.id
-      expect((await api.getSignal(viewer, sig.id))?.sourcePostId).toBe(exp)
+      expect((await api.getSignal(viewer, sig.id))?.sourcePostId).toBe(post.id)
 
       // 查看者拉黑作者：对他读成 null，对别人仍可见
-      store.block(viewer, author)
+      await block(viewer, author)
       expect((await api.getSignal(viewer, sig.id))?.sourcePostId).toBeNull()
       const bystander = await mk()
-      expect((await api.getSignal(bystander, sig.id))?.sourcePostId).toBe(exp)
+      expect((await api.getSignal(bystander, sig.id))?.sourcePostId).toBe(post.id)
 
       // 举报隐藏（3 人）：所有人读成 null
       for (let i = 0; i < POST_AUTO_HIDE_REPORTS; i++) await api.report(await mk(), { targetType: 'post', targetId: post.id, reason: 'x' })
@@ -279,7 +280,7 @@ for (const impl of IMPLS) {
       const sig = await api.emitSignal(owner, signalInput('coffee', post.id))
       await api.report(reporter, { targetType: 'post', targetId: post.id, reason: 'x' })
       expect((await api.getSignal(reporter, sig.id))?.sourcePostId).toBeNull()
-      expect((await api.getSignal(owner, sig.id))?.sourcePostId).toBe(impl.site ? null : post.id)
+      expect((await api.getSignal(owner, sig.id))?.sourcePostId).toBe(post.id)
     })
 
     it('视图里没有坐标字段、没有谁转的字段（SignalView、PostView 递归键名）', async () => {
@@ -300,26 +301,54 @@ for (const impl of IMPLS) {
   })
 }
 
-describe('站点适配器：帖子 id 不进任何站点请求（DATA §27.4）', () => {
-  it('带引用发信号：请求体不含 sourcePostId 与帖子 id；发起后站点读回也不含', async () => {
-    const { api, mk, calls } = siteImpl.create()
+describe('站点适配器：站点帖与演示帖转信号分流、零额外查库（DATA §30、3c L-4）', () => {
+  it('站点帖转成信号：带 sourcePostId 发往站点并计入 post_conversions；演示帖 id 不进任何站点请求', async () => {
+    const { api, mk, calls, h } = siteImpl.create()
     const author = await mk()
     const me = await mk()
     const post = await api.createPost(author, { text: '一篇帖子', slice: 'coffee' })
     calls!.length = 0
     const sig = await api.emitSignal(me, signalInput('coffee', post.id))
-    await nearby(api, author)
-    await api.getSignal(author, sig.id)
-    await api.listMySignals(me)
-    expect(calls!.length).toBeGreaterThan(0)
+    expect(sig.sourcePostId).toBe(post.id)
+    expect((await api.getPost(author, post.id))?.signalCount).toBe(1)
+    expect(h!.fake.dump('post_conversions')).toHaveLength(1)
     const emit = calls!.find((c) => c.method === 'POST' && /\/signals$/.test(c.url))
     expect(emit).toBeDefined()
-    expect(JSON.parse(emit!.body)).not.toHaveProperty('sourcePostId')
+    expect(JSON.parse(emit!.body)).toMatchObject({ sourcePostId: post.id })
+
+    // 演示帖转成信号：demo-* 不进任何站点请求，站点信号 sourcePostId 为 null
+    calls!.length = 0
+    const demoSig = await api.emitSignal(me, signalInput('fresh-air', 'demo-p-sh-0'))
+    expect(demoSig.sourcePostId).toBeNull()
+    const emitDemo = calls!.find((c) => c.method === 'POST' && /\/signals$/.test(c.url))
+    expect(emitDemo).toBeDefined()
+    expect(JSON.parse(emitDemo!.body)).not.toHaveProperty('sourcePostId')
     for (const c of calls!) {
-      expect(c.url, c.url).not.toContain(post.id)
-      expect(c.body, c.url).not.toContain(post.id)
-      expect(c.body).not.toMatch(/sourcePostId|postId/)
+      expect(c.url, c.url).not.toContain('demo-p-sh-0')
+      expect(c.body, c.url).not.toContain('demo-p-sh-0')
     }
+  })
+
+  it('无引用信号读取（nearby、getSignal、listMySignals）：对 posts 表零查询（3c L-4）', async () => {
+    const { api, mk, h } = siteImpl.create()
+    const owner = await mk()
+    const viewer = await mk()
+    const sig = await api.emitSignal(owner, signalInput('coffee'))
+    const client = h!.fake.client as { from: (t: string) => unknown }
+    const origFrom = client.from.bind(client)
+    const touched: string[] = []
+    client.from = (table: string) => {
+      touched.push(table)
+      return origFrom(table)
+    }
+    try {
+      await nearby(api, viewer)
+      await api.getSignal(viewer, sig.id)
+      await api.listMySignals(owner)
+    } finally {
+      client.from = origFrom
+    }
+    expect(touched.filter((t) => t === 'posts')).toEqual([])
   })
 
   it('坏引用在站点适配器里同样 invalid_input，且不发出任何信号请求', async () => {
@@ -594,10 +623,12 @@ describe('signalDraftFromPost（DATA §27.1）', () => {
     }
   })
 
-  it('空白与换行并成一个空格，去首尾空白；看不见的字符先去掉', () => {
+  it('空白与换行并成一个空格，去首尾空白；看不见的字符与 C0/C1 控制字符先去掉（3c L-1）', () => {
     expect(signalDraftFromPost(post({ title: '  下班\t\t喝  一杯 ' })).note).toBe('下班 喝 一杯')
     expect(signalDraftFromPost(post({ title: '\u200b\u202e隐\u200d形\ufeff' })).note).not.toMatch(/[\u200b\u202e\ufeff]/)
     expect(signalDraftFromPost(post({ title: '\u200b\u200b', text: '\u200b' })).note).toBe('')
+    expect(signalDraftFromPost(post({ title: '下\u0000班\u0007喝\u001b杯\u007f咖\u009b啡' })).note).toBe('下班喝杯咖啡')
+    expect(signalDraftFromPost(post({ title: '\u0000\u0007\u001b', text: '正文正常' })).note).toBe('正文正常')
   })
 
   it('全空、只有空白与零宽字符、非字符串：note 为空串，不抛', () => {

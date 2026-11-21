@@ -677,7 +677,7 @@ describe('隐私：响应与全部表不含原始坐标 / IP / 密钥明文', ()
     expect(Object.keys(emitted.initiator).sort()).toEqual(['avatarSeed', 'id', 'name'])
     expect(Object.keys(emitted).sort()).toEqual([
       'createdAt', 'distanceBand', 'endedAt', 'expiresAt', 'id', 'initiator', 'initiatorIsBuddy', 'isDemo', 'myResponse', 'need', 'note', 'placeLabel',
-      'remaining', 'responseCount', 'slice', 'status', 'ttlMinutes',
+      'remaining', 'responseCount', 'slice', 'sourcePostId', 'status', 'ttlMinutes',
     ].filter((k) => k !== 'distanceBand'))
   })
 

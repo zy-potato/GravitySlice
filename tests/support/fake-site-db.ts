@@ -75,8 +75,20 @@ export const SITE_SCHEMA: Record<string, TableSchema> = {
     columns: {
       id: 'uuid', author_id: 'text', title: 'text', text: 'text', images: 'jsonb', slice: 'text', city_id: 'text', place_id: 'text',
       place_name: 'text', place_city: 'text', aspect: 'text', like_count: 'integer', auto_hidden: 'boolean', created_at: 'timestamptz',
+      comment_count: 'integer', signal_count: 'integer',
     },
     primaryKey: ['id'],
+  },
+  post_comments: {
+    columns: {
+      id: 'uuid', post_id: 'uuid', author_id: 'text', parent_id: 'uuid', reply_to_id: 'uuid',
+      text: 'text', auto_hidden: 'boolean', created_at: 'timestamptz',
+    },
+    primaryKey: ['id'],
+  },
+  post_conversions: {
+    columns: { signal_id: 'uuid', post_id: 'uuid', visitor_id: 'text', created_at: 'timestamptz' },
+    primaryKey: ['signal_id'],
   },
   post_images: {
     columns: {
@@ -118,6 +130,7 @@ export const SITE_SCHEMA: Record<string, TableSchema> = {
       ended_at: 'timestamptz',
       response_count: 'integer',
       accepted_count: 'integer',
+      source_post_id: 'uuid',
     },
     primaryKey: ['id'],
   },

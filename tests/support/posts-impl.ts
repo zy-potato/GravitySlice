@@ -4,7 +4,7 @@
  */
 import { createLocalApi, type DataApi } from '@/data/api'
 import { createSiteApi } from '@/data/site'
-import { DataError, createMemoryStore, type DataStore, type MemoryStorePostMarks, type MemoryStorePrune } from '@/data/store'
+import { DataError, createMemoryStore, type DataStore, type MemoryStoreComments, type MemoryStorePostMarks, type MemoryStorePrune } from '@/data/store'
 import { expect } from 'vitest'
 import { application } from '../../sites/functions/routes.mjs'
 import { FAKE_AMAP_KEY, createContractAmapFetch, createSiteHarness, handlerFetch, type SiteApplication, type SiteHarness } from './site-impl'
@@ -13,7 +13,7 @@ export const T0 = Date.UTC(2026, 10, 14, 4, 0, 0)
 
 export interface Ctx {
   api: DataApi
-  store: (DataStore & MemoryStorePrune & MemoryStorePostMarks)
+  store: (DataStore & MemoryStorePrune & MemoryStorePostMarks & MemoryStoreComments)
   advance: (ms: number) => void
   /** 站点适配器才有：被调用的请求 */
   calls: Array<{ url: string; method: string; body: unknown }> | null
@@ -66,6 +66,7 @@ export function siteImpl(): Impl {
         getVisitorId: () => current,
         demo: createLocalApi(store),
         demoPostMarks: (id) => store.exportPostMarks(id),
+        hasDemoComment: (id, commentId) => store.exportComments(id).mine.some((c) => c.id === commentId),
         fetch: ((input: unknown, init?: RequestInit) => {
           calls.push({ url: String(input), method: init?.method ?? 'GET', body: init?.body })
           return viaHandler(input as RequestInfo, init)

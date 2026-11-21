@@ -1989,3 +1989,47 @@ interface CreatePostInput {
 - 站点也收内置演示图 `ref`，不收 `idb:`；宽高以服务端读出的为准。site 模式第一页可能超过 60 条（站点 60 + 演示帖），接受。
 - 图片认领失败（过期、非本人、已用过）回 `invalid_input`、`field: 'images'`、「图片已过期，请重新添加」（`DataErrorField` 增加 `'images'`，前端上传缓存 TTL 50 分钟，code C-2）。
 - 浏览器端 `src/app/plaza/compress.ts` 对 `canvas.toBlob('image/jpeg')` 输出执行无损 `stripJpegMetadata`，剥离 Safari/WebKit ImageIO 自动写入的 `APP1 Exif` / `APP13 Photoshop 3.0`，确保不放宽服务端 EXIF/XMP 白名单即可通过上传检查。
+
+---
+
+## 30. M3.5-4c 站点评论、回复与转信号引用/计数
+
+> 范围：site 模式帖子评论与两层回复上站点；site 模式「转成信号」的 `sourcePostId` 引用按查看者可见性与 `post_conversions` 计数上站点；打开站点帖评论区；一并收口 M3.5-3b/3c 遗留项（敏感词拆字 3b L-1 / L-3a、`signalDraftFromPost` 控字符 3c L-1、无引用信号读取零额外查库 3c L-4、`commentCount` 索引 3b L-3、父评论自动隐藏时作者仍可删回复 3b S-2、「回复时目标已被删」双访客 E2E）。
+> **不做**：站点视频上传（site 模式保持隐藏视频入口、演示视频照常播，local 模式保留）；M4-1 遗留打磨；不发布站点、不 push。
+
+### 30.1 数据库迁移（`sites/migrations/005_comments_conversions.sql`）
+
+严格遵守 M0/M2 验证的 DDL 子集（仅 `CREATE TABLE`、`ALTER TABLE … ADD COLUMN`、`CREATE INDEX`、`PRIMARY KEY`，无默认值 / CHECK / 外键 / 触发器 / 部分索引 / `NOT NULL`，无任何坐标列）：
+
+- `app.post_comments`：`id uuid PRIMARY KEY`、`post_id uuid`、`author_id text`、`parent_id uuid`（一级评论为 null）、`reply_to_id uuid`、`text text`、`auto_hidden boolean`、`created_at timestamptz`。
+  - 索引：`post_comments_post_created (post_id, created_at)`、`post_comments_parent_created (parent_id, created_at)`、`post_comments_author_created (author_id, created_at)`。
+- `app.post_conversions`：`signal_id uuid PRIMARY KEY`、`post_id uuid`、`visitor_id text`、`created_at timestamptz`（`signal_id` 主键保证同一信号只计一次）。
+  - 索引：`post_conversions_post (post_id)`。
+- 现有表加可空列：
+  - `app.posts`：`comment_count integer`、`signal_count integer`
+  - `app.signals`：`source_post_id uuid`
+
+### 30.2 站点接口与语义（`sites/functions/routes.mjs`）
+
+所有评论路由均要求有效访客身份（未认证先回 401，不泄露资源存在性）与 Origin 校验；全部响应不含坐标、举报数、隐藏标志或转出者身份字段：
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `POST /api/posts/:id/comments` | 发一级评论或回复（`{ text, replyToId? }`）。校验顺序：帖子可见 → 回复目标存在且同帖可见 → 规整与长度（1–200 码点） → 敏感词 → 频控（1 分钟 5 条 + 1 小时 30 条，429 带 `field: 'comment'`）。回复一级评论挂其下且 `replyTo: null`；回复某条回复仍挂同一一级评论下并带 `replyTo`。写后若父评论已并发删除则回滚并回 404，随后 `settleCommentCount` 更新缓存列。返回 201 `CommentView`。 |
+| `GET /api/posts/:id/comments` | 列出帖子评论（`?cursor=&limit=`，默认 20、夹在 1–50；一级评论按 `created_at` 降序、同刻按 `id` 升序；每组附前 3 条回复与该组可见 `replyCount`）。按查看者过滤拉黑、本人举报、3 人自动隐藏及父评论不可见的回复；`total` 与 `PostView.commentCount` 精确相等；读取时顺手纠正 `posts.comment_count` 缓存漂移。 |
+| `DELETE /api/comments/:id` | 只能删自己的（他人可见评论 403 `只能删除自己的评论`，不可见或不存在 404 `评论不存在`；作者本人即使父评论被自动隐藏仍可删自己回复，3b S-2）。删一级评论连带删其下全部回复与评论举报（每批 10 条分批删，避免打爆连接池），并 `settleCommentCount`。返回 204。 |
+| `GET /api/comments/:id/replies` | 展开一级评论下回复（传回复 id 回 404；按 `created_at` 升序、同刻按 `id` 升序；`replyTo` 仅在目标回复对查看者可见时返回）。 |
+| `POST /api/reports` | `targetType` 新增 `'comment'`：已举报幂等回原记录（200）、不可见回 404、自己评论回 403；满 3 个不同举报人将 `auto_hidden` 置 `true`（作者仍可见，旁人不可见）。 |
+| `POST /api/signals` / `nearby` / `getSignal` / `mySignals` | 接受可选 `sourcePostId`（超 64 字或非字符串回 400 且不带 `field`）；若原帖为存在且对发起人可见的站点帖，则落 `signals.source_post_id`、写 `post_conversions` 并 `settleSignalCount`；否则信号照发、`sourcePostId: null`、不登记转换。读取信号时由 `resolveSourcePostIds` 批量按查看者可见性折算（无引用信号批次对 `posts` 表零查询，3c L-4）。 |
+| `DELETE /api/posts/:id` | 删帖连带删 `post_comments`、对应评论 `reports`（每批 10 条）与 `post_conversions`；已发出的信号保留，`sourcePostId` 随即读成 `null`。 |
+
+### 30.3 站点适配器与前端（`src/data/site.ts`、`src/app/`）
+
+- `createSiteApi`：
+  - 站点帖的评论/回复/评论举报全部走站点路由；`demo-*` 演示帖的评论、回复、举报与删除继续走本机 `demo`（通过 `demoCommentIds` 与 `options.hasDemoComment` 识别已恢复到本机的演示帖评论，刷新后也不误发到站点）。
+  - `emitSignal`：对非 `demo-*` 的 `sourcePostId` 传给站点 `POST /signals`；对 `demo-*` 演示帖 id 不传给站点（不把本地演示 id 发往站点）。
+  - `fromSite` 保留 `sourcePostId`；`fromSitePost` 保留 `commentCount` 与 `signalCount`；`errorFromResponse` 在 429 上保留 `field`（供评论频控定位）。
+- `PostDetailPage.tsx`：移除站点帖的 `PostCommentsClosed` 门控，站点帖与演示帖统一渲染完整 `PostComments`；移除不再使用的 `PostCommentsClosed` 与 `REASON.commentsLater`。
+- 文本规整与敏感词（两端一致，3b L-1 / L-3a、3c L-1）：
+  - `STRIPPED_CHARS` 增加 `\u17B4`、`\u17B5`、`\u2800`；新增 `sensitiveText(text)`（先去 `STRIPPED_CHARS` 与 `EMOJI_GLUE`，再去空白、`\p{Cf}`、`\p{Mn}`），用于帖子标题/正文/地点与评论敏感词检查。
+  - `signalDraftFromPost` 剥离除 `\t\r\n` 与 `\u0085` 外的 C0/C1 控制字符。

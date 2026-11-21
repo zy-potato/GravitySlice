@@ -721,13 +721,10 @@ for (const impl of [memoryImpl(), siteImpl()]) {
         const created = await api.createPost(me, { text: 'x', images: [IMG], slice: 'meal', placeId: SH_PLACE.id })
         const got = await api.getPost(me, created.id)
         const page = await api.listPosts(me)
-        // 站点帖的评论 4c 前不开放（createComment 报 unavailable），只在内存实现里检查评论视图
-        const extra: unknown[] = []
-        if (!isSite) {
-          const comment = await api.createComment(me, { postId: created.id, text: '评论' })
-          const reply = await api.createComment(me, { postId: created.id, text: '回复', replyToId: comment.id })
-          extra.push(comment, reply, await api.listComments(me, created.id), await api.listReplies(me, comment.id))
-        }
+        // 评论与回复视图（M3.5-4c 两套实现都开放）一并核对不含坐标字段
+        const comment = await api.createComment(me, { postId: created.id, text: '评论' })
+        const reply = await api.createComment(me, { postId: created.id, text: '回复', replyToId: comment.id })
+        const extra: unknown[] = [comment, reply, await api.listComments(me, created.id), await api.listReplies(me, comment.id)]
         for (const value of [created, got, page, ...extra]) {
           const keys = keysDeep(value)
           for (const k of COORD_KEYS) expect(keys.has(k), `出现字段 ${k}`).toBe(false)
