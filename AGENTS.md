@@ -1,0 +1,17 @@
+# 引力切片 GravitySlice — Antigravity 协作入口
+
+> 本仓库采用 **Claude Code + Antigravity 双工具接力与交叉审查**模式。为避免规范漂移，项目唯一规则在 `CLAUDE.md`，协作与分工契约在 `docs/COLLABORATION.md`。
+
+## 开工前必读（按顺序）
+
+1. `CLAUDE.md`：项目目标、技术基线、目录归属表、红线与交接格式（全部条款对 Antigravity 同等生效）。
+2. `docs/COLLABORATION.md`：双工具职责划分、接棒锁、跨模型审查协议与防冲突红线。
+3. `docs/HANDOFF.md`：当前接棒方、暂停位置、已完成与下一步。
+4. `docs/STATUS.md`：只读当前小里程碑那一节，其他文档按需查章节，不整份通读。
+
+## Antigravity 执行约束
+
+- **不改 `.claude/`**：不修改或删除 `.claude/` 下任何 Claude Code 专用配置与 hooks。
+- **验收四道必跑**：Antigravity 不会自动触发 `.claude/hooks/quality-gate.mjs`，因此在任何开发/收尾交付前，必须手动跑通 `pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`（跑全量 E2E 前先检查 `uptime` 负载 < 25 且无其他 Playwright 进程）。
+- **严守项目红线**：不暴露坐标、不提交密钥、不读取 `.env`、不在未经用户明确同意时执行 `git push` / 发布站点 / 改站点访问范围 / 开通付费服务。
+- **交接必提交**：每次会话或小里程碑结束前，必须更新 `docs/HANDOFF.md`（写明「当前接棒方」与停在哪）并本地 `git commit`（不 `push`）。

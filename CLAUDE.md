@@ -11,6 +11,7 @@
 - docs/brief.md 最初的方案文档
 - docs/ROADMAP.md 赛后路线（关系梯度、关注、私信、推送、上线准备）；比赛期间不实现，但设计数据结构时不要把这些路堵死
 - docs/CHANGES-*.md 用户提出的需求变更单：未并入前，与 PRODUCT.md 等旧条款冲突时以变更单为准（例如“广场”取代了 PRODUCT.md 中“不做动态流”）
+- docs/COLLABORATION.md Claude Code 与 Antigravity 双工具解耦分工、接棒锁与防冲突红线（Antigravity 入口在根目录 AGENTS.md）
 代码与文档不一致时以文档为准；改文档由负责人拍板。
 
 ## 技术基线
