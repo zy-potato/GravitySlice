@@ -159,33 +159,6 @@
   --ease-soft: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-strong: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
-
-  /* 入场/退场动画 */
-  --animate-sheet-in: sheet-in var(--transition-duration-sheet) var(--ease-sheet);
-  --animate-sheet-out: sheet-out var(--transition-duration-sheet-out) var(--ease-sheet);
-  --animate-overlay-in: overlay-in var(--transition-duration-enter) var(--ease-soft);
-  --animate-overlay-out: overlay-out var(--transition-duration-exit) var(--ease-soft);
-
-  @keyframes sheet-in {
-    from {
-      transform: translateY(100%);
-    }
-  }
-  @keyframes sheet-out {
-    to {
-      transform: translateY(100%);
-    }
-  }
-  @keyframes overlay-in {
-    from {
-      opacity: 0;
-    }
-  }
-  @keyframes overlay-out {
-    to {
-      opacity: 0;
-    }
-  }
 }
 
 @layer base {

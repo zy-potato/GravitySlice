@@ -1,4 +1,4 @@
-import type { RadiusMeters } from '@/data'
+import { CITY_RADIUS_METERS } from '@/data'
 import type { DistanceBand } from '@/lib/distance'
 
 /** 距离档位的界面文案，与 PRODUCT §8.1、DATA §10.1 一致（8 档）；只显示档位，不显示精确距离 */
@@ -35,8 +35,8 @@ export function formatRadius(meters: number): string {
   return meters >= 1000 ? `${meters / 1000}km` : `${meters}m`
 }
 
-/** 「同城」半径（DATA §10.1）。前端只在这里写一次，其余地方一律引用它 */
-export const CITY_RADIUS = 50000 satisfies RadiusMeters
+/** 「同城」半径（DATA §10.1），转引自数据层 CITY_RADIUS_METERS */
+export const CITY_RADIUS = CITY_RADIUS_METERS
 
 /** 半径切换上的档位名：同城档叫「同城」，其余同 formatRadius */
 export function formatRadiusOption(meters: number): string {

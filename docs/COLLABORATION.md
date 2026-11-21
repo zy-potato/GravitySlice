@@ -43,3 +43,18 @@
 2. **单工作树单写者**：默认按小里程碑串行接力；若确需双工具同时并行开发，必须对其中一方开独立 `git worktree` 并严守 `CLAUDE.md` 目录归属，禁止同时修改 `docs/STATUS.md`、`docs/HANDOFF.md`、`docs/DECISIONS.md`。
 3. **测试与端口独占**：不能两边同时启动 `pnpm dev`（5173）或 `pnpm test:e2e`（占用 5197–5199 端口与 `test-results/`）。
 4. **私有配置互不越界**：Antigravity 不修改 `.claude/`；Claude Code 不修改 `.agents/`；两边交付统一以四道验收（`pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`）为准。
+
+## 5. Antigravity 原生多智能体编排（2026-11-22 启用）
+
+当 Antigravity 担任主负责人推进多模块里程碑（M4-1a/1b/1c/1d 等）时，通过原生子智能体（`define_subagent` / `invoke_subagent`）组建与 `.claude/agents/` 等效的五角色团队（**不修改 `.claude/`**）：
+
+| 子智能体 | 职责与可写边界 | 隔离与协作约定 |
+| --- | --- | --- |
+| `backend-engineer` | `src/data/**`、`src/lib/**`、`src/demo/**`、`sites/**` | 可与前端按约定接口签名并行，绝不触碰界面与测试目录 |
+| `frontend-engineer` | `src/app/**`、`src/components/**`、`src/styles/**`、`public/**`、`index.html`、`docs/DESIGN.md` | 绝不触碰数据层、站点函数与测试目录 |
+| `qa-engineer` | `tests/**`、`playwright.config.ts`、`reports/test-*.md` | 等前后端交付后再启动，独占 Playwright 端口与产物目录 |
+| `code-reviewer` | **仅写 `reviews/code-*.md`** | 独立上下文对抗审查 `git diff`，严禁改业务代码 |
+| `design-reviewer` | **仅写 `reviews/design-*.md`** | 独立上下文审查观感/无障碍/动效与 375/1280 渲染，严禁改业务代码 |
+
+- 负责人（Active Lead）负责任务拆解、接口对齐、验收四道门禁、更新 `STATUS.md` / `HANDOFF.md` 与本地 `git commit`。
+- 任一审查员结论为「需修改 / 否决」时，由原开发子智能体返工并交审查员复审至「可合并」。

@@ -39,7 +39,8 @@ export type TtlMinutes = 15 | 30 | 60 | 120
 export const TTL_MINUTES: readonly TtlMinutes[] = [15, 30, 60, 120]
 
 export type RadiusMeters = 500 | 2000 | 5000 | 50000   // 50000 = 「同城」（M1.5-2 新增，见 §10）
-export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000, 50000]
+export const CITY_RADIUS_METERS = 50000
+export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000, CITY_RADIUS_METERS]
 
 export const MAX_ACTIVE_SIGNALS = 3   // 同一访客同时进行中的信号上限（M2-2 起，另加每切片 1 条，见 §11.3）
 
@@ -1416,7 +1417,7 @@ interface CreatePostInput { /* §20.1 原有字段 */ aspect?: PostAspect }
 
 ### 21.4 实现登记（2026-11-15，交付后负责人确认）
 
-- **导出**：`src/data` 导出 `PostAspect`、`POST_ASPECTS`、`POST_ASPECT_DEFAULT`、`closestPostAspect`、`isPostAspect`。站点适配器原样转发 `aspect`。
+- **导出**：`src/data` 导出 `PostAspect`、`POST_ASPECTS`、`POST_ASPECT_RATIOS`、`POST_ASPECT_DEFAULT`、`closestPostAspect`、`isPostAspect`。站点适配器原样转发 `aspect`。
 - **演示帖**：16 条都带 `aspect`；带图 13 条，3:4 五条、1:1 五条、4:3 三条；多图帖 4 条。重裁两张：`coffee-1.webp` → 1080×1080，`basketball-2.webp` → 960×1280（按 SOURCES.md 的来源重新下载原图后裁）。`coffee-3`、`badminton-2`、`city-2`、`ai-study-2`、`vibecoding-1` 本轮没有帖子引用，文件保留。目录合计约 1.9MB。
 - **前端文件**（`src/app/plaza/`）：`crop.ts`（纯计算，无 React、无 DOM：`ASPECT_RATIO`、`outputSize`、`visibleFraction`、`clampCrop`、`sameCrop`、`isDefaultCrop`、`sourceRect`、`cropBoxStyle`、`fitSize`）、`CropEditor.tsx`（`CropEditor`、`CroppedImage`、`AspectSwitch`）；`compress.ts` 的导出改为 `prepareImage` 与 `renderCrop`（`compressImage` 已删）。
 - **工作副本**：选图时解码一次，生成工作副本（短边目标 1440、长边目标 2160、长边上限 8192）与缩略图（短边 320、长边 640、上限 2048），原图位图随即释放；发布时逐张输出，一次只解一张。

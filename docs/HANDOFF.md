@@ -1,29 +1,30 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，下次会话先读这里）
 
-> 当前接棒：**Antigravity**（2026-11-22 接棒：已连续完成 M3.5-4b 收尾与 M3.5-4c 全部开发、测试、审查与四道验收 → **广场完成**）
+> 当前接棒：**Antigravity**（2026-11-22 接棒：已启用 Antigravity 原生五角色多智能体团队，连续完成 M3.5-4b、M3.5-4c 与 **M4-1a**）
 > 新会话只需读：本文件 + `docs/COLLABORATION.md` + `docs/STATUS.md` 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
 ## 当前位置（2026-11-22 更新）
-- **M3.5-4b 与 M3.5-4c 均已本地全部完成并提交（广场完成）**：
-  - M3.5-4b 提交 `72e368d`；M3.5-4c 四道全绿（`pnpm typecheck` 0 错、`pnpm lint` 0 错、`GS_REPORT_DATE=2026-11-22 pnpm test` 49 文件 1920 过 28 跳、`pnpm test:e2e` 597 过 9 跳，`site-plaza.spec.ts` 16/16 全过）。
-  - 审查报告：`reviews/code-2026-11-22-m3.5-4c.md`（可合并）；测试报告：`reports/test-2026-11-22.md`。
-  - 合并后的 Qoder 平台验证清单：`docs/QODER-VERIFY-M3.5-4bc.md`（一次执行 004+005 建表、探针 ⑧⑨ 与双浏览器全流程，验完改回 `dev: false`）。
-- **下一步**：由用户在 Qoder 按 `docs/QODER-VERIFY-M3.5-4bc.md` 统一做一次平台实测（把探针结果与验证结论带回写入 `docs/DECISIONS.md`），随后推进 **M4-1（打磨与品牌）**。
+- **M4-1a（品牌、PWA 与构建收口）已本地全部完成并提交**：
+  - 四道全绿：`pnpm typecheck` 0 错、`pnpm lint` 0 错、`GS_REPORT_DATE=2026-11-22 pnpm test` 49 文件 1925 过 28 跳（含双模式 `--mode production` 产物校验 8/8）、`pnpm test:e2e` 597 过 9 跳。
+  - 独立 `code-reviewer` 报告：`reviews/code-2026-11-22-m4-1a.md`（复审可合并）；测试报告：`reports/test-2026-11-22.md`。
+- **注意工作区临时未提交改动**：用户正在 Qoder 跑 `docs/QODER-VERIFY-M3.5-4bc.md` 探针，工作区中 `sites/functions/index.ts:17` 当前为 Qoder 侧临时修改的 `dev: true`（`03:04:04`）。M4-1a 提交已**严格排除 `sites/functions/index.ts`**（HEAD 中仍为 `dev: false`）；待用户完成 Qoder 探针后按清单第 14 项改回 `dev: false`。
+- **下一步**：回收用户 Qoder 4b+4c 验证结论写入 `docs/DECISIONS.md` → 推进 **M4-1b（本机持久化、数据健壮性与站点性能）** → **M4-1c** → **M4-1d**。
 
-## 已完成（M3.5-4c）
-- 契约与迁移：`docs/DATA.md` §30、`sites/migrations/005_comments_conversions.sql`（`app.post_comments`、`app.post_conversions`、4 个新索引、`posts.comment_count`/`signal_count`、`signals.source_post_id`，完全符合 M0 DDL 子集、无坐标列）。
-- 站点后端与适配器：`sites/functions/limits.mjs`（`comment` 桶 5/分 + 30/时，`field: 'comment'`）、`sites/functions/text.mjs` & `src/data/store.ts`（`sensitiveText` 拦空格/换行/U+2800/U+17B4/U+0301 拆字收口 3b L-1/L-3a；`signalDraftFromPost` 剥离 C0/C1 控字符并保留 U+0085 换行收口 3c L-1）、`sites/functions/routes.mjs`（评论 4 路由、评论举报与 3 人自动隐藏、作者在父评论自动隐藏时可删回复 3b S-2、分批 10 条删评论举报与并发父删回滚、信号 `sourcePostId` 按查看者可见性折算且无引用批次零查 `posts` 表 3c L-4、`post_conversions` 与 `settleSignalCount` / `settleCommentCount` 读时自愈）、`src/data/site.ts` & `src/app/dataMode.ts`（站点帖走站点、演示帖评论与 `demo-*` 转信号隔离在本机，429 保留 `field`）。
-- 前端：`src/app/plaza/PostDetailPage.tsx` 放开站点帖完整 `PostComments`，清理未用的 `PostCommentsClosed`（`PostComments.tsx`）与 `REASON.commentsLater`（`site.ts`）。
-- 测试与审查：双实现契约测试 `comments.contract.test.ts` 与 `post-conversion.contract.test.ts` 全量跑通内存+站点、`site.consistency.test.ts` 接入 005 迁移、新增 `site.comments-conversions.test.ts`（HTTP 401/429、3b S-2、级联删帖、计数自愈、并发收敛）、`tests/e2e/site/site-plaza.spec.ts` 新增双访客评论/两层回复/回复时目标被删/举报删除与双访客转信号/删帖链接消失（WebKit 375 & Chromium 1280 全过）。
+## 已完成（M4-1a）
+- 多智能体编排：在 `docs/COLLABORATION.md` §5 登记 Antigravity 原生五角色分工（`backend-engineer` / `frontend-engineer` / `qa-engineer` / `code-reviewer` / `design-reviewer`，未动 `.claude/`），将 M4-1 拆分为 `M4-1a / 1b / 1c / 1d` 写入 `docs/STATUS.md`。
+- PWA 与品牌：从 `design/brand/icon/final/` 复制 `icon-192.png`、`icon-512.png`、`icon-maskable-512.png` 至 `public/`，新增 `public/manifest.webmanifest`，`index.html` 补齐 `manifest`、`mobile-web-app-capable` 与 iOS `apple-mobile-web-app-*` 元信息。
+- 生产构建清理：`src/app/App.tsx` 将 `/design` 改为仅 `import.meta.env.DEV` 懒加载，生产构建（local + site）彻底移出 `DesignPage` 与 `design-video-players`；`tests/unit/build-artifact.test.ts` 新增双模式 `--mode production` 扫描（manifest、图标文件、`index.html` 引用、无 `/design` 泄露）。
+- 单源常量与样式清理：`src/data/store.ts` 导出 `CITY_RADIUS_METERS` 与 `Object.freeze(POST_ASPECT_RATIOS)`（同步登记 `docs/DATA.md` §1.1/§21.1），`format.ts` / `crop.ts` 改为转引；清理 `src/styles/index.css` 4 个未使用动画令牌与 keyframes；同步 `docs/DESIGN.md` §8（3c R-2）。
+- 工程加固与顺手修复：`playwright.config.ts` 用 `GS_PW_RUN_ID`（字符白名单清洗 + 回退 PID 并写回 env 穿透 worker）隔离 `test-results/run-*` 与 `playwright-report/run-*`；顺手修复 `src/app/plaza/PostDetailPage.tsx` 移动端评论发送成功后 `setComposing(false)` 被 `requestAnimationFrame` 内 `if (!el) return` 竞态吞掉导致输入区卡住的 WebKit 缺陷。
 
 ## 未完成与卡点
-- **待用户操作（不阻塞提交）**：在 Qoder 按 `docs/QODER-VERIFY-M3.5-4bc.md` 执行 004 + 005 建表、探针 ⑧⑨ 与双浏览器实测，并确认 `dev: false` 后探针页 404（按用户决定，不让 Qoder 里的模型改业务代码）。
-- **尚未 push**：按项目红线仅本地 commit，等用户明确指示后再 `git push` 或上 Qoder 验证。
+- **工作区现场**：`sites/functions/index.ts` 有 Qoder 运行期间的临时 `dev: true`（未暂存、未提交，HEAD 保持 `dev: false`）；用户完成 Qoder 探针后按 `docs/QODER-VERIFY-M3.5-4bc.md` 第 14 项改回 `dev: false`。
+- **尚未 push**：按项目红线仅本地 commit，等用户明确指示后再 `git push`。
 
 ## 下一步（按顺序）
-1. 用户按 `docs/QODER-VERIFY-M3.5-4bc.md` 在 Qoder 统一验证 M3.5-4b + M3.5-4c；若发现任何平台差异（例如 128KB 分块、列表延迟等），把原始结果带回本地修改。
-2. 将平台验证结论写入 `docs/DECISIONS.md` 与 `docs/DATA.md`。
-3. 启动 **M4-1（打磨与品牌）**：清点并收口 `docs/STATUS.md` 中的审查遗留项与 PWA 配置。
+1. 回收用户 `docs/QODER-VERIFY-M3.5-4bc.md` 探针与实测结果，写入 `docs/DECISIONS.md`（若发现平台差异纳入 M4-1b 一起修），并确认 `sites/functions/index.ts` 回到 `dev: false`。
+2. 推进 **M4-1b（本机持久化、数据健壮性与站点性能）**（由五角色团队执行）。
+3. 依次推进 **M4-1c（核心玩法 UI 精修）** → **M4-1d（广场模块 UI 精修）**，完成整个 M4-1。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。

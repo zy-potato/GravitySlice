@@ -26,7 +26,8 @@ export type TtlMinutes = 15 | 30 | 60 | 120
 export const TTL_MINUTES: readonly TtlMinutes[] = [15, 30, 60, 120]
 
 export type RadiusMeters = 500 | 2000 | 5000 | 50000 // 50000 = 同城
-export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000, 50000]
+export const CITY_RADIUS_METERS = 50000 as const satisfies RadiusMeters
+export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000, CITY_RADIUS_METERS]
 
 export type SignalStatus = 'active' | 'collapsed' | 'expired' | 'removed'
 export type ResponseStatus = 'pending' | 'accepted' | 'declined'
@@ -243,7 +244,7 @@ export interface PostVideo {
 export type PostAspect = '3:4' | '1:1' | '4:3'
 export const POST_ASPECTS: readonly PostAspect[] = ['3:4', '1:1', '4:3']
 export const POST_ASPECT_DEFAULT: PostAspect = '3:4'
-const POST_ASPECT_RATIO: Record<PostAspect, number> = { '3:4': 3 / 4, '1:1': 1, '4:3': 4 / 3 }
+export const POST_ASPECT_RATIOS: Readonly<Record<PostAspect, number>> = Object.freeze({ '3:4': 3 / 4, '1:1': 1, '4:3': 4 / 3 })
 
 /** 取与宽高对数距离最近的比例；相等取 POST_ASPECTS 中靠前的；宽高非正有限数返回默认 */
 export function closestPostAspect(width: number, height: number): PostAspect {
@@ -252,7 +253,7 @@ export function closestPostAspect(width: number, height: number): PostAspect {
   let best: PostAspect = POST_ASPECT_DEFAULT
   let bestDiff = Infinity
   for (const aspect of POST_ASPECTS) {
-    const diff = Math.abs(target - Math.log(POST_ASPECT_RATIO[aspect]))
+    const diff = Math.abs(target - Math.log(POST_ASPECT_RATIOS[aspect]))
     if (diff < bestDiff - 1e-12) {
       best = aspect
       bestDiff = diff

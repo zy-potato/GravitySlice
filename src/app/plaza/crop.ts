@@ -1,7 +1,7 @@
-import type { PostAspect } from '@/data'
+import { POST_ASPECT_RATIOS, type PostAspect } from '@/data'
 
 /**
- * 发帖裁剪的纯计算（DATA §21.3）。不引用 React、DOM，只有类型来自 @/data。裁剪状态与画框像素大小无关，只用归一化的三个数描述：
+ * 发帖裁剪的纯计算（DATA §21.3）。不引用 React、DOM，只从 @/data 引入类型与比例常量。裁剪状态与画框像素大小无关，只用归一化的三个数描述：
  * - zoom：在「居中铺满」基础上的放大倍数，1–3
  * - cx / cy：画框中心落在图片上的位置（0–1，占图片宽 / 高的比例）
  * 同一个状态既驱动裁剪框、缩略图，也决定发布时 canvas 从原图取哪一块，三处口径一致。
@@ -13,10 +13,9 @@ export interface Crop {
 }
 
 /**
- * 帖子比例的数值（宽 / 高），前端只留这一份：postLayout、CropEditor 都从这里引用。
- * 与数据层 store.ts 里的同名数值口径一致（3:4、1:1、4:3）。
+ * 帖子比例的数值（宽 / 高），转引自数据层 POST_ASPECT_RATIOS，前端只留这一份：postLayout、CropEditor 都从这里引用。
  */
-export const ASPECT_RATIO: Record<PostAspect, number> = { '3:4': 3 / 4, '1:1': 1, '4:3': 4 / 3 }
+export const ASPECT_RATIO: Readonly<Record<PostAspect, number>> = POST_ASPECT_RATIOS
 
 export const ZOOM_MIN = 1
 export const ZOOM_MAX = 3

@@ -33,7 +33,9 @@ async function sendSiteComment(page: Page, text: string): Promise<void> {
     await expect(box).toBeVisible()
   }
   await box.fill(text)
-  await box.press('Enter')
+  const sendBtn = page.getByTestId('comment-send')
+  await expect(sendBtn).not.toHaveAttribute('aria-disabled', 'true')
+  await sendBtn.click()
   if (wide(page)) await expect(box).toHaveValue('', { timeout: 10_000 })
   else await expect(page.locator('[data-testid="comment-composer"][data-variant="dock"]')).toHaveCount(0, { timeout: 10_000 })
 }

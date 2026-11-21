@@ -1,5 +1,5 @@
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import { DesignPage } from '@/app/design/DesignPage'
 import { NearbyPage } from '@/app/nearby/NearbyPage'
 import { MarkedPostsPage } from '@/app/me/MarkedPostsPage'
 import { MePage } from '@/app/me/MePage'
@@ -9,17 +9,30 @@ import { PlazaPage } from '@/app/plaza/PlazaPage'
 import { PostDetailPage } from '@/app/plaza/PostDetailPage'
 import { AppRoot } from '@/app/shell/AppRoot'
 
+const DesignPage = import.meta.env.DEV
+  ? lazy(() => import('@/app/design/DesignPage').then((m) => ({ default: m.DesignPage })))
+  : null
+
 /**
  * 路由（PRODUCT §7）：`/` 附近、`/plaza` 广场、`/plaza/:postId` 帖子详情（DATA §20.5）、`/messages` 消息、`/me` 我的、
  * `/meet/:roomId` 接头房间（DATA §15.3）、`/me/liked` 我的同感、`/me/favorites` 我的收藏（DATA §25.3）；
- * `/design` 内部规范页不走外壳。
+ * `/design` 内部规范页仅在开发模式挂载、不进生产包，且不走外壳。
  * 新访客打开四个页面中的任何一页都先看到首屏，进入后停在原本要去的那一页；未知路径不论有没有访客都立即回到 `/`。
  */
 export function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/design" element={<DesignPage />} />
+        {DesignPage && (
+          <Route
+            path="/design"
+            element={
+              <Suspense fallback={null}>
+                <DesignPage />
+              </Suspense>
+            }
+          />
+        )}
         {/* 通配跳转放在外壳之外：新访客打开未知路径也立即 replace 回 /，再由首屏判断（K-1） */}
         <Route path="*" element={<Navigate to="/" replace />} />
         <Route element={<AppRoot />}>

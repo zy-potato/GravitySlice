@@ -1,10 +1,16 @@
 import { defineConfig, devices } from '@playwright/test'
 
+// 按进程隔离产物目录（M2-3 遗留），避免多会话误并跑时互相清空 test-results 与 playwright-report
+const rawRunId = process.env.GS_PW_RUN_ID?.trim().replace(/[^a-zA-Z0-9._-]/g, '_')
+const runId = rawRunId || String(process.pid)
+process.env.GS_PW_RUN_ID = runId
+
 export default defineConfig({
   testDir: './tests/e2e',
+  outputDir: `test-results/run-${runId}`,
   fullyParallel: true,
   retries: 0,
-  reporter: [['list'], ['html', { open: 'never' }]],
+  reporter: [['list'], ['html', { open: 'never', outputFolder: `playwright-report/run-${runId}` }]],
   use: {
     baseURL: 'http://localhost:5199',
     trace: 'retain-on-failure',

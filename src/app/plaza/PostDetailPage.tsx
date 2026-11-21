@@ -400,6 +400,11 @@ function PostBody({
       setReplyTo(null)
       setFreshId(created.id)
       announce(created.parentId ? '回复已发出' : '评论已发出')
+      // 手机：与清空草稿同一批次收起输入区（不能挂在 rAF 的 getElementById 之后，WebKit 高负载下 rAF 可能先于新评论 DOM 提交触发导致输入区不收）
+      if (!inRail) {
+        cancelClose()
+        setComposing(false)
+      }
       requestAnimationFrame(() => {
         const el = document.getElementById(commentDomId(created.id))
         if (!el) return
@@ -409,9 +414,7 @@ function PostBody({
           el.scrollIntoView({ block: 'nearest', behavior })
           return
         }
-        // 手机：收起输入区（键盘随之收起），焦点交给新评论，滚到屏幕中间
-        cancelClose()
-        setComposing(false)
+        // 手机：焦点交给新评论，滚到屏幕中间
         el.focus({ preventScroll: true })
         el.scrollIntoView({ block: 'center', behavior })
       })
