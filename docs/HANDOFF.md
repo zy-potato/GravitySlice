@@ -1,28 +1,24 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，下次会话先读这里）
 
-> 当前接棒：**Antigravity**（2026-11-21 接棒：Claude Code 因额度暂停，已落地 `AGENTS.md` + `docs/COLLABORATION.md` 双工具分工契约）
+> 当前接棒：**Claude Code**（2026-11-21 从 Antigravity 接回）
 > 新会话只需读：本文件 + `docs/COLLABORATION.md` + `docs/STATUS.md` 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
 ## 当前位置（2026-11-21 更新）
-- **M3.5-4a 站点存储验证：本地部分与四道验收全部完成（单测 1853 过 10 跳，E2E 587 过 9 跳），已提交为「M3.5-4a 进行中」，等用户在 Qoder 执行 `docs/QODER-VERIFY-M3.5-4a.md`**。用户把探针页「复制全部结果」、Qoder 对存储能力的回答、匿名读写记录、用量数字发回后，由当前接棒方（Antigravity）写 DECISIONS 结论并定上传方案（直传或经函数），用户确认后 M3.5-4a 才算完成。
-- 用户 2026-11-21 定：视频去位置本轮做核心；清单可临时开公开访问、验完改回私有；平台没有对象存储时后备是「只上图片、分块存数据库」，视频只存本机（那时要第二轮探针 + 新表）。
+- **M3.5-4a 完成**。用户在 Qoder 执行了验证清单，结论是站点函数拿不到对象存储、请求体上限约 10–14MB、上传约 55KB/s（DATA §28.4、DECISIONS 2026-11-21 两条）。验完已改回 `dev: false` 并重新发布，站点是私有的。还差用户在登录的浏览器里确认 `/_probe` 返回 404。
+- 上传方案（用户定）：不开通 Qoder 存储；site 模式图片经函数分块存数据库，视频只存本机；数据库存图的探针并进 4b 第一步；site 模式图片长边约 1280、单张约 300KB。
+- 下一个：**M3.5-4b**（STATUS 已按新方案改了范围）。开工前负责人先修订 DATA 帖子地点契约，再定数据库存图的表与分块契约。
 
 ## 已完成（M3.5-4a）
-- 协作解耦：新建 `AGENTS.md`（Antigravity 入口）与 `docs/COLLABORATION.md`（双工具分工、接棒锁、交叉审查与防冲突红线），`CLAUDE.md` 增加索引引用；未改动 `.claude/`。
-- 契约 DATA §28（探针 §28.1、视频去位置 §28.2、要拿到的结论 §28.3；含 C-6 同步）；DECISIONS 2026-11-21 三条。
-- 后端：`src/lib/videoMetadata.ts`（`scanVideoMetadata`/`stripVideoLocation`，MP4/MOV 三层白名单兜底、`udta/meta/uuid` 中和、非音视频轨道样本清零、`moov/gps `/`cmov` 拒收、free 载荷清零、chunk 预算与二分；WebM Tags/Attachments/Chapters 改 Void）；`sites/functions/media.mjs` 逐行同一份；`sites/functions/probe.mjs` 探针（只在 `dev: true` 存在，探针页 7 项检查、直传、复制原始地址按钮、去敏）；`routes.mjs` dev 分派；`index.ts` 传 `platform: qoder`（`dev: false`）。说明见 reports/backend-2026-11-21-m3.5-4a.md。
-- 测试：tests/unit/video-metadata.test.ts、site.probe.test.ts、tests/e2e/video-strip-playback.spec.ts、probe-copy.spec.ts、tests/support/video-samples.ts；报告 reports/test-2026-11-21.md（含反向验证）；Antigravity 亲跑四道全绿（`typecheck` / `lint` / 单测 1853 过 10 跳 / E2E 587 过 9 跳）。
-- 审查：reviews/code-2026-11-21-m3.5-4a.md：首轮需修改 → 复审需修改 → 第二次复审可合并（两轮返工都由同一 Opus 后端续接，已是最高级；C-5 已补入清单）。本轮无界面改动，没有 design 审查。
+- 去位置 `src/lib/videoMetadata.ts` 与站点副本 `sites/functions/media.mjs`、探针 `sites/functions/probe.mjs`（dev 时才有）；测试、code 审查（两轮返工后可合并）；四道全绿（单测 1853 过 10 跳、E2E 587 过 9 跳）。
+- Qoder 验证：结论见上。⑥ 真机视频去位置的结果用户没有转来，因为视频不上传了，所以不再追。
 
 ## 未完成与卡点
-- Qoder 验证（用户操作）。注意：清单第二部分要临时把 `index.ts` 改成 `dev: true`，第 9 项改回；第四部分临时公开 → 改回私有并确认 401。
-- 4b 带上：服务端图片 EXIF/XMP 检查；视频直传时的服务端复扫方案；code B-2b。
+- 用户确认 `/_probe` 返回 404。
+- 4b 带上：数据库存图探针、服务端图片 EXIF/XMP 检查、code B-2b；4c 里视频在 site 模式怎么表达（只存本机），开工前定。
 - 已登记的残余（DECISIONS）：SEI 里的 GPS、文件尾非盒子数据拒收、`dref` 本机路径。
 
 ## 下一步（按顺序）
-1. 用户执行 docs/QODER-VERIFY-M3.5-4a.md，把结果发给负责人（可以在新会话里发，用 `/continue`）。
-2. 负责人据结果写 DECISIONS（平台存储结论 + 上传方案），没有对象存储时按后备方案问用户是否加第二轮探针与新表；用户确认后 STATUS 标 M3.5-4a 完成并 commit。
-3. 之后 `/run-milestone M3.5-4b`（开工前负责人先修订 DATA 帖子地点契约）。
+1. `/run-milestone M3.5-4b`：对齐 → 修订 DATA 帖子地点契约与数据库存图契约 → 派活。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。
