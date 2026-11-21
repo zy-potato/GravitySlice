@@ -6,7 +6,7 @@
 ## 当前位置（2026-11-21 更新）
 - **M3.5-4a 完成**。用户在 Qoder 执行了验证清单，结论是站点函数拿不到对象存储、请求体上限约 10–14MB、上传约 55KB/s（DATA §28.4、DECISIONS 2026-11-21 两条）。验完已改回 `dev: false` 并重新发布，站点是私有的。还差用户在登录的浏览器里确认 `/_probe` 返回 404。
 - 上传方案（用户定）：不开通 Qoder 存储；site 模式图片经函数分块存数据库，视频只存本机；数据库存图的探针并进 4b 第一步；site 模式图片长边约 1280、单张约 300KB。
-- 下一个：**M3.5-4b**（STATUS 已按新方案改了范围）。开工前负责人先修订 DATA 帖子地点契约，再定数据库存图的表与分块契约。
+- **M3.5-4b 进行中**：契约 DATA §29、STATUS 任务表、DECISIONS 已写；backend（任务 2）与 frontend（任务 3）已并行派出（Opus）。中断后先看 `git status` 与 reports/backend-2026-11-21-m3.5-4b.md，用 SendMessage 续接 be-4b / fe-4b。
 
 ## 已完成（M3.5-4a）
 - 去位置 `src/lib/videoMetadata.ts` 与站点副本 `sites/functions/media.mjs`、探针 `sites/functions/probe.mjs`（dev 时才有）；测试、code 审查（两轮返工后可合并）；四道全绿（单测 1853 过 10 跳、E2E 587 过 9 跳）。
@@ -18,7 +18,8 @@
 - 已登记的残余（DECISIONS）：SEI 里的 GPS、文件尾非盒子数据拒收、`dref` 本机路径。
 
 ## 下一步（按顺序）
-1. `/run-milestone M3.5-4b`：对齐 → 修订 DATA 帖子地点契约与数据库存图契约 → 派活。
+1. 等 backend、frontend 交付 → 负责人核对 → 派 qa（任务 4），同时派 code 审查（任务 5）；qa 跑完派 design 审查（任务 6）。
+2. 负责人写 docs/QODER-VERIFY-M3.5-4b.md，四道全绿后提交。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。

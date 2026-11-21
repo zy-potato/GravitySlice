@@ -1927,3 +1927,57 @@ function stripVideoLocation(bytes: Uint8Array): { bytes: Uint8Array; removed: Vi
 - **请求体上限约 10–14MB**（10MB 通过，20MB 返回 413）；**上传约 55KB/s**（是平台还是用户网络造成的未区分，4b 清单再测一次）。
 - **方案**：site 模式图片经站点函数上传、分块存数据库（表与分块大小在 4b 定，先做数据库存图探针）；服务端检查 EXIF/XMP（§28.2）。site 模式图片长边约 1280、单张约 300KB。**视频在 site 模式不上传，只存本机**；`videoMetadata` 去位置代码保留，赛后有对象存储时再用。
 - §28.1 的存储探针（`storage/*`）留在 `probe.mjs` 里不删，4b 的探针在同一文件里加数据库存图的检查项。
+
+## 29. M3.5-4b 接口契约：站点帖子与图片（2026-11-21，负责人）
+
+> 范围：site 模式的图文帖、同感、收藏、举报帖子上站点；图片经站点函数分块存数据库（§28.4）；发帖地点接高德搜索（DECISIONS 2026-11-20）；数据库存图探针；M3.5-1 遗留 `ref` 白名单与补本机访客入口；M3.5-4a 遗留服务端 EXIF/XMP 检查、code B-2b。
+> **不做**：评论与回复、转信号的站点引用与计数（M3.5-4c）；视频上站点（site 模式隐藏视频入口，用户 2026-11-21 定）；开通 Qoder 存储；转码；不发布站点、不 push。
+
+### 29.1 类型与接口变化（backend；两种实现同一组契约测试）
+
+```ts
+interface PlaceHit { /* §19.1 原有字段 */ city: string }   // 新增：高德 cityname（直辖市给市名），没有给 ''；最长 20 字
+
+interface CreatePostInput {
+  /* §20.1、§21、§22 原有字段 */
+  searchedPlace?: { name: string; city: string } | null   // 新增：高德搜到的地点，只存名字与城市
+}
+// PostView 不加字段：searchedPlace 时 placeId = null，cityId = 内置城市里同名的那个（按「去掉末尾『市』后相等」匹配），匹配不上为 null；
+// placeLabel = city 非空 ? `${city} · ${name}` : name
+```
+
+- `searchedPlace` 与 `placeId` 同时给 → `invalid_input` `内容有误，换一个再试`。`name` 去首尾空白后 1–40 字、`city` 0–20 字，规整同 `normalizePostText`（去不可见与双向控制字符），过敏感词（命中 → `field: 'place'`，`地点包含敏感词「××」，请换一个`）。**不收坐标**：输入里多出的字段一律丢弃，不存、不回显。
+- 转成信号：帖子 `placeId` 为空时（只有城市或搜到的地点）一律用转换者当前位置，与 §27 现有口径一致，不改代码。
+- 两种实现都接受 `searchedPlace`（契约一致）；界面只在 site 模式提供搜索。
+- **`ref` 白名单**加一条：`/^\/api\/post-images\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/`（同源路径，不收任意地址）。内存实现也认这个格式（只做格式校验）。
+- **补本机访客入口**：`src/data/index.ts` 导出 `ensureLocalViewer(visitorId): Promise<void>`（site 模式：本机 store 没有这位访客时读一次 `GET /visitors/:id` 补上；local 模式什么都不做）。`localPosts.ts` 恢复前调它，不再借 `getPost` 的副作用。
+
+### 29.2 site 模式的数据流（backend，`src/data/site.ts`）
+
+- 帖子、同感、收藏、举报帖子、`listMarkedPosts` 改走站点；**演示帖仍只在本机生成**，适配器把本机演示帖与站点帖按同一排序合并（演示帖只出现在第一页），演示帖上的同感、收藏、举报继续走本机并照旧本机保留（§25.2）。
+- site 模式不再把自己发的帖子存进本机 IndexedDB、也不再恢复本机帖子（帖子在站点上）；`StoredPost` 只在 local 模式用。
+- `listPosts` 分页用站点的 `nextCursor`（每页 `POSTS_PAGE_SIZE`）。
+
+### 29.3 图片上传与读取（站点）
+
+- `POST /api/post-images`：请求体是图片原始字节（不是 JSON），`content-type` 只收 `image/webp`、`image/jpeg`；需要访客身份头与 Origin 校验（同其他写接口）。体上限 `POST_IMAGE_MAX_BYTES = 400 * 1024`，超 → 413。服务端：按文件头核对类型（与 `content-type` 不符 → 400）、从文件头读宽高（1–4096，读不出 → 400）、**EXIF/XMP 检查**（JPEG 的 APP1 `Exif\0\0` 与 APP1 XMP，WebP 的 `EXIF`/`XMP ` 块，含文件尾部的块；有 → 400 `图片里带有位置等信息，换一张再试`）。通过后分块写库，返回 201 `{ ref, width, height }`。
+- 分块：base64 文本，每块 `IMAGE_CHUNK_BYTES`（默认 128KB 原始字节，常量可改，探针定最终值）。图片先记 pending（上传者、字节数、块数、时间），全部块写完才算完成；`createPost` 只认上传者本人、已完成、未被别的帖子用过的图片，认领后挂到帖子上。pending 超过 1 小时的图片在后续上传或发帖时顺手清掉（不靠定时任务）。
+- `GET /api/post-images/:id`：**不需要身份头**（`<img>` 带不了），只返回已挂到未删除帖子上的图片，其余 404（不区分原因）；响应 `content-type` 按存的类型、`cache-control: public, max-age=31536000, immutable`、`x-content-type-options: nosniff`。被举报隐藏的帖子图片仍可按 id 读到（id 不可猜，登记为已知）。
+- 删帖时连带删图片与分块。
+- **额度**（用户 2026-11-21 定）：site 模式每位访客每天（北京时间自然日）最多 `POST_DAILY_LIMIT = 5` 帖（含纯文字），超 → `rate_limited` `今天发得够多了，明天再来`；全站图片总字节软上限 `IMAGE_TOTAL_LIMIT = 200MB`（计数允许无事务下少量超出，最多超一次上传），到上限后上传返回 503 `unavailable` `图片空间已满，先发纯文字吧`，纯文字帖不受影响。local 模式仍是 §25.1 的每小时 10 帖。
+- 新增迁移 `sites/migrations/004_posts.sql`（遵守 DECISIONS 的 DDL 限制）：帖子、图片元数据、图片分块、同感与收藏、帖子举报（沿用 `app.reports`，`target_type` 增加 `post`）、计数所需的表与索引；列设计由 backend 定并在 §29.6 登记。表里不出现任何坐标列。
+
+### 29.4 数据库存图探针（backend，`probe.mjs`，只在 `dev: true` 存在）
+
+- 探针页新增检查项 ⑧ 数据库存图：随机字节分别以 64KB、128KB、256KB、512KB 原始字节为一块（base64 后写入分块表，探针图片用 `probe-` 标记），每档写 3 块再读回比对，记每档状态码、写入与读回耗时，第一次失败就停；然后走一遍完整的 `POST /api/post-images` → `GET` 读回（300KB 图），记总耗时；最后清掉探针写的全部行。⑨ 上传速度复测：200KB、1MB 各发一次 `echo`，记耗时（区分平台慢还是网络慢）。结果同样支持「复制全部结果」，去敏照旧（含 code B-2b：密码里的 `/`、多个 `@`）。
+
+### 29.5 界面调用约定（frontend）
+
+- site 模式发帖：隐藏视频入口；图片压到长边 ≤1280、单张 ≤300KB（WebP，质量逐级降到满足为止；local 模式参数不变）；发布时逐张上传，显示「正在上传第 n/共 m 张」，某张失败可重试或去掉这张，已传成功的不重传；全部成功后再调 `createPost`。
+- site 模式地点：在现有内置城市与地点之外加「搜索更多地点」（复用 `PlacePickerBody` 的搜索交互，结果显示 `name` 与 `detail`）；选中搜到的地点时提示「地点会公开显示，别选住处」。
+- 新错误文案（每日上限、图片空间已满、图片带位置信息、地点敏感词）就地显示，不丢已填内容。
+- 图片显示：`ref` 是 `/api/post-images/…` 时直接作 `<img src>`（同源），与演示图同样处理；`idb:` 的读法不变。
+
+### 29.6 实现登记（交付后负责人确认）
+
+（待填：迁移列设计、分块常量最终值、计数做法、合并分页细节。）
