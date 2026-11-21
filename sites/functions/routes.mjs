@@ -11,6 +11,7 @@ import {
   respondExceeded, respondOver,
 } from './limits.mjs'
 import { PLACES } from './places.mjs'
+import { createProbe } from './probe.mjs'
 import { charLength, isAvatarSeed, isUuid, isVisitorId, isVisitorKey, newAvatarSeed, newUuid, newVisitorName, textProblem } from './text.mjs'
 
 // ---------------------------------------------------------------- 常量
@@ -734,8 +735,12 @@ export function application({
   fetch: fetchImpl = (input, init) => fetch(input, init),
   // 高德 Web 服务 Key（站点密钥 AMAP_KEY，由 index.ts 读取后传入）；不进响应、日志与错误信息
   amapKey = '',
+  // 平台模块命名空间（index.ts 的 `import * as qoder`），只给 dev 探针看平台能力用（DATA §28.1）；本地测试不传
+  platform = null,
 }) {
   const store = createStore(db)
+  // 存储探针只在 dev 时创建；dev=false 时 /_probe/* 走下面的未知路由（DATA §28.1）
+  const probe = dev ? createProbe({ db, platform, randomBytes, now, fetch: fetchImpl }) : null
   const amapKeyValue = typeof amapKey === 'string' ? amapKey.trim() : ''
   let saltCache = null
 
@@ -1885,6 +1890,11 @@ export function application({
     const [a, b, c] = parts
 
     if (a === 'health' && parts.length === 1 && method === 'GET') return health(request)
+    if (probe && a === '_probe') {
+      const response = await probe(request, parts.slice(1))
+      if (response) return response
+      throw notFound('接口不存在')
+    }
     if (a === 'visitors' && parts.length === 1 && method === 'POST') return registerVisitor(request)
 
     // 以下都要求有效身份；先校验身份再判断路由是否存在，未登录者探测不到接口细节

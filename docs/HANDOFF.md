@@ -1,31 +1,28 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，下次会话先读这里）
 
-> 新会话只需读：本文件 + docs/STATUS.md 中当前小里程碑那一节。其他文档按需查，不要整份通读。
+> 当前接棒：**Antigravity**（2026-11-21 接棒：Claude Code 因额度暂停，已落地 `AGENTS.md` + `docs/COLLABORATION.md` 双工具分工契约）
+> 新会话只需读：本文件 + `docs/COLLABORATION.md` + `docs/STATUS.md` 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
 ## 当前位置（2026-11-21 更新）
-- **M3.5-3c 转成信号已完成并提交**（local）→ **广场互动完成**。四道全绿（负责人亲自跑：单测 1605 过 10 跳过；E2E 全量 578 过 8 跳过，2026-11-21 负载回落后 5.4 分钟跑完）。code 首轮、补审、复审都可合并；design 首轮需修改（必改 A-1）→ 新开 Opus 前端返工 1 轮 → 复审可合并。未 push。
-- M3-6 清单第 5 项（搜乱码显示「没找到」）仍待用户更新站点函数后复验。
-- 下一个小里程碑：**M3.5-4a 站点存储验证**，用 `/run-milestone M3.5-4a` 启动。
+- **M3.5-4a 站点存储验证：本地部分与四道验收全部完成（单测 1853 过 10 跳，E2E 587 过 9 跳），已提交为「M3.5-4a 进行中」，等用户在 Qoder 执行 `docs/QODER-VERIFY-M3.5-4a.md`**。用户把探针页「复制全部结果」、Qoder 对存储能力的回答、匿名读写记录、用量数字发回后，由当前接棒方（Antigravity）写 DECISIONS 结论并定上传方案（直传或经函数），用户确认后 M3.5-4a 才算完成。
+- 用户 2026-11-21 定：视频去位置本轮做核心；清单可临时开公开访问、验完改回私有；平台没有对象存储时后备是「只上图片、分块存数据库」，视频只存本机（那时要第二轮探针 + 新表）。
 
-## 已完成（M3.5-3c）
-- 契约 DATA §27（§27.6 实现登记已补）；用户定的四条见 DECISIONS 2026-11-20，返工取舍见 DECISIONS 2026-11-21。
-- 后端：`EmitSignalInput.sourcePostId`、`SignalView.sourcePostId`（每次按查看者可见性计算）、`PostView.signalCount`、转换记录（删帖与 prune 连带，演示不计，code S-1）、`signalDraftFromPost`（标题优先、40 字按字素截、截短去尾半截标点）、`restoreLocalPostConversions`/`exportLocalPostConversions`、演示帖计数种子、3 条引用演示帖的演示信号（放风、咖啡、饭搭子，一句话用切片短语）、站点适配器去掉引用。
-- 前端：详情页吸顶页头「转成信号」主按钮（三种宽度）、元信息行「已促成 N 个信号」、抽屉预填（有切片直达第 ③ 步，2 步发出；没切片 3 步）与第 ③ 步摘要、发帖「同时发起信号」开关（置灰原因、摘要、失败补发）、`SourcePostLink`（附近卡片与置顶卡片）、`demoPostCityOf` 统一演示帖城市、附近页等本机恢复最多 500ms、本机保留 `gs.postConversions.<id>`；新文件 `src/app/shell/postSignal.ts`、`src/components/SourcePostLink.tsx`。
-- 测试：tests/unit/post-conversion.contract.test.ts（48 条）、tests/e2e/plaza-convert.spec.ts（8 条 × 2 项目）；隐私测试 `ALLOWED_KEYS` 支持以「.」结尾的前缀。报告 reports/test-2026-11-20.md「M3.5-3c 单测」「M3.5-3c E2E」。
-- 审查：reviews/code-2026-11-20-m3.5-3c.md（含补审、复审）、reviews/design-2026-11-20-m3.5-3c.md（含复审）。
+## 已完成（M3.5-4a）
+- 协作解耦：新建 `AGENTS.md`（Antigravity 入口）与 `docs/COLLABORATION.md`（双工具分工、接棒锁、交叉审查与防冲突红线），`CLAUDE.md` 增加索引引用；未改动 `.claude/`。
+- 契约 DATA §28（探针 §28.1、视频去位置 §28.2、要拿到的结论 §28.3；含 C-6 同步）；DECISIONS 2026-11-21 三条。
+- 后端：`src/lib/videoMetadata.ts`（`scanVideoMetadata`/`stripVideoLocation`，MP4/MOV 三层白名单兜底、`udta/meta/uuid` 中和、非音视频轨道样本清零、`moov/gps `/`cmov` 拒收、free 载荷清零、chunk 预算与二分；WebM Tags/Attachments/Chapters 改 Void）；`sites/functions/media.mjs` 逐行同一份；`sites/functions/probe.mjs` 探针（只在 `dev: true` 存在，探针页 7 项检查、直传、复制原始地址按钮、去敏）；`routes.mjs` dev 分派；`index.ts` 传 `platform: qoder`（`dev: false`）。说明见 reports/backend-2026-11-21-m3.5-4a.md。
+- 测试：tests/unit/video-metadata.test.ts、site.probe.test.ts、tests/e2e/video-strip-playback.spec.ts、probe-copy.spec.ts、tests/support/video-samples.ts；报告 reports/test-2026-11-21.md（含反向验证）；Antigravity 亲跑四道全绿（`typecheck` / `lint` / 单测 1853 过 10 跳 / E2E 587 过 9 跳）。
+- 审查：reviews/code-2026-11-21-m3.5-4a.md：首轮需修改 → 复审需修改 → 第二次复审可合并（两轮返工都由同一 Opus 后端续接，已是最高级；C-5 已补入清单）。本轮无界面改动，没有 design 审查。
 
-## E2E 结论（本轮）
-- qa 全量（返工后）：548 过 32 失败 6 跳过，32 条全在 mobile（webkit），都是 `page.goto`/`enter()` 30 秒超时，分布在与本轮无关的文件，复跑失败集合每次不同；当时本机 load average 100 以上（macOS 系统进程 homed、cloudd、Spotlight 等，不是我们的进程），全量耗时 1.9 小时。desktop、site 项目 0 失败，plaza-convert 全绿。返工前首轮全量 571 过 7 失败（plaza-controls 演示短语断言，已随后端改动恢复；V11 单跑过）。
-- 负责人收尾时在高负载（load 184）下再跑全量，被 Claude Code 因系统内存不足中止，没有结果。2026-11-21 负载回落（load 约 25 → 9）后负责人重跑全量：**578 过 8 跳过 0 失败**，确认之前的 webkit 超时是机器负载造成的。
-
-## 本轮没做的
-- 遗留登记：M4-1 行加了 design R-1、R-2，code L-8、L-9，「同时发起失败补发」E2E（缺 simulate 注入点）；M3.5-4c 行加了站点引用与计数、code L-1、L-3、L-4。code L-5、L-6（自动填「xx附近」约 2 公里精度）接受。
-- 本轮没有站点改动，没有 Qoder 验证清单。site 模式下转成信号能发，但不带引用、计数不加（用户定，M3.5-4c 补）。
-- 上轮留下的不变：解除拉黑放赛后；M3.5-4 的硬约束（站点上传视频前去掉容器元数据里的位置信息并有测试验证；媒体引用由服务端生成）；M3.5-4b 的 `ref` 白名单与补本机访客入口、发帖地点接高德搜索（开工前负责人先修订 DATA 帖子地点契约）；M3.5-2c `PostVideoPlayer.tsx`、M3.5-3a 与 M3.5-3b 返工部分未过 code 审查（M4-4 带上）。
+## 未完成与卡点
+- Qoder 验证（用户操作）。注意：清单第二部分要临时把 `index.ts` 改成 `dev: true`，第 9 项改回；第四部分临时公开 → 改回私有并确认 401。
+- 4b 带上：服务端图片 EXIF/XMP 检查；视频直传时的服务端复扫方案；code B-2b。
+- 已登记的残余（DECISIONS）：SEI 里的 GPS、文件尾非盒子数据拒收、`dref` 本机路径。
 
 ## 下一步（按顺序）
-1. 用户本地看（`pnpm dev`）：附近页「下楼放风」第一条演示信号点「来自一篇帖子」→ 详情页右上「转成信号」→ 发出 → 置顶卡片 → 回帖子看计数加 1；广场发帖打开「同时发起信号」。
-2. M3.5-4a 站点存储验证，用 `/run-milestone M3.5-4a` 启动。
+1. 用户执行 docs/QODER-VERIFY-M3.5-4a.md，把结果发给负责人（可以在新会话里发，用 `/continue`）。
+2. 负责人据结果写 DECISIONS（平台存储结论 + 上传方案），没有对象存储时按后备方案问用户是否加第二轮探针与新表；用户确认后 STATUS 标 M3.5-4a 完成并 commit。
+3. 之后 `/run-milestone M3.5-4b`（开工前负责人先修订 DATA 帖子地点契约）。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。
@@ -56,6 +53,7 @@
 - 成员在工具调用里写 `\uXXXX` 可能被写成真实的不可见字符进文件；测试与源码里的不可见字符一律用转义，写完检查。
 
 ## 未决事项
+- M3.5-4a：探针的存储调用形态是按 supabase 风格猜的，Qoder 上若形态不同，需要后端按 ① 平台能力的结果补一版探针再验一次。
 - 2026-11-20 负责人全量 E2E 出现 1 条 site-mobile `site-buddy.spec.ts:102`（房间消息数 1≠2）失败，单独 3 遍全过；产物在本会话 scratchpad/e2e-fail-site-buddy。再出现要查站点模式房间轮询在负载下的时序。
 - M3-6 清单第 5 项待用户更新站点函数后复验（见上）。
 - 用户曾把高德 Key 贴在对话里，已建议重新生成后只填在站点设置；仓库里没有这个 Key。

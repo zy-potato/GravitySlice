@@ -1859,3 +1859,64 @@ exportLocalPostConversions(visitorId: string): StoredPostConversion[]
 - **与契约的出入**：
   - 站点适配器里引用的结构校验在坐标校验之后、站点其余字段校验之前；内存实现在全部字段校验之后。同时带坏引用和坏 note 时，两边报的错不同（本机报 note，站点报引用）。只有坏输入叠加时才会出现，未对齐。
   - 测试用最小站点适配器（`tests/support/site-impl`）不经 `createSiteApi`，返回的信号没有 `sourcePostId` 字段（是 `undefined`，不是 `null`）。§27.4 的「站点实现读回 null」用例需要 qa 在该适配器里补 `sourcePostId: null`，或者断言改成「为空」；它的 `emitSignal` 把整个入参（含 `sourcePostId`）转给路由，路由不认这个字段、照常发出，但要断言「帖子 id 不进站点请求」得用真实 `createSiteApi` 那一份。
+
+## 28. M3.5-4a 接口契约：站点存储探针与视频去位置（2026-11-21，负责人）
+
+> 范围：STATUS M3.5-4a。用户 2026-11-21 定：视频去位置本轮做出核心并有测试；清单里可以临时开公开访问验证匿名读取、验完改回私有；平台没有对象存储时，后备方案是「只上图片、分块存数据库」，视频继续只存本机。
+> **不做**：帖子表与正式上传路由、site 模式接入（M3.5-4b/4c）；数据库存图的探针（平台没有对象存储时第二轮再做，需要新表）；不发布站点、不 push。
+
+### 28.1 探针接口（sites/，只在 `dev: true` 时存在）
+
+- **开关**：`dev: false` 时下列路由一律按未知路由处理（与现有未知路由同样的响应，不透露存在与否）。`dev: true` 时不需要访客身份；POST 仍走现有 Origin 校验。探针代码放单独文件 `sites/functions/probe.mjs`，由 `routes.mjs` 在 `dev` 时分派，业务路由不依赖它。
+- **平台模块**：`index.ts` 增加 `import * as qoder from './_qoder/backend.mjs'`，把命名空间作为 `platform` 传给 `application`（本地测试传假对象）。现有导入不变。
+- **路由**（前缀 `/functions/v1/app/api`）：
+
+| 路由 | 作用 | 响应要点 |
+| --- | --- | --- |
+| `GET /_probe` | 自带脚本与样式的 HTML 探针页（不引外部资源），每一项一个按钮，结果以 JSON 显示在页面上，带「复制全部结果」 | `text/html; charset=utf-8` |
+| `GET /_probe/platform` | 列平台能力 | `exports`：平台模块每个导出的名字与 `typeof`；`db`：数据库客户端自身与原型上的键名，是否有 `storage`，有则列它的键名；`storageCandidates`：名字含 storage/bucket/file/blob/upload/object 的导出，函数类按无参调用一次（try/catch），列返回对象的键名；`env`：只列名字匹配 `/STORAGE|BUCKET|S3|OSS|COS|BLOB|FILE|CDN/i` 的环境变量**名字**，绝不读值；`deno`：版本 |
+| `POST /_probe/echo` | 测请求体上限 | 流式读请求体，上限 64MB（超过即停读，返回 `truncated: true`）；返回 `bytes`、前 16 位 SHA-256、耗时；不存任何东西 |
+| `POST /_probe/storage/put?kind=image\|video` | 试写对象存储 | 依次尝试几种常见调用形态（supabase 风格 `db.storage.from(bucket).upload(path, bytes, { contentType, upsert:false })`、平台导出的存储客户端等）；桶名固定 `gs-probe`，不存在且允许时创建；对象路径由服务端生成：`probe/<随机 16 位>.<扩展名>`。返回 `ok`、命中的形态名、`path`、能拿到的公开地址与签名地址（各自 try/catch）、写入耗时；失败返回每种形态的错误名与去掉查询串、截到 300 字的错误信息 |
+| `POST /_probe/storage/sign-upload?kind=image\|video` | 试直传 | 服务端生成 `probe/` 路径，尝试 `createSignedUploadUrl` 等常见形态，返回签名上传地址（只给探针页，不写日志）；拿不到就返回各形态的错误。探针页第 ③ 项的「直传」子项用它从浏览器直接 PUT 一张图，记状态码与是否被 CORS 挡 |
+| `GET /_probe/storage/urls?path=` | 取读回地址 | 直传写入后取公开地址与签名读地址给第 ④ 项用（对象写入前签不出读地址）；路径走同一白名单（2026-11-21 后端补，负责人确认） |
+| `GET /_probe/storage/get?path=` | 经函数读回 | 函数读对象后原样返回字节（测「经函数出图」），内容类型按下文「读回响应」定；请求带 `Range` 时如实转发并报告平台是否回 206 |
+| `GET /_probe/storage/list` | 列探针对象 | 只列 `probe/` 下的 |
+| `POST /_probe/storage/remove` | 清理 | 删除 `probe/` 下全部探针对象，返回删除数 |
+| `POST /_probe/scan` | 真机视频去位置 | 请求体是一段视频；返回 §28.2 的扫描结果（处理前）、去位置后的扫描结果、前后字节数（必须相等）；不存任何东西 |
+| `POST /_probe/strip` | 去位置后的字节 | 返回去位置后的视频字节（探针页用它本地播放与拖动，验证去位置后仍能播） |
+
+- **平台导出调用（code B-1）**：`storageCandidates` 只对名字为 `(create|get|use|new|make)…(storage|bucket|client)` 或恰好是 `storage` 的导出做无参调用；名字含 delete/remove/empty/clear/upload/put/write/drop/destroy/purge/move/copy/update/set/reset/wipe/erase/flush/truncate/dispose/close/revoke/rotate/evict/prune/sync/migrate/restore/format/init 的一律不调用，只列名字并标 `skipped`。**错误信息（code B-2）**：只取错误对象的 `name`/`message`/`code`/`status` 等字符串字段，不整体序列化；去查询串之外，再把 `sb_secret_`、`sb_publishable_`、`AKIA…`、`apikey`/`token`/`secret`/`signature` 字段值、32 位以上的连续字母数字串替换成 `…`；另把任何协议地址里的账号密码（含 `postgres://` 连接串）、`Basic <base64>`、`cookie`/`set-cookie` 整行替换掉，`passwd`/`pwd`/`private_key`/`session`/`cookie` 字段值同样替换（code B-2a）。
+- **复制原始地址（code C-2）**：探针页 ③ 下有「复制公开地址 / 复制签名地址 / 复制经函数地址」三个按钮，原始地址只写剪贴板，不进结果与「复制全部结果」（用于清单 6b 与第四部分在无痕窗口打开）。
+- **读回响应（code B-7、B-8）**：`storage/get` 按扩展名白名单定 `Content-Type`（忽略存储返回的类型），加 `X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`，`bin` 加 `Content-Disposition: attachment`。探针页「复制全部结果」里的地址只保留 origin、路径段数与扩展名。
+- **路径安全**：`path` 必须整串匹配 `^probe/[A-Za-z0-9_-]{16}\.(jpg|webp|mp4|mov|webm|bin)$`，否则 400；探针只碰 `probe/` 下的对象。
+- **探针页的检查项**（每项一个按钮）：① 平台能力；② 请求体上限：浏览器生成随机字节，依次发 1、5、10、20、50MB 到 `echo`，记每档状态码与耗时，第一次失败就停；③ 存储写入：先写一张约 200KB 的随机 JPEG 字节，再让用户选一段视频写入；④ 读回：公开地址、签名地址、经函数三条路各 `fetch` 一次（状态码、`content-type`、`content-length`、`accept-ranges`），再各发一次 `Range: bytes=0-99`（是否 206）；⑤ 播放与拖动：用拿到的地址放进 `<video>`，等 `loadeddata`，跳到时长一半，等 `seeked`，报告 `readyState`、`currentTime`、`seekable` 区间；⑥ 真机视频去位置：选一段手机拍的视频，调 `scan` 看处理前后结果，再调 `strip` 把结果放进 `<video>` 做 ⑤ 的同样检查；⑦ 清理。页面上不显示、不记录任何坐标：扫描结果只给盒子路径与类别，不给内容。
+- **结果格式**：每项 `{ item, ok, ms, detail }`，「复制全部结果」复制整个数组；用户把它贴给负责人，负责人写入 DECISIONS。
+
+### 28.2 视频去位置（`src/lib/videoMetadata.ts`，平台无关，只处理 `Uint8Array`）
+
+```ts
+type VideoContainer = 'isobmff' | 'webm' | 'unknown'
+interface VideoMetaFinding { path: string; kind: 'udta' | 'meta' | 'uuid' | 'track' | 'other' | 'tags' | 'attachments' }
+// path 例：'moov/udta'、'moov/trak[1]/udta'、'moov/meta'、'uuid'、'Segment/Tags'；不含任何内容
+interface VideoMetaScan { container: VideoContainer; findings: VideoMetaFinding[] }
+class VideoMetaError extends Error { code: 'unsupported' | 'malformed' }
+
+function scanVideoMetadata(bytes: Uint8Array): VideoMetaScan              // 解析不了 → 抛 VideoMetaError
+function stripVideoLocation(bytes: Uint8Array): { bytes: Uint8Array; removed: VideoMetaFinding[] }
+```
+
+- **原则**：不转码、不改画面与音频数据、**输出与输入字节数相等**（MP4/MOV 的 `stco/co64` 偏移因此不受影响）；不修改入参，返回新数组。宁可多清，不漏清：清的是「可能带位置的元数据容器」整个，而不是只找坐标字段。
+- **MP4/MOV（ISO BMFF）**：遍历顶层盒子，并下钻 `moov`、`trak`、`mdia`、`minf`、`edts`、`moof`、`traf`、`mvex`。凡出现在顶层、`moov` 下、`trak` 下（以及上述容器内）的 `udta`、`meta`、`uuid` 盒子，一律「中和」：类型改成 `free`，载荷全部填 0，大小不变。支持 64 位大小（size=1，保留 16 字节头）与 size=0（延伸到文件尾，只允许出现在顶层最后一个盒子）。不进入、不扫描 `mdat`。
+- **白名单兜底（code 审查 A-1，2026-11-21）**：顶层、`moov`、`trak` 三层用白名单，不在白名单里的盒子一律中和（记 `kind: 'other'`）。顶层 `ftyp styp moov mdat free skip wide sidx ssix moof mfra prft emsg pdin`；`moov` 下 `mvhd trak mvex iods`；`trak` 下 `tkhd tref edts mdia trgr load tapt`（`udta/meta/uuid` 照旧按各自 kind 记）。已解析容器里的 `free/skip/wide` 保留类型、载荷清零，不进 `findings`。出现 `moov/gps `（行车记录仪 GPS 索引，数据在 mdat）或 `moov/cmov`（压缩 moov）→ `unsupported`。读样本表时也下钻 `stbl`，其中的 `udta/meta/uuid` 一并中和（后端补，负责人确认）。
+- **资源上限（code 审查 D-1）**：计算非音视频轨道样本区间时只为这些轨道建区间数组，音视频轨道的 chunk 逐个现算、二分查重叠；全部轨道 chunk 总数设预算，超出 → `unsupported`。
+- **非音视频轨道**：运动相机与行车记录仪把 GPS 写成定时元数据或字幕轨道（`gpmd`、`camm`、`mebx`、`tx3g` 等），样本在 `mdat` 里，只删轨道盒子不够。规则：`mdia/hdlr` 的类型不是 `vide`、`soun` 的轨道，按它的 `stco/co64`、`stsz/stz2`、`stsc` 算出全部样本区间，把这些字节在 `mdat` 里填 0，再把整个 `trak` 中和成 `free`；样本表缺失或解析不了 → `malformed`；样本区间与音视频轨道的样本重叠 → `malformed`。`findings` 里记为 `kind: 'track'`（path 如 `moov/trak[2]`）。有 `moof`（分片文件）且存在非音视频轨道 → `unsupported`。
+- **WebM/Matroska**（EBML 魔数 `1A 45 DF A3`）：`Segment` 下的 `Tags`（`0x1254C367`）、`Attachments`（`0x1941A469`）与 `Chapters`（`0x1043A770`，记 `kind: 'other'`）改写成同样总长度的 EBML `Void`（`0xEC`）元素，载荷填 0。`Segment`、`Cluster` 为未知大小（MediaRecorder 常见）时按子元素逐个走到下一个同级 ID；走不通 → `unsupported`。
+- **其他容器** → `unsupported`；盒子/元素大小越界、大小小于头长、嵌套超过 16 层、元素总数超过 100000 → `malformed`。调用方遇到任何错误都**不上传该视频**（界面提示换一个 MP4），不退回原样上传。
+- **自检**：`stripVideoLocation` 返回前对结果再 `scanVideoMetadata` 一次，`findings` 非空即抛 `malformed`。
+- **站点副本**：`sites/functions/media.mjs` 自包含一份同样的 `scanVideoMetadata`/`stripVideoLocation`（站点函数不 import `src/**`，DECISIONS 2026-11-10），契约测试断言两份对同一组样本给出相同的 `findings` 与相同的输出字节。
+- **探针里的额外防线（后端补，负责人确认）**：探针 `storage/put` 写视频前先在服务端去位置，去不了不写；图片带 EXIF 拒收。探针建的 `gs-probe` 是公开桶，⑦ 清理时连桶一起删。
+- **图片**：上传的图片与封面帧一律是 canvas 重新编码的输出，本身不带 EXIF；4b 在服务端加一道检查（JPEG 的 APP1 Exif 与 APP1 XMP、WebP 的 `EXIF`/`XMP ` 块，含文件尾部的块，有就拒收），本轮不做。
+
+### 28.3 本轮要拿到的平台结论（Qoder 验证清单 `docs/QODER-VERIFY-M3.5-4a.md`）
+
+有没有对象存储及调用形态｜单文件上限（经函数的请求体上限、直传存储的上限）｜总量与额度（用户在 Qoder 控制台查）｜公开地址 / 签名地址 / 经函数三条读路的可用性、是否支持 Range、拖动播放｜匿名（公开访问时无痕窗口）能否读、能否写｜读取是否计入公开访问额度｜真机视频去位置前后的扫描结果与能否播放。据此在 DECISIONS 定上传方案（直传或经函数）。
