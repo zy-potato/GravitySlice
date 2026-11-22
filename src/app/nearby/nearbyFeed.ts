@@ -20,6 +20,8 @@ export interface FeedParams {
 const POLL_MS = 15_000
 /** 换了查询、新结果迟迟不到（站点模式网络慢）时，过这么久把旧列表换成骨架，免得新切片下挂着上一个切片的信号 */
 const STALE_MS = 300
+/** 骨架一旦展示，至少停留这么久再换成结果，避免 1–2 帧闪屏（M2-4 C-1） */
+const MIN_SKELETON_MS = 300
 const FALLBACK_REASON = '加载失败，请稍后重试'
 
 /** 仅开发环境：?simulate=error / ?simulate=loading 用于截图自查错误态与骨架，生产构建中恒为 null */
@@ -64,10 +66,44 @@ export function createNearbyFeed(
   let seq = 0
   /** 轮询是否在跑（页面是否挂着）；停掉后迟到的结果丢弃。StrictMode 的 停→启 之间在途的请求仍有效 */
   let active = false
+  /** 后台轮询连续失败只提示一次，某次刷新成功后再复位（同 MeetRoomPage） */
+  let pollFailed = false
+  /** STALE_MS 真正切出骨架的时刻：用于保底展示 MIN_SKELETON_MS，普通快速查询始终为 0 不延迟 */
+  let skeletonShownAt = 0
+  let staleTimer: ReturnType<typeof setTimeout> | null = null
+  let revealTimer: ReturnType<typeof setTimeout> | null = null
+
+  function clearTimers() {
+    if (staleTimer !== null) {
+      clearTimeout(staleTimer)
+      staleTimer = null
+    }
+    if (revealTimer !== null) {
+      clearTimeout(revealTimer)
+      revealTimer = null
+    }
+  }
 
   function emit(next: FeedState) {
     state = next
     listeners.forEach((listener) => listener())
+  }
+
+  function commit(next: FeedState, ticket: number) {
+    if (skeletonShownAt > 0 && state.status === 'loading') {
+      const wait = MIN_SKELETON_MS - (Date.now() - skeletonShownAt)
+      if (wait > 0) {
+        revealTimer = setTimeout(() => {
+          revealTimer = null
+          if (ticket !== seq || !active) return
+          skeletonShownAt = 0
+          emit(next)
+        }, wait)
+        return
+      }
+    }
+    skeletonShownAt = 0
+    emit(next)
   }
 
   function queryKeyOf(p: FeedParams & { origin: GridPoint }) {
@@ -79,10 +115,15 @@ export function createNearbyFeed(
     if (!current?.origin || simulate === 'loading') return
     const origin = current.origin
     const queryKey = queryKeyOf({ ...current, origin })
+    clearTimers()
     const ticket = ++seq
     if (state.status === 'ready' && state.queryKey !== queryKey) {
-      setTimeout(() => {
-        if (ticket === seq && active && state.status === 'ready' && state.queryKey !== queryKey) emit({ status: 'loading' })
+      staleTimer = setTimeout(() => {
+        staleTimer = null
+        if (ticket === seq && active && state.status === 'ready' && state.queryKey !== queryKey) {
+          skeletonShownAt = Date.now()
+          emit({ status: 'loading' })
+        }
       }, STALE_MS)
     }
     try {
@@ -96,16 +137,21 @@ export function createNearbyFeed(
         radiusMeters: current.radius,
       })
       if (ticket !== seq || !active) return
-      emit({ status: 'ready', signals, queryKey, ticket })
+      clearTimers()
+      pollFailed = false
+      commit({ status: 'ready', signals, queryKey, ticket }, ticket)
     } catch (error) {
       if (ticket !== seq || !active) return
+      clearTimers()
       const reason = error instanceof DataError ? error.reason : FALLBACK_REASON
-      // DATA §9.4 第 6 步：同一查询已有列表、只是后台刷新失败 → 保留旧列表，用轻提示告知；
+      // DATA §9.4 第 6 步：同一查询已有列表、只是后台刷新失败 → 保留旧列表，用轻提示告知（连续失败只弹一次，成功后复位）；
       // 其余情况（首次加载、换了查询、重试）→ 列表区内联错误，不再弹提示，同一句话不在同屏出现两遍
       if (state.status === 'ready' && state.queryKey === queryKey) {
-        onError(reason)
+        if (!pollFailed) onError(reason)
+        pollFailed = true
       } else {
-        emit({ status: 'error', reason })
+        pollFailed = false
+        commit({ status: 'error', reason }, ticket)
       }
     }
   }
@@ -134,6 +180,9 @@ export function createNearbyFeed(
     },
     /** 错误态点「重试」：先回到骨架，让用户看到重试确实在进行 */
     retry() {
+      clearTimers()
+      skeletonShownAt = 0
+      pollFailed = false
       if (state.status === 'error') emit({ status: 'loading' })
       void refresh()
     },
@@ -150,6 +199,8 @@ export function createNearbyFeed(
       return () => {
         clearInterval(timer)
         document.removeEventListener('visibilitychange', onVisible)
+        clearTimers()
+        skeletonShownAt = 0
         active = false
       }
     },

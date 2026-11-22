@@ -30,8 +30,12 @@ function getSnapshot() {
   return now
 }
 
-export function useNow(): number {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+function noopSubscribe() {
+  return () => {}
+}
+
+export function useNow(enabled = true): number {
+  return useSyncExternalStore(enabled ? subscribe : noopSubscribe, getSnapshot, getSnapshot)
 }
 
 /**

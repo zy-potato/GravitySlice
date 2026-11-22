@@ -32,6 +32,12 @@ export function BuddyPrompt({ met, myWish, isBuddy, peerName, busy, onWish }: Bu
   const [quiet, setQuiet] = useState(false)
   const state = isBuddy ? 'buddy' : myWish ? 'wished' : 'idle'
 
+  // 不在请求中且仍停在 idle（含异步失败、同步失败被批处理合并或被重入锁拦截）：直接按状态兜底复位，防止 aria-live 卡死在 off（B-3）
+  if (!busy && state === 'idle' && quiet) setQuiet(false)
+  useEffect(() => {
+    if (!busy && state === 'idle') focusStatus.current = false
+  }, [busy, state])
+
   useEffect(() => {
     if (state === 'idle' || !focusStatus.current) return
     focusStatus.current = false

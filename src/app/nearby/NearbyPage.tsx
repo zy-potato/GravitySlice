@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { DataError, data, type NearbySignal, type RadiusMeters, type ResponseStatus, type SliceKey } from '@/data'
 import { DEFAULT_PLACE } from '@/lib/location'
 import { placeDisplayName } from '@/lib/places'
+import { useDataMode } from '@/app/dataMode'
 import { storage } from '@/app/storage'
 import { persistLocalSession, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { syncDemoPostsForNearby } from '@/app/plaza/plazaSession'
@@ -83,6 +84,7 @@ function waitAtMost(promise: Promise<void>, ms: number): Promise<void> {
 export function NearbyPage() {
   const { visitorId, location, radius, setRadius, slice, setSlice, openPlacePicker } = useShell()
   const { origin, locating, notice, locate } = location
+  const isFallback = useDataMode() === 'fallback'
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
   const [bannerClosed, setBannerClosed] = useState(storage.getDemoBannerClosed)
 
@@ -146,6 +148,19 @@ export function NearbyPage() {
   }
 
   const locationLabel = locationLabelOf(location)
+  const showDemoBanner = !bannerClosed && !isFallback
+  const locateBar = awaitingFirstFix ? (
+    pendingHint ? (
+      <LocateNoticeBar kind="pending" fallbackLabel={placeDisplayName(DEFAULT_PLACE)} onPickPlace={openPlacePicker} />
+    ) : null
+  ) : notice && origin ? (
+    <LocateNoticeBar
+      kind={notice.kind}
+      fallbackLabel={origin.label}
+      onPickPlace={openPlacePicker}
+      onRetry={notice.kind === 'unavailable' ? () => void locate() : undefined}
+    />
+  ) : null
 
   return (
     <div>
@@ -169,30 +184,18 @@ export function NearbyPage() {
         className="sticky top-0 z-20 border-b border-line px-2"
       />
 
-      {/* 电脑宽度下演示提示条隐藏（右栏有演示说明），容器去掉顶部留白，免得切片栏下空出一截 */}
-      <div className="flex flex-col gap-3 px-4 pt-4 lg:pt-0">
-        {bannerClosed ? null : (
-          <div className="lg:hidden">
-            <DemoBanner onClose={closeBanner} />
-          </div>
-        )}
-        {awaitingFirstFix ? (
-          pendingHint ? (
-            <div className="lg:mt-4">
-              <LocateNoticeBar kind="pending" fallbackLabel={placeDisplayName(DEFAULT_PLACE)} onPickPlace={openPlacePicker} />
+      {/* 电脑宽度下演示提示条隐藏（右栏有演示说明）；退回本机演示时 <1024 外壳顶部已有 LocalOnlyNote，不再叠 DemoBanner（M2-4 A-2）。
+          两项都不展示时不渲染外层容器，免得切片栏下方留出 16px 死空白（A-2） */}
+      {showDemoBanner || locateBar ? (
+        <div className="flex flex-col gap-3 px-4 pt-4 lg:pt-0">
+          {showDemoBanner ? (
+            <div className="lg:hidden">
+              <DemoBanner onClose={closeBanner} />
             </div>
-          ) : null
-        ) : notice && origin ? (
-          <div className="lg:mt-4">
-            <LocateNoticeBar
-              kind={notice.kind}
-              fallbackLabel={origin.label}
-              onPickPlace={openPlacePicker}
-              onRetry={notice.kind === 'unavailable' ? () => void locate() : undefined}
-            />
-          </div>
-        ) : null}
-      </div>
+          ) : null}
+          {locateBar ? <div className="lg:mt-4">{locateBar}</div> : null}
+        </div>
+      ) : null}
 
       <MyPinnedSignal slice={slice} />
 

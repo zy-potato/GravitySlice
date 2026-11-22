@@ -348,7 +348,12 @@ function MySignalsSection() {
           <p role="alert" className="min-w-0 text-xs text-text-secondary text-pretty">
             {mySignals.reason}
           </p>
-          <Button variant="text" disabled={retrying} onClick={() => void retry()}>
+          <Button
+            variant="text"
+            aria-disabled={retrying || undefined}
+            aria-busy={retrying || undefined}
+            onClick={() => void retry()}
+          >
             {retrying ? '正在重试…' : '重试'}
           </Button>
         </div>

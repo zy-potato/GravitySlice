@@ -191,8 +191,9 @@ test.describe('人齐了', () => {
     const accept = demo.getByRole('button', { name: /^同意「/ })
     await expect(accept).toHaveAttribute('aria-disabled', 'true')
     await expect(demo.getByRole('button', { name: /^婉拒「/ })).not.toHaveAttribute('aria-disabled', 'true')
-    // 点不可点的「同意」不改变状态
+    // 点不可点的「同意」不改变状态，且弹出说明轻提示
     await accept.click({ force: true })
+    await expect(toasts(page).filter({ hasText: '人已经齐了，无法再同意' })).toBeVisible()
     await expect(demo).toHaveAttribute('data-status', 'pending')
     await shot(page, testInfo, 'full-owner')
     // 婉拒仍可点
@@ -226,6 +227,7 @@ test.describe('人齐了', () => {
     await expect(join).toHaveAttribute('aria-disabled', 'true')
     await expect(join).toHaveAccessibleName(/人齐了/)
     await join.click({ force: true }) // aria-disabled 不是原生 disabled，真实点击会落到按钮上
+    await expect(toasts(page).filter({ hasText: '人齐了，这条信号不再接受新的回应' })).toBeVisible()
     await expect(row.getByTestId('my-response')).toHaveCount(0)
     expect(await storeCall<unknown[]>(page, 'listResponses', 'full-owner', 'full-sig')).toHaveLength(1)
     await shot(page, testInfo, 'full-viewer')

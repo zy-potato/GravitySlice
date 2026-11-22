@@ -490,7 +490,9 @@ function usePeerAnnouncement(messages: MeetMessage[], myId: string, peerName: st
     if (lastId.current === id) return
     lastId.current = id
     if (first || !last || last.senderId === myId) return
-    setText(`${peerName}：${last.text}`)
+    const next = `${peerName}：${last.text}`
+    // 对方连续发两条文字完全相同的消息时交替附带零宽空格，确保 role=status 文本变化触发读屏重播（M3-2）
+    setText((prev) => (prev === next ? `${next}\u200b` : next))
   }, [messages, myId, peerName])
 
   return text

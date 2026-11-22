@@ -89,7 +89,13 @@ export function MessagesPage() {
             <p role="alert" className="min-w-0 text-xs text-text-secondary text-pretty">
               没刷新出来：{meetRooms.reason}
             </p>
-            <Button variant="text" className="-mr-4" aria-busy={retrying || undefined} onClick={() => void retry()}>
+            <Button
+              variant="text"
+              className="-mr-4"
+              aria-disabled={retrying || undefined}
+              aria-busy={retrying || undefined}
+              onClick={() => void retry()}
+            >
               {retrying ? '正在重试…' : '重试'}
             </Button>
           </div>

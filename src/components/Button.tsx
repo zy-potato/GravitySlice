@@ -26,6 +26,8 @@ export function Button({ variant = 'primary', className, type = 'button', ...res
         'text-sm font-medium select-none',
         'transition-[transform,opacity] duration-press ease-soft active:scale-[0.97]',
         'disabled:pointer-events-none disabled:opacity-40',
+        'aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:active:scale-100',
+        'aria-busy:cursor-default aria-busy:active:scale-100',
         'focus-ring',
         variantClass[variant],
         className,

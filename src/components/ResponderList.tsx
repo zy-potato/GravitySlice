@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check } from 'lucide-react'
 import { clsx as cx } from 'clsx'
+import { toast } from 'sonner'
 import type { ResponseView } from '@/data'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
@@ -124,7 +125,7 @@ function ResponderRow({ item, onAct, meetHref, full, fresh, replay }: ResponderR
   const agreed = useMoment(item.status === 'accepted')
   const lit = arrived || agreed
   // 「演示」放在第二行末尾：第一行留给代号，窄屏上待处理行右侧还有两个按钮，代号不被挤成省略号
-  const demoBadge = isDemo ? <DemoBadge className="ml-1" /> : null
+  const demoBadge = isDemo ? <DemoBadge /> : null
 
   useEffect(() => {
     if (item.status !== 'pending' && focusStatus.current) {
@@ -134,7 +135,11 @@ function ResponderRow({ item, onAct, meetHref, full, fresh, replay }: ResponderR
   }, [item.status])
 
   async function act(kind: ResponderAction, button: HTMLButtonElement) {
-    if (busy || (kind === 'accept' && full)) return
+    if (busy) return
+    if (kind === 'accept' && full) {
+      toast('人已经齐了，无法再同意', { id: 'responder-full' })
+      return
+    }
     focusStatus.current = document.activeElement === button
     setBusy(kind)
     const ok = await onAct(kind, item.id)
@@ -166,11 +171,11 @@ function ResponderRow({ item, onAct, meetHref, full, fresh, replay }: ResponderR
             </span>
             <span aria-hidden>·</span>
             <span className="truncate">{raised}</span>
-            {demoBadge}
+            {isDemo ? <DemoBadge className="ml-1" /> : null}
           </p>
         ) : (
           // 窄屏待处理行右侧有两个按钮：放不下时「演示」折到下一行，不把举手时间截成省略号
-          <p className="flex flex-wrap items-center gap-x-1 gap-y-1 text-xs text-text-secondary tnum">
+          <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-text-secondary tnum">
             <span className="whitespace-nowrap">{raised}</span>
             {demoBadge}
           </p>

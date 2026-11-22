@@ -152,15 +152,23 @@ export interface PlacePickerBodyProps {
   currentSearchedLabel?: string
 }
 
+/** 失败提示需要记住的字段：重试进行中（loading.retryOf）原样保留，避免不可重试错误闪现按钮或反复翻转 role=alert（B-2） */
+interface SearchFailureMeta {
+  reason: string
+  retryable: boolean
+  focused: boolean
+  attempt: number
+}
+
 /**
  * 「搜索更多地点」最近一次请求的状态；query 是发出那次请求时的搜索词，改了搜索词就不再展示它。
- * loading.retryOf：从失败提示里点「重试」时沿用上次的原因，提示条在请求期间不消失（焦点不掉）。
+ * loading.retryOf：从失败态再次搜索或点「重试」时沿用上次失败元信息，提示条在请求期间不消失、不翻转图标与播报属性。
  */
 type Remote =
   | { status: 'idle' }
-  | { status: 'loading'; query: string; retryOf?: string }
+  | { status: 'loading'; query: string; retryOf?: SearchFailureMeta }
   | { status: 'done'; query: string; hits: PlaceHit[] }
-  | { status: 'error'; query: string; reason: string; retryable: boolean; focused: boolean }
+  | ({ status: 'error'; query: string } & SearchFailureMeta)
 
 const SEARCH_FAILED = '搜索暂时用不了，先从下面的地点里选'
 const SEARCH_EMPTY = '没找到这个地点，换个说法试试'
@@ -194,6 +202,8 @@ export function PlacePickerBody({
   const [remote, setRemote] = useState<Remote>({ status: 'idle' })
   /** 每发一次搜索加一；回来的结果不是最新一次的就丢掉（新搜索发出后丢弃旧请求的结果，卸载时同样作废） */
   const requestRef = useRef(0)
+  /** 每次搜索失败递增：桌面回车连续遇到相同失败原因时奇偶交替附带零宽空格，确保 role=alert 重新播报（M3-6） */
+  const failAttemptRef = useRef(0)
   /** 结果回来后：follow = 把焦点交给结果标题 / 失败提示（点的那一行会被结果替换；触屏回车后收起了键盘）；否则只滚入可见区 */
   const revealRef = useRef<{ follow: boolean } | null>(null)
   const moreTitleRef = useRef<HTMLHeadingElement>(null)
@@ -213,12 +223,18 @@ export function PlacePickerBody({
   /** 超过上限：不发请求，在「搜索更多地点」那一行里直接说明（不用点一次才知道） */
   const tooLong = [...trimmed].length > PLACE_QUERY_MAX
   const remoteEmpty = current?.status === 'done' && current.hits.length === 0
-  /** 失败提示（重试期间仍显示，按钮转「正在重试…」） */
+  /** 失败提示（重试期间仍显示，保留上次的 retryable / focused / attempt，可重试时按钮转「正在重试…」） */
   const failure =
     current?.status === 'error'
-      ? { reason: current.reason, retryable: current.retryable, retrying: false, focused: current.focused }
+      ? {
+          reason: current.reason,
+          retryable: current.retryable,
+          retrying: false,
+          focused: current.focused,
+          attempt: current.attempt,
+        }
       : current?.status === 'loading' && current.retryOf !== undefined
-        ? { reason: current.retryOf, retryable: true, retrying: true, focused: true }
+        ? { ...current.retryOf, retrying: true }
         : null
 
   useEffect(() => {
@@ -237,7 +253,19 @@ export function PlacePickerBody({
     if (current && current.status !== 'error') return
     const q = trimmed
     const id = ++requestRef.current
-    setRemote({ status: 'loading', query: q, retryOf: current?.status === 'error' ? current.reason : undefined })
+    setRemote({
+      status: 'loading',
+      query: q,
+      retryOf:
+        current?.status === 'error'
+          ? {
+              reason: current.reason,
+              retryable: current.retryable,
+              focused: current.focused,
+              attempt: current.attempt,
+            }
+          : undefined,
+    })
     let next: Remote
     try {
       next = { status: 'done', query: q, hits: await searchMore(q) }
@@ -246,7 +274,7 @@ export function PlacePickerBody({
       const reason = error instanceof DataError ? error.reason : SEARCH_FAILED
       const retryable = !(error instanceof DataError && error.code === 'invalid_input')
       // focused：失败提示会接到焦点，由聚焦念出，不再用 role=alert 重复播报
-      next = { status: 'error', query: q, reason, retryable, focused: follow }
+      next = { status: 'error', query: q, reason, retryable, focused: follow, attempt: ++failAttemptRef.current }
     }
     if (id !== requestRef.current) return
     revealRef.current = { follow }
@@ -334,6 +362,7 @@ export function PlacePickerBody({
                 reason={failure.reason}
                 retrying={failure.retrying}
                 announce={!failure.focused}
+                attempt={failure.attempt}
                 onRetry={failure.retryable ? () => void runSearch(true) : undefined}
               />
             ) : null}
@@ -370,6 +399,7 @@ function SearchNotice({
   reason,
   retrying,
   announce,
+  attempt,
   onRetry,
 }: {
   ref: Ref<HTMLDivElement>
@@ -377,10 +407,13 @@ function SearchNotice({
   retrying: boolean
   /** 不移交焦点时（桌面回车）由 role=alert 播报；移交焦点时由聚焦念出，免得念两遍 */
   announce: boolean
+  /** 失败次数：奇偶交替附带零宽空格，避免桌面连续回车遇到相同原因时 role=alert 静默 */
+  attempt: number
   /** 只有可重试的失败（站点或网络）才有；不可重试的（搜索词不合法）不用断网图标 */
   onRetry?: () => void
 }) {
   const Icon = onRetry ? CloudOff : SearchX
+  const displayReason = announce && attempt % 2 === 0 ? `${reason}\u200b` : reason
   return (
     <div
       ref={ref}
@@ -390,7 +423,7 @@ function SearchNotice({
       className="flex items-center gap-1 rounded-card border border-line bg-surface py-1 pr-1 pl-4 outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
     >
       <Icon size={18} strokeWidth={1.5} className="mr-2 shrink-0 text-text-secondary" aria-hidden />
-      <p className="min-w-0 flex-1 py-2 text-xs text-text-secondary text-pretty">{reason}</p>
+      <p className="min-w-0 flex-1 py-2 text-xs text-text-secondary text-pretty">{displayReason}</p>
       {onRetry ? (
         <Button
           variant="plain"

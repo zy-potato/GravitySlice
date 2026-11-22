@@ -134,7 +134,7 @@ test.describe('房间收发', () => {
     await start(page)
     await openRoomViaEntry(page)
     const phrases = page.getByTestId('meet-phrase')
-    await expect(phrases).toHaveText(['我到了', '等我 3 分钟', '马上到', '在哪碰头？', '看到你了'])
+    await expect(phrases).toHaveText(['马上到', '在哪碰头？', '等我 3 分钟', '我到了', '看到你了'])
     await phrases.filter({ hasText: '我到了' }).click()
     await expect(mine(page)).toHaveCount(1)
     await expect(mine(page).first()).toContainText('我到了')

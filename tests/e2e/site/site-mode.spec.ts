@@ -232,6 +232,10 @@ test.describe('退回本机演示（DATA §13.4）', () => {
     await expect(note).toBeVisible()
     await expect(note).toContainText('本机演示中')
     await expect(page.getByTestId(wide(page) ? 'local-only-note-rail' : 'local-only-note')).toBeVisible()
+    // M4-1c：fallback 模式下 <1024 已有 local-only-note，不再叠加 DemoBanner（aria-label="演示模式说明"）
+    if (!wide(page)) {
+      await expect(page.locator('[aria-label="演示模式说明"]')).toHaveCount(0)
+    }
     await expect(rows(page).first()).toBeVisible({ timeout: 10_000 })
     await shot(page, testInfo, 'site-fallback-busy')
 
@@ -311,24 +315,27 @@ test.describe('身份失效（401，DATA §11.2 第 5 步）', () => {
       tampered = true
       await route.continue({ headers: { ...route.request().headers(), 'x-gs-key': 'A'.repeat(43) } })
     })
-    // 等定时刷新触发下一次附近查询（轮询周期内），401 后回到首屏
+    // 等定时刷新触发下一次附近查询（轮询周期内），401 后回到首屏并聚焦到提示
     await expect(welcomeNotice(page)).toBeVisible({ timeout: 30_000 })
     await expect(welcomeNotice(page)).toContainText('这台设备上的身份已失效。重新进入就好，会换一个新代号。')
+    await expect(welcomeNotice(page)).toBeFocused()
     await expect(enterButton(page)).toBeVisible()
     await expect(page.getByRole('navigation')).toHaveCount(0)
     const cleared = await readLocalStorage(page)
     for (const k of ID_KEYS) expect(cleared[k], `${k} 应已清空`).toBeUndefined()
     await shot(page, testInfo, 'site-401-welcome')
 
-    // 再进入：新 id（服务端不认旧身份，本机换了新的）+ 轻提示
+    // 再进入：新 id（服务端不认旧身份，本机换了新的）+ 轻提示（附带新代号）
     await page.getByRole('checkbox', { name: '我已年满 18 岁' }).check()
     await enterButton(page).click()
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible({ timeout: 10_000 })
-    await expect(toasts(page).filter({ hasText: RENEWED })).toBeVisible()
     const after = await readLocalStorage(page)
     expect(after['gs.visitorId']).toBeTruthy()
     expect(after['gs.visitorId']).not.toBe(before['gs.visitorId'])
     expect(after['gs.visitorKey']).not.toBe(before['gs.visitorKey'])
+    const newName = (JSON.parse(after['gs.profile']!) as { name: string }).name
+    expect(newName).toBeTruthy()
+    await expect(toasts(page).filter({ hasText: `${RENEWED}：${newName}` })).toBeVisible()
   })
 })
 

@@ -13,6 +13,7 @@ import { isLive, signalsOf } from '@/app/shell/useMySignals'
 import { EmitDrawer, type EmitDraft, type EmitFailure, type EmitField, type EmitPrefill } from '@/components/EmitDrawer'
 import type { EmitPlace } from '@/components/emit-place'
 import { SLICES } from '@/components/slices'
+import { useNow } from '@/components/useNow'
 
 const GRID_METERS = 200
 
@@ -37,7 +38,7 @@ export function ComposeDrawer({
   fromPost,
 }: {
   open: boolean
-  /** 打开抽屉的时刻（外壳在点「发起」时记下）：抽屉开着的一两分钟里按它判断进行中，不订阅秒级时钟 */
+  /** 打开抽屉的时刻（外壳在点「发起」时记下）：作为首帧基准时间，打开期间再随共享时钟实时推进 */
   openedAt: number
   onOpenChange: (open: boolean) => void
   recentPlaceIds: readonly string[]
@@ -54,7 +55,10 @@ export function ComposeDrawer({
   /** 发出成功后关抽屉，焦点交给附近页置顶卡片（而不是掉到 body） */
   const focusPinned = useRef(false)
 
-  const live = signalsOf(mySignals).filter((signal) => isLive(signal, openedAt))
+  // 抽屉关闭时不订阅秒级时钟（code D-1）；打开期间订阅共享时钟，旧信号到期后第 ① 步自动解除「进行中」拦截（M2-2 R-1）
+  const clockNow = useNow(open)
+  const now = open ? Math.max(openedAt, clockNow) : openedAt
+  const live = signalsOf(mySignals).filter((signal) => isLive(signal, now))
   const activeSlices = live.map((signal) => signal.slice)
   // 缺省切片已有进行中信号时换成第一个空闲切片，免得一打开就被拦；满 3 条时才在第 ① 步直接说明上限（design D-1）
   const defaultSlice = activeSlices.includes(slice)

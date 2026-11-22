@@ -84,10 +84,10 @@ function render(visitorId: string | null) {
   return out
 }
 
-const sig = (id: string, isDemo: boolean): WatchedSignal => ({
+const sig = (id: string, isDemo: boolean, name = '发起人'): WatchedSignal => ({
   id,
   isDemo,
-  initiator: { id: `owner-${id}`, name: '发起人', avatarSeed: 'abcdefgh', isDemo },
+  initiator: { id: `owner-${id}`, name, avatarSeed: 'abcdefgh', isDemo },
 })
 
 let hidden = false
@@ -191,13 +191,15 @@ describe('useJoinWatch：停止后丢弃在途结果', () => {
     expect(getSignal).not.toHaveBeenCalled()
   })
 
-  it('对照：没被停掉的快查拿到 accepted → 提示一次、刷新房间、settledTick 加一，且不再查', async () => {
-    getSignal.mockResolvedValue({ id: 'r1', myResponse: 'accepted', initiator: sig('r1', false).initiator })
+  it('对照：没被停掉的快查拿到 accepted → 提示一次（附发起人代号）、刷新房间、settledTick 加一，且不再查', async () => {
+    const signal = sig('r1', false, '窗边拿铁')
+    getSignal.mockResolvedValue({ id: 'r1', myResponse: 'accepted', initiator: signal.initiator })
     const hook = render('me')
-    hook.watchJoin(sig('r1', false))
+    hook.watchJoin(signal)
     await vi.advanceTimersByTimeAsync(QUICK_POLL.respondRealMs)
     expect(toast).toHaveBeenCalledTimes(1)
     expect(toast.mock.calls[0]?.[0]).toBe('对方同意了')
+    expect(toast.mock.calls[0]?.[1]).toMatchObject({ description: signal.initiator.name })
     expect(refreshMeetRooms).toHaveBeenCalledTimes(1)
     expect(render('me').settledTick).toBe(1)
     getSignal.mockClear()

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { Check } from 'lucide-react'
 import { clsx as cx } from 'clsx'
@@ -24,7 +24,12 @@ export function Welcome({
   const [confirmed, setConfirmed] = useState(false)
   const [showHint, setShowHint] = useState(false)
   const checkboxRef = useRef<HTMLInputElement>(null)
+  const noticeRef = useRef<HTMLParagraphElement>(null)
   const hintId = useId()
+
+  useEffect(() => {
+    if (notice) noticeRef.current?.focus({ preventScroll: true })
+  }, [notice])
 
   const enter = reduceMotion
     ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.15 } }
@@ -64,9 +69,11 @@ export function Welcome({
         <div className="mt-auto pt-10 sm:mt-10 sm:pt-0">
           {notice ? (
             <p
+              ref={noticeRef}
+              tabIndex={-1}
               role="alert"
               data-testid="welcome-notice"
-              className="mb-4 rounded-card border border-line bg-surface px-4 py-3 text-xs text-text-secondary text-pretty"
+              className="mb-4 rounded-card border border-line bg-surface px-4 py-3 text-xs text-text-secondary text-pretty outline-none"
             >
               {notice}
             </p>

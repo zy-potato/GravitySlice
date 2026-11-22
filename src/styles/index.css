@@ -27,7 +27,7 @@
   --overlay: rgba(0, 0, 0, 0.4);
   --glass: rgba(247, 247, 247, 0.72);
   --focus-ring: #c2410c; /* 焦点环＝浅色强调色，对 --bg 4.8:1 ≥ 3:1 */
-  /* 唯一的浮层投影：手机右下「发起」按钮浮在滚动内容上方，需要一点分离（DESIGN §3） */
+  /* 唯一的浮层投影档位：只给压在滚动内容上方的浮层元素用——手机右下「发起」按钮、手机底部轻提示、键盘跳过链接（DESIGN §3） */
   --float-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
   /* 文字封面底色（DESIGN §8 TextCover）：比 --bg 深一档的暖中性纸色，白卡片上分得出封面区；对 --text 15.8:1、对 --text-secondary 4.8:1 */
   --paper: #ecebe6;
@@ -123,7 +123,7 @@
   --color-focus-ring: var(--focus-ring);
   --color-paper: var(--paper);
 
-  /* 投影只有一档，只给浮层按钮用 */
+  /* 投影只有一档，只给浮层按钮、手机底部轻提示与键盘跳过链接用 */
   --shadow-float: var(--float-shadow);
 
   /* 字体：Geist（拉丁/数字）在前，中文系统字体栈在后（有意为之，勿改） */
@@ -176,6 +176,13 @@
   }
 }
 
+/* 手机底部滚动留白（M3-5 低-5）：键盘聚焦或 scrollIntoView 不被底部标签栏与右下角「发起」按钮遮挡 */
+@media (max-width: 767px) {
+  html {
+    scroll-padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--site-badge-reserve) + 88px);
+  }
+}
+
 /* 距离、倒计时等数字一律等宽 */
 @utility tnum {
   font-variant-numeric: tabular-nums;
@@ -219,6 +226,20 @@
   animation: like-pop 260ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
+/* 等待对方同意的轻呼吸（M3-3 低-1）：2s 周期轻柔明暗；调用方配合 motion-safe:，减弱动效下由文末规则压到 0.01ms */
+@keyframes waiting-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+@utility waiting-pulse {
+  animation: waiting-pulse 2s ease-in-out infinite;
+}
+
 /* 键盘焦点环：所有可交互控件统一使用（替代 UA 默认蓝环）。
    2px 品牌焦点环 + 2px 页面底色偏移，保证环与相邻背景对比 ≥ 3:1。 */
 @utility focus-ring {
@@ -228,6 +249,20 @@
 /* 分组列表里的整宽行（外层 overflow-hidden + 圆角）：外扩的环会被裁成一条线，改用内描边 */
 @utility focus-ring-inset {
   @apply focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:outline-none focus-visible:ring-inset;
+}
+
+/* 分组圆角容器内首末行的内描边焦点环顺着 12px 圆角画，不被父容器 overflow-hidden 裁成直斜角（M3-5 新-1） */
+ul.rounded-card > li:first-child > .focus-ring-inset,
+.rounded-card > .focus-ring-inset:first-child,
+section.rounded-card > div:first-child > .focus-ring-inset {
+  border-top-left-radius: var(--radius-card);
+  border-top-right-radius: var(--radius-card);
+}
+ul.rounded-card > li:last-child > .focus-ring-inset,
+.rounded-card > .focus-ring-inset:last-child,
+section.rounded-card > div:last-child > .focus-ring-inset {
+  border-bottom-left-radius: var(--radius-card);
+  border-bottom-right-radius: var(--radius-card);
 }
 
 /* vaul 运行时注入的抽屉样式（未分层，0.5s）会盖过 animate-sheet-* 工具类，这里按 DESIGN §6 改写时长：

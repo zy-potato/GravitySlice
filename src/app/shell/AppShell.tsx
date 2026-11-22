@@ -101,7 +101,7 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
     <div className="lg:mx-auto lg:grid lg:max-w-[1024px] lg:grid-cols-[168px_minmax(0,1fr)_312px] lg:gap-x-6 lg:px-4 xl:max-w-[1224px] xl:grid-cols-[240px_600px_320px] xl:gap-x-8 xl:px-0">
       <a
         href="#main-content"
-        className="focus-ring fixed top-2 left-2 z-50 -translate-y-24 rounded-card bg-surface px-4 py-3 text-sm font-medium focus:translate-y-0"
+        className="focus-ring fixed top-3 left-3 z-50 -translate-y-24 rounded-card border border-line bg-surface px-4 py-3 text-sm font-medium shadow-float focus:translate-y-0"
       >
         跳到页面内容
       </a>
@@ -268,8 +268,7 @@ function DesktopRail({ localOnly, inRoom }: { localOnly: boolean; inRoom: boolea
                 inRoom={inRoom}
                 className={(active) =>
                   cx(
-                    'focus-ring flex h-12 items-center gap-3 rounded-card px-3 text-base',
-                    press,
+                    'focus-ring flex h-12 items-center gap-3 rounded-card px-3 text-base transition-[background-color,color] duration-press ease-soft active:bg-line-strong/75',
                     active ? 'bg-subtle font-medium text-text' : 'text-text-secondary hover:bg-subtle hover:text-text',
                   )
                 }

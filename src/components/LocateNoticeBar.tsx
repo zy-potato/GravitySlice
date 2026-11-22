@@ -39,17 +39,24 @@ export function LocateNoticeBar({ kind, fallbackLabel, onPickPlace, onRetry }: L
   const Icon = kind === 'pending' || kind === 'waiting' ? LocateFixed : LocateOff
 
   return (
-    <div role="status" className="flex items-center gap-1 rounded-card border border-line bg-surface py-1 pr-1 pl-4">
-      <Icon size={18} strokeWidth={1.5} className="mr-2 shrink-0 text-text-secondary" aria-hidden />
-      <p className="min-w-0 flex-1 py-2 text-xs text-text-secondary text-pretty">{text}</p>
-      {onRetry ? (
-        <Button variant="text" className="px-3" onClick={onRetry}>
-          重试
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-x-1 gap-y-0.5 rounded-card border border-line bg-surface py-1 pr-1 pl-4"
+    >
+      <div className="flex min-w-[12rem] flex-1 items-center">
+        <Icon size={18} strokeWidth={1.5} className="mr-3 shrink-0 text-text-secondary" aria-hidden />
+        <p className="min-w-0 flex-1 py-2 text-xs text-text-secondary text-pretty">{text}</p>
+      </div>
+      <div className="ml-auto flex shrink-0 items-center">
+        {onRetry ? (
+          <Button variant="text" className="shrink-0 px-3 whitespace-nowrap" onClick={onRetry}>
+            重试
+          </Button>
+        ) : null}
+        <Button variant="plain" className="shrink-0 px-3 whitespace-nowrap" onClick={onPickPlace}>
+          换个地方
         </Button>
-      ) : null}
-      <Button variant="plain" className="px-3" onClick={onPickPlace}>
-        换个地方
-      </Button>
+      </div>
     </div>
   )
 }

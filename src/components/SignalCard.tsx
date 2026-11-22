@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Check, MoreHorizontal } from 'lucide-react'
 import { clsx as cx } from 'clsx'
+import { toast } from 'sonner'
 import type { ResponseStatus, VisitorPublic } from '@/data'
 import { BuddyBadge } from '@/components/BuddyBadge'
 import { DemoBadge } from '@/components/DemoBadge'
@@ -261,7 +262,11 @@ function JoinSlot({ message, state, busy, full, onJoin, meetHref }: JoinSlotProp
   }, [waiting])
 
   function handleClick() {
-    if (busy || full || !onJoin) return
+    if (busy || !onJoin) return
+    if (full) {
+      toast('人齐了，这条信号不再接受新的回应', { id: 'signal-full' })
+      return
+    }
     if (document.activeElement === buttonRef.current) focusPlan.current = 'status'
     onJoin()
   }
@@ -299,7 +304,7 @@ function JoinSlot({ message, state, busy, full, onJoin, meetHref }: JoinSlotProp
               对方已同意
             </>
           ) : (
-            '等对方同意'
+            <span className="motion-safe:waiting-pulse">等对方同意</span>
           )}
         </span>
       ) : onJoin ? (

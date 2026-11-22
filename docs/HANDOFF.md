@@ -1,26 +1,26 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，下次会话先读这里）
 
-> 当前接棒：**Antigravity**（2026-11-22 接棒：已连续完成 M3.5-4b、M3.5-4c、M4-1a 与 **M4-1b**，即将推进 M4-1c → M4-1d）
+> 当前接棒：**Antigravity**（2026-11-22 接棒：已连续完成 M3.5-4b、M3.5-4c、M4-1a、M4-1b 与 **M4-1c**，即将推进收官小里程碑 M4-1d）
 > 新会话只需读：本文件 + `docs/COLLABORATION.md` + `docs/STATUS.md` 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
 ## 当前位置（2026-11-22 更新）
-- **M4-1b（本机持久化、数据健壮性与站点性能）已本地全部完成并提交**：
-  - 四道全绿：`pnpm typecheck` 0 错、`pnpm lint` 0 错、`GS_REPORT_DATE=2026-11-22 pnpm test` 50 文件 1942 过 28 跳、`pnpm test:e2e` 599 过 9 跳。
-  - 独立 `code-reviewer` 报告：`reviews/code-2026-11-22-m4-1b.md`（首轮抓出 C-1~C-4，返工 1 轮后复审**可合并**）；测试报告：`reports/test-2026-11-22.md`。
-- **下一步**：立即推进 **M4-1c（核心玩法 UI 精修）** → **M4-1d（广场模块 UI 精修）**，完成后用户再统一上 Qoder 联调验收。
+- **M4-1c（核心玩法 UI 精修：附近/发起/回应/房间/我的）已本地全部完成并提交**：
+  - 四道全绿：`pnpm typecheck` 0 错、`pnpm lint` 0 错、`GS_REPORT_DATE=2026-11-22 pnpm test` 51 文件 1946 过 28 跳、`pnpm test:e2e` 599 过 9 跳。
+  - 独立 `design-reviewer` 报告：`reviews/design-2026-11-22-m4-1c.md`（首轮抓出 4 必改 + 6 建议/低项，返工 1 轮全部修齐，复审**可合并**）；测试报告：`reports/test-2026-11-22.md`。
+- **下一步**：立即推进 **M4-1d（广场模块 UI 精修：广场/发帖/播放器/评论/转信号）** → 完成后即 **M4-1 全部完成**，交付用户统一去 Qoder 实测。
 
-## 已完成（M4-1b）
-- 本机模式刷新持久化（DATA §31，仅 local/fallback 模式，site 模式不读不写）：新增 `exportLocalSession` / `restoreLocalSession`（`gs.localSession.<visitorId>`，信号坐标 200m 双重吸附、强制每切片 ≤1 与总 active ≤3、`resumeDemoPartner` 补排信号回应/pending 同意及自动补建无房间 `accepted` 演示房间）；在 7 处交互点与演示搭子翻转为 true 时落盘；`assertPrivacy` 严格校验网格不动点。
-- 数据层与前端健壮性遗留清零：3 个 `restoreLocal*` 统一返回 `boolean` 并先 `.slice(0, 2000)` 截断（收口 3a L-8、3b L-5）；`exportPostMarks.hidden` 倒序导出（3a L-5）；`postReporters` O(1) 索引（3a L-4）；评论频控排除未来时间（3b L-2）；`exportComments` 跳过现存非演示帖孤儿回复（3b L-4）；`signalDraftFromPost` 截断剥离尾部 `\u200D`（3c L-9）；`ViewsContainNoCoordinates` 加 `keyof VisitorPublic`（M3-3 低-3）；`demoSync` 同原点到期自动补充并快照回填搭子/意愿（M3-3 低-6、code C-4）；`plazaDb` 区分无 IndexedDB 与打开超时/出错（M3.5-1 N-1）；`compress.ts` 双解码路径拦截 >5000 万像素并补内存峰值注释（M3.5-1 N-2、2a F3）。
-- 站点函数加固（`sites/functions/index.ts` 保持 `dev: false`）：`roomSnapshot`/`sendMessage` 将 `isBlockedPair` 并入同轮 `Promise.all` 降 1 轮 RTT（M3-5）；`claim()` `keepOnOver` 异常保留 `origin` 行（M2-3）；`outOfChina` 排除周边境外区域（M3-6 低-1）；地理编码 `lenient` 收紧为需 `status:"0"` 且 5 位 `infocode`（M3-6 复-低-1）。
+## 已完成（M4-1c）
+- 全局样式与无障碍：`src/styles/index.css` 分组圆角行内焦点环匹配首/末项 `var(--radius-card)`、375 `scroll-padding-bottom` 避让底栏与 FAB、`.waiting-pulse` 轻呼吸动效（尊重 `prefers-reduced-motion`）。
+- 轻提示、横幅与离线防刷屏：`AppToaster` 手机底部提示加 `var(--float-shadow)`、`WIDE_TOP=16` 避让切片栏、20px 头像盒对齐；`AppRoot` 身份失效换新提示附新代号并切卡片圆角；`useJoinWatch` 同意提示附发起人代号；`NearbyPage` fallback `<1024` 隐藏重复演示条且无提示条时零空容器、`nearbyFeed` 后台连续失败去重 + 骨架保底停留 300ms。
+- 焦点与核心玩法细节：`Welcome` 401 提示聚焦；`BuddyPrompt` `!busy && idle` 按状态兜底复位 `aria-live`；`MeetRoomPage` 连发同句与 `PlacePickerDrawer` 桌面连续回车重复失败 `\u200b` 读屏重播（后者 `loading.retryOf` 保留原失败元信息不闪按钮）；`AppShell` `DesktopRail` 改为 `active:bg-line-strong/75` 与跳过链接强化；`useReturnFocus` 跨页不抢新页 `h1`；`Button` 补齐 `aria-disabled` / `aria-busy` 样式并统一 `MePage` / `MessagesPage` 重试按钮；`SignalCard` / `ResponderList` 人齐点击给轻提示与 375 紧凑行；`meet-phrases` 贴合碰面高频顺序；`ComposeDrawer` + `useNow(open)` 实时过期；`LocateNoticeBar` 375 `unavailable` 不挤竖条。
+- 前置已完成：M4-1b（`8c482fc`，本机持久化、数据健壮性与站点性能）、M4-1a（`a014a28`，品牌/PWA/构建收口）、M3.5-4c（`768b3a9`）、M3.5-4b（`72e368d`）。
 
 ## 未完成与卡点
 - 尚未执行 `git push`（按项目红线仅本地提交）；用户计划待 M4-1bcd 全完成后统一在 Qoder 联调。
 
 ## 下一步（按顺序）
-1. 推进 **M4-1c（核心玩法 UI 精修：附近/发起/回应/房间/我的）** + 独立 `design-reviewer` 审查 + 四道验收 + 本地提交。
-2. 推进 **M4-1d（广场模块 UI 精修：广场/发帖/播放器/评论/转信号）** + 独立 `design-reviewer` 审查 + 四道验收 + 本地提交 → **M4-1 完成**。
-3. 回收用户 Qoder 统一实测反馈并修复平台差异。
+1. 推进 **M4-1d（广场模块 UI 精修：广场/发帖/播放器/评论/转信号）** + 独立 `design-reviewer` 审查 + 四道验收 + 本地提交 → **M4-1 完成**。
+2. 回收用户 Qoder 统一实测反馈并修复平台差异。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。

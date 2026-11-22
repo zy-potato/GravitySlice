@@ -27,11 +27,11 @@ const MOBILE_DETAIL_TOP = 68
 
 /**
  * ≥768 顶部居中。顶距按页面取，让提示落在该页顶部没有操作的那一条上（全站只有这一处知道）：
- * - 缺省 24：与 44 高的标题行同一条带。附近、消息、我的标题行中间是空的；再往下是附近页的切片栏，不能盖
+ * - 缺省 16：贴齐 44 高的标题行（两行操作轻提示高 63px，底边落在 79px，不明显压入附近页切片栏；A-4）
  * - 广场 72：标题行右侧有「发帖」，提示落到标题行下面那句说明上（说明是纯文字，筛选在它之下）
  * - 帖子详情、接头房间、我的同感与收藏 88：页头是吸顶的一整条（返回键、头像、代号），提示落到它下面
  */
-const WIDE_TOP = 24
+const WIDE_TOP = 16
 const WIDE_TOP_BY_PAGE: readonly (readonly [RegExp, number])[] = [
   [/^\/plaza\/?$/, 72],
   [/^\/(plaza|meet)\/[^/]+/, 88],
@@ -39,7 +39,7 @@ const WIDE_TOP_BY_PAGE: readonly (readonly [RegExp, number])[] = [
 ]
 
 /**
- * 全站轻提示：胶囊形、surface 底 + 1px 描边、无阴影（DESIGN §8）。
+ * 全站轻提示：胶囊形、surface 底 + 1px 描边；手机底部浮在卡片上方时带 `--float-shadow` 视觉分离，电脑与手机顶部无阴影（DESIGN §8）。
  * 手机布局（<768）在底部、浮在「发起」按钮之上，不压页面标题（帖子详情例外，见 MOBILE_DETAIL）；≥768 顶部居中，顶距见 WIDE_TOP_BY_PAGE。
  * sonner 只在 <600 时用 mobileOffset，600–767 也是手机布局，所以 offset 与 mobileOffset 都给。
  */
@@ -61,6 +61,7 @@ export function AppToaster({ theme = 'system' }: { theme?: 'light' | 'dark' | 's
         // 不占强调色（主操作留在行里，轻提示只负责告诉你）；命中区用伪元素上下各扩 6px 到 44；按压 scale(0.97)。
         // sonner 自带样式（24 高、12px、4px 圆角）用 ! 覆盖
         classNames: {
+          icon: 'size-5! m-0!',
           actionButton: [
             'relative! h-8! rounded-full! bg-subtle! px-4! text-sm! font-medium! text-text!',
             "after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-['']",
@@ -75,7 +76,7 @@ export function AppToaster({ theme = 'system' }: { theme?: 'light' | 'dark' | 's
           color: 'var(--text)',
           fontSize: '15px',
           lineHeight: '22px',
-          boxShadow: 'none',
+          boxShadow: atBottom ? 'var(--float-shadow)' : 'none',
           padding: '10px 20px',
         },
       }}

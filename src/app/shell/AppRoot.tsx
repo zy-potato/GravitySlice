@@ -319,16 +319,16 @@ export function AppRoot() {
       setPhase({ kind: 'entered', me: entered, fromWelcome: true })
       void location.locate()
       // 一次性轻提示：告诉新访客系统给了他什么代号和头像（「我的」页与电脑左栏随后一直可见）
-      const nameText = renewed ? IDENTITY_RENEWED_TEXT : `你的随机代号：${entered.name}`
+      const nameText = renewed ? `${IDENTITY_RENEWED_TEXT}：${entered.name}` : `你的随机代号：${entered.name}`
       const fellBack = result.fellBack
       toast(fellBack ? FALLBACK_TOAST[fellBack] : nameText, {
         id: 'welcome-identity',
         icon: <VisitorAvatar seed={entered.avatarSeed} size={20} />,
         // 退回本机时只发一条：首行退回原因、次行代号，不和另一条提示叠在一起（design A-1）
         description: fellBack ? nameText : undefined,
-        duration: fellBack ? 6000 : 3500,
-        // 两行时胶囊会变成大圆头，这一条改用卡片圆角
-        style: fellBack ? { borderRadius: 'var(--radius-card)' } : undefined,
+        duration: fellBack ? 6000 : renewed ? 5000 : 3500,
+        // 两行或拼接新代号后必折两行时，胶囊会变成大圆头，改用卡片圆角（A-3）
+        style: fellBack || renewed ? { borderRadius: 'var(--radius-card)' } : undefined,
         classNames: { description: 'text-xs! text-text-secondary!' },
       })
     } catch (error) {
