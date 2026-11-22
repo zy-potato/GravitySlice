@@ -236,7 +236,7 @@ test('6. 举报帖子：更多 → 举报 → 选理由 → 「已收到举报�
   await expect(page.getByTestId('post-missing')).toBeVisible()
 })
 
-test('7. 拉黑作者：确认页含「也看不到对方的帖子」；确定后回广场，该作者的帖子都不在；换城市再换回（演示帖重建）仍不在', async ({ page }, testInfo) => {
+test('7. 拉黑作者：确认页含「你们互相看不到对方的信号、帖子和接头房间」；确定后回广场，该作者的帖子都不在；换城市再换回（演示帖重建）仍不在', async ({ page }, testInfo) => {
   await openCard(page, 0)
   await page.getByTestId('post-more').click()
   const authorLine = await sheet(page).getByText(/^作者 /).first().textContent()
@@ -245,7 +245,7 @@ test('7. 拉黑作者：确认页含「也看不到对方的帖子」；确定�
   await sheet(page).getByTestId('safety-block').click()
   await expect(sheet(page)).toHaveAttribute('data-view', 'block')
   const effects = sheet(page).getByTestId('safety-block-effects')
-  await expect(effects.locator('li').first()).toContainText('也看不到对方的帖子')
+  await expect(effects.locator('li').first()).toContainText('你们互相看不到对方的信号、帖子和接头房间')
   await expect(effects).toContainText('目前不能撤销')
   await shot(page, testInfo, 'marks-block-sheet')
   await sheet(page).getByTestId('safety-block-confirm').click()
@@ -312,14 +312,14 @@ test('9. 发帖敏感词：标题落在 composer-title-error，正文落在 comp
   await expect(mineCards(page)).toHaveCount(1)
 })
 
-test('10. 发帖频控：连发 10 篇后第 11 篇轻提示「发得太勤了，过一会儿再发」，草稿保留，不出现在 composer-error', async ({ page }, testInfo) => {
+test('10. 发帖频控：连发 10 篇后第 11 篇轻提示「一小时内最多发 10 篇，晚点再发」，草稿保留，不出现在 composer-error', async ({ page }, testInfo) => {
   test.setTimeout(120_000)
   for (let i = 1; i <= 10; i += 1) await publish(page, { text: `连发第 ${i} 篇` })
   await expect(mineCards(page)).toHaveCount(10)
   const c = await openComposer(page)
   await c.getByTestId('composer-text').fill('第十一篇，不该发出去')
   await c.getByTestId('composer-publish').click()
-  await expect(toasts(page).filter({ hasText: '发得太勤了，过一会儿再发' })).toBeVisible()
+  await expect(toasts(page).filter({ hasText: '一小时内最多发 10 篇，晚点再发' })).toBeVisible()
   await expect(composer(page)).toBeVisible()
   await expect(c.getByTestId('composer-text')).toHaveValue('第十一篇，不该发出去')
   await expect(c.getByTestId('composer-error')).toHaveCount(0)

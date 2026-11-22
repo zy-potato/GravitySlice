@@ -133,7 +133,7 @@ function CommentRow({
           <div className="state-in mt-2 rounded-card bg-subtle px-3 py-2" data-testid="comment-delete-confirm-row">
             <p className="text-xs text-text-secondary text-pretty">
               {!reply && replyCount > 0
-                ? `删除这条评论？它下面的 ${replyCount} 条回复也会一起删掉。`
+                ? '删除这条评论？它下面的回复也会一起删掉。'
                 : '删除这条评论？删了找不回来。'}
             </p>
             <div className="mt-1 flex justify-end gap-2">

@@ -1,26 +1,32 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，下次会话先读这里）
 
-> 当前接棒：**Antigravity**（2026-11-22 接棒：已连续完成 M3.5-4b、M3.5-4c、M4-1a、M4-1b 与 **M4-1c**，即将推进收官小里程碑 M4-1d）
+> 当前接棒：**待交接（Antigravity 已完成 M4-1 全四段：M4-1a/1b/1c/1d → M4-1 全部完成）**；下一步由用户统一去 Qoder 联调检查并回传问题，随后可由 Antigravity 或 Claude Code 接棒修复 bug / 推进 M4-2
 > 新会话只需读：本文件 + `docs/COLLABORATION.md` + `docs/STATUS.md` 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
 ## 当前位置（2026-11-22 更新）
-- **M4-1c（核心玩法 UI 精修：附近/发起/回应/房间/我的）已本地全部完成并提交**：
-  - 四道全绿：`pnpm typecheck` 0 错、`pnpm lint` 0 错、`GS_REPORT_DATE=2026-11-22 pnpm test` 51 文件 1946 过 28 跳、`pnpm test:e2e` 599 过 9 跳。
-  - 独立 `design-reviewer` 报告：`reviews/design-2026-11-22-m4-1c.md`（首轮抓出 4 必改 + 6 建议/低项，返工 1 轮全部修齐，复审**可合并**）；测试报告：`reports/test-2026-11-22.md`。
-- **下一步**：立即推进 **M4-1d（广场模块 UI 精修：广场/发帖/播放器/评论/转信号）** → 完成后即 **M4-1 全部完成**，交付用户统一去 Qoder 实测。
+- **M4-1（打磨与品牌）四段全部完成并本地提交**：
+  - **M4-1a**（`a014a28`）：品牌、PWA、`/design` 移出生产包、常量统一、Playwright 产物隔离；`code-reviewer` 可合并；单测 49 文件 1925 过，E2E 597 过。
+  - **M4-1b**（`8c482fc`）：本机模式刷新持久化（DATA §31）、数据健壮性遗留清零、站点房间查库并行优化与地理编码加固；`code-reviewer` 返工 1 轮可合并；单测 50 文件 1942 过，E2E 599 过。
+  - **M4-1c**（`c97dad8`）：核心玩法（附近/发起/回应/房间/我的）UI、轻提示、无障碍与焦点精修；`design-reviewer` 返工 1 轮可合并；单测 51 文件 1946 过，E2E 599 过。
+  - **M4-1d**（本次提交）：广场模块（广场/发帖/播放器/评论/转信号）UI、裁剪/视频舞台、播放器 `inert` 与进度条、评论 Esc 回焦、`useMinuteNow` 防撕裂与「同时发起信号失败补发」E2E；`design-reviewer` 返工 1 轮可合并；**四道全绿**：`pnpm typecheck` 0 错、`pnpm lint` 0 错、`GS_REPORT_DATE=2026-11-22 pnpm test` **52 文件 1951 过 28 跳**、`pnpm test:e2e` **606 过 10 跳**。
+- **审查与测试报告**：
+  - `reviews/code-2026-11-22-m4-1a.md`、`reviews/code-2026-11-22-m4-1b.md`、`reviews/design-2026-11-22-m4-1c.md`、`reviews/design-2026-11-22-m4-1d.md`（均**可合并**）。
+  - `reports/test-2026-11-22.md`（含 M3.5-4c 与 M4-1a/b/c/d 完整记录）。
 
-## 已完成（M4-1c）
-- 全局样式与无障碍：`src/styles/index.css` 分组圆角行内焦点环匹配首/末项 `var(--radius-card)`、375 `scroll-padding-bottom` 避让底栏与 FAB、`.waiting-pulse` 轻呼吸动效（尊重 `prefers-reduced-motion`）。
-- 轻提示、横幅与离线防刷屏：`AppToaster` 手机底部提示加 `var(--float-shadow)`、`WIDE_TOP=16` 避让切片栏、20px 头像盒对齐；`AppRoot` 身份失效换新提示附新代号并切卡片圆角；`useJoinWatch` 同意提示附发起人代号；`NearbyPage` fallback `<1024` 隐藏重复演示条且无提示条时零空容器、`nearbyFeed` 后台连续失败去重 + 骨架保底停留 300ms。
-- 焦点与核心玩法细节：`Welcome` 401 提示聚焦；`BuddyPrompt` `!busy && idle` 按状态兜底复位 `aria-live`；`MeetRoomPage` 连发同句与 `PlacePickerDrawer` 桌面连续回车重复失败 `\u200b` 读屏重播（后者 `loading.retryOf` 保留原失败元信息不闪按钮）；`AppShell` `DesktopRail` 改为 `active:bg-line-strong/75` 与跳过链接强化；`useReturnFocus` 跨页不抢新页 `h1`；`Button` 补齐 `aria-disabled` / `aria-busy` 样式并统一 `MePage` / `MessagesPage` 重试按钮；`SignalCard` / `ResponderList` 人齐点击给轻提示与 375 紧凑行；`meet-phrases` 贴合碰面高频顺序；`ComposeDrawer` + `useNow(open)` 实时过期；`LocateNoticeBar` 375 `unavailable` 不挤竖条。
-- 前置已完成：M4-1b（`8c482fc`，本机持久化、数据健壮性与站点性能）、M4-1a（`a014a28`，品牌/PWA/构建收口）、M3.5-4c（`768b3a9`）、M3.5-4b（`72e368d`）。
+## 已完成（M4-1d）
+- 广场与详情精修：`PlazaPage` 375 副标题 `<span className="whitespace-nowrap">点进去「转成信号」。</span>` 自然换行、dev-only `?simulate=error` 与 `?simulate=signal-fail`；`PostDetailPage` dev-only `?simulate=error`、纯文字帖删帖确认不再提图片（local/site 双模式）、操作条「评论」按 `Esc` 回焦 `[data-testid="post-comment"]`；`MarkedPostsPage` 空态不拆「心形」；`SafetySheet` 拉黑首条改为「你们互相看不到对方的信号、帖子和接头房间」；`src/data/store.ts` 发帖频控文案明确「一小时内最多发 10 篇，晚点再发」；`src/styles/index.css` 深色 `--paper` 调为 `#26262a`；`TextCover` 注释位修正；`NearbyPage` 恢复超时后补刷 `feed.refresh()`。
+- 发帖抽屉与裁剪/视频：`PostComposer` 换比例保留各比例裁剪、单张图片与单个视频视图均套固定高度舞台防跳动且 375/1280 零滚动、`CropEditor` 换图/换比例清理 `wheelTimer`、local 模式 ≥4 张图逐张处理进度、375 标题 `16px` 放满 20 汉字、标题与正文计数 `aria-hidden` + `sr-only`、未选图隐藏 `0 / 9`、视频缩略图补实心 `▶`、`posterMaxMs` 封顶 `POST_VIDEO_MAX_MS - 100`。
+- 播放器与评论：`PostVideoPlayer` 缓冲未出画面前 `post-video-controls` 设 `inert={!revealed}`、浅色底细进度条提对比度（`bg-black/25` + `bg-white` + 柔影）、进度条焦点环精准落 12px 圆钮；`useMinuteNow` 补无订阅者首帧刷新与后台隐藏停表防撕裂；`CommentComposer` `maxLength={2000}`；`PostComments` 删除一级评论确认去掉精确回复数。
+- 文档同步：`docs/DATA.md`（§25/§27）与 `docs/DESIGN.md`（§1.1/§8）已全部对齐。
 
 ## 未完成与卡点
-- 尚未执行 `git push`（按项目红线仅本地提交）；用户计划待 M4-1bcd 全完成后统一在 Qoder 联调。
+- 尚未执行 `git push`（严守红线，所有提交均留在本地 `main` 分支）。
+- 用户计划在 Qoder 统一拉取检查/实测（参考合并清单 `docs/QODER-VERIFY-M3.5-4bc.md` 及 M4-1 全功能），反馈 bug 后统一修复。
 
 ## 下一步（按顺序）
-1. 推进 **M4-1d（广场模块 UI 精修：广场/发帖/播放器/评论/转信号）** + 独立 `design-reviewer` 审查 + 四道验收 + 本地提交 → **M4-1 完成**。
-2. 回收用户 Qoder 统一实测反馈并修复平台差异。
+1. 用户决定是否推送并在 Qoder 统一实测验收（注意 `sites/functions/index.ts` 当前为 `dev: false`）。
+2. 根据 Qoder 实测反馈集中修复平台差异或 bug。
+3. 进入 **M4-2（部署准备）→ M4-3（比赛材料）→ M4-4（部署与冒烟）**。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。

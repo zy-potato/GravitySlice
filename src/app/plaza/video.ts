@@ -64,9 +64,9 @@ export function defaultPosterMs(durationMs: number): number {
   return Math.min(100, Math.floor(durationMs / 2))
 }
 
-/** 封面滑杆的最大值：最后 0.1 秒不给选（有的浏览器停在结尾取不到画面） */
+/** 封面滑杆的最大值：与卡片封顶 1:00 口径统一，且最后 0.1 秒不给选（有的浏览器停在结尾取不到画面） */
 export function posterMaxMs(durationMs: number): number {
-  return Math.max(0, durationMs - 100)
+  return Math.max(0, Math.min(durationMs, POST_VIDEO_MAX_MS) - 100)
 }
 
 /** 等某个事件，超时或出错就 reject；无论结果如何都解绑 */

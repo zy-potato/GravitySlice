@@ -2407,7 +2407,7 @@ export function createMemoryStore(
       for (const post of posts.values()) {
         if (post.authorId === visitorId && Date.parse(post.createdAt) > since) recent += 1
       }
-      if (recent >= POST_HOURLY_LIMIT) throw new DataError('发得太勤了，过一会儿再发', 'rate_limited')
+      if (recent >= POST_HOURLY_LIMIT) throw new DataError(`一小时内最多发 ${POST_HOURLY_LIMIT} 篇，晚点再发`, 'rate_limited')
       const post: Post = {
         id: newId(),
         authorId: visitorId,

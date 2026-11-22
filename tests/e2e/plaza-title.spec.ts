@@ -1,10 +1,15 @@
 /**
  * M3.5-2a2 帖子标题与文字封面 E2E（local 模式，DATA §22.3）。mobile（webkit 375）与 desktop（chromium 1280）各跑一遍。
  */
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 import { enter, expect, shot, test } from './helpers'
 import { allCities, cards, composer, mineCards, narrow, noOverflow, openComposer, openPlaza } from './plaza-helpers'
+
+async function expectTitleCount(count: Locator, n: number): Promise<void> {
+  await expect(count.locator('[aria-hidden]')).toHaveText(`${n} / 20`)
+  await expect(count.locator('.sr-only')).toHaveText(`已写 ${n} 字，最多 20 字`)
+}
 
 test.beforeEach(async ({ page }) => {
   await enter(page)
@@ -149,11 +154,11 @@ test('T5. 标题 20 字上限：输入与粘贴都只留 20 字，计数「20 / 
   const c = await openComposer(page)
   const input = c.getByTestId('composer-title')
   const count = c.getByTestId('composer-title-count')
-  await expect(count).toHaveText('0 / 20')
+  await expectTitleCount(count, 0)
   await input.click()
   await page.keyboard.insertText('字'.repeat(25))
   expect([...(await input.inputValue())].length).toBe(20)
-  await expect(count).toHaveText('20 / 20')
+  await expectTitleCount(count, 20)
   // 粘贴：用真实 paste 事件
   await input.fill('')
   await input.evaluate((el, text) => {
@@ -166,7 +171,7 @@ test('T5. 标题 20 字上限：输入与粘贴都只留 20 字，计数「20 / 
   expect([...(await input.inputValue())].length).toBeLessThanOrEqual(20)
   await input.fill('😀'.repeat(30))
   expect([...(await input.inputValue())].length).toBe(20)
-  await expect(count).toHaveText('20 / 20')
+  await expectTitleCount(count, 20)
   await noOverflow(page)
 })
 
@@ -220,15 +225,28 @@ test('T7. 标题满 20 字后再打字：值与计数不变，composer-title-lim
   const count = c.getByTestId('composer-title-count')
   const limit = c.getByTestId('composer-title-limit')
   await input.fill('一二三四五六七八九十一二三四五六七八九十')
-  await expect(count).toHaveText('20 / 20')
+  await expectTitleCount(count, 20)
   await input.press('End')
   await page.keyboard.type('多')
   await page.keyboard.type('余')
   expect([...(await input.inputValue())].length).toBe(20)
   expect(await input.inputValue()).toBe('一二三四五六七八九十一二三四五六七八九十')
-  await expect(count).toHaveText('20 / 20')
+  await expectTitleCount(count, 20)
   await expect(limit).toHaveText('标题最多 20 字')
   await page.keyboard.press('Backspace')
-  await expect(count).toHaveText('19 / 20')
+  await expectTitleCount(count, 19)
   await expect(limit).toHaveText('')
+})
+
+test('T8. 纯文字帖删除确认文案为「删除这篇帖子？删了找不回来。」且不含「图片」字样', async ({ page }) => {
+  const c = await openComposer(page)
+  await c.getByTestId('composer-text').fill('一条没有图片的纯文字帖')
+  await c.getByTestId('composer-publish').click()
+  await expect(composer(page)).toHaveCount(0, { timeout: 15_000 })
+  await mineCards(page).first().click()
+  await expect(page.getByTestId('post-detail')).toBeVisible()
+  await page.getByTestId('post-delete').click()
+  const owner = page.getByTestId('post-owner')
+  await expect(owner.locator('p').first()).toHaveText('删除这篇帖子？删了找不回来。')
+  await expect(owner).not.toContainText('图片')
 })

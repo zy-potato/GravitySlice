@@ -7,6 +7,7 @@ import {
   ImageOff,
   ImagePlus,
   LoaderCircle,
+  Play,
   Search,
   Video,
   X,
@@ -231,6 +232,7 @@ export function PostComposer({
   const [fieldError, setFieldError] = useState<{ field: 'title' | 'text' | 'place'; reason: string } | null>(null)
   const titleInputRef = useRef<HTMLInputElement>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [renderProgress, setRenderProgress] = useState<string | null>(null)
   const [persist, setPersist] = useState<boolean | null>(null)
   const [moveNote, setMoveNote] = useState('')
   /**
@@ -238,8 +240,8 @@ export function PostComposer({
    * 或者调过任何一张的裁剪（之后设为封面、挪动、删除第一张都不再改变整篇比例，调好的裁剪不丢）。图删光了回到 null。
    */
   const [aspectChoice, setAspectChoice] = useState<PostAspect | null>(null)
-  /** 每张图的裁剪，记下是在哪个比例下调的：比例变了就不算数（回到居中铺满） */
-  const [crops, setCrops] = useState<Record<string, { aspect: PostAspect; crop: Crop }>>({})
+  /** 每张图在各个比例下的裁剪：换比例不清空，切回原比例时先前调好的裁剪自动回来 */
+  const [crops, setCrops] = useState<Record<string, Partial<Record<PostAspect, Crop>>>>({})
 
   const cityId = placeChoice ? placeChoice.cityId : defaultCityId
   const placeId = placeChoice ? placeChoice.placeId : null
@@ -303,15 +305,13 @@ export function PostComposer({
         : POST_ASPECT_DEFAULT)
 
   function cropOf(key: string): Crop {
-    const entry = crops[key]
-    return entry && entry.aspect === aspect ? entry.crop : CROP_DEFAULT
+    return crops[key]?.[aspect] ?? CROP_DEFAULT
   }
 
-  /** 换比例作用于整篇：所有图回到居中铺满 */
+  /** 换比例作用于整篇：保留每张图在各个比例下调好的裁剪，切回原比例时自动回来 */
   function changeAspect(next: PostAspect) {
     if (submitting) return
     setAspectChoice(next)
-    setCrops({})
   }
 
   /** 记下一张图的裁剪。真的和原来不一样（拖过、缩放过、复位过）才算「调过」，这时把整篇比例定下来 */
@@ -320,7 +320,7 @@ export function PostComposer({
     // 图已经删了（滚轮缩放后 400ms 内点「删除这张」，裁剪框卸载时的补交会晚到）：不记，也不把比例定下来
     if (!imagesRef.current.some((image) => image.key === key)) return
     const changed = !sameCrop(crop, cropOf(key))
-    setCrops((prev) => ({ ...prev, [key]: { aspect, crop } }))
+    setCrops((prev) => ({ ...prev, [key]: { ...prev[key], [aspect]: crop } }))
     // 函数式更新：滚轮缩放的提交可能晚到，不能盖掉用户刚选的比例
     if (changed) setAspectChoice((prev) => prev ?? aspect)
   }
@@ -482,6 +482,13 @@ export function PostComposer({
     if (images.length === 1 && images[0]!.key === key) {
       setAspectChoice(null)
       setCrops({})
+    } else {
+      setCrops((prev) => {
+        if (!(key in prev)) return prev
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
     }
     setImages((prev) => {
       const target = prev.find((image) => image.key === key)
@@ -567,6 +574,7 @@ export function PostComposer({
     setSearched(null)
     setPlaceSearch(false)
     setUpload({ phase: 'idle' })
+    setRenderProgress(null)
     uploadedRef.current.clear()
     setViewing(null)
     setPickNote(null)
@@ -691,10 +699,13 @@ export function PostComposer({
       }
       // 按裁剪结果逐张输出（一次只解一张，内存不叠加）；只保存裁剪后的图
       const rendered: (RenderedImage & { key: string })[] = []
-      for (const image of ready) {
+      const showProgress = ready.length >= 4
+      for (const [i, image] of ready.entries()) {
+        if (showProgress) setRenderProgress(`正在处理第 ${i + 1} / ${ready.length} 张…`)
         rendered.push({ key: image.key, ...(await renderCrop(image.blob, cropOf(image.key), aspect)) })
         if (!mounted.current) return
       }
+      if (showProgress) setRenderProgress(null)
       // 先建帖，成功后图片和记录一个事务落盘（localPosts.commitLocalPost）：失败了没有要回删的东西
       const post = await data.createPost(visitorId, {
         title: heading || null,
@@ -737,6 +748,7 @@ export function PostComposer({
         setError(reasonOf(failure, '没发出去，请稍后重试'))
       }
     } finally {
+      setRenderProgress(null)
       setSubmitting(false)
     }
   }
@@ -882,17 +894,22 @@ export function PostComposer({
                 </div>
               </header>
               <div data-scroll-root="" data-testid="composer-video-scroll" className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4">
-                <VideoFrameEditor
-                  key={viewedVideo.key}
-                  src={viewedVideo.url}
-                  videoWidth={viewedVideo.width}
-                  videoHeight={viewedVideo.height}
-                  aspect={aspect}
-                  focal={viewedVideo.focal}
-                  posterMs={viewedVideo.posterMs}
-                  onChange={changeFocal}
-                  label="视频的展示框"
-                />
+                <div
+                  className="flex items-center justify-center"
+                  style={{ height: 'min(43dvh, 400px, calc((100vw - 32px) * 4 / 3))' }}
+                >
+                  <VideoFrameEditor
+                    key={viewedVideo.key}
+                    src={viewedVideo.url}
+                    videoWidth={viewedVideo.width}
+                    videoHeight={viewedVideo.height}
+                    aspect={aspect}
+                    focal={viewedVideo.focal}
+                    posterMs={viewedVideo.posterMs}
+                    onChange={changeFocal}
+                    label="视频的展示框"
+                  />
+                </div>
                 <div className="mt-3 flex items-center justify-between gap-3">
                   <AspectSwitch value={aspect} onChange={changeAspect} label="画面比例" />
                   <Button
@@ -907,7 +924,7 @@ export function PostComposer({
                     复位
                   </Button>
                 </div>
-                <div className="mt-4">
+                <div className="mt-3">
                   <PosterSlider
                     value={viewedVideo.posterMs}
                     max={posterMaxMs(viewedVideo.durationMs)}
@@ -964,16 +981,21 @@ export function PostComposer({
               </header>
               {/* pt-1：给裁剪框的键盘焦点环（2px 偏移 + 2px 环）留出上边，不被滚动容器裁掉 */}
               <div data-scroll-root="" data-testid="composer-single-scroll" className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4">
-                <CropEditor
-                  key={viewed.key}
-                  src={viewed.url}
-                  imageWidth={viewed.width}
-                  imageHeight={viewed.height}
-                  aspect={aspect}
-                  crop={cropOf(viewed.key)}
-                  onChange={(crop) => commitCrop(viewed.key, crop)}
-                  label={`第 ${viewIndex + 1} 张图的裁剪`}
-                />
+                <div
+                  className="flex items-center justify-center"
+                  style={{ height: 'min(44dvh, 400px, calc((100vw - 32px) * 4 / 3))' }}
+                >
+                  <CropEditor
+                    key={viewed.key}
+                    src={viewed.url}
+                    imageWidth={viewed.width}
+                    imageHeight={viewed.height}
+                    aspect={aspect}
+                    crop={cropOf(viewed.key)}
+                    onChange={(crop) => commitCrop(viewed.key, crop)}
+                    label={`第 ${viewIndex + 1} 张图的裁剪`}
+                  />
+                </div>
                 <div className="mt-3 flex items-center justify-between gap-3">
                   <AspectSwitch value={aspect} onChange={changeAspect} />
                   <Button
@@ -1067,7 +1089,7 @@ export function PostComposer({
                   submitting && 'opacity-60',
                 )}
               >
-                <FieldLabel id={ids.images} aside={video ? null : `${images.length} / ${POST_IMAGES_MAX}`}>
+                <FieldLabel id={ids.images} aside={images.length > 0 ? `${images.length} / ${POST_IMAGES_MAX}` : null}>
                   {siteMode ? '图片' : '图片或视频'}
                 </FieldLabel>
                 <ul aria-labelledby={ids.images} data-testid="composer-images" className="grid grid-cols-4 gap-2 md:grid-cols-6">
@@ -1173,7 +1195,10 @@ export function PostComposer({
                               className="absolute inset-0 size-full object-cover select-none"
                               style={{ objectPosition: focalPosition(video.focal.x, video.focal.y) }}
                             />
-                            <MediaBadge className="absolute bottom-1.5 left-1.5 tnum">{formatDuration(video.durationMs)}</MediaBadge>
+                            <MediaBadge className="absolute bottom-1.5 left-1.5 gap-1 pl-1.5 tnum">
+                              <Play size={10} strokeWidth={0} fill="currentColor" aria-hidden />
+                              {formatDuration(video.durationMs)}
+                            </MediaBadge>
                           </button>
                           <button
                             type="button"
@@ -1276,7 +1301,12 @@ export function PostComposer({
                       // 满了：计数变主文字色并加粗（不算错误，不用危险色）
                       className={cx(titleLength >= POST_TITLE_MAX && 'font-medium text-text')}
                     >
-                      {titleLength} / {POST_TITLE_MAX}
+                      <span aria-hidden>
+                        {titleLength} / {POST_TITLE_MAX}
+                      </span>
+                      <span className="sr-only">
+                        已写 {titleLength} 字，最多 {POST_TITLE_MAX} 字
+                      </span>
                     </span>
                   }
                 >
@@ -1317,7 +1347,7 @@ export function PostComposer({
                         : ids.titleCount
                   }
                   className={cx(
-                    'focus-ring block h-11 w-full rounded-card bg-subtle px-3 text-base outline-none placeholder:text-text-secondary',
+                    'focus-ring block h-11 w-full rounded-card bg-subtle px-2.5 text-[16px] outline-none placeholder:text-text-secondary md:px-3 md:text-base',
                     fieldError?.field === 'title' && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
                   )}
                 />
@@ -1338,7 +1368,12 @@ export function PostComposer({
                   aside={
                     length > 0 ? (
                       <span className={cx('tnum', tooLong && 'text-danger')}>
-                        {length} / {POST_TEXT_MAX}
+                        <span aria-hidden>
+                          {length} / {POST_TEXT_MAX}
+                        </span>
+                        <span className="sr-only">
+                          已写 {length} 字，最多 {POST_TEXT_MAX} 字
+                        </span>
                       </span>
                     ) : null
                   }
@@ -1597,13 +1632,13 @@ export function PostComposer({
                     收起
                   </Button>
                   <Button
-                    className="px-6"
+                    className="px-6 tnum"
                     data-testid="composer-publish"
                     aria-disabled={submitting || undefined}
                     aria-busy={submitting || undefined}
                     onClick={() => void publish()}
                   >
-                    {upload.phase === 'uploading' ? '正在上传…' : submitting ? '正在发布…' : '发布'}
+                    {upload.phase === 'uploading' ? '正在上传…' : (renderProgress ?? (submitting ? '正在发布…' : '发布'))}
                   </Button>
                 </footer>
               </div>

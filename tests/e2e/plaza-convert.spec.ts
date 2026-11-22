@@ -2,11 +2,7 @@
  * M3.5-3c 转成信号 E2E（local 模式，DATA §27.5）。mobile（webkit 375）与 desktop（chromium 1280）各跑一遍；
  * 零 console error 由 helpers 的自动 fixture 断言。拒绝定位进入：原点 = 默认地标人民广场，广场默认城市 = 上海。
  * 演示帖：demo-p-sh-0（咖啡，种子计数 6）、demo-p-sh-9（不关联切片，计数 0）、demo-p-sh-16（下楼放风，计数 7）。
- *
- * 「同时发起」失败补发（信号没发出、帖子照发、轻提示带「去发起」）本轮不在 E2E 里覆盖：
- * 界面在没选切片、该切片已有进行中信号、已满 3 条时直接把开关置灰，用户操作走不到「开着开关却发不出」；
- * 本机内存实现里 emitSignal 的其余拒绝（敏感词、地标、坐标）对帖子预填的内容也触发不了（帖子发出时已过同一份敏感词表）；
- * 该路径没有 ?simulate= 之类的注入点，数据层在浏览器里也不可从测试访问。需要时由前端加一个仅开发环境的 simulate 开关再补。
+ * 「同时发起」失败补发由仅开发环境参数 ?simulate=signal-fail 覆盖（用例 9）。
  */
 import type { Locator, Page } from '@playwright/test'
 
@@ -274,4 +270,55 @@ test('8. 375 与 1280 版面：详情页「转成信号」可见可点，抽屉�
   await expect(drawer(page)).toHaveCount(0)
   // 焦点回到触发按钮
   await expect(btn).toBeFocused()
+})
+
+test('9. 同时发起信号失败补发（?simulate=signal-fail）：帖子照发，轻提示带「去发起」，点后直达第 ③ 步并发出成功', async ({ page }) => {
+  await page.goto('/plaza?simulate=signal-fail')
+  await expect(page.getByRole('heading', { level: 1, name: '广场' })).toBeVisible()
+  await expect(page.getByTestId('post-card').first()).toBeVisible()
+
+  const c = await openComposer(page)
+  await c.getByTestId('composer-slices').getByRole('radio', { name: /^咖啡/ }).click()
+  await c.getByTestId('composer-title').fill('补发信号测试帖')
+  await c.getByTestId('composer-text').fill('帖子照常发出，信号走补发路径')
+  const sw = c.getByTestId('composer-signal')
+  await sw.click()
+  await expect(sw).toHaveAttribute('aria-checked', 'true')
+
+  await c.getByTestId('composer-publish').click()
+  await expect(drawer(page)).toHaveCount(0, { timeout: 15_000 })
+
+  // 帖子照常出现在广场列表
+  const mine = page.locator('[data-testid="post-card"][data-mine="true"]').first()
+  await expect(mine).toBeVisible()
+  await expect(mine).toContainText('补发信号测试帖')
+
+  // 轻提示包含「帖子已发出，信号没发出」与「去发起」按钮
+  const failToast = toasts(page).filter({ hasText: '帖子已发出，信号没发出' })
+  await expect(failToast).toBeVisible()
+  const retryBtn = failToast.getByRole('button', { name: '去发起' })
+  await expect(retryBtn).toBeVisible()
+
+  // 点「去发起」：打开按该帖预填的发起抽屉并直达第 ③ 步
+  await retryBtn.click()
+  const d = drawer(page)
+  await expect(d).toBeVisible()
+  await expect(d.getByTestId('emit-source')).toBeVisible()
+  await expect(d.getByRole('heading', { name: '确认一下，就能发出' })).toBeVisible()
+  await expect(d.getByTestId('emit-summary')).toBeVisible()
+  await expect(d.getByTestId('emit-summary-note')).toContainText('补发信号测试帖')
+  await expect(d.getByRole('list', { name: '话题' })).toHaveCount(0)
+
+  // 发出成功：跳转附近页并带上「来自一篇帖子」回原帖，促成数 = 1
+  await d.getByRole('button', { name: '发出信号' }).click()
+  await expect(drawer(page)).toHaveCount(0)
+  await expect(page).toHaveURL(/\/$/)
+  const card = pinned(page)
+  await expect(card).toBeVisible()
+  await expect(card).toContainText('补发信号测试帖')
+  await card.getByTestId('signal-source').click()
+  await expect(page).toHaveURL(/\/plaza\/[^/]+$/)
+  await expect(page.getByTestId('post-title')).toHaveText('补发信号测试帖')
+  await expect(page.getByTestId('post-signal-count')).toHaveAttribute('data-count', '1')
+  await assertPrivacy(page)
 })

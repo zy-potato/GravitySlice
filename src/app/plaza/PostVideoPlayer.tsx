@@ -568,11 +568,11 @@ function Player({
           aria-hidden
           data-testid="post-video-mini-progress"
           className={cx(
-            'pointer-events-none absolute inset-x-3 bottom-2 h-0.5 overflow-hidden rounded-full bg-white/30 transition-opacity ease-soft',
+            'pointer-events-none absolute inset-x-3 bottom-2 h-0.5 overflow-hidden rounded-full bg-black/25 shadow-[0_0_2px_rgba(0,0,0,0.45)] transition-opacity ease-soft',
             controlsShown ? 'opacity-0 duration-exit' : 'opacity-100 duration-enter',
           )}
         >
-          <span ref={miniRef} className="block size-full origin-left bg-white/90" style={{ transform: 'scaleX(0)' }} />
+          <span ref={miniRef} className="block size-full origin-left bg-white" style={{ transform: 'scaleX(0)' }} />
         </span>
       ) : null}
 
@@ -580,6 +580,7 @@ function Player({
         <div
           data-testid="post-video-controls"
           data-visible={controlsShown ? 'true' : 'false'}
+          inert={!revealed}
           className={cx(
             'pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/80 via-black/55 via-50% to-transparent pt-12 pb-1 transition-opacity ease-soft',
             controlsShown ? 'opacity-100 duration-enter' : 'opacity-0 duration-exit',
@@ -624,7 +625,7 @@ function Player({
               onPointerMove={onSliderPointerMove}
               onPointerUp={endScrub}
               onPointerCancel={endScrub}
-              className="group/progress focus-ring relative mx-2 h-11 min-w-0 flex-1 cursor-pointer touch-none rounded-full"
+              className="group/progress relative mx-2 h-11 min-w-0 flex-1 cursor-pointer touch-none rounded-full focus-visible:outline-none"
             >
               <span className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-white/30">
                 <span ref={fillRef} className="block size-full origin-left bg-white" style={{ transform: 'scaleX(0)' }} />
@@ -633,6 +634,7 @@ function Player({
                 <span
                   className={cx(
                     'absolute top-1/2 -mt-1.5 -ml-1.5 size-3 rounded-full bg-white transition-transform duration-micro ease-soft',
+                    'group-focus-visible/progress:ring-2 group-focus-visible/progress:ring-focus-ring group-focus-visible/progress:ring-offset-1 group-focus-visible/progress:ring-offset-black/60',
                     scrubbing ? 'scale-125' : 'scale-100',
                   )}
                 />

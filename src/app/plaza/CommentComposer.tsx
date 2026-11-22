@@ -117,6 +117,7 @@ export function CommentComposer({
         <textarea
           ref={textareaRef}
           rows={1}
+          maxLength={2000}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={onKeyDown}

@@ -44,6 +44,11 @@ export function CropEditor({
   const wheelTimer = useRef<number | undefined>(undefined)
   const frame = useRef<number | undefined>(undefined)
   const [active, setActive] = useState(false)
+  const [prevView, setPrevView] = useState({ src, aspect })
+  if (prevView.src !== src || prevView.aspect !== aspect) {
+    setPrevView({ src, aspect })
+    if (active) setActive(false)
+  }
   const [loaded, setLoaded] = useState(false)
   const [announce, setAnnounce] = useState('')
   const ratio = ASPECT_RATIO[aspect]
@@ -95,6 +100,10 @@ export function CropEditor({
   useLayoutEffect(() => {
     const same = shown.current.src === src && shown.current.aspect === aspect
     shown.current = { src, aspect }
+    if (!same && wheelTimer.current !== undefined) {
+      window.clearTimeout(wheelTimer.current)
+      wheelTimer.current = undefined
+    }
     // 自己刚交上去的那一份（同一个对象）不重画：惯性滑行的过渡还在走
     if (pointers.current.size > 0 || crop === live.current) return
     live.current = clampCrop(crop, imageWidth, imageHeight, aspect)

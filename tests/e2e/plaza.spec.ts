@@ -803,3 +803,29 @@ test('D2. 视口很矮、单张视图能滚动时：1 倍且 scrollTop>0，画�
   await expect(page.getByTestId('composer-crop-reset')).toHaveAttribute('aria-disabled', 'true')
   expect((await img.boundingBox())!.width).toBeCloseTo(width0, 0)
 })
+
+test('F3. 单张视图调完 3:4 裁剪后切到 1:1 再切回 3:4：先前 3:4 裁剪保留，复位按钮仍可用', async ({ page }) => {
+  const c = await openComposer(page, [IMAGES.port.file])
+  await c.getByTestId('composer-thumb').first().click()
+  const crop = page.getByTestId('composer-crop')
+  const reset = page.getByTestId('composer-crop-reset')
+  const aspect = page.getByTestId('composer-aspect')
+
+  await expect(crop).toHaveAttribute('data-aspect', '3:4')
+  await expect(reset).toHaveAttribute('aria-disabled', 'true')
+
+  await crop.focus()
+  await page.keyboard.press('+')
+  await page.keyboard.press('ArrowLeft')
+  await expect(reset).not.toHaveAttribute('aria-disabled', 'true')
+
+  // 切到 1:1：1:1 尚未调过，复位不可用
+  await aspect.locator('[data-aspect="1:1"]').click()
+  await expect(crop).toHaveAttribute('data-aspect', '1:1')
+  await expect(reset).toHaveAttribute('aria-disabled', 'true')
+
+  // 切回 3:4：先前调好的 3:4 裁剪保留，复位仍可用
+  await aspect.locator('[data-aspect="3:4"]').click()
+  await expect(crop).toHaveAttribute('data-aspect', '3:4')
+  await expect(reset).not.toHaveAttribute('aria-disabled', 'true')
+})

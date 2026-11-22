@@ -444,7 +444,7 @@ for (const impl of IMPLS) {
     })
 
     describe('发帖频控', () => {
-      it.skipIf(impl.kind === 'site')(`1 小时内第 ${POST_HOURLY_LIMIT + 1} 帖 rate_limited「发得太勤了，过一会儿再发」；过 1 小时后可以发`, async () => {
+      it.skipIf(impl.kind === 'site')(`1 小时内第 ${POST_HOURLY_LIMIT + 1} 帖 rate_limited「一小时内最多发 10 篇，晚点再发」；过 1 小时后可以发`, async () => {
         const { api, mk, advance } = impl.create()
         const me = await mk()
         const other = await mk()
@@ -453,7 +453,7 @@ for (const impl of IMPLS) {
           advance(1000)
         }
         const err = await errOf(api.createPost(me, { text: 'one more' }))
-        expect(err).toMatchObject({ code: 'rate_limited', reason: '发得太勤了，过一会儿再发' })
+        expect(err).toMatchObject({ code: 'rate_limited', reason: '一小时内最多发 10 篇，晚点再发' })
         // 别的访客不受影响
         await api.createPost(other, { text: 'fine' })
         advance(HOUR + 1000)

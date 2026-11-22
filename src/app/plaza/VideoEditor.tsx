@@ -194,8 +194,8 @@ export function VideoFrameEditor({
       )}
       style={{
         aspectRatio: ASPECT_CSS[aspect],
-        // 与图片裁剪框同一上限：框下的比例、复位、封面滑杆不用滚动就看得到
-        width: `min(100%, calc(min(44dvh, 400px) * ${ratio}))`,
+        // 框下的比例、复位、封面滑杆在 375×812 不用滚动就看得到
+        width: `min(100%, calc(min(43dvh, 400px) * ${ratio}))`,
       }}
     >
       <video

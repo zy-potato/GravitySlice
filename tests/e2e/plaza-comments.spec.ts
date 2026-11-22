@@ -197,7 +197,7 @@ test('C5. 删自己的评论：「先不」可取消；有回复时写明连带�
   const row = thread.getByTestId('comment')
   await row.getByTestId('comment-delete').click()
   const confirmRow = row.getByTestId('comment-delete-confirm-row')
-  await expect(confirmRow).toContainText('1 条回复也会一起删掉')
+  await expect(confirmRow).toContainText('它下面的回复也会一起删掉')
   await page.screenshot({ path: testInfo.outputPath(`comments-delete-confirm-${testInfo.project.name}.png`) })
   // 先不
   await confirmRow.getByRole('button', { name: '先不' }).click()
@@ -768,4 +768,17 @@ test('C22b. 电脑：热帖里 Tab 顺序在区头之后、第一条评论之前
     return Boolean(first && document.activeElement && first.contains(document.activeElement))
   })
   expect(inFirst).toBe(true)
+})
+
+test('C23. 手机窄屏：从底部操作条 post-comment 打开评论输入区，按 Escape 收起后焦点回到 post-comment', async ({ page }) => {
+  test.skip(wide(page), '底部操作条切输入区只在手机窄屏')
+  await openPost(page, HOT)
+  const commentBtn = page.getByTestId('post-comment')
+  await expect(commentBtn).toBeVisible()
+  await commentBtn.click()
+  await expect(dock(page)).toBeVisible()
+  await expect(input(page)).toBeFocused()
+  await input(page).press('Escape')
+  await expect(dock(page)).toHaveCount(0)
+  await expect(page.getByTestId('post-comment')).toBeFocused()
 })

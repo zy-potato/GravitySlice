@@ -398,7 +398,7 @@ test('P9. 键盘 Tab 到播放器：post-video-focus 焦点环 opacity 为 1，�
   await noOverflow(page)
 })
 
-test('P10. 视频请求慢（拖 2 秒）：封面帧期间控件 data-visible=false、mini 进度不存在、封面帧可见；出画面后控件出现', async ({ page }) => {
+test('P10. 视频请求慢（拖 2 秒）：封面帧期间控件 data-visible=false 且带 inert、mini 进度不存在；出画面后 inert 移除、控件出现', async ({ page }) => {
   await page.route('**/demo/plaza/*.mp4', async (route) => {
     await new Promise((r) => setTimeout(r, 2_000))
     await route.continue().catch(() => {})
@@ -411,18 +411,23 @@ test('P10. 视频请求慢（拖 2 秒）：封面帧期间控件 data-visible=f
   await card.click()
   await expect(page).toHaveURL(/\/plaza\/[^/]+$/)
   const frame = frameOf(page)
+  const controls = page.getByTestId('post-video-controls')
   await expect(frame).toHaveAttribute('data-mode', 'cover')
   await expect(page.getByTestId('post-video-poster')).toBeVisible()
   await expect(page.getByTestId('post-video-cover')).toBeVisible()
-  await expect(page.getByTestId('post-video-controls')).toHaveAttribute('data-visible', 'false')
+  await expect(controls).toHaveAttribute('data-visible', 'false')
+  await expect(controls).toHaveAttribute('inert', '')
   await expect(page.getByTestId('post-video-mini-progress')).toHaveCount(0)
   await expect(badge(page)).toBeVisible() // 时长角标在
   // 请求被拖慢期间（出画面前）以上一直成立；再确认拖慢确实生效：此刻仍未出画面
   expect(await frame.getAttribute('data-mode')).toBe('cover')
-  // 出画面后控件出现（播放中约 2.5 秒后会收起，所以唤醒后再看）
+  expect(await controls.evaluate((el) => el.hasAttribute('inert'))).toBe(true)
+  // 出画面后 inert 移除、控件出现（播放中约 2.5 秒后会收起，所以唤醒后再看）
   await expect(frame).toHaveAttribute('data-mode', 'contain', { timeout: 20_000 })
+  await expect(controls).not.toHaveAttribute('inert', /.*/)
+  expect(await controls.evaluate((el) => el.hasAttribute('inert'))).toBe(false)
   await expect(page.getByTestId('post-video-poster')).toBeHidden()
   await expect(badge(page)).toHaveCount(0)
   await wake(page)
-  await expect(page.getByTestId('post-video-controls')).toHaveAttribute('data-visible', 'true')
+  await expect(controls).toHaveAttribute('data-visible', 'true')
 })

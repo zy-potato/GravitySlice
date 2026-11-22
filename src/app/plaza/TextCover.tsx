@@ -3,6 +3,14 @@ import { clsx as cx } from 'clsx'
 import type { PostView } from '@/data'
 import { coverTextOf } from '@/app/plaza/postLayout'
 
+/** 标题按字数分三档（都按封面宽度等比）：档位只看字数，任何宽度下折行一致。≤4 字一行放得下，5–10 字每行 5 字，20 字 4 行 */
+function titleSize(text: string) {
+  const n = [...text].length
+  if (n <= 4) return 'text-[18cqi]'
+  if (n <= 10) return 'text-[15cqi]'
+  return 'text-[12cqi]'
+}
+
 /**
  * 文字封面（DATA §22.3，DESIGN §8 `TextCover`）：没有图片的帖子在瀑布流、网格、详情顶部都用它，固定 3:4。
  * 只有一种样式：纸色实底（--paper）+ 大字，不用渐变，深浅色跟着令牌走。用代码排版，不生成图片。
@@ -15,14 +23,6 @@ import { coverTextOf } from '@/app/plaza/postLayout'
  *
  * 封面上的字在别处都有完整的一份（卡片的读屏名、详情的标题与正文），所以整块 aria-hidden，不重复朗读。
  */
-/** 标题按字数分三档（都按封面宽度等比）：档位只看字数，任何宽度下折行一致。≤4 字一行放得下，5–10 字每行 5 字，20 字 4 行 */
-function titleSize(text: string) {
-  const n = [...text].length
-  if (n <= 4) return 'text-[18cqi]'
-  if (n <= 10) return 'text-[15cqi]'
-  return 'text-[12cqi]'
-}
-
 export function TextCover({
   post,
   className,

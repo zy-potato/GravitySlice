@@ -67,13 +67,14 @@ function myResponseOf(signal: NearbySignal, marks: ReadonlyMap<string, JoinMark>
 /** 附近页查询前等本机恢复的上限（code 审查 S-3） */
 const RESTORE_WAIT_MS = 500
 
-/** 等 promise 完成，最多等 ms 毫秒；先完成的一方收掉定时器。promise 自身不会失败（restoreLocalPostsOnce 吞掉错误） */
-function waitAtMost(promise: Promise<void>, ms: number): Promise<void> {
+/** 等 promise 完成，最多等 ms 毫秒；返回是否因超时放行。先完成的一方收掉定时器。promise 自身不会失败（restoreLocalPostsOnce 吞掉错误） */
+function waitAtMost(promise: Promise<void>, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, ms)
+  const done = promise.then(() => false)
+  const timeout = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(true), ms)
   })
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+  return Promise.race([done, timeout]).finally(() => clearTimeout(timer))
 }
 
 /**
@@ -90,16 +91,31 @@ export function NearbyPage() {
 
   // 查询前先等本机帖子记录恢复，再按原点城市顺带建演示帖（DATA §27.3）：引用演示帖的信号读得到原帖。
   // 恢复最多等约 500ms（code 审查 S-3）：IndexedDB 卡住时第一屏信号不被拖住，先照常查询；
-  // 恢复做完后的下一次轮询补上引用与举报隐藏。过期结果仍由 feed 的 ticket / active 检查丢弃
-  const [feed] = useState(() =>
-    createNearbyFeed(
+  // 若超时放行，在恢复真正完成时立刻补刷一次（同一 id 只补一次且卸载后不触发），缩短「来自一篇帖子」修正延迟。过期结果仍由 feed 的 ticket / active 检查丢弃
+  const [{ feed, setMounted }] = useState(() => {
+    let mounted = false
+    const refreshedIds = new Set<string>()
+    const instance = createNearbyFeed(
       (reason) => toast.error(reason, { id: 'nearby-error' }),
       async ({ visitorId: id, origin: point, demoHidden: hidden }) => {
-        await waitAtMost(restoreLocalPostsOnce(id), RESTORE_WAIT_MS)
+        const restoring = restoreLocalPostsOnce(id)
+        const timedOut = await waitAtMost(restoring, RESTORE_WAIT_MS)
         syncDemoPostsForNearby(point, hidden)
+        if (timedOut && !refreshedIds.has(id)) {
+          refreshedIds.add(id)
+          void restoring.then(() => {
+            if (mounted) instance.refresh()
+          })
+        }
       },
-    ),
-  )
+    )
+    return {
+      feed: instance,
+      setMounted: (next: boolean) => {
+        mounted = next
+      },
+    }
+  })
   const feedState = useSyncExternalStore(feed.subscribe, feed.getSnapshot)
   const { marks, joining, join, announcement } = useJoin(visitorId, feed, feedState)
   const freshBuddy = useBuddySignalAlerts(feedState)
@@ -123,7 +139,14 @@ export function NearbyPage() {
     }
   }, [awaitingFirstFix])
 
-  useEffect(() => feed.start(), [feed])
+  useEffect(() => {
+    setMounted(true)
+    const stop = feed.start()
+    return () => {
+      setMounted(false)
+      stop()
+    }
+  }, [feed, setMounted])
   // 外壳的回应快查有了结果（同意 / 婉拒 / 信号没了）：补查一次列表，行内状态跟上（DATA §16.4）
   useEffect(() => {
     if (joinSettledTick > 0) feed.refresh()

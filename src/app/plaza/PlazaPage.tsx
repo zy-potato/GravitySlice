@@ -33,6 +33,12 @@ type Feed = { status: 'loading' } | { status: 'error'; reason: string } | { stat
 /** 换筛选后约 300ms 新结果还没到，才把旧列表换成骨架（本机几乎同步，不闪） */
 const SLOW_MS = 300
 
+/** 仅开发环境：?simulate=error / ?simulate=signal-fail 用于审查错误态与测试补发信号，生产构建恒为 null */
+function readSimulate(): string | null {
+  if (!import.meta.env.DEV) return null
+  return new URLSearchParams(window.location.search).get('simulate')
+}
+
 function reasonOf(error: unknown): string {
   return error instanceof DataError ? error.reason : '网络开小差了，请稍后重试'
 }
@@ -71,7 +77,11 @@ export function PlazaPage() {
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
   const key = listKey(filters, demoHidden)
   const [feed, setFeed] = useState<Feed>(() =>
-    plazaSession.lastList?.key === key ? { status: 'ready', items: plazaSession.lastList.items } : { status: 'loading' },
+    readSimulate() === 'error'
+      ? { status: 'error', reason: '网络开小差了，请稍后重试' }
+      : plazaSession.lastList?.key === key
+        ? { status: 'ready', items: plazaSession.lastList.items }
+        : { status: 'loading' },
   )
   const [reloadTick, setReloadTick] = useState(0)
   const [freshId, setFreshId] = useState<string | null>(null)
@@ -86,11 +96,14 @@ export function PlazaPage() {
     const slow = setTimeout(() => {
       if (alive) setFeed({ status: 'loading' })
     }, SLOW_MS)
-    restoreLocalPostsOnce(visitorId)
-      .then(() => {
-        syncDemoPosts(demoCityId, demoHidden)
-        return data.listPosts(visitorId, { cityId: filters.cityId, slice: filters.slice, sort: filters.sort })
-      })
+    const load =
+      readSimulate() === 'error'
+        ? Promise.reject(new DataError('网络开小差了，请稍后重试'))
+        : restoreLocalPostsOnce(visitorId).then(() => {
+            syncDemoPosts(demoCityId, demoHidden)
+            return data.listPosts(visitorId, { cityId: filters.cityId, slice: filters.slice, sort: filters.sort })
+          })
+    load
       .then(
         (page) => {
           if (!alive) return
@@ -163,6 +176,7 @@ export function PlazaPage() {
     const point = snapToGrid(plan.place.point.lat, plan.place.point.lng, 200)
     const localNote = savedLocally ? undefined : '帖子这台设备没存下来，刷新后就没了'
     try {
+      if (readSimulate() === 'signal-fail') throw new DataError('网络开小差了，请稍后重试')
       const signal = await data.emitSignal(visitorId, {
         slice,
         lat: point.lat,
@@ -243,7 +257,7 @@ export function PlazaPage() {
       <div className="px-4 pt-2">
         {/* site 模式的帖子在站点上（DATA §29.2），不再说明「只存在这台设备上」 */}
         <p data-testid="plaza-intro" className="mb-4 text-xs text-text-secondary text-pretty">
-          附近的人在分享什么。看到想一起做的，点进去「转成信号」。
+          附近的人在分享什么。看到想一起做的，<span className="whitespace-nowrap">点进去「转成信号」。</span>
         </p>
 
         <PlazaFilters value={filters} onChange={updateFilters} />

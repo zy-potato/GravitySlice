@@ -5,7 +5,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
@@ -60,6 +59,12 @@ function reasonOf(error: unknown, fallback: string): string {
   return error instanceof DataError ? error.reason : fallback
 }
 
+/** 仅开发环境：?simulate=error 用于审查与测试错误态，生产构建恒为 null */
+function readSimulate(): string | null {
+  if (!import.meta.env.DEV) return null
+  return new URLSearchParams(window.location.search).get('simulate')
+}
+
 const press = 'transition-transform duration-press ease-soft active:scale-[0.97]'
 
 /** 会话里记着的广场列表：按帖子改（同感、收藏）或去掉（举报、拉黑），回到广场时不闪回旧状态 */
@@ -81,7 +86,9 @@ export function PostDetailPage() {
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
   const navigate = useNavigate()
   const routeState = useLocation().state as { fromPlaza?: boolean } | null
-  const [detail, setDetail] = useState<Detail>({ status: 'loading' })
+  const [detail, setDetail] = useState<Detail>(() =>
+    readSimulate() === 'error' ? { status: 'error', reason: '网络开小差了，请稍后重试' } : { status: 'loading' },
+  )
   const [reloadTick, setReloadTick] = useState(0)
 
   // 刚发完就点进自己的帖子：收起「帖子发好了」，不盖住轮播右上角的页码
@@ -91,19 +98,21 @@ export function PostDetailPage() {
 
   useEffect(() => {
     let alive = true
-    restoreLocalPostsOnce(visitorId)
-      .then(() => {
-        syncDemoPosts(demoCityId, storage.getDemoHidden())
-        return data.getPost(visitorId, postId)
-      })
-      .then(
-        (post) => {
-          if (alive) setDetail(post ? { status: 'ready', post } : { status: 'missing' })
-        },
-        (error: unknown) => {
-          if (alive) setDetail({ status: 'error', reason: reasonOf(error, '网络开小差了，请稍后重试') })
-        },
-      )
+    const load =
+      readSimulate() === 'error'
+        ? Promise.reject(new DataError('网络开小差了，请稍后重试'))
+        : restoreLocalPostsOnce(visitorId).then(() => {
+            syncDemoPosts(demoCityId, storage.getDemoHidden())
+            return data.getPost(visitorId, postId)
+          })
+    load.then(
+      (post) => {
+        if (alive) setDetail(post ? { status: 'ready', post } : { status: 'missing' })
+      },
+      (error: unknown) => {
+        if (alive) setDetail({ status: 'error', reason: reasonOf(error, '网络开小差了，请稍后重试') })
+      },
+    )
     return () => {
       alive = false
     }
@@ -287,8 +296,8 @@ function PostBody({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  /** 打开输入区的那个按钮：Esc 收起时焦点还给它。'entry' = 区头下的入口（写评论时它换成一行说明，收起后才回来） */
-  const openerRef = useRef<HTMLElement | 'entry' | null>(null)
+  /** 打开输入区的那个按钮：Esc 收起时焦点还给它。'entry' = 区头下的入口，'bar' = 底部操作条「评论」（写评论时都会被换掉，收起后重查） */
+  const openerRef = useRef<HTMLElement | 'entry' | 'bar' | null>(null)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const sendingRef = useRef(false)
   /** 一条评论被删掉或举报后，焦点交给它的下一条（没有就上一条，再没有给区头） */
@@ -326,7 +335,7 @@ function PostBody({
    */
   function openComposer(
     reply: CommentView | null | undefined,
-    opener: HTMLElement | 'entry' | null,
+    opener: HTMLElement | 'entry' | 'bar' | null,
     reveal: { el: HTMLElement; block: ScrollLogicalPosition } | null,
   ) {
     openerRef.current = opener
@@ -344,10 +353,10 @@ function PostBody({
     if (reveal) revealAboveKeyboard(reveal.el, reveal.block)
   }
 
-  function onCommentButton(event: ReactMouseEvent<HTMLElement>) {
+  function onCommentButton() {
     const section = document.getElementById('post-comments')
     // 评论区区头滚到页头下面（scroll-mt），区头、入口与最新的几条都在键盘上方
-    openComposer(undefined, event.currentTarget, section ? { el: section, block: 'start' } : null)
+    openComposer(undefined, 'bar', section ? { el: section, block: 'start' } : null)
   }
 
   function closeDock() {
@@ -356,7 +365,11 @@ function PostBody({
     const opener = openerRef.current
     requestAnimationFrame(() => {
       const back =
-        opener === 'entry' ? document.querySelector<HTMLElement>('[data-testid="comment-entry"]') : opener
+        opener === 'entry'
+          ? document.querySelector<HTMLElement>('[data-testid="comment-entry"]')
+          : opener === 'bar'
+            ? document.querySelector<HTMLElement>('[data-testid="post-comment"]')
+            : opener
       ;(back?.isConnected ? back : headingRef.current)?.focus({ preventScroll: true })
     })
   }
@@ -902,8 +915,8 @@ function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => v
         <div className="state-in">
           <p className="text-xs text-text-secondary text-pretty">
             {onDevice
-              ? `删除这篇帖子？${post.video ? '视频' : '图片'}也会从这台设备上删掉，删了找不回来。`
-              : '删除这篇帖子？图片也会一起删掉，删了找不回来。'}
+              ? `删除这篇帖子？${post.video ? '视频也会从这台设备上删掉，' : post.images.length > 0 ? '图片也会从这台设备上删掉，' : ''}删了找不回来。`
+              : `删除这篇帖子？${post.images.length > 0 ? '图片也会一起删掉，' : ''}删了找不回来。`}
           </p>
           <div className="mt-2 flex justify-end gap-2">
             <Button

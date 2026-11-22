@@ -1,7 +1,19 @@
 # STATUS.md — 里程碑与任务状态
 
 > 由负责人维护。成员说「完成」不算完成：负责人亲自跑验收命令通过后才算。
-> 更新日期：2026-11-22（M4-1a、M4-1b、M4-1c 完成；准备启动 M4-1d：广场模块 UI 精修）
+> 更新日期：2026-11-22（**M4-1 全部完成**：M4-1a、M4-1b、M4-1c、M4-1d 均四道全绿、审查可合并并本地提交；待用户统一上 Qoder 联调与进入 M4-2）
+
+## M4-1d 任务分解（广场模块 UI 精修：广场/发帖/播放器/评论/转信号）
+
+> 范围：收口广场全链路设计/代码审查遗留——375 副标题不断行（3c R-1）、空状态不拆「心形」（3a L2）、纯文字帖删除确认不提图片（3a 复审）、拉黑确认首条去歧义（3a L4）、发帖频控说明等待时长（3a L5）、深色 `--paper` 层次与 `TextCover` 注释位（2a2 A-2）、开发态 `?simulate=error` 与 `?simulate=signal-fail` 注入点（M3.5-1 / 3c 遗留）；发帖换比例保留各比例裁剪与固定高度舞台防跳动（2a B4/C2）、多图发布逐张进度（2a D-2）、标题 375 宽放满 20 字与计数读屏（2a2 B-2/B-3）、视频抽屉微调（2b A2/A3/A4/R2）；播放器缓冲 `inert`、浅色细进度条可见度与圆钮焦点环（2c R1/S1/S3）；评论 Esc 回焦操作条（3b 复审低 1）、`useMinuteNow` 首帧新鲜与后台停表（3b F-1）、评论输入框 `maxLength=2000` 与删除确认去精确数（3b F-2/F-3）、附近页恢复超时补刷（3c L-8）；同步 `DATA.md` §27.3/27.6（3c L-10）与 `DESIGN.md §8`。
+> **不做**：不动 `.claude/`、`sites/`；不替换演示图片素材二进制；不发布站点、不 push。
+
+| # | 任务 | 负责 | 难度 | 目录 | 产出 | 验收 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 发帖频控文案明确等待时长（3a L5）与 `DATA.md` §25/§27 同步（3c L-10） | backend-engineer | 简单 | src/data/**、docs/DATA.md | 契约与实现同步 | typecheck/lint 绿 | 完成 |
+| 2 | 广场/发帖/播放器/评论/转信号 UI 精修与 `DESIGN.md §8` 同步 | frontend-engineer | 困难（界面观感与交互） | src/app/**、src/components/**、src/styles/**、docs/DESIGN.md | 精修实现 | typecheck/lint 绿 | 完成（返工 1 轮修齐 design 4 项：A-1/2、B-1/2） |
+| 3 | 同步文案断言 + 补 M4-1d 回归单测与 E2E（含「同时发起信号失败补发」、Esc 回焦、纯文删帖、播放器 `inert`、`useMinuteNow`） | qa-engineer | 常规 | tests/**、reports/** | 回归用例与报告 | 四道全绿 | 完成（单测 52 文件 1951 过 28 跳；全量 E2E 606 过 10 跳） |
+| 4 | 独立设计审查（375/1280 深浅色 + impeccable detect） | design-reviewer | 困难 | reviews/design-2026-11-22-m4-1d.md | 审查报告 | 可合并 | 完成（首轮需修改 → 返工后复审可合并） |
 
 ## M4-1c 任务分解（核心玩法 UI 精修：附近/发起/回应/房间/我的）
 
@@ -417,7 +429,7 @@
 | M4-1a 品牌、PWA 与构建收口 | PWA 完整接入（manifest + 192/512/maskable 图标 + index.html）；`/design` 仅 DEV 懒加载不进生产包；数据层导出 `CITY_RADIUS_METERS` 与 `POST_ASPECT_RATIOS` 消除前端重复定义；清理 `index.css` 闲置动画令牌；同步 `DESIGN.md §8`（3c R-2）；Playwright 产物目录按进程隔离（M2-3 遗留）；不动 `sites/` | backend、frontend、qa、code-reviewer | 生产包不含 DesignPage、含完整 manifest 与图标；code 审查可合并；四道全绿 | **完成**（2026-11-22，Antigravity 五角色团队协作完成：code 复审可合并，四道全绿——单测 49 文件 1925 过 28 跳、全量 E2E 597 过 9 跳） |
 | M4-1b 本机持久化、数据健壮性与站点性能 | 本机模式刷新保留自己发的信号、回应状态、拉黑与搭子（2026-11-12 已定，严守 §9.5）；收口 3a/3b/3c/M3-3/M3-6/M3.5-1/2b 数据层审查遗留；优化站点房间与列表查库次数（M3-5 线上 2.2–3.4s 遗留）及 M2-3 `claim()` 异常防护；合并处理 Qoder 4b+4c 实测反馈 | backend、qa、code-reviewer | 本机刷新持久化单测/E2E 全绿；查库次数回归通过；code 审查可合并；四道全绿 | **完成**（2026-11-22，Antigravity 五角色团队完成：code 复审可合并，四道全绿——单测 50 文件 1942 过 28 跳、全量 E2E 599 过 9 跳） |
 | M4-1c 核心玩法 UI 精修（附近/发起/回应/房间/我的） | 全站轻提示统一圆角/阴影/避让切片栏与房间头部；跨页/401/搜索/圆角焦点环/375 解除搭子遮挡/读屏播报；抽屉到期信号、置顶城市、M3-3 等待态与徽章、M2-4 骨架闪帧与对比度、M1 不可用条 | frontend、qa、design-reviewer | 375/768/1280/1440 浅深色走查无问题；design 审查可合并；四道全绿 | **完成**（2026-11-22，Antigravity 团队协作完成：design 首轮需修改→返工 1 轮复审可合并，四道全绿——单测 51 文件 1946 过 28 跳、全量 E2E 599 过 9 跳） |
-| M4-1d 广场模块 UI 精修（广场/发帖/播放器/评论/转信号） | 广场 375 副标题/空态/纯文删帖文案/拉黑首条/频控等待时长/深色 `--paper` 边界/换 `gaming-2` 与最热封面错落/`?simulate=error`；发帖换比例保裁剪与防跳动/标题 20 字与表情计数/视频抽屉微调；播放器缓冲 `inert` 与 S1–S5；评论 Esc 回焦、`useMinuteNow`、恢复后 `feed.refresh()`、「同时发起信号失败补发」dev 注入点与 E2E | frontend、qa、design-reviewer | 375/1280 浅深色走查无问题；design 审查可合并；四道全绿 → **M4-1 完成** | 未开始 |
+| M4-1d 广场模块 UI 精修（广场/发帖/播放器/评论/转信号） | 广场 375 副标题/空态/纯文删帖文案/拉黑首条/频控等待时长/深色 `--paper` 边界/换 `gaming-2` 与最热封面错落/`?simulate=error`；发帖换比例保裁剪与防跳动/标题 20 字与表情计数/视频抽屉微调；播放器缓冲 `inert` 与 S1–S5；评论 Esc 回焦、`useMinuteNow`、恢复后 `feed.refresh()`、「同时发起信号失败补发」dev 注入点与 E2E | frontend、qa、design-reviewer | 375/1280 浅深色走查无问题；design 审查可合并；四道全绿 → **M4-1 完成** | **完成**（2026-11-22，Antigravity 团队协作完成：design 首轮需修改→返工 1 轮复审可合并，四道全绿——单测 52 文件 1951 过 28 跳、全量 E2E 606 过 10 跳） → **M4-1 完成** |
 | M4-2 部署准备 | docs/DEPLOY-QODER.md 与发布检查清单（冒烟首查，来自 M2-3：数据库 `update/delete/in/gte/lte/lt` 与 `update().select()` 可用；同切片连发两条第二条 409 以确认 `UNIQUE` 生效；用带 `Origin` 头的请求看 `originOk`，被拒则填 `EXTRA_ALLOWED_HOSTS`；确认可信 IP 头后改 `TRUSTED_IP_HEADER`；排障看 `gs-db`/`gs-internal` 日志，DATA §12.6）；两种模式 pnpm build；负责人按手册在本地演练 | launch-manager、backend | 手册可照做；演练无误 | 未开始 |
 | M4-3 比赛材料 | 作品介绍、演示视频分镜与旁白、提交截图、README | launch-manager | 材料齐全，评委 30 秒看懂 | 未开始 |
 | M4-4 部署与冒烟 | 用户在 Qoder 按手册部署并开公开访问；qa 无痕冒烟；两位审查员终审 | qa、design-reviewer、code-reviewer | 无痕窗口打开站点链接可完整体验 → **M4 完成** | 未开始 |

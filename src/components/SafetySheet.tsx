@@ -224,7 +224,7 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
             ) : (
               <>
                 <ul className="flex flex-col gap-2 rounded-card bg-surface px-4 py-3 text-sm" data-testid="safety-block-effects">
-                  <li>你们互相看不到对方的信号和接头房间，也看不到对方的帖子</li>
+                  <li>你们互相看不到对方的信号、帖子和接头房间</li>
                   <li>如果你们是搭子，会自动解除</li>
                   <li className="font-medium">目前不能撤销</li>
                 </ul>

@@ -29,7 +29,7 @@ const COPY: Record<PostMarkKind, PageCopy> = {
     note: '点过同感的帖子，最近点的在前。别人只看得到同感的数量，看不到是谁点的。',
     emptyIcon: Heart,
     emptyTitle: '还没有点过同感',
-    emptyText: '在广场看到说到心里的帖子，点一下心形，就会收在这里。',
+    emptyText: '在广场看到有共鸣的帖子，点一下心形，就会收在这里。',
     testId: 'marked-liked',
   },
   favorited: {
