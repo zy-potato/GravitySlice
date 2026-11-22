@@ -24,10 +24,11 @@ export const ALLOWED_KEYS = [
   'gs.demoHidden',
   'gs.demoBannerClosed',
   'gs.recentPlaces',
-  // 以「.」结尾的是前缀：本机保留的演示/本机帖标记（§25.2）、评论（§26.2）与转信号记录（§27.2），都不含坐标
+  // 以「.」结尾的是前缀：本机保留的演示/本机帖标记（§25.2）、评论（§26.2）、转信号记录（§27.2）与本机会话（§31，信号坐标只存 200m 网格吸附值）
   'gs.postMarks.',
   'gs.comments.',
   'gs.postConversions.',
+  'gs.localSession.',
 ] as const
 
 /** 每个用例自动收集 console error / pageerror，结束时断言为空 */
@@ -180,6 +181,23 @@ export async function assertPrivacy(page: Page, precise: { latitude: number; lon
       expect(Math.abs(fixed.lat - lat)).toBeLessThan(1e-9)
       expect(Math.abs(fixed.lng - lng)).toBeLessThan(1e-9)
       // 网格值也不应出现在界面上
+      forbidden.push(String(lat), String(lng), lat.toFixed(5), lng.toFixed(5))
+    }
+  }
+  for (const [key, raw] of Object.entries(ls)) {
+    if (!key.startsWith('gs.localSession.')) continue
+    const session = JSON.parse(raw) as { signals?: Array<Record<string, unknown>> }
+    if (!Array.isArray(session.signals)) continue
+    for (const signal of session.signals) {
+      expect(typeof signal.lat, `${key} 信号 lat 须为数字`).toBe('number')
+      expect(typeof signal.lng, `${key} 信号 lng 须为数字`).toBe('number')
+      const lat = signal.lat as number
+      const lng = signal.lng as number
+      const fixed = snapToGrid(lat, lng, 200)
+      expect(Math.abs(fixed.lat - lat), `${key} 信号 lat 未经 200m 网格吸附`).toBeLessThan(1e-9)
+      expect(Math.abs(fixed.lng - lng), `${key} 信号 lng 未经 200m 网格吸附`).toBeLessThan(1e-9)
+      expect(lat, `${key} 信号 lat 命中精确纬度`).not.toBe(precise.latitude)
+      expect(lng, `${key} 信号 lng 命中精确经度`).not.toBe(precise.longitude)
       forbidden.push(String(lat), String(lng), lat.toFixed(5), lng.toFixed(5))
     }
   }

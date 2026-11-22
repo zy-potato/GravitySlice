@@ -6,7 +6,7 @@ import { DataError, MAX_ACTIVE_SIGNALS, data, type PostView, type SliceKey } fro
 import { snapToGrid } from '@/lib/grid'
 import { findCity } from '@/lib/places'
 import { storage } from '@/app/storage'
-import { persistPostConversions, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import { persistLocalSession, persistPostConversions, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { PlazaFilters } from '@/app/plaza/PlazaFilters'
 import { PostComposer } from '@/app/plaza/PostComposer'
 import { PostFeed, PostFeedSkeleton } from '@/app/plaza/PostCard'
@@ -174,6 +174,7 @@ export function PlazaPage() {
         sourcePostId: post.id,
       })
       addMySignal(signal)
+      void persistLocalSession(visitorId)
       void persistPostConversions(visitorId)
       toast('帖子和信号都发出了', {
         id: 'post-published',

@@ -87,7 +87,7 @@ export function createNearbyFeed(
     }
     try {
       if (simulate === 'error') throw new DataError('网络开小差了，请稍后重试')
-      syncDemo(origin, current.demoHidden)
+      await syncDemo(origin, current.demoHidden, current.visitorId)
       if (prepare) await prepare({ ...current, origin })
       if (ticket !== seq || !active) return
       const signals = await data.getNearbySignals(current.visitorId, {

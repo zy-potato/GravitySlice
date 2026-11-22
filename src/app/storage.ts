@@ -4,6 +4,7 @@ import {
   type RadiusMeters,
   type SliceKey,
   type StoredComments,
+  type StoredLocalSession,
   type StoredPostConversion,
   type StoredPostMarks,
 } from '@/data'
@@ -48,6 +49,8 @@ const KEYS = {
   commentsPrefix: 'gs.comments.',
   /** 后接访客 id：本人「转成信号」的转换记录（DATA §27.2） */
   postConversionsPrefix: 'gs.postConversions.',
+  /** 后接访客 id：local / fallback 模式的本机会话（200m 网格坐标信号、回应、拉黑、搭子，绝不含精确坐标，DATA §31） */
+  localSessionPrefix: 'gs.localSession.',
 } as const
 
 function readRaw(key: string): string | null {
@@ -261,5 +264,26 @@ export const storage = {
   /** 存不下时静默失败：只是刷新后「已促成 N 个信号」少算本人转的那几条 */
   setPostConversions(visitorId: string, records: StoredPostConversion[]) {
     write(KEYS.postConversionsPrefix + visitorId, records)
+  },
+
+  /**
+   * local / fallback 模式的本机会话（DATA §31、§9.5）：按访客 id 分开存，只存本人 200m 网格坐标信号、
+   * 回应、拉黑、搭子与意愿，绝不含精确坐标。只看外层形状，逐条校验交给 restoreLocalSession；不是对象时视为没有
+   */
+  getLocalSession(visitorId: string): StoredLocalSession | null {
+    const value = read(KEYS.localSessionPrefix + visitorId)
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+    const v = value as Record<string, unknown>
+    return {
+      signals: Array.isArray(v.signals) ? (v.signals as StoredLocalSession['signals']) : [],
+      responses: Array.isArray(v.responses) ? (v.responses as StoredLocalSession['responses']) : [],
+      blockedIds: Array.isArray(v.blockedIds) ? (v.blockedIds as string[]) : [],
+      buddyIds: Array.isArray(v.buddyIds) ? (v.buddyIds as string[]) : [],
+      wishedIds: Array.isArray(v.wishedIds) ? (v.wishedIds as string[]) : [],
+    }
+  },
+  /** 存不下时静默失败：只是刷新后不保留 */
+  setLocalSession(visitorId: string, session: StoredLocalSession) {
+    write(KEYS.localSessionPrefix + visitorId, session)
   },
 }

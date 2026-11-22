@@ -8,7 +8,11 @@ import { fitSize, outputSize, sourceRect, type Crop } from '@/app/plaza/crop'
  *    单张原图 ≤20MB、≤5000 万像素。解码一次（按 EXIF 摆正），产出两份：
  *    - 工作副本：按「短边够用」缩放，裁剪框与发布都用它。普通照片长边 ≤2160（和以前一样）；
  *      长截图、全景图这类极端比例改由短边决定（短边尽量留到 1440：3:4 输出高 1440、4:3 输出宽 1080 都不用放大），
- *      长边不超过 8192、总像素不超过 1600 万（iOS 单张画布上限约 1670 万）。
+ *      长边不超过 8192、总像素不超过 1600 万（iOS 单张画布上限约 1670 万，RGBA 约 64MB）。
+ *      实际内存峰值（2a F3）：选图 drawImage 瞬间原图位图（上限 5000 万像素 ≈ 200MB RGBA；常见 1200 万像素 ≈ 48MB）
+ *      与工作副本画布（上限 64MB；常见 2160×1620 ≈ 14MB）短暂并存，极端峰值约 264MB，drawImage 后立即 close 释放原图；
+ *      编码期工作副本画布与缩略图画布（≤2.6MB）并存后全部释放；发布 renderCrop 一次仅处理一张，工作副本位图 + 输出画布
+ *      （最大 1080×1440 ≈ 6.2MB）峰值约 70MB，用完即放。
  *    - 缩略图：普通照片长边 ≤640；极端比例短边尽量留到 320、长边不超过 2048。发帖抽屉的网格用它。
  *    原图解码出的位图用完立刻释放，不留在内存里。
  * 2. 发布时 `renderCrop`：逐张把工作副本按裁剪结果画进 1080 宽的画布（3:4 → 1080×1440、1:1 → 1080×1080、
@@ -20,8 +24,9 @@ import { fitSize, outputSize, sourceRect, type Crop } from '@/app/plaza/crop'
  */
 export const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif'
 export const MAX_SOURCE_BYTES = 20 * 1024 * 1024
-/** 像素总数上限：再大的图整张解码要占几百 MB 以上内存，手机上会把页面撑崩，解码前就挡掉 */
+/** 像素总数上限：再大的图整张解码要占 200MB 以上 RGBA 内存，手机上会把页面撑崩，解码前与解码后双保险挡掉 */
 const MAX_SOURCE_PIXELS = 50_000_000
+/** 工作副本上限：单张画布 ≤1600 万像素 ≈ 64MB RGBA（选图 drawImage 瞬间与原图并存极端峰值 ≈ 264MB，画完立即释放原图） */
 const WORK_LIMIT = { short: 1440, long: 2160, maxLong: 8192, maxPixels: 16_000_000 }
 const THUMB_LIMIT = { short: 320, long: 640, maxLong: 2048 }
 const WORK_QUALITY = 0.9
@@ -95,34 +100,48 @@ function probeSize(file: File): Promise<{ width: number; height: number } | null
   })
 }
 
+function assertDecodedSize(width: number, height: number, close: () => void): void {
+  if (width < 1 || height < 1) {
+    close()
+    throw new ImagePickError('有一张图打不开，换一张试试')
+  }
+  if (width * height > MAX_SOURCE_PIXELS) {
+    close()
+    throw new ImagePickError('这张图太大了，换一张小一点的')
+  }
+}
+
 async function decode(source: Blob): Promise<Decoded> {
   if (typeof createImageBitmap === 'function') {
+    let bitmap: ImageBitmap | null = null
     try {
-      const bitmap = await createImageBitmap(source, { imageOrientation: 'from-image' })
-      return { source: bitmap, width: bitmap.width, height: bitmap.height, close: () => bitmap.close() }
+      bitmap = await createImageBitmap(source, { imageOrientation: 'from-image' })
     } catch {
       // 退回 <img> 解码（老 Safari 不支持 createImageBitmap 的部分格式）
     }
+    if (bitmap) {
+      const close = () => bitmap.close()
+      // 无论 probeSize 是否先拿到宽高，解码后立刻校验 5000 万像素上限，不退回 <img> 二次解码（M3.5-1 N-2）
+      assertDecodedSize(bitmap.width, bitmap.height, close)
+      return { source: bitmap, width: bitmap.width, height: bitmap.height, close }
+    }
   }
   const url = URL.createObjectURL(source)
+  const img = new Image()
+  const close = () => {
+    URL.revokeObjectURL(url)
+    img.src = ''
+  }
   try {
-    const img = new Image()
     img.decoding = 'async'
     img.src = url
     await img.decode()
-    return {
-      source: img,
-      width: img.naturalWidth,
-      height: img.naturalHeight,
-      close: () => {
-        URL.revokeObjectURL(url)
-        img.src = ''
-      },
-    }
   } catch {
-    URL.revokeObjectURL(url)
+    close()
     throw new ImagePickError('有一张图打不开，换一张试试')
   }
+  assertDecodedSize(img.naturalWidth, img.naturalHeight, close)
+  return { source: img, width: img.naturalWidth, height: img.naturalHeight, close }
 }
 
 export function makeCanvas(width: number, height: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {

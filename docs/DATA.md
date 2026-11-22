@@ -2034,3 +2034,35 @@ interface CreatePostInput {
 - 文本规整与敏感词（两端一致，3b L-1 / L-3a、3c L-1）：
   - `STRIPPED_CHARS` 增加 `\u17B4`、`\u17B5`、`\u2800`；新增 `sensitiveText(text)`（先去 `STRIPPED_CHARS` 与 `EMOJI_GLUE`，再去空白、`\p{Cf}`、`\p{Mn}`），用于帖子标题/正文/地点与评论敏感词检查。
   - `signalDraftFromPost` 剥离除 `\t\r\n` 与 `\u0085` 外的 C0/C1 控制字符。
+
+## 31. M4-1b 本机刷新持久化与数据健壮性
+
+### 31.1 本机会话持久化接口（`src/data/store.ts`、`src/data/index.ts`）
+
+- 新增导出类型：
+  - `StoredLocalSignal`：`{ id, slice, lat, lng, placeLabel, note, need, ttlMinutes, sourcePostId, status: 'active' | 'collapsed' | 'expired', createdAt, expiresAt, endedAt }`；`lat`/`lng` 导出时为 200m 网格吸附值，恢复时再次经 `snapToGrid(lat, lng, 200)` 兜底，绝不存精确坐标。
+  - `StoredLocalResponse`：`{ id, signalId, status, createdAt }`（本人对非删除信号发出的回应）。
+  - `StoredLocalSession`：`{ signals, responses, blockedIds, buddyIds, wishedIds }`。
+- `MemoryStoreSession`（`createMemoryStore` 实现）与 `src/data/index.ts` 入口：
+  - `exportSession(visitorId)` / `exportLocalSession(visitorId)`：导出本人非演示且未删除的信号（最多 50 条，按 `createdAt` 降序）、本人回应（最多 100 条）、本人拉黑 id（最多 500 条，最新在前）、本人互为搭子 peerId（最多 200 条）、本人搭子意愿 targetId（最多 200 条）；访客不存在返回全空数组。
+  - `importSession(visitorId, session)` / `restoreLocalSession(visitorId, raw)`：访客不在本机返回 `false`；先截断各输入数组（最多扫 2000 条）再逐条校验（格式非法、超长、非严格 ISO、未来 >24h、非法 slice/ttl/need/lat/lng 等单条丢弃不影响其余），幂等导入（同 id 不覆盖，跳过 `demo-` 信号/回应，拉黑优先并确保搭子与双向意愿一致），完成后返回 `true`。
+- 既有恢复入口升级（3a L-8、3b L-5）：
+  - `restoreLocalPostMarks`、`restoreLocalComments`、`restoreLocalPostConversions` 统一返回 `boolean`（访客不在本机返回 `false`，否则即使输入为空或全部不合规也返回 `true`）。
+  - `restoreLocalPostMarks` 与 `restoreLocalComments` 对各输入数组先 `.slice(0, 2000)` 再去重与校验。
+
+### 31.2 内存数据层、演示伙伴与站点函数健壮性收紧
+
+- 内存数据层（`src/data/store.ts`）：
+  - `exportPostMarks` 的 `hidden` 改为倒序导出（最新举报在前，3a L-5）；`importPostMarks` 逆序插入以保持顺序稳定。
+  - 维护 `postReporters: Map<string, Set<string>>`（举报、删帖、`prune` 同步维护），`postReporterCount` 改为 O(1) 读取（3a L-4）。
+  - 评论频控计数窗口收紧为 `createdAtMs > sinceMs && createdAtMs <= nowMs`，未来时钟偏差条目不占当前频控（3b L-2）。
+  - `exportComments` 跳过父评论在当前已存在且非演示帖中已不存在的孤儿回复，保留帖子尚未加载的演示帖评论（3b L-4）。
+  - `signalDraftFromPost` 截短去尾 `DANGLING_TAIL` 同步去掉结尾孤立 `\u200D`（3c L-9）。
+  - `ViewsContainNoCoordinates` 编译期守卫 union 补充 `keyof VisitorPublic`（M3-3 低-3）。
+- 演示伙伴（`src/demo/partner.ts`、`src/demo/registry.ts`）：
+  - 注释明确 `api` 必须与 `options.store` 同源（M3-3 低-4）；`withDemoPartner` 新增 `resumeDemoPartner(visitorId)`，刷新恢复后对未结束且无人回应的本人信号补排 `afterEmit`、对 `pending` 且目标为演示信号的回应补排 `afterRespond`（利用 `once` 去重）。
+- 站点函数（`sites/functions/{geo,routes}.mjs`）：
+  - `roomSnapshot` 与 `sendMessage` 将 `isBlockedPair` 与同轮读库合并进同一 `Promise.all` 并行执行，减少一轮串行 DB RTT，原有错误码与优先级不变（M3-5）。
+  - `claim()` 在 `keepOnOver === true` 时，复核读库抛错也不撤销刚写入的行（M2-3）。
+  - `outOfChina(lat, lng)` 在粗矩形基础上增加境外常见区域排除矩形（韩国/朝鲜半岛、日本、蒙古、东南亚、台湾东侧海域等），避免境外地点误做 GCJ-02 反算，中国境内城市均正常反算（M3-6 低-1）。
+  - `amapGet` 的 `lenient` 分支收紧：仅当 `String(body.status) === '0'` 且 `infocode` 为 5 位数字且 `!amapServiceFailure(infocode)` 时返回 `null`，缺字段或异常 JSON 一律 503（M3-6 复-低-1）。

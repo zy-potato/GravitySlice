@@ -4,6 +4,7 @@ import { useReducedMotion } from 'motion/react'
 import { ChevronLeft, CloudOff, DoorClosed, MoreHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, data, type MeetMessage, type MeetRoomView } from '@/data'
+import { persistLocalSession } from '@/app/plaza/localPosts'
 import { QUICK_POLL } from '@/app/shell/quickPoll'
 import { SafetyDrawer, type SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { useShell } from '@/app/shell/ShellContext'
@@ -195,6 +196,7 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
     setWishing(true)
     try {
       const result = await data.wishBuddy(visitorId, roomId)
+      void persistLocalSession(visitorId)
       seq.current += 1
       setState((prev) =>
         prev.status === 'ready'
@@ -213,7 +215,7 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
   }, [visitorId, roomId, reload])
 
   const room = state.status === 'ready' ? state.room : null
-  useBuddyToast(room)
+  useBuddyToast(room, visitorId)
   // 已经进了房间：「对方同意了 · 去接头」那条提示没用了，收起来（手机上它浮在底部，会盖住「下次还约」）
   const roomSignalId = room?.signalId
   useEffect(() => {
@@ -522,7 +524,7 @@ function sameRoom(a: MeetRoomView, b: MeetRoomView): boolean {
  * 成为搭子的那一刻（isBuddy 由假变真，DATA §18.8）轻提示一次「你和xx成了搭子」。页面打开时已是搭子的不提示。
  * 只在电脑布局弹（顶部居中）；手机上不弹，见下。
  */
-function useBuddyToast(room: MeetRoomView | null) {
+function useBuddyToast(room: MeetRoomView | null, visitorId: string) {
   const was = useRef<boolean | null>(null)
   const isBuddy = room?.isBuddy ?? null
   const peerName = room?.peer.name
@@ -533,6 +535,8 @@ function useBuddyToast(room: MeetRoomView | null) {
     const before = was.current
     was.current = isBuddy
     if (before !== false || !isBuddy || seed === undefined) return
+    // 对方（含演示伙伴）回点后成为搭子：顺手持久化本机会话，刷新后「我的」页搭子列表不丢（DATA §31）
+    void persistLocalSession(visitorId)
     // 手机布局（<768，同 AppToaster）不弹：顶部会盖住返回键与头部刚出现的「搭子」徽章，底部会盖住「下次还约」那一行；
     // 那一行的时刻高亮、徽章与 aria-live 已经说清了。电脑上轻提示在顶部居中，照旧
     if (!window.matchMedia('(min-width: 768px)').matches) return
@@ -541,7 +545,7 @@ function useBuddyToast(room: MeetRoomView | null) {
       icon: <VisitorAvatar seed={seed} size={20} />,
       duration: 3500,
     })
-  }, [isBuddy, peerName, seed, id])
+  }, [isBuddy, peerName, seed, id, visitorId])
 }
 
 function sameMessages(a: readonly MeetMessage[], b: readonly MeetMessage[]): boolean {

@@ -13,31 +13,38 @@ export const IMAGES = 'images'
 export const POSTS = 'posts'
 export const BY_VISITOR = 'visitorId'
 
-let opening: Promise<IDBDatabase | null> | null = null
+export interface PlazaDbStatus {
+  db: IDBDatabase | null
+  /** true = 环境本身没有 IndexedDB（本来就不可能存过）；false = 支持但本次打开超时或出错（M3.5-1 N-1） */
+  unavailable: boolean
+}
 
-export function openPlazaDb(): Promise<IDBDatabase | null> {
+let opening: Promise<PlazaDbStatus> | null = null
+
+export function openPlazaDbStatus(): Promise<PlazaDbStatus> {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.resolve({ db: null, unavailable: true })
+  }
   if (!opening) {
-    const attempt: Promise<IDBDatabase | null> = new Promise((resolve) => {
-      if (typeof indexedDB === 'undefined') {
-        resolve(null)
-        return
+    let failedSync = false
+    const attempt: Promise<PlazaDbStatus> = new Promise((resolve) => {
+      // 打不开或超时：这次当作打开失败（unavailable: false），且不记住失败，下次调用重新打开
+      const forget = () => {
+        if (opening === attempt) opening = null
       }
       let request: IDBOpenDBRequest
       try {
         request = indexedDB.open(DB_NAME, DB_VERSION)
       } catch {
-        resolve(null)
+        failedSync = true
+        resolve({ db: null, unavailable: false })
         return
-      }
-      // 打不开或超时：这次当作不可用，但不记住失败，下次调用重新打开
-      const forget = () => {
-        if (opening === attempt) opening = null
       }
       let timedOut = false
       const timer = setTimeout(() => {
         timedOut = true
         forget()
-        resolve(null)
+        resolve({ db: null, unavailable: false })
       }, OPEN_TIMEOUT_MS)
       request.onupgradeneeded = () => {
         const db = request.result
@@ -60,17 +67,22 @@ export function openPlazaDb(): Promise<IDBDatabase | null> {
           forget()
         }
         db.onclose = forget
-        resolve(db)
+        resolve({ db, unavailable: false })
       }
       request.onerror = () => {
         clearTimeout(timer)
         forget()
-        resolve(null)
+        resolve({ db: null, unavailable: false })
       }
     })
-    opening = attempt
+    if (!failedSync) opening = attempt
+    return attempt
   }
   return opening
+}
+
+export function openPlazaDb(): Promise<IDBDatabase | null> {
+  return openPlazaDbStatus().then((status) => status.db)
 }
 
 /**

@@ -55,8 +55,8 @@ export function BuddySections() {
 }
 
 function BuddiesSection() {
-  const { visitorId, meetRooms, blockTick, refreshMeetRooms } = useShell()
-  const { state, refresh, remove } = useBuddies(visitorId, blockTick)
+  const { visitorId, location, meetRooms, blockTick, refreshMeetRooms } = useShell()
+  const { state, refresh, remove } = useBuddies(visitorId, blockTick, location.origin?.point)
   const buddies = buddiesOf(state)
   const stats = useMemo(() => statsByPeer(metRooms(roomsOf(meetRooms))), [meetRooms])
   const headingRef = useRef<HTMLHeadingElement>(null)

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DataError, data, type SignalView } from '@/data'
 import { getDataMode } from '@/app/dataMode'
+import { persistLocalSession, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { QUICK_POLL, startQuickPoll } from '@/app/shell/quickPoll'
 
 export type MySignalsState =
@@ -25,6 +26,8 @@ type Loaded = { ok: true; signals: SignalView[] } | { ok: false; reason: string 
 
 async function load(visitorId: string): Promise<Loaded> {
   try {
+    // local / fallback 模式先等本机会话恢复完再拉，刷新后「我的信号」与置顶卡片立刻读到已恢复的信号（DATA §31）
+    if (getDataMode() !== 'site') await restoreLocalPostsOnce(visitorId)
     return { ok: true, signals: await data.listMySignals(visitorId) }
   } catch (error) {
     return { ok: false, reason: error instanceof DataError ? error.reason : '没加载出来，请稍后重试' }
@@ -150,6 +153,7 @@ export function useMySignals(visitorId: string | null) {
         throw error
       }
       const endedAt = new Date().toISOString()
+      void persistLocalSession(visitorId)
       patch((signals) =>
         signals.map((item) => (item.id === signalId ? { ...item, status: 'collapsed' as const, endedAt } : item)),
       )

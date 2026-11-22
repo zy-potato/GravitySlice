@@ -319,4 +319,29 @@ test.describe('我的页', () => {
     await expect(section.getByRole('button', { name: '结束这条「咖啡」信号' })).toHaveCount(0)
     await expect(section.getByRole('button', { name: '结束这条「开黑」信号' })).toBeVisible()
   })
+
+  test('本机刷新持久化（DATA §31）：发信号后刷新，我的页与附近置顶卡片仍保留，隐私合法', async ({ page }) => {
+    await emit(page, '咖啡', { note: '刷新后还在', label: '咖啡馆门口' })
+    await nav(page).getByRole('link', { name: '我的', exact: true }).click()
+    await expect(page.getByText('进行中 1 / 3', { exact: true })).toBeVisible()
+    await expect(page.getByRole('region', { name: '我发起的' }).getByText('刷新后还在')).toBeVisible()
+
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
+    await expect(page.getByText('进行中 1 / 3', { exact: true })).toBeVisible()
+    await expect(page.getByRole('region', { name: '我发起的' }).getByText('刷新后还在')).toBeVisible()
+
+    const sessionKeys = await page.evaluate(() =>
+      Object.keys(localStorage).filter((k) => k.startsWith('gs.localSession.')),
+    )
+    expect(sessionKeys).toHaveLength(1)
+
+    await nav(page).getByRole('link', { name: '附近', exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+    const card = pinned(page)
+    await expect(card).toBeVisible()
+    await expect(card.getByText('刷新后还在')).toBeVisible()
+    await expect(card.getByText('咖啡馆门口')).toBeVisible()
+    await assertPrivacy(page)
+  })
 })

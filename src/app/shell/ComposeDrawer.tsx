@@ -6,7 +6,7 @@ import { requestLocation } from '@/lib/geolocation'
 import { snapToGrid } from '@/lib/grid'
 import { nearestCity } from '@/lib/places'
 import { useDataMode } from '@/app/dataMode'
-import { persistPostConversions } from '@/app/plaza/localPosts'
+import { persistLocalSession, persistPostConversions } from '@/app/plaza/localPosts'
 import { emitPlaceOf, planSignalFromPost, type PostSource } from '@/app/shell/postSignal'
 import { PINNED_TITLE_ID, useShell } from '@/app/shell/ShellContext'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
@@ -101,6 +101,7 @@ export function ComposeDrawer({
         sourcePostId: draft.sourcePostId,
       })
       addMySignal(signal)
+      void persistLocalSession(visitorId)
       // 带引用的信号登记了转换记录：本机保留一份，刷新后「已促成 N 个信号」不丢（DATA §27.2）
       if (draft.sourcePostId) void persistPostConversions(visitorId)
       focusPinned.current = true

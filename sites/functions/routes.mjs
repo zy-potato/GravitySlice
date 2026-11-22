@@ -1305,7 +1305,9 @@ export function application({
         throw tooMany(LIMITS[bucket].reason, field)
       }
     } catch (error) {
-      await release()
+      // M2-3：keepOnOver（origin 桶）在复核读库本身抛错时也不撤销刚写入的行，防并发漏放
+      if (keepOnOver) released = true
+      else await release()
       throw error
     }
     return release
@@ -1475,7 +1477,12 @@ export function application({
     }
     if (body === null || typeof body !== 'object' || Array.isArray(body)) throw unavailable()
     if (String(body.status) === '1') return body
-    if (lenient && !amapServiceFailure(body.infocode)) return null
+    // M3-6 复-低-1：lenient 兜底只认 status === '0' 且带 5 位数字 infocode 且非服务类失败；缺字段异常 JSON 一律 503
+    const infocode =
+      typeof body.infocode === 'string' || typeof body.infocode === 'number' ? String(body.infocode).trim() : ''
+    if (lenient && String(body.status) === '0' && /^\d{5}$/.test(infocode) && !amapServiceFailure(infocode)) {
+      return null
+    }
     throw unavailable()
   }
 
@@ -2123,19 +2130,20 @@ export function application({
     return room
   }
 
-  /** GET /api/rooms/:id：先确认可见（含拉黑），再读消息（DATA §17.1）；lastMessage 与 met 以读到的消息为准 */
+  /** GET /api/rooms/:id：先确认双方身份，再并行检查拉黑并读信号、对方、消息与搭子状态（DATA §17.1、M3-5） */
   async function roomSnapshot(me, id) {
     const nowMs = now()
-    const room = await unblockedRoom(me, id)
+    const room = await visibleRoom(me, id)
     const peerId = peerIdOf(room, me.id)
-    const [signal, peers, messages, wish, buddy] = await Promise.all([
+    const [blocked, signal, peers, messages, wish, buddy] = await Promise.all([
+      isBlockedPair(me.id, peerId),
       store.signalById(room.signal_id),
       store.visitorsByIds([peerId]),
       store.messagesOfRoom(room.id),
       store.wishOf(me.id, peerId),
       store.buddyOf(me.id, peerId),
     ])
-    if (!signal) throw notFound(MSG.roomNotFound)
+    if (blocked || !signal) throw notFound(MSG.roomNotFound)
     const last = messages.at(-1)
     const lastMessage = last ? { senderId: last.sender_id, text: last.text, createdAt: isoOf(last.created_at) } : lastMessageOf(room)
     // 旧房间两列为 null：以消息为准，并顺手补上（DATA §18.4）
@@ -2156,8 +2164,11 @@ export function application({
     const body = await readJson(request)
     const nowMs = now()
     const room = await visibleRoom(me, id)
-    if (await isBlockedPair(room.initiator_id, room.responder_id)) throw forbidden('双方已拉黑，无法继续发消息')
-    const signal = await store.signalById(room.signal_id)
+    const [blocked, signal] = await Promise.all([
+      isBlockedPair(room.initiator_id, room.responder_id),
+      store.signalById(room.signal_id),
+    ])
+    if (blocked) throw forbidden('双方已拉黑，无法继续发消息')
     if (!signal) throw notFound(MSG.roomNotFound)
     const { endedAt } = effective(signal, nowMs)
     if (endedAt && nowMs > msOf(endedAt) + ROOM_READONLY_MS) throw conflict('信号结束已超过 2 小时，接头房间已转为只读')

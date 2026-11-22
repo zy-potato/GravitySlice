@@ -1,7 +1,19 @@
 # STATUS.md — 里程碑与任务状态
 
 > 由负责人维护。成员说「完成」不算完成：负责人亲自跑验收命令通过后才算。
-> 更新日期：2026-11-22（M4-1a 完成；待回收 Qoder 4b+4c 实测结论并推进 M4-1b）
+> 更新日期：2026-11-22（M4-1a、M4-1b 完成；准备启动 M4-1c：核心玩法 UI 精修）
+
+## M4-1b 任务分解（本机持久化、数据健壮性与站点性能）
+
+> 范围：DATA §31（本机模式刷新保留自己发的信号、回应状态、拉黑与搭子，严守 §9.5 只存 200m 网格坐标/地标）；收口数据层与站点审查遗留（3a L-4/5/8、3b L-2/4/5、3c L-9、M3-3 低-3/4/6、M3-6 低-1 与地理编码复-低-1、M2-3 `claim()` 异常保留 origin 行、M3.5-1 N-1/N-2、M3.5-2b C-6/C-7、M3-5 房间接口并行查库降延迟）。
+> **不做**：不动 `.claude/`、`sites/functions/index.ts`（保持 `dev: false`）；页面视觉/布局精修放 M4-1c/1d；不发布站点、不 push。
+
+| # | 任务 | 负责 | 难度 | 目录 | 产出 | 验收 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 本机持久化数据层接口（`exportLocalSession`/`restoreLocalSession`、恢复入口统一返回 `boolean` 收口 3a L-8 + 先截断收口 3b L-5）、内存层遗留（3a L-4/L-5、3b L-2/L-4、3c L-9、M3-3 低-3/4 + `resumeDemoPartner`）、站点优化（`roomSnapshot`/`sendMessage` 查库并行化、M2-3 `claim()` 异常保 origin 行、M3-6 境外坐标 `outOfChina` 与地理编码 `lenient` 收紧）与 DATA §31 登记 | backend-engineer | 困难（隐私、无事务、并发） | src/data/**、src/demo/**、sites/functions/**、docs/DATA.md | 契约与实现 | typecheck/lint 绿 | 完成（返工 1 轮修 code C-1、C-3） |
+| 2 | 前端接入 `gs.localSession.<id>` 本机持久化与恢复（仅 local/fallback）、`localPosts.ts` 改用 boolean 放行（3a L-8）与 `removeLocalPost` 超时区分（M3.5-1 N-1）、`demoSync.ts` 到期自动补充（M3-3 低-6）、`video.ts`（2b C-6/C-7）与 `compress.ts`（M3.5-1 N-2 / 2a F3） | frontend-engineer | 常规 | src/app/** | 本机刷新保留与健壮性修复 | typecheck/lint 绿 | 完成（返工 1 轮修 code C-2、C-4） |
+| 3 | 单测与 E2E 回归（本机持久化单测 + 刷新保留 E2E + `assertPrivacy` 校验网格坐标、3a/3b/3c/M3-6/M2-3/房间查库回归） | qa-engineer | 常规 | tests/**、reports/** | 回归覆盖与报告 | 四道全绿 | 完成（单测 50 文件 1942 过 28 跳；全量 E2E 599 过 9 跳） |
+| 4 | 独立代码与安全审查 | code-reviewer | 困难 | reviews/code-2026-11-22-m4-1b.md | 审查报告 | 可合并 | 完成（首轮需修改 C-1~C-4 → 复审可合并） |
 
 ## M4-1a 任务分解（品牌、PWA 与构建收口）
 
@@ -392,7 +404,7 @@
 | M3.5-4b 站点帖子与图片 | sites/ 帖子、同感、收藏、举报表与路由（新迁移）、图片上传；site 模式接入；M3.5-1 遗留：`ref` 白名单加站点存储固定前缀（不放开任意地址）；给「恢复帖子前补本机访客」一个明确入口，替掉 `ensureLocalAuthor` 借 `getPost` 副作用的做法；**发帖地点接高德搜索**（2026-11-20 用户定，见 DECISIONS：只存地点名与城市、不存坐标、site 模式才可搜、发帖时提醒别选住处、转信号时用转换者位置；DATA 帖子地点契约在本轮开工前由负责人修订）；**图片走后备方案（DATA §28.4）：第一步是数据库存图探针（行大小、分块读写速度，dev 开关），site 模式图片压小（长边约 1280、单张约 300KB）**；M3.5-4a 遗留：服务端图片 EXIF/XMP 检查（DATA §28.2）、code B-2b（去敏正则对密码里的 `/`、多个 `@`） | backend、frontend、qa | 两种实现契约测试全绿；本地假后端下两个浏览器互相看到图文帖与同感；code 审查可合并；Qoder 验证清单 | **完成**（2026-11-22，Antigravity 接棒收尾：code 与 design 复审可合并，四道全绿：单测 1886 过 26 跳、E2E 593 过 9 跳；Qoder 验证清单见 docs/QODER-VERIFY-M3.5-4b.md，合并至 M3.5-4c 后统一实测） |
 | M3.5-4c 站点评论、视频与转信号 | sites/ 评论与回复、转信号计数；视频在 site 模式不上传、只存本机（DATA §28.4，界面怎么表达本轮开工前定）；site 模式接入；M3.5-3c 遗留：站点信号表加原帖引用、转换记录与计数（契约改为与本机一致，DATA §27.4）、code L-1 预填一句话带进控制字符（与敏感词规整一起）、L-3 原帖被判违规时引用它的信号怎么处理、L-4 带引用信号每次读取扫全部举报；M3.5-3b 遗留：code S-2（本人在被隐藏一级评论下的回复删不掉，定入口或提示）、L-1（敏感词拆字，与 L-3a 一起）、L-3（`commentCount` 建索引）、「发送返回 not_found 且正在回复」的双访客用例 | backend、qa | 两种实现契约测试全绿；双浏览器看到视频帖与评论；code 审查可合并；Qoder 验证清单 → **广场完成** | **完成**（2026-11-22，Antigravity 接棒完成：四道全绿——单测 49 文件 1920 过 28 跳、全量 E2E 597 过 9 跳；reviews/code-2026-11-22-m3.5-4c.md 可合并；合并 Qoder 清单见 docs/QODER-VERIFY-M3.5-4bc.md） → **广场完成** |
 | M4-1a 品牌、PWA 与构建收口 | PWA 完整接入（manifest + 192/512/maskable 图标 + index.html）；`/design` 仅 DEV 懒加载不进生产包；数据层导出 `CITY_RADIUS_METERS` 与 `POST_ASPECT_RATIOS` 消除前端重复定义；清理 `index.css` 闲置动画令牌；同步 `DESIGN.md §8`（3c R-2）；Playwright 产物目录按进程隔离（M2-3 遗留）；不动 `sites/` | backend、frontend、qa、code-reviewer | 生产包不含 DesignPage、含完整 manifest 与图标；code 审查可合并；四道全绿 | **完成**（2026-11-22，Antigravity 五角色团队协作完成：code 复审可合并，四道全绿——单测 49 文件 1925 过 28 跳、全量 E2E 597 过 9 跳） |
-| M4-1b 本机持久化、数据健壮性与站点性能 | 本机模式刷新保留自己发的信号、回应状态、拉黑与搭子（2026-11-12 已定，严守 §9.5）；收口 3a/3b/3c/M3-3/M3-6/M3.5-1/2b 数据层审查遗留；优化站点房间与列表查库次数（M3-5 线上 2.2–3.4s 遗留）及 M2-3 `claim()` 异常防护；合并处理 Qoder 4b+4c 实测反馈 | backend、qa、code-reviewer | 本机刷新持久化单测/E2E 全绿；查库次数回归通过；code 审查可合并；四道全绿 | 未开始 |
+| M4-1b 本机持久化、数据健壮性与站点性能 | 本机模式刷新保留自己发的信号、回应状态、拉黑与搭子（2026-11-12 已定，严守 §9.5）；收口 3a/3b/3c/M3-3/M3-6/M3.5-1/2b 数据层审查遗留；优化站点房间与列表查库次数（M3-5 线上 2.2–3.4s 遗留）及 M2-3 `claim()` 异常防护；合并处理 Qoder 4b+4c 实测反馈 | backend、qa、code-reviewer | 本机刷新持久化单测/E2E 全绿；查库次数回归通过；code 审查可合并；四道全绿 | **完成**（2026-11-22，Antigravity 五角色团队完成：code 复审可合并，四道全绿——单测 50 文件 1942 过 28 跳、全量 E2E 599 过 9 跳） |
 | M4-1c 核心玩法 UI 精修（附近/发起/回应/房间/我的） | 全站轻提示统一圆角/阴影/避让切片栏与房间头部；跨页/401/搜索/圆角焦点环/375 解除搭子遮挡/读屏播报；抽屉到期信号、置顶城市、M3-3 等待态与徽章、M2-4 骨架闪帧与对比度、M1 不可用条 | frontend、qa、design-reviewer | 375/768/1280/1440 浅深色走查无问题；design 审查可合并；四道全绿 | 未开始 |
 | M4-1d 广场模块 UI 精修（广场/发帖/播放器/评论/转信号） | 广场 375 副标题/空态/纯文删帖文案/拉黑首条/频控等待时长/深色 `--paper` 边界/换 `gaming-2` 与最热封面错落/`?simulate=error`；发帖换比例保裁剪与防跳动/标题 20 字与表情计数/视频抽屉微调；播放器缓冲 `inert` 与 S1–S5；评论 Esc 回焦、`useMinuteNow`、恢复后 `feed.refresh()`、「同时发起信号失败补发」dev 注入点与 E2E | frontend、qa、design-reviewer | 375/1280 浅深色走查无问题；design 审查可合并；四道全绿 → **M4-1 完成** | 未开始 |
 | M4-2 部署准备 | docs/DEPLOY-QODER.md 与发布检查清单（冒烟首查，来自 M2-3：数据库 `update/delete/in/gte/lte/lt` 与 `update().select()` 可用；同切片连发两条第二条 409 以确认 `UNIQUE` 生效；用带 `Origin` 头的请求看 `originOk`，被拒则填 `EXTRA_ALLOWED_HOSTS`；确认可信 IP 头后改 `TRUSTED_IP_HEADER`；排障看 `gs-db`/`gs-internal` 日志，DATA §12.6）；两种模式 pnpm build；负责人按手册在本地演练 | launch-manager、backend | 手册可照做；演练无误 | 未开始 |

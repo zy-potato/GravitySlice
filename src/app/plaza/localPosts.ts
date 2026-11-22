@@ -3,17 +3,19 @@ import {
   exportLocalComments,
   exportLocalPostConversions,
   exportLocalPostMarks,
+  exportLocalSession,
   restoreLocalComments,
   restoreLocalPostConversions,
   restoreLocalPostMarks,
   restoreLocalPosts,
+  restoreLocalSession,
   type PostView,
   type StoredPost,
 } from '@/data'
-import { getDataMode } from '@/app/dataMode'
+import { getDataMode, resumeLocalDemoPartner } from '@/app/dataMode'
 import { storage } from '@/app/storage'
 import { forgetImages, idbKeyOf, rememberImages, toStoredImage } from '@/app/plaza/localMedia'
-import { BY_VISITOR, IMAGES, POSTS, openPlazaDb, runTx } from '@/app/plaza/plazaDb'
+import { BY_VISITOR, IMAGES, POSTS, openPlazaDb, openPlazaDbStatus, runTx } from '@/app/plaza/plazaDb'
 
 /**
  * 自己发的帖子刷新后保留（DATA §20.2）：浏览器专属适配文件。只在 local（与 fallback）模式存取帖子；
@@ -94,13 +96,15 @@ export async function commitLocalPost(
 
 /**
  * 删掉一条本机记录和它的图片（数据层删除成功之后调用），同一个事务：记录没删掉时图片也留着，不会留下破图帖。
- * 库不可用（本来就没存）或删干净了返回 true；返回 false = 本机副本还在，刷新后这篇会回来。
+ * site 模式帖子不在本机、环境无 IndexedDB（unavailable: true，本来就没存）或删干净了返回 true；
+ * 库打开超时/出错（unavailable: false，M3.5-1 N-1）或事务失败返回 false = 本机副本可能还在，刷新后可能回来。
  */
 export async function removeLocalPost(post: PostView): Promise<boolean> {
   const keys = mediaKeysOf(post)
   forgetImages(keys)
-  const db = await openPlazaDb()
-  if (!db) return true
+  if (getDataMode() === 'site') return true
+  const { db, unavailable } = await openPlazaDbStatus()
+  if (!db) return unavailable
   try {
     await runTx(db, [IMAGES, POSTS], 'readwrite', (tx) => {
       tx.objectStore(POSTS).delete(post.id)
@@ -201,45 +205,54 @@ const commentsReady = new Set<string>()
 /** 同上，本人「转成信号」的转换记录（DATA §27.2）：恢复生效之后才往本机写 */
 const conversionsReady = new Set<string>()
 
+/** 同上，local / fallback 模式的本机会话（信号、回应、拉黑、搭子，DATA §31）：恢复生效之后才往本机写 */
+const sessionReady = new Set<string>()
+
 /**
- * 顺序固定（DATA §25.2、§26.2、§27.2、§29.1、code 审查 P-1）：先确保访客在本机 store 里（ensureLocalViewer：site 模式补本机访客，
- * local 模式什么都不做）→ 恢复帖子 → 恢复标记 → 恢复评论 → 恢复转换记录。
- * site 模式的帖子在站点上（DATA §29.2）：不读、不恢复本机帖子记录；演示帖上的标记、评论、转换记录照旧本机保留。
- * fallback（退回本机演示）按 local 处理：帖子发在本机，照常存取。
- * 标记、评论恢复后各核对一次：存着的有内容、导出却是空的，说明访客没补上、恢复没生效，不放行写入。
+ * 顺序固定（DATA §25.2、§26.2、§27.2、§29.1、§31、code 审查 P-1）：先确保访客在本机 store 里（ensureLocalViewer：site 模式补本机访客，
+ * local 模式什么都不做）→ 恢复帖子 → 恢复标记 → 恢复评论 → 恢复转换记录 → 恢复本机会话（仅 local / fallback）。
+ * site 模式的帖子与会话在站点上（DATA §29.2、§31）：不读、不恢复、不写本机帖子记录与本机会话；演示帖上的标记、评论、转换记录照旧本机保留。
+ * fallback（退回本机演示）按 local 处理：帖子与会话都存在本机，照常存取。
+ * 3a L-8：直接依据各 restoreLocal* 返回值（访客存在即 true，即使条目全不合规或为空）决定是否放行写入，不再用「导出非空」判断。
  */
 async function restore(visitorId: string): Promise<void> {
-  const records = getDataMode() === 'site' ? [] : await readRecords(visitorId)
+  const isSite = getDataMode() === 'site'
+  const records = isSite ? [] : await readRecords(visitorId)
   const marks = storage.getPostMarks(visitorId)
   const comments = storage.getComments(visitorId)
-  const hasMarks = marks !== null && (marks.liked.length > 0 || marks.favorited.length > 0 || marks.hidden.length > 0)
-  const hasComments = comments !== null && (comments.mine.length > 0 || comments.hidden.length > 0)
   const conversions = storage.getPostConversions(visitorId)
-  const hasConversions = conversions !== null && conversions.length > 0
-  // 补不上（站点暂时连不上）也往下走：后面的核对会发现没生效，不放行写入
-  if (records.length > 0 || hasMarks || hasComments || hasConversions)
+  const session = isSite ? null : storage.getLocalSession(visitorId)
+  // 补不上（站点暂时连不上）也往下走：后面的 restoreLocal* 会返回 false，不放行写入
+  if (records.length > 0 || marks !== null || comments !== null || conversions !== null || session !== null) {
     await ensureLocalViewer(visitorId).catch(() => undefined)
+  }
   if (records.length > 0) restoreLocalPosts(visitorId, records)
-  if (marks && hasMarks) {
-    restoreLocalPostMarks(visitorId, marks)
-    const back = exportLocalPostMarks(visitorId)
-    if (back.liked.length > 0 || back.favorited.length > 0 || back.hidden.length > 0) marksReady.add(visitorId)
+  if (marks !== null) {
+    if (restoreLocalPostMarks(visitorId, marks)) marksReady.add(visitorId)
   } else {
     marksReady.add(visitorId)
   }
-  if (comments && hasComments) {
-    restoreLocalComments(visitorId, comments)
-    const back = exportLocalComments(visitorId)
-    if (back.mine.length > 0 || back.hidden.length > 0) commentsReady.add(visitorId)
+  if (comments !== null) {
+    if (restoreLocalComments(visitorId, comments)) commentsReady.add(visitorId)
   } else {
     commentsReady.add(visitorId)
   }
   // 转换记录在标记之后恢复（DATA §27.2）；帖子此刻不在的（演示帖稍后才生成）数据层也收下
-  if (conversions && hasConversions) {
-    restoreLocalPostConversions(visitorId, conversions)
-    if (exportLocalPostConversions(visitorId).length > 0) conversionsReady.add(visitorId)
+  if (conversions !== null) {
+    if (restoreLocalPostConversions(visitorId, conversions)) conversionsReady.add(visitorId)
   } else {
     conversionsReady.add(visitorId)
+  }
+  // 本机会话只在 local / fallback 模式恢复与写入（DATA §31），恢复成功后补排演示伙伴动作
+  if (!isSite) {
+    if (session !== null) {
+      if (restoreLocalSession(visitorId, session)) {
+        sessionReady.add(visitorId)
+        resumeLocalDemoPartner(visitorId)
+      }
+    } else {
+      sessionReady.add(visitorId)
+    }
   }
   // 清孤儿图片与恢复结果无关，不等它（code 审查 S-3）：IndexedDB 打开卡住时恢复不必多等一次 3 秒超时。
   // 发帖写图片与帖子在同一个读写事务里，和这次清理按事务排队，不会误删新帖的图片
@@ -275,6 +288,17 @@ export async function persistPostConversions(visitorId: string): Promise<void> {
   await restoreLocalPostsOnce(visitorId)
   if (!conversionsReady.has(visitorId)) return
   storage.setPostConversions(visitorId, exportLocalPostConversions(visitorId))
+}
+
+/**
+ * 信号、回应、拉黑、搭子变动之后调（DATA §31）：仅在 local / fallback 模式把本人此刻会话整份存进本机
+ * （只含 200m 网格坐标信号与 id，绝不含精确坐标）；site 模式空操作，不污染 localStorage。
+ */
+export async function persistLocalSession(visitorId: string): Promise<void> {
+  if (getDataMode() === 'site') return
+  await restoreLocalPostsOnce(visitorId)
+  if (!sessionReady.has(visitorId)) return
+  storage.setLocalSession(visitorId, exportLocalSession(visitorId))
 }
 
 const restoring = new Map<string, Promise<void>>()

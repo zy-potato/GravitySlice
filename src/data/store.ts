@@ -423,6 +423,47 @@ export type StoredPost = Pick<PostView, 'id' | 'text' | 'images' | 'slice' | 'ci
   video?: PostVideo | null
 }
 
+/** 本机保留的本人信号（DATA §31）：lat/lng 为 200m 网格吸附值，恢复时再吸附兜底，绝不存精确坐标 */
+export interface StoredLocalSignal {
+  id: string
+  slice: SliceKey
+  lat: number
+  lng: number
+  placeLabel: string
+  note: string
+  need: number
+  ttlMinutes: TtlMinutes
+  sourcePostId: string | null
+  status: 'active' | 'collapsed' | 'expired'
+  createdAt: string
+  expiresAt: string
+  endedAt: string | null
+}
+
+/** 本机保留的本人发出的回应（DATA §31）：对应非删除信号 */
+export interface StoredLocalResponse {
+  id: string
+  signalId: string
+  status: ResponseStatus
+  createdAt: string
+}
+
+/** 本机保留的访客会话数据（DATA §31）：本人信号、回应、拉黑、搭子与意愿 */
+export interface StoredLocalSession {
+  signals: StoredLocalSignal[]
+  responses: StoredLocalResponse[]
+  blockedIds: string[]
+  buddyIds: string[]
+  wishedIds: string[]
+}
+
+/** 本机会话导出与恢复的各类条数上限（DATA §31） */
+export const SESSION_SIGNALS_MAX = 50
+export const SESSION_RESPONSES_MAX = 100
+export const SESSION_BLOCKED_MAX = 500
+export const SESSION_BUDDIES_MAX = 200
+export const SESSION_WISHED_MAX = 200
+
 type CoordinateField =
   | 'lat'
   | 'lng'
@@ -448,6 +489,7 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof BuddyView
     | keyof MeetMessage
     | keyof Visitor
+    | keyof VisitorPublic
     | keyof Report
     | keyof Block
     | keyof PostView
@@ -751,6 +793,14 @@ export interface MemoryStorePostConversions {
   importPostConversions(visitorId: string, records: StoredPostConversion[]): void
 }
 
+/** 内存实现专属能力：本人会话数据的导出与导入（DATA §31）。入参由 restoreLocalSession 先校验 */
+export interface MemoryStoreSession {
+  /** 本人（非演示）的信号、回应、拉黑、搭子与意愿；访客不存在返回全空数组 */
+  exportSession(visitorId: string): StoredLocalSession
+  /** 幂等导入（同 id 跳过，不覆盖已有记录）；跳过 demo- 开头的信号与回应；访客不存在时什么都不做 */
+  importSession(visitorId: string, session: StoredLocalSession): void
+}
+
 /** 存储层的评论；replyToId 是被回复的那条评论（一级或回复），视图里的 replyTo 读取时再推出 */
 interface Comment {
   id: string
@@ -935,10 +985,10 @@ function graphemes(text: string): string[] {
 }
 
 /**
- * 截断后留在结尾会像没写完的字符（设计审查 A-4）：空白、逗号顿号分号冒号（全角与半角）、各种开引号与开括号、连接号。
+ * 截断后留在结尾会像没写完的字符（设计审查 A-4、code 3c L-9）：空白、零宽连接符（\u200D）、逗号顿号分号冒号（全角与半角）、各种开引号与开括号、连接号。
  * 收尾的标点（句号、问号、叹号、闭引号、闭括号、省略号）保留
  */
-const DANGLING_TAIL = /[\s，、；：,;:（(【[「『“‘《〈{〔—–-]+$/u
+const DANGLING_TAIL = /[\s\u200D，、；：,;:（(【[「『“‘《〈{〔—–-]+$/u
 
 /** 按码点数截到 max 以内，不切开字素簇（宁可少一个字） */
 function clipGraphemes(text: string, max: number): string {
@@ -1245,7 +1295,7 @@ function pairKey(x: string, y: string): string {
 
 export function createMemoryStore(
   options: MemoryStoreOptions = {},
-): DataStore & MemoryStorePrune & MemoryStorePostMarks & MemoryStoreComments & MemoryStorePostConversions {
+): DataStore & MemoryStorePrune & MemoryStorePostMarks & MemoryStoreComments & MemoryStorePostConversions & MemoryStoreSession {
   const now = options.now ?? ((): number => Date.now())
   const iso = (): string => new Date(now()).toISOString()
 
@@ -1255,6 +1305,8 @@ export function createMemoryStore(
   const rooms = new Map<string, MeetRoom>()
   const messages = new Map<string, MeetMessage>()
   const reports = new Map<string, Report>()
+  /** 举报过某条帖子的不同访客集合（帖子 id → 举报人 id），供 postReporterCount O(1) 读取（3a L-4） */
+  const postReporters = new Map<string, Set<string>>()
   const blocks = new Map<string, Block>()
   const posts = new Map<string, Post>()
   /** 「下次还约」意愿，按「谁 → 对谁」一条，键 `${wisherId}:${targetId}`（DATA §18.1） */
@@ -1337,13 +1389,9 @@ export function createMemoryStore(
     if (!visitors.has(visitorId)) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
   }
 
-  /** 举报过这条帖子的不同访客数（DATA §25.1）；恢复出来的隐藏记录不算举报 */
+  /** 举报过这条帖子的不同访客数（DATA §25.1，3a L-4 O(1)）；恢复出来的隐藏记录不算举报 */
   function postReporterCount(postId: string): number {
-    const reporters = new Set<string>()
-    for (const report of reports.values()) {
-      if (report.targetType === 'post' && report.targetId === postId) reporters.add(report.reporterId)
-    }
-    return reporters.size
+    return postReporters.get(postId)?.size ?? 0
   }
 
   /**
@@ -1451,6 +1499,9 @@ export function createMemoryStore(
       createdAt: iso(),
     }
     reports.set(report.id, report)
+    const reporters = postReporters.get(post.id)
+    if (reporters) reporters.add(visitorId)
+    else postReporters.set(post.id, new Set([visitorId]))
     hidePostFor(post.id, visitorId)
     return { ...report }
   }
@@ -1460,6 +1511,7 @@ export function createMemoryStore(
     postLikes.delete(postId)
     postFavorites.delete(postId)
     postHides.delete(postId)
+    postReporters.delete(postId)
     for (const [id, report] of reports) {
       if (report.targetType === 'post' && report.targetId === postId) reports.delete(id)
     }
@@ -1588,11 +1640,11 @@ export function createMemoryStore(
     return { ...report }
   }
 
-  /** 访客现存评论里 createdAt 落在 sinceMs 之后的条数（频控用，含恢复出来的） */
-  function recentCommentCount(visitorId: string, sinceMs: number): number {
+  /** 访客现存评论里 createdAt 落在 (sinceMs, nowMs] 内的条数（频控用，含恢复出来的；未来时钟偏差条目不占当前频控，3b L-2） */
+  function recentCommentCount(visitorId: string, sinceMs: number, nowMs: number): number {
     let count = 0
     for (const comment of comments.values()) {
-      if (comment.authorId === visitorId && comment.createdAtMs > sinceMs) count += 1
+      if (comment.authorId === visitorId && comment.createdAtMs > sinceMs && comment.createdAtMs <= nowMs) count += 1
     }
     return count
   }
@@ -2439,6 +2491,8 @@ export function createMemoryStore(
       for (const [postId, hiders] of postHides) {
         if (hiders.has(visitorId)) hidden.push(postId)
       }
+      // 新的在前：恢复时有条数上限，超出时丢的是最旧的（3a L-5）
+      hidden.reverse()
       return { liked: marksOf(postLikes, visitorId), favorited: marksOf(postFavorites, visitorId), hidden }
     },
 
@@ -2454,7 +2508,8 @@ export function createMemoryStore(
       }
       put(postLikes, marks.liked)
       put(postFavorites, marks.favorited)
-      for (const postId of marks.hidden) hidePostFor(postId, visitorId)
+      // 逆序插入，保持再次导出倒序时最新举报仍在最前
+      for (let i = marks.hidden.length - 1; i >= 0; i -= 1) hidePostFor(marks.hidden[i]!, visitorId)
     },
 
     createComment(visitorId: string, input: CreateCommentInput): CommentView {
@@ -2479,8 +2534,8 @@ export function createMemoryStore(
       if (hit) throw new DataError(`评论包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'comment')
       const nowMs = now()
       if (
-        recentCommentCount(visitorId, nowMs - 60_000) >= COMMENT_MINUTE_LIMIT ||
-        recentCommentCount(visitorId, nowMs - 60 * 60_000) >= COMMENT_HOURLY_LIMIT
+        recentCommentCount(visitorId, nowMs - 60_000, nowMs) >= COMMENT_MINUTE_LIMIT ||
+        recentCommentCount(visitorId, nowMs - 60 * 60_000, nowMs) >= COMMENT_HOURLY_LIMIT
       ) {
         throw new DataError('评论得太勤了，过一会儿再说', 'rate_limited', 'comment')
       }
@@ -2570,6 +2625,14 @@ export function createMemoryStore(
       const mine: StoredComment[] = []
       for (const comment of comments.values()) {
         if (comment.authorId !== visitorId) continue
+        // 3b L-4：跳过父评论在当前已存在且非演示帖中已不存在的孤儿回复（保留帖子尚未加载的演示帖评论）
+        if (comment.parentId !== null) {
+          const post = posts.get(comment.postId)
+          if (post && !post.isDemo) {
+            const parent = comments.get(comment.parentId)
+            if (!parent || parent.postId !== comment.postId || parent.parentId !== null) continue
+          }
+        }
         const { id, postId, parentId, replyToId, text, createdAt } = comment
         mine.push({ id, postId, parentId, replyToId, text, createdAt })
       }
@@ -2619,6 +2682,188 @@ export function createMemoryStore(
     importPostConversions(visitorId: string, records: StoredPostConversion[]): void {
       if (!visitors.has(visitorId)) return
       for (const { postId, signalId, at } of records) addConversion({ postId, signalId, visitorId, at })
+    },
+
+    exportSession(visitorId: string): StoredLocalSession {
+      if (!visitors.has(visitorId)) {
+        return { signals: [], responses: [], blockedIds: [], buddyIds: [], wishedIds: [] }
+      }
+      expireOverdue()
+
+      const exportedSignals: StoredLocalSignal[] = []
+      for (const signal of signals.values()) {
+        if (signal.visitorId !== visitorId || signal.isDemo || signal.status === 'removed') continue
+        exportedSignals.push({
+          id: signal.id,
+          slice: signal.slice,
+          lat: signal.latGrid,
+          lng: signal.lngGrid,
+          placeLabel: signal.placeLabel,
+          note: signal.note,
+          need: signal.need,
+          ttlMinutes: signal.ttlMinutes,
+          sourcePostId: signal.sourcePostId,
+          status: signal.status,
+          createdAt: signal.createdAt,
+          expiresAt: signal.expiresAt,
+          endedAt: signal.endedAt,
+        })
+      }
+      exportedSignals.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
+
+      const exportedResponses: StoredLocalResponse[] = []
+      for (const response of responses.values()) {
+        if (response.responderId !== visitorId || response.id.startsWith('demo-')) continue
+        const target = signals.get(response.signalId)
+        if (target?.status === 'removed') continue
+        exportedResponses.push({
+          id: response.id,
+          signalId: response.signalId,
+          status: response.status,
+          createdAt: response.createdAt,
+        })
+      }
+      exportedResponses.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
+
+      const myBlocks: Block[] = []
+      for (const record of blocks.values()) {
+        if (record.blockerId === visitorId) myBlocks.push(record)
+      }
+      myBlocks.reverse()
+      myBlocks.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+
+      const myBuddies: { peerId: string; createdAt: string }[] = []
+      for (const pair of buddies.values()) {
+        if (pair.aId !== visitorId && pair.bId !== visitorId) continue
+        const peerId = pair.aId === visitorId ? pair.bId : pair.aId
+        if (isBlocked(visitorId, peerId)) continue
+        myBuddies.push({ peerId, createdAt: pair.createdAt })
+      }
+      myBuddies.reverse()
+      myBuddies.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+
+      const myWishes: BuddyWish[] = []
+      for (const wish of wishes.values()) {
+        if (wish.wisherId !== visitorId || isBlocked(visitorId, wish.targetId)) continue
+        myWishes.push(wish)
+      }
+      myWishes.reverse()
+      myWishes.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+
+      return {
+        signals: exportedSignals.slice(0, SESSION_SIGNALS_MAX),
+        responses: exportedResponses.slice(0, SESSION_RESPONSES_MAX),
+        blockedIds: myBlocks.slice(0, SESSION_BLOCKED_MAX).map((b) => b.blockedId),
+        buddyIds: myBuddies.slice(0, SESSION_BUDDIES_MAX).map((b) => b.peerId),
+        wishedIds: myWishes.slice(0, SESSION_WISHED_MAX).map((w) => w.targetId),
+      }
+    },
+
+    importSession(visitorId: string, session: StoredLocalSession): void {
+      if (!visitors.has(visitorId)) return
+      const nowMs = now()
+      const nowIso = new Date(nowMs).toISOString()
+
+      // 拉黑优先（逆序插入，保持再导出时最新在前）；同时清理对应搭子与意愿保持不变量
+      for (let i = session.blockedIds.length - 1; i >= 0; i -= 1) {
+        const blockedId = session.blockedIds[i]!
+        if (!blockedId || blockedId === visitorId) continue
+        const key = `${visitorId}:${blockedId}`
+        if (!blocks.has(key)) blocks.set(key, { blockerId: visitorId, blockedId, createdAt: nowIso })
+        dropBuddyPair(visitorId, blockedId)
+      }
+
+      // 搭子意愿（逆序插入）
+      for (let i = session.wishedIds.length - 1; i >= 0; i -= 1) {
+        const targetId = session.wishedIds[i]!
+        if (!targetId || targetId === visitorId || isBlocked(visitorId, targetId)) continue
+        const key = `${visitorId}:${targetId}`
+        if (!wishes.has(key)) wishes.set(key, { wisherId: visitorId, targetId, roomId: '', createdAt: nowIso })
+      }
+
+      // 搭子集合（逆序插入，并补齐双向意愿保持一致）
+      for (let i = session.buddyIds.length - 1; i >= 0; i -= 1) {
+        const peerId = session.buddyIds[i]!
+        if (!peerId || peerId === visitorId || isBlocked(visitorId, peerId)) continue
+        const [aId, bId] = orderedPair(visitorId, peerId)
+        const pKey = pairKey(aId, bId)
+        if (!buddies.has(pKey)) buddies.set(pKey, { aId, bId, roomId: '', createdAt: nowIso })
+        const mine = `${visitorId}:${peerId}`
+        if (!wishes.has(mine)) wishes.set(mine, { wisherId: visitorId, targetId: peerId, roomId: '', createdAt: nowIso })
+        const theirs = `${peerId}:${visitorId}`
+        if (!wishes.has(theirs)) wishes.set(theirs, { wisherId: peerId, targetId: visitorId, roomId: '', createdAt: nowIso })
+      }
+
+      // 本人信号：幂等、跳过 demo-、200m 网格吸附兜底；遵守 DATA §1.2 活跃信号唯一性（每切片 ≤1、总数 ≤MAX_ACTIVE_SIGNALS，C-1）
+      expireOverdue()
+      let activeCount = 0
+      const activeSlices = new Set<SliceKey>()
+      for (const existing of signals.values()) {
+        if (existing.visitorId === visitorId && existing.status === 'active') {
+          activeCount += 1
+          activeSlices.add(existing.slice)
+        }
+      }
+      for (const record of session.signals) {
+        if (!record.id || record.id.startsWith('demo-') || signals.has(record.id)) continue
+        if (
+          sliceProblem(record.slice) !== null ||
+          latLngProblem(record.lat, record.lng) !== null ||
+          needProblem(record.need) !== null ||
+          ttlProblem(record.ttlMinutes) !== null
+        ) {
+          continue
+        }
+        const placeLabel = record.placeLabel.trim()
+        if (!placeLabel || lengthProblem(placeLabel, 30, '地标') !== null) continue
+        const note = record.note.trim()
+        if (lengthProblem(note, SIGNAL_NOTE_MAX, '一句话') !== null) continue
+        const createdAtMs = Date.parse(record.createdAt)
+        const expiresAtMs = Date.parse(record.expiresAt)
+        if (Number.isNaN(createdAtMs) || Number.isNaN(expiresAtMs)) continue
+        const snapped = snapToGrid(record.lat, record.lng, SIGNAL_GRID_METERS)
+        const status: 'active' | 'collapsed' | 'expired' =
+          record.status === 'active' && expiresAtMs <= nowMs ? 'expired' : record.status
+        if (status === 'active' && (activeSlices.has(record.slice) || activeCount >= MAX_ACTIVE_SIGNALS)) continue
+        const endedAt = status === 'active' ? null : (record.endedAt ?? record.expiresAt)
+        signals.set(record.id, {
+          id: record.id,
+          visitorId,
+          slice: record.slice,
+          latGrid: snapped.lat,
+          lngGrid: snapped.lng,
+          placeLabel,
+          note,
+          need: record.need,
+          ttlMinutes: record.ttlMinutes,
+          status,
+          isDemo: false,
+          expiresAt: record.expiresAt,
+          createdAt: record.createdAt,
+          endedAt,
+          sourcePostId: record.sourcePostId,
+        })
+        if (status === 'active') {
+          activeCount += 1
+          activeSlices.add(record.slice)
+        }
+      }
+
+      // 本人回应：幂等、跳过 demo-、不覆写同信号已有回应、跳过已删除或本人信号
+      for (const record of session.responses) {
+        if (!record.id || record.id.startsWith('demo-') || responses.has(record.id)) continue
+        if (findResponse(record.signalId, visitorId)) continue
+        const target = signals.get(record.signalId)
+        if (target && (target.status === 'removed' || target.visitorId === visitorId)) continue
+        if (Number.isNaN(Date.parse(record.createdAt))) continue
+        responses.set(record.id, {
+          id: record.id,
+          signalId: record.signalId,
+          responderId: visitorId,
+          status: record.status,
+          createdAt: record.createdAt,
+        })
+      }
     },
 
     prune(input: { signalIds?: string[]; visitorIds?: string[]; postIds?: string[] }): void {
@@ -2704,10 +2949,21 @@ export function createMemoryStore(
         if (visitorIds.has(pair.aId) || visitorIds.has(pair.bId)) buddies.delete(key)
       }
       for (const [id, report] of reports) {
-        if (visitorIds.has(report.reporterId)) reports.delete(id)
-        else if (report.targetType === 'post') {
+        if (visitorIds.has(report.reporterId)) {
+          reports.delete(id)
+          if (report.targetType === 'post') {
+            const set = postReporters.get(report.targetId)
+            set?.delete(report.reporterId)
+            if (set?.size === 0) postReporters.delete(report.targetId)
+          }
+        } else if (report.targetType === 'post') {
           // 帖子举报与举报隐藏同口径：真实访客对演示帖的举报保留（同 id 重建后仍计入 3 人隐藏）
-          if (postIds.has(report.targetId) && !keeps(report.reporterId)) reports.delete(id)
+          if (postIds.has(report.targetId) && !keeps(report.reporterId)) {
+            reports.delete(id)
+            const set = postReporters.get(report.targetId)
+            set?.delete(report.reporterId)
+            if (set?.size === 0) postReporters.delete(report.targetId)
+          }
         } else if ((report.targetType === 'signal' ? signalIds : visitorIds).has(report.targetId)) reports.delete(id)
       }
     },

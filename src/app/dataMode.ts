@@ -67,9 +67,14 @@ function watchUnauthorized(api: DataApi): DataApi {
 
 /**
  * 本机实现套上演示伙伴（DATA §16.3）：全页只有这一个实例，local、fallback 与站点模式的演示部分共用，
- * 同一个动作不会被安排两次。页面代码不知道它存在。
+ * 同一个动作不会被安排两次。页面代码不知道它存在。保留完整返回类型，以便刷新恢复后调用 resumeDemoPartner。
  */
-const localWithPartner: DataApi = withDemoPartner(localData)
+const localWithPartner = withDemoPartner(localData)
+
+/** 刷新恢复本机会话后，替本机未结束信号与 pending 演示回应补排演示伙伴动作（DATA §31.2） */
+export function resumeLocalDemoPartner(visitorId: string): void {
+  localWithPartner.resumeDemoPartner(visitorId)
+}
 
 if (SITE_BUILD) {
   configureData(

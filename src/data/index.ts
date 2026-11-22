@@ -6,13 +6,27 @@ import {
   normalizeCommentText,
   normalizePostText,
   POST_TITLE_MAX,
+  SESSION_BLOCKED_MAX,
+  SESSION_BUDDIES_MAX,
+  SESSION_RESPONSES_MAX,
+  SESSION_SIGNALS_MAX,
+  SESSION_WISHED_MAX,
+  SIGNAL_NOTE_MAX,
+  SLICES,
+  TTL_MINUTES,
   type PostVideo,
   type PostView,
+  type ResponseStatus,
+  type SliceKey,
   type StoredComment,
   type StoredComments,
+  type StoredLocalResponse,
+  type StoredLocalSession,
+  type StoredLocalSignal,
   type StoredPost,
   type StoredPostConversion,
   type StoredPostMarks,
+  type TtlMinutes,
 } from './store'
 
 export * from './store'
@@ -144,6 +158,9 @@ export function restoreLocalPosts(visitorId: string, records: StoredPost[]): Pos
   return restored
 }
 
+/** 恢复入口对输入数组先截断的最大扫描长度，防超大脏数据拖垮本机（3b L-5） */
+const RESTORED_RAW_MAX = 2000
+
 /** 每类标记最多恢复几条（DATA §25.2） */
 const RESTORED_MARKS_MAX = 500
 
@@ -152,12 +169,12 @@ function isMarkedPostId(id: unknown): id is string {
   return typeof id === 'string' && id.length >= 1 && id.length <= RESTORED_ID_MAX
 }
 
-/** 逐条校验同感或收藏记录；同一帖子只收第一条，合规的最多收 RESTORED_MARKS_MAX 条 */
+/** 逐条校验同感或收藏记录；先截断输入上限，同一帖子只收第一条，合规的最多收 RESTORED_MARKS_MAX 条 */
 function restorableMarks(raw: unknown): { postId: string; at: string }[] {
   if (!Array.isArray(raw)) return []
   const seen = new Set<string>()
   const result: { postId: string; at: string }[] = []
-  for (const entry of raw as unknown[]) {
+  for (const entry of (raw as unknown[]).slice(0, RESTORED_RAW_MAX)) {
     if (result.length >= RESTORED_MARKS_MAX) break
     if (typeof entry !== 'object' || entry === null) continue
     const { postId, at } = entry as { postId?: unknown; at?: unknown }
@@ -171,20 +188,21 @@ function restorableMarks(raw: unknown): { postId: string; at: string }[] {
 /**
  * 刷新后把本机保留的同感、收藏与举报隐藏恢复进本机 store（DATA §25.2），在 restoreLocalPosts 之后调。
  * 幂等：已有的同一条标记保持原样。单条不合规只丢那条；帖子此刻不存在的记录也收下（演示帖稍后才生成）。
- * 访客在本机 store 里不存在时什么都不做。
+ * 访客在本机 store 里不存在时返回 false，否则返回 true（含输入为空或全部不合规，3a L-8）。
  */
-export function restoreLocalPostMarks(visitorId: string, marks: StoredPostMarks): void {
-  if (store.getVisitor(visitorId) === null) return
-  if (typeof marks !== 'object' || marks === null) return
+export function restoreLocalPostMarks(visitorId: string, marks: StoredPostMarks): boolean {
+  if (store.getVisitor(visitorId) === null) return false
+  if (typeof marks !== 'object' || marks === null) return true
   const raw = marks as { liked?: unknown; favorited?: unknown; hidden?: unknown }
   const hidden: string[] = []
   if (Array.isArray(raw.hidden)) {
-    for (const postId of new Set(raw.hidden as unknown[])) {
+    for (const postId of new Set((raw.hidden as unknown[]).slice(0, RESTORED_RAW_MAX))) {
       if (hidden.length >= RESTORED_MARKS_MAX) break
       if (isMarkedPostId(postId)) hidden.push(postId)
     }
   }
   store.importPostMarks(visitorId, { liked: restorableMarks(raw.liked), favorited: restorableMarks(raw.favorited), hidden })
+  return true
 }
 
 /** 导出本人的同感、收藏（按点的时刻降序）与举报隐藏，前端存到本机（DATA §25.2）；访客不存在时三类都为空 */
@@ -201,12 +219,12 @@ function isRestorableRef(id: unknown): id is string | null {
   return id === null || isMarkedPostId(id)
 }
 
-/** 逐条校验本人评论；同一 id 只收第一条，合规的最多收 RESTORED_COMMENTS_MAX 条 */
+/** 逐条校验本人评论；先截断输入上限，同一 id 只收第一条，合规的最多收 RESTORED_COMMENTS_MAX 条 */
 function restorableComments(raw: unknown): StoredComment[] {
   if (!Array.isArray(raw)) return []
   const seen = new Set<string>()
   const result: StoredComment[] = []
-  for (const entry of raw as unknown[]) {
+  for (const entry of (raw as unknown[]).slice(0, RESTORED_RAW_MAX)) {
     if (result.length >= RESTORED_COMMENTS_MAX) break
     if (typeof entry !== 'object' || entry === null) continue
     const { id, postId, parentId, replyToId, text, createdAt } = entry as Record<string, unknown>
@@ -225,20 +243,21 @@ function restorableComments(raw: unknown): StoredComment[] {
 /**
  * 刷新后把本机保留的本人评论与评论举报隐藏恢复进本机 store（DATA §26.2），在 restoreLocalPostMarks 之后调。
  * 幂等：同 id 不重复。单条不合规只丢那条；不过敏感词与频控。帖子或父评论此刻不存在的也收下，等它们出现后生效。
- * 访客在本机 store 里不存在时什么都不做。
+ * 访客在本机 store 里不存在时返回 false，否则返回 true（含输入为空或全部不合规，3a L-8）。
  */
-export function restoreLocalComments(visitorId: string, stored: StoredComments): void {
-  if (store.getVisitor(visitorId) === null) return
-  if (typeof stored !== 'object' || stored === null) return
+export function restoreLocalComments(visitorId: string, stored: StoredComments): boolean {
+  if (store.getVisitor(visitorId) === null) return false
+  if (typeof stored !== 'object' || stored === null) return true
   const raw = stored as { mine?: unknown; hidden?: unknown }
   const hidden: string[] = []
   if (Array.isArray(raw.hidden)) {
-    for (const commentId of new Set(raw.hidden as unknown[])) {
+    for (const commentId of new Set((raw.hidden as unknown[]).slice(0, RESTORED_RAW_MAX))) {
       if (hidden.length >= RESTORED_COMMENTS_MAX) break
       if (isMarkedPostId(commentId)) hidden.push(commentId)
     }
   }
   store.importComments(visitorId, { mine: restorableComments(raw.mine), hidden })
+  return true
 }
 
 /** 导出本人现存的评论（新的在前）与评论举报隐藏，前端存到本机（DATA §26.2）；访客不存在时两类都为空 */
@@ -254,11 +273,11 @@ const RESTORED_CONVERSIONS_MAX = 500
  * 刷新后把本机保留的本人转换记录恢复进本机 store（DATA §27.2），在 restoreLocalPostMarks 之后调。
  * 先截到最多 RESTORED_CONVERSIONS_MAX 条再逐条校验（postId、signalId 为不超过 64 位的非空字符串，at 是严格 ISO 且不晚于当前 24 小时以上），
  * 单条不合规只丢那条；幂等（同 signalId 只收一次，已有的保持原样）；帖子此刻不存在的也收下（演示帖稍后才生成）。
- * 访客在本机 store 里不存在时什么都不做。信号本身不恢复，只恢复「已促成 N 个信号」的计数依据
+ * 访客在本机 store 里不存在时返回 false，否则返回 true（含输入为空或全部不合规，3a L-8）。
  */
-export function restoreLocalPostConversions(visitorId: string, records: StoredPostConversion[]): void {
-  if (store.getVisitor(visitorId) === null) return
-  if (!Array.isArray(records)) return
+export function restoreLocalPostConversions(visitorId: string, records: StoredPostConversion[]): boolean {
+  if (store.getVisitor(visitorId) === null) return false
+  if (!Array.isArray(records)) return true
   const seen = new Set<string>()
   const accepted: StoredPostConversion[] = []
   for (const entry of (records as unknown[]).slice(0, RESTORED_CONVERSIONS_MAX)) {
@@ -269,10 +288,156 @@ export function restoreLocalPostConversions(visitorId: string, records: StoredPo
     accepted.push({ postId, signalId, at })
   }
   store.importPostConversions(visitorId, accepted)
+  return true
 }
 
 /** 导出本人的转换记录（按 at 降序），前端存到本机（DATA §27.2）；访客不存在时为空 */
 export function exportLocalPostConversions(visitorId: string): StoredPostConversion[] {
   if (store.getVisitor(visitorId) === null) return []
   return store.exportPostConversions(visitorId)
+}
+
+function isValidLatLng(lat: unknown, lng: unknown): lat is number {
+  return (
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  )
+}
+
+function isRestorableSignalStatus(status: unknown): status is StoredLocalSignal['status'] {
+  return status === 'active' || status === 'collapsed' || status === 'expired'
+}
+
+function isRestorableResponseStatus(status: unknown): status is ResponseStatus {
+  return status === 'pending' || status === 'accepted' || status === 'declined'
+}
+
+function restorableIdList(raw: unknown, max: number, selfId: string): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const id of (raw as unknown[]).slice(0, RESTORED_RAW_MAX)) {
+    if (result.length >= max) break
+    if (!isMarkedPostId(id) || id === selfId || seen.has(id)) continue
+    seen.add(id)
+    result.push(id)
+  }
+  return result
+}
+
+function restorableSignals(raw: unknown): StoredLocalSignal[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const result: StoredLocalSignal[] = []
+  for (const entry of (raw as unknown[]).slice(0, RESTORED_RAW_MAX)) {
+    if (result.length >= SESSION_SIGNALS_MAX) break
+    if (typeof entry !== 'object' || entry === null) continue
+    const {
+      id,
+      slice,
+      lat,
+      lng,
+      placeLabel,
+      note,
+      need,
+      ttlMinutes,
+      sourcePostId,
+      status,
+      createdAt,
+      expiresAt,
+      endedAt,
+    } = entry as Record<string, unknown>
+    if (!isRestorableId(id) || seen.has(id)) continue
+    if (typeof slice !== 'string' || !SLICES.some((item) => item.key === slice)) continue
+    if (!isValidLatLng(lat, lng)) continue
+    if (typeof placeLabel !== 'string') continue
+    const trimmedPlace = placeLabel.trim()
+    if (trimmedPlace.length === 0 || [...trimmedPlace].length > 30) continue
+    if (typeof note !== 'string') continue
+    const trimmedNote = note.trim()
+    if ([...trimmedNote].length > SIGNAL_NOTE_MAX) continue
+    if (typeof need !== 'number' || !Number.isInteger(need) || need < 1 || need > 9) continue
+    if (typeof ttlMinutes !== 'number' || !(TTL_MINUTES as readonly number[]).includes(ttlMinutes)) continue
+    if (sourcePostId !== null && sourcePostId !== undefined && !isMarkedPostId(sourcePostId)) continue
+    if (!isRestorableSignalStatus(status)) continue
+    if (!isRestorableCreatedAt(createdAt) || !isRestorableCreatedAt(expiresAt)) continue
+    const createdMs = Date.parse(createdAt)
+    const expiresMs = Date.parse(expiresAt)
+    if (expiresMs < createdMs) continue
+    let cleanEndedAt: string | null = null
+    if (endedAt !== null && endedAt !== undefined) {
+      if (status === 'active') continue
+      if (!isRestorableCreatedAt(endedAt) || Date.parse(endedAt) < createdMs) continue
+      cleanEndedAt = endedAt
+    }
+    seen.add(id)
+    result.push({
+      id,
+      slice: slice as SliceKey,
+      lat,
+      lng: lng as number,
+      placeLabel: trimmedPlace,
+      note: trimmedNote,
+      need,
+      ttlMinutes: ttlMinutes as TtlMinutes,
+      sourcePostId: sourcePostId === undefined ? null : sourcePostId,
+      status,
+      createdAt,
+      expiresAt,
+      endedAt: cleanEndedAt,
+    })
+  }
+  return result
+}
+
+function restorableResponses(raw: unknown): StoredLocalResponse[] {
+  if (!Array.isArray(raw)) return []
+  const seenIds = new Set<string>()
+  const seenSignals = new Set<string>()
+  const result: StoredLocalResponse[] = []
+  for (const entry of (raw as unknown[]).slice(0, RESTORED_RAW_MAX)) {
+    if (result.length >= SESSION_RESPONSES_MAX) break
+    if (typeof entry !== 'object' || entry === null) continue
+    const { id, signalId, status, createdAt } = entry as Record<string, unknown>
+    if (!isRestorableId(id) || seenIds.has(id)) continue
+    if (!isMarkedPostId(signalId) || seenSignals.has(signalId)) continue
+    if (!isRestorableResponseStatus(status)) continue
+    if (!isRestorableCreatedAt(createdAt)) continue
+    seenIds.add(id)
+    seenSignals.add(signalId)
+    result.push({ id, signalId, status, createdAt })
+  }
+  return result
+}
+
+/** 导出本人会话数据（非演示信号、回应、拉黑、搭子、意愿，DATA §31）；访客不存在时返回全空数组 */
+export function exportLocalSession(visitorId: string): StoredLocalSession {
+  if (store.getVisitor(visitorId) === null) {
+    return { signals: [], responses: [], blockedIds: [], buddyIds: [], wishedIds: [] }
+  }
+  return store.exportSession(visitorId)
+}
+
+/**
+ * 刷新后把本机保留的会话数据恢复进本机 store（DATA §31）。
+ * 访客不在本机返回 false；先截断各数组上限再逐条校验（不合规单条丢弃不影响其余），导入后返回 true。
+ */
+export function restoreLocalSession(visitorId: string, raw: unknown): boolean {
+  if (store.getVisitor(visitorId) === null) return false
+  if (typeof raw !== 'object' || raw === null) return true
+  const input = raw as Record<string, unknown>
+  store.importSession(visitorId, {
+    signals: restorableSignals(input.signals),
+    responses: restorableResponses(input.responses),
+    blockedIds: restorableIdList(input.blockedIds, SESSION_BLOCKED_MAX, visitorId),
+    buddyIds: restorableIdList(input.buddyIds, SESSION_BUDDIES_MAX, visitorId),
+    wishedIds: restorableIdList(input.wishedIds, SESSION_WISHED_MAX, visitorId),
+  })
+  return true
 }

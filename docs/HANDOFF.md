@@ -1,30 +1,26 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，下次会话先读这里）
 
-> 当前接棒：**Antigravity**（2026-11-22 接棒：已启用 Antigravity 原生五角色多智能体团队，连续完成 M3.5-4b、M3.5-4c 与 **M4-1a**）
+> 当前接棒：**Antigravity**（2026-11-22 接棒：已连续完成 M3.5-4b、M3.5-4c、M4-1a 与 **M4-1b**，即将推进 M4-1c → M4-1d）
 > 新会话只需读：本文件 + `docs/COLLABORATION.md` + `docs/STATUS.md` 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
 ## 当前位置（2026-11-22 更新）
-- **M4-1a（品牌、PWA 与构建收口）已本地全部完成并提交**：
-  - 四道全绿：`pnpm typecheck` 0 错、`pnpm lint` 0 错、`GS_REPORT_DATE=2026-11-22 pnpm test` 49 文件 1925 过 28 跳（含双模式 `--mode production` 产物校验 8/8）、`pnpm test:e2e` 597 过 9 跳。
-  - 独立 `code-reviewer` 报告：`reviews/code-2026-11-22-m4-1a.md`（复审可合并）；测试报告：`reports/test-2026-11-22.md`。
-- **注意工作区临时未提交改动**：用户正在 Qoder 跑 `docs/QODER-VERIFY-M3.5-4bc.md` 探针，工作区中 `sites/functions/index.ts:17` 当前为 Qoder 侧临时修改的 `dev: true`（`03:04:04`）。M4-1a 提交已**严格排除 `sites/functions/index.ts`**（HEAD 中仍为 `dev: false`）；待用户完成 Qoder 探针后按清单第 14 项改回 `dev: false`。
-- **下一步**：回收用户 Qoder 4b+4c 验证结论写入 `docs/DECISIONS.md` → 推进 **M4-1b（本机持久化、数据健壮性与站点性能）** → **M4-1c** → **M4-1d**。
+- **M4-1b（本机持久化、数据健壮性与站点性能）已本地全部完成并提交**：
+  - 四道全绿：`pnpm typecheck` 0 错、`pnpm lint` 0 错、`GS_REPORT_DATE=2026-11-22 pnpm test` 50 文件 1942 过 28 跳、`pnpm test:e2e` 599 过 9 跳。
+  - 独立 `code-reviewer` 报告：`reviews/code-2026-11-22-m4-1b.md`（首轮抓出 C-1~C-4，返工 1 轮后复审**可合并**）；测试报告：`reports/test-2026-11-22.md`。
+- **下一步**：立即推进 **M4-1c（核心玩法 UI 精修）** → **M4-1d（广场模块 UI 精修）**，完成后用户再统一上 Qoder 联调验收。
 
-## 已完成（M4-1a）
-- 多智能体编排：在 `docs/COLLABORATION.md` §5 登记 Antigravity 原生五角色分工（`backend-engineer` / `frontend-engineer` / `qa-engineer` / `code-reviewer` / `design-reviewer`，未动 `.claude/`），将 M4-1 拆分为 `M4-1a / 1b / 1c / 1d` 写入 `docs/STATUS.md`。
-- PWA 与品牌：从 `design/brand/icon/final/` 复制 `icon-192.png`、`icon-512.png`、`icon-maskable-512.png` 至 `public/`，新增 `public/manifest.webmanifest`，`index.html` 补齐 `manifest`、`mobile-web-app-capable` 与 iOS `apple-mobile-web-app-*` 元信息。
-- 生产构建清理：`src/app/App.tsx` 将 `/design` 改为仅 `import.meta.env.DEV` 懒加载，生产构建（local + site）彻底移出 `DesignPage` 与 `design-video-players`；`tests/unit/build-artifact.test.ts` 新增双模式 `--mode production` 扫描（manifest、图标文件、`index.html` 引用、无 `/design` 泄露）。
-- 单源常量与样式清理：`src/data/store.ts` 导出 `CITY_RADIUS_METERS` 与 `Object.freeze(POST_ASPECT_RATIOS)`（同步登记 `docs/DATA.md` §1.1/§21.1），`format.ts` / `crop.ts` 改为转引；清理 `src/styles/index.css` 4 个未使用动画令牌与 keyframes；同步 `docs/DESIGN.md` §8（3c R-2）。
-- 工程加固与顺手修复：`playwright.config.ts` 用 `GS_PW_RUN_ID`（字符白名单清洗 + 回退 PID 并写回 env 穿透 worker）隔离 `test-results/run-*` 与 `playwright-report/run-*`；顺手修复 `src/app/plaza/PostDetailPage.tsx` 移动端评论发送成功后 `setComposing(false)` 被 `requestAnimationFrame` 内 `if (!el) return` 竞态吞掉导致输入区卡住的 WebKit 缺陷。
+## 已完成（M4-1b）
+- 本机模式刷新持久化（DATA §31，仅 local/fallback 模式，site 模式不读不写）：新增 `exportLocalSession` / `restoreLocalSession`（`gs.localSession.<visitorId>`，信号坐标 200m 双重吸附、强制每切片 ≤1 与总 active ≤3、`resumeDemoPartner` 补排信号回应/pending 同意及自动补建无房间 `accepted` 演示房间）；在 7 处交互点与演示搭子翻转为 true 时落盘；`assertPrivacy` 严格校验网格不动点。
+- 数据层与前端健壮性遗留清零：3 个 `restoreLocal*` 统一返回 `boolean` 并先 `.slice(0, 2000)` 截断（收口 3a L-8、3b L-5）；`exportPostMarks.hidden` 倒序导出（3a L-5）；`postReporters` O(1) 索引（3a L-4）；评论频控排除未来时间（3b L-2）；`exportComments` 跳过现存非演示帖孤儿回复（3b L-4）；`signalDraftFromPost` 截断剥离尾部 `\u200D`（3c L-9）；`ViewsContainNoCoordinates` 加 `keyof VisitorPublic`（M3-3 低-3）；`demoSync` 同原点到期自动补充并快照回填搭子/意愿（M3-3 低-6、code C-4）；`plazaDb` 区分无 IndexedDB 与打开超时/出错（M3.5-1 N-1）；`compress.ts` 双解码路径拦截 >5000 万像素并补内存峰值注释（M3.5-1 N-2、2a F3）。
+- 站点函数加固（`sites/functions/index.ts` 保持 `dev: false`）：`roomSnapshot`/`sendMessage` 将 `isBlockedPair` 并入同轮 `Promise.all` 降 1 轮 RTT（M3-5）；`claim()` `keepOnOver` 异常保留 `origin` 行（M2-3）；`outOfChina` 排除周边境外区域（M3-6 低-1）；地理编码 `lenient` 收紧为需 `status:"0"` 且 5 位 `infocode`（M3-6 复-低-1）。
 
 ## 未完成与卡点
-- **工作区现场**：`sites/functions/index.ts` 有 Qoder 运行期间的临时 `dev: true`（未暂存、未提交，HEAD 保持 `dev: false`）；用户完成 Qoder 探针后按 `docs/QODER-VERIFY-M3.5-4bc.md` 第 14 项改回 `dev: false`。
-- **尚未 push**：按项目红线仅本地 commit，等用户明确指示后再 `git push`。
+- 尚未执行 `git push`（按项目红线仅本地提交）；用户计划待 M4-1bcd 全完成后统一在 Qoder 联调。
 
 ## 下一步（按顺序）
-1. 回收用户 `docs/QODER-VERIFY-M3.5-4bc.md` 探针与实测结果，写入 `docs/DECISIONS.md`（若发现平台差异纳入 M4-1b 一起修），并确认 `sites/functions/index.ts` 回到 `dev: false`。
-2. 推进 **M4-1b（本机持久化、数据健壮性与站点性能）**（由五角色团队执行）。
-3. 依次推进 **M4-1c（核心玩法 UI 精修）** → **M4-1d（广场模块 UI 精修）**，完成整个 M4-1。
+1. 推进 **M4-1c（核心玩法 UI 精修：附近/发起/回应/房间/我的）** + 独立 `design-reviewer` 审查 + 四道验收 + 本地提交。
+2. 推进 **M4-1d（广场模块 UI 精修：广场/发帖/播放器/评论/转信号）** + 独立 `design-reviewer` 审查 + 四道验收 + 本地提交 → **M4-1 完成**。
+3. 回收用户 Qoder 统一实测反馈并修复平台差异。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。

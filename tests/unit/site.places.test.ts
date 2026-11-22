@@ -205,7 +205,7 @@ describe('搜索地点：地理编码兜底的失败分类（DATA §19.2 地理�
   const emptyCases = [
     '{"status":"0","info":"ENGINE_RESPONSE_DATA_ERROR","infocode":"30001"}',
     '{"status":"0","info":"INVALID_PARAMS","infocode":"20000"}',
-    '{"status":"0","info":"X"}',
+    '{"status":"0","infocode":"20000"}',
     '{"status":"0","infocode":30001}',
   ]
   for (const geo of emptyCases) {
@@ -224,6 +224,8 @@ describe('搜索地点：地理编码兜底的失败分类（DATA §19.2 地理�
     ['DAILY_QUERY_OVER_LIMIT 10003', () => json('{"status":"0","info":"DAILY_QUERY_OVER_LIMIT","infocode":"10003"}')],
     ['INVALID_USER_KEY 10001', () => json('{"status":"0","info":"INVALID_USER_KEY","infocode":"10001"}')],
     ['QUOTA_PLAN_RUN_OUT 40000', () => json('{"status":"0","info":"QUOTA_PLAN_RUN_OUT","infocode":"40000"}')],
+    ['缺少 5 位 infocode（status=0 info=X，M3-6 复-低-1）', () => json('{"status":"0","info":"X"}')],
+    ['infocode 非 5 位数字（200）', () => json('{"status":"0","infocode":"200"}')],
     ['响应体是 []', () => json('[]')],
     ['响应体不是 JSON', () => json('<html>oops</html>')],
     ['HTTP 500', () => json('x', 500)],

@@ -14,10 +14,11 @@ import { demoVisitorIds, onDemoCleared, type DemoStore } from './registry'
 /**
  * 演示伙伴（DATA §16.3、§18.3）：访客对本机演示数据的调用成功后，让演示访客按时同意、回应、回话。
  * 只走标准接口（respond / accept / sendMeetMessage / wishBuddy / 读接口），不直接改数据；标准接口抛错一律吞掉。
+ * 约束（M3-3 低-4）：传入的 `api` 必须与 `options.store` 同源（缺省为 `localData` 与默认 `store`），否则演示动作会落到不同内存实例上。
  * 平台无关：不引用 React、DOM、window，定时只经 schedule。
  */
 export interface DemoPartnerOptions {
-  /** 缺省 @/data 单例 */
+  /** 缺省 @/data 单例；必须与传入 withDemoPartner 的 api 同源 */
   store?: DemoStore
   /** 缺省 globalThis.setTimeout；返回取消函数。测试注入假调度 */
   schedule?: (fn: () => void, delayMs: number) => () => void
@@ -56,7 +57,7 @@ function quietly(action: () => void): void {
 export function withDemoPartner(
   api: DataApi,
   options: DemoPartnerOptions = {},
-): DataApi & { disposeDemoPartner(): void } {
+): DataApi & { disposeDemoPartner(): void; resumeDemoPartner(visitorId: string): void } {
   const store = options.store ?? defaultStore
   const schedule = options.schedule ?? defaultSchedule
   const random = options.random ?? createRng(PARTNER_SEED).next
@@ -273,6 +274,31 @@ export function withDemoPartner(
       cancelAll()
       disposed = true
       stopListening()
+    },
+    resumeDemoPartner(visitorId: string) {
+      if (disposed || isDemoVisitor(visitorId)) return
+      quietly(() => {
+        if (store.getVisitor(visitorId) === null) return
+        for (const signal of store.listMySignals(visitorId)) {
+          if (signal.status === 'active' && !signal.isDemo && signal.responseCount === 0) {
+            afterEmit(visitorId, signal)
+          }
+        }
+        const session = store.exportSession?.(visitorId)
+        if (!session) return
+        for (const resp of session.responses) {
+          const target = store.getSignal(visitorId, resp.signalId)
+          if (!target?.isDemo || target.status !== 'active') continue
+          if (resp.status === 'pending') {
+            afterRespond(visitorId, resp.signalId, { ...resp, responderId: visitorId })
+          } else if (resp.status === 'accepted' && store.getMeetRoom(visitorId, resp.signalId) === null) {
+            quietly(() => {
+              const room = store.accept(target.initiator.id, resp.id)
+              openRoom(room.id, target.initiator.id)
+            })
+          }
+        }
+      })
     },
   }
 }

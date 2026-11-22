@@ -1,7 +1,7 @@
-import type { DataStore, MemoryStorePrune } from '@/data'
+import type { DataStore, MemoryStorePrune, MemoryStoreSession } from '@/data'
 
 /** 演示数据只能写进本机内存 store：需要 seed 写入与 prune 清理（DATA.md §7.3、§7.4） */
-export type DemoStore = DataStore & MemoryStorePrune
+export type DemoStore = DataStore & MemoryStorePrune & Partial<MemoryStoreSession>
 
 interface DemoEntry {
   visitorIds: string[]

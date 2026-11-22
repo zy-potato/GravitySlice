@@ -6,7 +6,7 @@ import { DataError, data, type NearbySignal, type RadiusMeters, type ResponseSta
 import { DEFAULT_PLACE } from '@/lib/location'
 import { placeDisplayName } from '@/lib/places'
 import { storage } from '@/app/storage'
-import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import { persistLocalSession, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { syncDemoPostsForNearby } from '@/app/plaza/plazaSession'
 import { postPath } from '@/app/plaza/postLayout'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
@@ -675,6 +675,7 @@ function useJoin(visitorId: string, feed: NearbyFeed, feedState: FeedState) {
       seen.current.set(signal.id, 'pending')
       try {
         const response = await data.respond(visitorId, signal.id)
+        void persistLocalSession(visitorId)
         setMarks((prev) => new Map(prev).set(signal.id, { status: response.status, after: feed.currentTicket() }))
         seen.current.set(signal.id, response.status)
         feed.refresh()
