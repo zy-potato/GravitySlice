@@ -7,6 +7,7 @@ import {
   PLACE_CITY_MAX,
   POSTS_PAGE_SIZE,
   compareNearby,
+  normalizePostText,
   normalizeSourcePostId,
   type BuddyState,
   type BuddyView,
@@ -120,6 +121,26 @@ function errorFromResponse(status: number, parsed: unknown): DataError {
 
 function validLatLng(lat: number, lng: number): boolean {
   return Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
+}
+
+const PLACE_CITY_PATTERN = /^[\p{L} ·-]+$/u
+
+function hasControlChar(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+/** 地点搜索的可选粗粒度城市偏置（DATA §19.1）：纵深清洗，拒收控制字符与数字/逗号/经纬度串，不合法返回 '' */
+function sanitizePlaceCity(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  if (!trimmed || hasControlChar(trimmed)) return ''
+  const normalized = [...normalizePostText({ title: trimmed }).title].slice(0, PLACE_CITY_MAX).join('')
+  if (!normalized || !PLACE_CITY_PATTERN.test(normalized) || !/\p{L}/u.test(normalized)) return ''
+  return normalized
 }
 
 interface CallOptions {
@@ -769,10 +790,13 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       }
     },
 
-    // ---- 地点搜索（DATA §19）：直接走站点，不经本机演示库；搜索词只进 POST 体，不进 URL。
+    // ---- 地点搜索（DATA §19）：直接走站点，不经本机演示库；搜索词与可选粗粒度城市名只进 POST 体，不进 URL，绝不传坐标。
     // 站点 503 的响应体是约定形状 { code: 'unavailable' }，经 errorFromResponse 原样还原成 code unavailable
-    async searchPlaces(visitorId, query) {
-      const { items } = await call<{ items: unknown }>('POST', '/places/search', { as: visitorId, body: { q: query } })
+    async searchPlaces(visitorId, query, options) {
+      const body: { q: string; city?: string } = { q: query }
+      const city = sanitizePlaceCity(options?.city)
+      if (city) body.city = city
+      const { items } = await call<{ items: unknown }>('POST', '/places/search', { as: visitorId, body })
       if (!Array.isArray(items)) throw new DataError(REASON.network, 'network')
       // 逐条校验（code 审查 M3-6 低-4）：坐标会进本机存储当查询原点，形状不对的条目丢弃；再吸附一次 100m 作纵深防御
       const hits: PlaceHit[] = []

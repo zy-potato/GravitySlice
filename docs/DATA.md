@@ -1221,23 +1221,27 @@ interface PlaceHit {
   lat: number       // WGS-84，已吸附 100m 原点网格
   lng: number
 }
-searchPlaces(visitorId: string, query: string): PlaceHit[]
+interface PlaceSearchOptions {
+  city?: string     // 可选粗粒度城市偏置（如「成都」「上海」），最长 20 字；仅影响排序偏好，不传坐标
+}
+searchPlaces(visitorId: string, query: string, options?: PlaceSearchOptions): PlaceHit[]
 ```
 
 - `query` 去首尾空白后 1–40 字；空 → `invalid_input` `输入要搜索的地点`；超长 → `invalid_input` `搜索词太长了`。不过敏感词。
+- `options.city`（2026-11-22 新增，可选）：仅收粗粒度城市名字符串（去首尾空白后按码点截到 20 字），非字符串或空串忽略，**绝不传坐标**。
 - 最多返回 10 条；按上游顺序；名称与吸附后坐标都相同的去重。没有结果返回 `[]`，不是错误。
 - 访客不存在：内存实现抛 `unauthorized`，站点 401（同其他接口）。
-- 内存实现：在内置地点表里按名称包含匹配（忽略大小写），`detail` 为城市名，坐标同样吸附 100m。只为两种实现跑同一组契约用例；界面在 local 模式不调用它。
+- 内存实现：在内置地点表里按名称包含匹配（忽略大小写），`detail` 为城市名，坐标同样吸附 100m；传了 `options.city` 时优先排匹配该城市的结果，其余城市仍保留。只为两种实现跑同一组契约用例；界面在 local 模式不调用它。
 - **坐标例外登记**：这是唯一返回坐标的视图。返回的是公开地点的坐标（不是任何访客的位置），且已吸附 100m；客户端拿它当自己的查询原点，与浏览器定位得到的原点同等对待。其余视图仍不含坐标。
 
 ### 19.2 站点实现（backend，`sites/**`）
 
-- `POST /api/places/search`，体 `{ q }`（搜索词不进 URL 与日志）；200 `{ items: PlaceHit[] }`。需要访客身份头。**不设访客级频控**（用户决定）。
+- `POST /api/places/search`，体 `{ q, city? }`（搜索词与可选粗粒度城市名只进 POST 体、不进 URL 与日志；`city` 仅作粗粒度城市偏置，绝不接收坐标）；200 `{ items: PlaceHit[] }`。需要访客身份头。**不设访客级频控**（用户决定）。
 - 上游调用（URL、参数、返回字段先对照高德开放平台当前文档核实，不凭记忆）：
-  1. 关键字搜索 `https://restapi.amap.com/v3/place/text`：`keywords=q`、`offset=10`、`page=1`、`extensions=base`，不限城市（全国）。
-  2. 第 1 步结果为 0 条时，再调地理编码 `https://restapi.amap.com/v3/geocode/geo`：`address=q`（支持门牌地址）。
+  1. 关键字搜索 `https://restapi.amap.com/v3/place/text`：`keywords=q`、`offset=10`、`page=1`、`extensions=base`；传入有效 `city`（非空字符串，按码点截到 20 字）时附带 `city` 与 `citylimit=false`（优先返回所选/当前城市，异地关键词仍可全国命中）；未传 `city` 时与原来完全一致（全国不限城市）。
+  2. 第 1 步结果为 0 条时，再调地理编码 `https://restapi.amap.com/v3/geocode/geo`：`address=q`（支持门牌地址）；传入有效 `city` 时附带 `city`。
   每次搜索最多 2 次上游请求，各 3 秒超时，用 `application` 已有的注入参数 `fetch`。
-- **只发给高德**：搜索词和 Key。不发访客 id、访客坐标、访客 IP（不转发任何请求头）。服务端不存、不记录搜索词；日志与错误信息里不出现带 Key 的 URL。
+- **只发给高德**：搜索词、可选粗粒度城市名（及 `citylimit=false`）和 Key。不发访客 id、访客坐标、访客 IP（不转发任何请求头）。服务端不存、不记录搜索词与城市名；日志与错误信息里不出现带 Key 的 URL。
 - 坐标：高德返回 GCJ-02（`"lng,lat"` 字符串），先转 WGS-84（迭代反算，误差 < 2m；放 `sites/functions/geo.mjs`），再吸附 100m。坐标缺失或不合法的条目丢弃。
 - Key：`application` 新增参数 `amapKey`（字符串或空）；`index.ts` 用 `Deno.env.get('AMAP_KEY')` 读取后传入。Key 不写进仓库、不出现在任何响应里。
 - 失败统一为 503，code `unavailable`，文案 `搜索暂时用不了，先从下面的地点里选`：Key 未配置、超时、网络错误、HTTP 非 200、响应不是 JSON 对象、关键字搜索的 `status !== '1'`。不把上游的错误内容透给客户端。

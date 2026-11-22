@@ -859,7 +859,10 @@ export function PostComposer({
                   currentCityId={cityId}
                   recentPlaceIds={[]}
                   onPick={pickBuiltinPlace}
-                  searchMore={(query) => data.searchPlaces(visitorId, query)}
+                  searchMore={(query) => {
+                    const cityName = cityId ? findCity(cityId)?.name : undefined
+                    return data.searchPlaces(visitorId, query, cityName ? { city: cityName } : undefined)
+                  }}
                   onPickHit={pickSearchedPlace}
                   currentSearchedLabel={searched ? searchedLabel(searched) : undefined}
                 />
@@ -1525,7 +1528,7 @@ export function PostComposer({
                       >
                         <Search size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
                         <span className="shrink-0">搜索更多地点</span>
-                        <span className="min-w-0 flex-1 truncate text-right text-xs text-text-secondary">店名、地址都能搜</span>
+                        <span className="min-w-0 flex-1 truncate text-right text-xs text-text-secondary">任意城市、店名都能搜</span>
                       </button>
                     ) : null}
                   </>

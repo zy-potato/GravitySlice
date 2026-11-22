@@ -344,8 +344,10 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     async removeBuddy(visitorId, peerId) {
       await unwrap(await raw('DELETE', `/api/buddies/${peerId}`, { identity: need(visitorId) }))
     },
-    async searchPlaces(visitorId, query) {
-      const out = (await unwrap(await raw('POST', '/api/places/search', { identity: need(visitorId), body: { q: query } }))) as { items: never[] }
+    async searchPlaces(visitorId, query, options) {
+      const body: { q: string; city?: string } = { q: query }
+      if (options?.city !== undefined) body.city = options.city
+      const out = (await unwrap(await raw('POST', '/api/places/search', { identity: need(visitorId), body }))) as { items: never[] }
       return out.items
     },
     // 帖子走站点（DATA §29）：服务端视图不带 isDemo，补 author.isDemo / isDemo: false

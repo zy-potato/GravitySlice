@@ -245,6 +245,8 @@ export interface FakeSiteDb {
   reset(): void
 }
 
+export const MAX_QUERY_ROWS = 1000
+
 type Filter = { kind: 'eq' | 'in' | 'gte' | 'lte' | 'lt'; col: string; value: unknown }
 
 interface QueryState {
@@ -260,6 +262,7 @@ interface QueryState {
   offset: number
   limit: number | null
   hasRange: boolean
+  rowLimitError: DbError | null
 }
 
 const ALLOWED_CLIENT = new Set(['from'])
@@ -419,6 +422,7 @@ export function createFakeSiteDb(options: FakeSiteDbOptions = {}): FakeSiteDb {
     state = { ...state, filters }
 
     if (state.op === 'select') {
+      if (state.rowLimitError) throw new DbFailure(state.rowLimitError)
       let rows = matched(table, state)
       const count = rows.length
       for (const o of [...state.orders].reverse()) {
@@ -520,6 +524,7 @@ export function createFakeSiteDb(options: FakeSiteDbOptions = {}): FakeSiteDb {
     return {
       table, op: null, cols: '*', countExact: false, returning: false,
       insertRows: [], patch: {}, filters: [], orders: [], offset: 0, limit: null, hasRange: false,
+      rowLimitError: null,
     }
   }
 
@@ -578,14 +583,21 @@ export function createFakeSiteDb(options: FakeSiteDbOptions = {}): FakeSiteDb {
       if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from) {
         throw new Error(`假数据库：range(${from}, ${to}) 参数非法`)
       }
+      const span = to - from + 1
+      if (span > MAX_QUERY_ROWS) {
+        this.state.rowLimitError = dbError('PGRST_LIMIT', 500, 'limit/range exceeds 1000 rows')
+      }
       this.state.offset = from
-      this.state.limit = to - from + 1
+      this.state.limit = span
       this.state.hasRange = true
       return this.self
     }
     limit(n: number): Query {
       this.requireRead('limit')
       if (!Number.isInteger(n) || n < 0) throw new Error(`假数据库：limit(${n}) 参数非法`)
+      if (n > MAX_QUERY_ROWS) {
+        this.state.rowLimitError = dbError('PGRST_LIMIT', 500, 'limit/range exceeds 1000 rows')
+      }
       this.state.limit = this.state.limit === null ? n : Math.min(this.state.limit, n)
       return this.self
     }

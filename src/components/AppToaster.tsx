@@ -51,6 +51,7 @@ export function AppToaster({ theme = 'system' }: { theme?: 'light' | 'dark' | 's
   const top = mobile ? MOBILE_DETAIL_TOP : wideTop
   return (
     <Toaster
+      duration={1000}
       position={atBottom ? 'bottom-center' : 'top-center'}
       offset={atBottom ? { bottom: MOBILE_BOTTOM } : { top }}
       mobileOffset={mobile ? { ...(atBottom ? { bottom: MOBILE_BOTTOM } : { top }), left: 16, right: 16 } : undefined}

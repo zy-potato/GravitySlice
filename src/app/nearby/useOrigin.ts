@@ -108,7 +108,7 @@ export function useOrigin(initial: () => Origin | null) {
       if (attempt !== attemptRef.current) return
       if (late.status === 'granted') {
         applyGranted(late.lat, late.lng)
-        toast.success('已切换到你附近', { id: 'late-location', duration: 2500 })
+        toast.success('已切换到你附近', { id: 'late-location' })
       } else {
         setNotice({ kind: 'denied' })
       }

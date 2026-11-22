@@ -217,6 +217,11 @@ export interface PlaceHit {
   lng: number
 }
 
+/** 地点搜索的可选参数（DATA §19.1）：只传粗粒度城市名偏置，绝不传坐标 */
+export interface PlaceSearchOptions {
+  city?: string
+}
+
 /** 广场帖子的一张图（DATA §20.1）。ref 是不透明引用：演示图是静态路径，本机图是 'idb:<key>'，站点图是 '/api/post-images/<uuid>'（§29.1） */
 export interface PostImage {
   ref: string
@@ -742,8 +747,8 @@ export interface DataStore {
   listBuddies(visitorId: string): BuddyView[]
   removeBuddy(visitorId: string, peerId: string): void
 
-  /** 搜索地点（DATA §19.1）：内存实现只搜内置地点表；站点实现代查高德 */
-  searchPlaces(visitorId: string, query: string): PlaceHit[]
+  /** 搜索地点（DATA §19.1）：内存实现只搜内置地点表；站点实现代查高德；options.city 为可选粗粒度城市偏置 */
+  searchPlaces(visitorId: string, query: string, options?: PlaceSearchOptions): PlaceHit[]
 
   /** 广场帖子（DATA §20.1） */
   createPost(visitorId: string, input: CreatePostInput): PostView
@@ -2367,16 +2372,19 @@ export function createMemoryStore(
       wishes.delete(`${visitorId}:${peerId}`)
     },
 
-    searchPlaces(visitorId: string, query: string): PlaceHit[] {
+    searchPlaces(visitorId: string, query: string, options?: PlaceSearchOptions): PlaceHit[] {
       if (!visitors.has(visitorId)) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
       const q = typeof query === 'string' ? query.trim() : ''
       if (q === '') throw new DataError('输入要搜索的地点', 'invalid_input')
       if ([...q].length > PLACE_QUERY_MAX) throw new DataError('搜索词太长了', 'invalid_input')
       const needle = q.toLowerCase()
+      const rawCity = typeof options?.city === 'string' ? options.city.trim() : ''
+      const cityKey = rawCity ? clipChars(rawCity, PLACE_CITY_MAX).replace(/市$/, '') : ''
       const seen = new Set<string>()
-      const hits: PlaceHit[] = []
+      const preferred: PlaceHit[] = []
+      const others: PlaceHit[] = []
       for (const place of PLACES) {
-        if (hits.length >= PLACE_HITS_MAX) break
+        if (!cityKey && others.length >= PLACE_HITS_MAX) break
         if (!place.name.toLowerCase().includes(needle)) continue
         const { lat, lng } = snapToGrid(place.lat, place.lng, ORIGIN_GRID_METERS)
         const name = clipChars(place.name, PLACE_NAME_MAX)
@@ -2384,9 +2392,11 @@ export function createMemoryStore(
         if (seen.has(dedupeKey)) continue
         seen.add(dedupeKey)
         const city = CITIES.find((item) => item.id === place.cityId)?.name ?? ''
-        hits.push({ id: place.id, name, detail: clipChars(city, PLACE_DETAIL_MAX), city: clipChars(city, PLACE_CITY_MAX), lat, lng })
+        const hit: PlaceHit = { id: place.id, name, detail: clipChars(city, PLACE_DETAIL_MAX), city: clipChars(city, PLACE_CITY_MAX), lat, lng }
+        if (cityKey && city.replace(/市$/, '') === cityKey) preferred.push(hit)
+        else others.push(hit)
       }
-      return hits
+      return (cityKey ? [...preferred, ...others] : others).slice(0, PLACE_HITS_MAX)
     },
 
     createPost(visitorId: string, input: CreatePostInput): PostView {

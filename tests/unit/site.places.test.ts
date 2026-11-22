@@ -48,7 +48,8 @@ async function setup(handlers: Parameters<typeof fakeAmap>[0], opts: { amapKey?:
     dev: opts.dev,
   })
   const v = await h.newVisitor()
-  const search = (q: unknown) => h.raw('POST', '/api/places/search', { identity: v.identity, body: { q } })
+  const search = (q: unknown, extra?: Record<string, unknown>) =>
+    h.raw('POST', '/api/places/search', { identity: v.identity, body: { q, ...extra } })
   return { h, v, amap, search }
 }
 
@@ -376,6 +377,102 @@ describe('搜索地点：隐私与密钥', () => {
     expect(Object.keys(items[0]).sort()).toEqual(['city', 'detail', 'id', 'lat', 'lng', 'name'])
     expect(JSON.stringify(items)).not.toMatch(/B0FFG|风景名胜/)
     expect(items[0].lat).toBe(snapToGrid(items[0].lat, items[0].lng, 100).lat)
+  })
+})
+
+describe('搜索地点：城市偏置 city（DATA §19.2）', () => {
+  it('传入 { q: "咖啡", city: "上海" }：/v3/place/text 带 city=上海 与 citylimit=false', async () => {
+    const { amap, search } = await setup({ text: () => json(TEXT_OK) })
+    const res = await search('咖啡', { city: '上海' })
+    expect(res.status).toBe(200)
+    expect(amap.calls).toHaveLength(1)
+    const textCall = amap.calls[0]!
+    expect(textCall.url.pathname).toBe('/v3/place/text')
+    expect(textCall.url.searchParams.get('keywords')).toBe('咖啡')
+    expect(textCall.url.searchParams.get('city')).toBe('上海')
+    expect(textCall.url.searchParams.get('citylimit')).toBe('false')
+  })
+
+  it('关键字无结果回退 /v3/geocode/geo：/v3/place/text 带 city+citylimit=false，/v3/geocode/geo 带 city=上海', async () => {
+    const { amap, search } = await setup({ text: () => json(TEXT_EMPTY), geo: () => json(GEO_HIT) })
+    const res = await search('咖啡', { city: '上海' })
+    expect(res.status).toBe(200)
+    expect(amap.calls.map((c) => c.url.pathname)).toEqual(['/v3/place/text', '/v3/geocode/geo'])
+    const [textCall, geoCall] = amap.calls
+    expect(textCall!.url.searchParams.get('city')).toBe('上海')
+    expect(textCall!.url.searchParams.get('citylimit')).toBe('false')
+    expect(geoCall!.url.searchParams.get('city')).toBe('上海')
+    expect(geoCall!.url.searchParams.has('citylimit')).toBe(false)
+  })
+
+  it('未传 city 或传空白/非字符串：上游两步均不附带 city 与 citylimit', async () => {
+    const cases: Array<Record<string, unknown>> = [
+      {},
+      { city: undefined },
+      { city: '' },
+      { city: '   \t  ' },
+      { city: null },
+      { city: 310000 },
+      { city: { name: '上海' } },
+      { city: ['上海'] },
+    ]
+    for (const extra of cases) {
+      const { amap, search } = await setup({ text: () => json(TEXT_EMPTY), geo: () => json(GEO_EMPTY) })
+      const res = await search('咖啡', extra)
+      expect(res.status).toBe(200)
+      expect(amap.calls).toHaveLength(2)
+      for (const call of amap.calls) {
+        expect(call.url.searchParams.has('city')).toBe(false)
+        expect(call.url.searchParams.has('citylimit')).toBe(false)
+      }
+    }
+  })
+
+  it('city 首尾去空白且超 20 码点自动截断', async () => {
+    const { amap, search } = await setup({ text: () => json(TEXT_EMPTY), geo: () => json(GEO_EMPTY) })
+    const longCity = `  ${'城'.repeat(25)}  `
+    const res = await search('咖啡', { city: longCity })
+    expect(res.status).toBe(200)
+    expect(amap.calls).toHaveLength(2)
+    expect(amap.calls[0]!.url.searchParams.get('city')).toBe('城'.repeat(20))
+    expect(amap.calls[1]!.url.searchParams.get('city')).toBe('城'.repeat(20))
+  })
+
+  it('纵深清洗：city 传入坐标串、控制字符或非法符号时忽略偏置，走全国搜索并正常 200', async () => {
+    const badCities = ['121.473701,31.230416', '31.23,121.47', '上海\u0000\u001f', '上\r\n海', '--', '   \t\n  ', '123456']
+    for (const city of badCities) {
+      const { amap, search } = await setup({ text: () => json(TEXT_OK) })
+      const res = await search('咖啡', { city })
+      expect(res.status, JSON.stringify(city)).toBe(200)
+      expect(amap.calls).toHaveLength(1)
+      expect(amap.calls[0]!.url.searchParams.has('city'), JSON.stringify(city)).toBe(false)
+      expect(amap.calls[0]!.url.searchParams.has('citylimit'), JSON.stringify(city)).toBe(false)
+      expect(amap.calls[0]!.raw, JSON.stringify(city)).not.toContain('121.473701')
+
+      // 回退地理编码时同样不带 city
+      const fallback = await setup({ text: () => json(TEXT_EMPTY), geo: () => json(GEO_HIT) })
+      const res2 = await fallback.search('咖啡', { city })
+      expect(res2.status, `geo ${JSON.stringify(city)}`).toBe(200)
+      expect(fallback.amap.calls.map((c) => c.url.pathname)).toEqual(['/v3/place/text', '/v3/geocode/geo'])
+      for (const call of fallback.amap.calls) {
+        expect(call.url.searchParams.has('city')).toBe(false)
+        expect(call.url.searchParams.has('citylimit')).toBe(false)
+      }
+    }
+  })
+
+  it('隐私红线：即使请求夹带多余坐标字段，上游 URL 与响应体均不含精确坐标泄露', async () => {
+    const { amap, search } = await setup({ text: () => json(TEXT_OK) })
+    const res = await search('咖啡', { city: '上海', lat: 31.230416, lng: 121.473701, location: '121.473701,31.230416' })
+    expect(res.status).toBe(200)
+    const call = amap.calls[0]!
+    expect([...call.url.searchParams.keys()].sort()).toEqual(['city', 'citylimit', 'extensions', 'key', 'keywords', 'offset', 'output', 'page'])
+    expect(call.raw).not.toMatch(/31\.230416|121\.473701|lat|lng|location/i)
+    const rawResp = await res.text()
+    expect(rawResp).not.toMatch(/31\.230416|121\.473701|31\.228816|121\.475164/)
+    const { items } = JSON.parse(rawResp)
+    expect(items).toHaveLength(1)
+    expect(snapToGrid(items[0].lat, items[0].lng, 100)).toEqual({ lat: items[0].lat, lng: items[0].lng })
   })
 })
 

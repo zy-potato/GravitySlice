@@ -136,7 +136,7 @@ export function useResponses(
             revealRef.current(signalId, slice)
           },
         },
-        duration: 6000,
+        duration: 2500,
         style: { ...ACTION_TOAST_STYLE, borderRadius: 'var(--radius-card)' },
       })
     },

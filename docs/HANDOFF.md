@@ -3,7 +3,15 @@
 > 当前接棒：**待交接（Antigravity 已完成 M4-1 全四段：M4-1a/1b/1c/1d → M4-1 全部完成）**；下一步由用户统一去 Qoder 联调检查并回传问题，随后可由 Antigravity 或 Claude Code 接棒修复 bug / 推进 M4-2
 > 新会话只需读：本文件 + `docs/COLLABORATION.md` + `docs/STATUS.md` 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
-## 当前位置（2026-11-22 更新）
+## 当前位置（2026-11-23 更新）
+- **Qoder 线上 500 紧急修复 + 地点搜索城市偏置 + 轻提示时长收紧已本地完成并提交**：
+  - 根因定位与修复（同根因：Qoder 单次查库最多 1000 行）：
+    1. Bug 1（`POST /api/posts/list` 500）与 Bug 2（`GET /api/me/marks/*` 500）：`sites/functions/routes.mjs` `store.marksOfVisitor` 由 `.limit(2000)` 改为按 `DB_MAX_ROWS = 1000` 分页 `.range()`（<1000 条标记仅 1 次查询）。
+    2. Bug 3（`POST /api/post-images` 500）：`IMAGE_SCAN_PAGE` 由 `1000` 改为 `999`（消除 `store.imageByteRows()` `.limit(1001)` 越界）；同步消除 `likeCount`/`conversionCount` 兜底 `.range(0, 99999)` 隐患并加固 `imageBytes` `chunk_count` 边界。
+    3. 假库守卫：`tests/support/fake-site-db.ts` 强制 `MAX_QUERY_ROWS = 1000`（超限返错 500），防再次回归。
+  - `/api/places/search` 可选粗粒度城市偏置：新增 `PlaceSearchOptions`（`{ city?: string }`），服务端 `placeCity` 与客户端 `sanitizePlaceCity` 双端白名单清洗（拒控制字符/坐标串，≤20 字），传高德 `city` + `citylimit=false`（优先同城且不限全国任意城市搜索）；发帖抽屉「搜索更多地点」副文案明确为「任意城市、店名都能搜」。
+  - 轻提示时长收紧：`AppToaster` 全局默认 `1000ms`（纯告知提示全改 1s），4 条带可点按钮的操作提示收紧至 `2500ms`。
+  - 独立 `code-reviewer` 报告：`reviews/code-2026-11-22-prod-hotfix.md`（复审**可合并**）；四道全绿：`typecheck` 0 错、`lint` 0 错、`test` **53 文件 1964 过 28 跳**、`test:e2e` **606 过 10 跳**。
 - **M4-1（打磨与品牌）四段全部完成并本地提交**：
   - **M4-1a**（`a014a28`）：品牌、PWA、`/design` 移出生产包、常量统一、Playwright 产物隔离；`code-reviewer` 可合并；单测 49 文件 1925 过，E2E 597 过。
   - **M4-1b**（`8c482fc`）：本机模式刷新持久化（DATA §31）、数据健壮性遗留清零、站点房间查库并行优化与地理编码加固；`code-reviewer` 返工 1 轮可合并；单测 50 文件 1942 过，E2E 599 过。

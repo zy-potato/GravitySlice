@@ -545,7 +545,6 @@ function useBuddyToast(room: MeetRoomView | null, visitorId: string) {
     toast(`你和${peerName}成了搭子`, {
       id: `buddy-${id}`,
       icon: <VisitorAvatar seed={seed} size={20} />,
-      duration: 3500,
     })
   }, [isBuddy, peerName, seed, id, visitorId])
 }

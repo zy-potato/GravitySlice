@@ -649,7 +649,6 @@ function useBuddySignalAlerts(state: FeedState): ReadonlySet<string> {
       {
         id: `buddy-signal-${first.id}`,
         icon: <VisitorAvatar seed={first.initiator.avatarSeed} size={20} />,
-        duration: 4000,
         // 带代号可能折成两行：用卡片圆角，不用胶囊（同「xx想加入你的…」）
         style: { borderRadius: 'var(--radius-card)' },
       },

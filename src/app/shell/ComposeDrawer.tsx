@@ -50,8 +50,15 @@ export function ComposeDrawer({
   const { pathname } = useLocation()
   const mode = useDataMode()
   const localOnly = mode === 'fallback'
-  // 「从哪里发出」也能搜索更多地点（DATA §19.3）：仅 site 模式
-  const searchMore = mode === 'site' ? (query: string) => data.searchPlaces(visitorId, query) : undefined
+  const originCityName = location.origin?.city?.name
+  // 「从哪里发出」也能搜索更多地点（DATA §19.3）：仅 site 模式，传入粗粒度城市名作排序偏置（不传坐标）
+  const searchMore = useMemo(
+    () =>
+      mode === 'site'
+        ? (query: string) => data.searchPlaces(visitorId, query, originCityName ? { city: originCityName } : undefined)
+        : undefined,
+    [mode, visitorId, originCityName],
+  )
   /** 发出成功后关抽屉，焦点交给附近页置顶卡片（而不是掉到 body） */
   const focusPinned = useRef(false)
 

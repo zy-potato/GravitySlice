@@ -52,7 +52,7 @@ const FALLBACK_TOAST: Record<FallbackReason, string> = {
 }
 
 function toastFallback(reason: FallbackReason | null) {
-  if (reason) toast(FALLBACK_TOAST[reason], { id: 'data-fallback', duration: 6000 })
+  if (reason) toast(FALLBACK_TOAST[reason], { id: 'data-fallback' })
 }
 
 /** 身份失效换新身份后，进入时的轻提示（DATA §11.2 第 5 步） */
@@ -326,7 +326,6 @@ export function AppRoot() {
         icon: <VisitorAvatar seed={entered.avatarSeed} size={20} />,
         // 退回本机时只发一条：首行退回原因、次行代号，不和另一条提示叠在一起（design A-1）
         description: fellBack ? nameText : undefined,
-        duration: fellBack ? 6000 : renewed ? 5000 : 3500,
         // 两行或拼接新代号后必折两行时，胶囊会变成大圆头，改用卡片圆角（A-3）
         style: fellBack || renewed ? { borderRadius: 'var(--radius-card)' } : undefined,
         classNames: { description: 'text-xs! text-text-secondary!' },
@@ -341,9 +340,13 @@ export function AppRoot() {
   const { origin, locating, locate, choosePlace, chooseSearched } = location
   // 搜索更多地点只在 site 模式、已有访客身份时提供（DATA §19.3）；local 与退回本机演示时界面不变
   const siteMode = useDataMode() === 'site'
+  const originCityName = origin?.city?.name
   const searchMore = useMemo(
-    () => (siteMode && visitorId ? (query: string) => data.searchPlaces(visitorId, query) : undefined),
-    [siteMode, visitorId],
+    () =>
+      siteMode && visitorId
+        ? (query: string) => data.searchPlaces(visitorId, query, originCityName ? { city: originCityName } : undefined)
+        : undefined,
+    [siteMode, visitorId, originCityName],
   )
 
   return (

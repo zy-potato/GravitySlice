@@ -39,6 +39,41 @@ describe('createSiteApi.searchPlaces', () => {
     expect(JSON.parse(seen[0]!.body!)).toEqual({ q: '人民广场 secret' })
   })
 
+  it('城市偏置：传 { city: "上海" } 在请求体发 { q, city }；未传或空白只发 { q }；超 20 字截断且不进 URL', async () => {
+    const { api, seen } = apiReturning(ok({ items: [good] }))
+    await api.searchPlaces(VID, '咖啡', { city: '上海' })
+    await api.searchPlaces(VID, '咖啡')
+    await api.searchPlaces(VID, '咖啡', {})
+    await api.searchPlaces(VID, '咖啡', { city: '   ' })
+    await api.searchPlaces(VID, '咖啡', { city: `  ${'市'.repeat(25)}  ` })
+
+    expect(seen).toHaveLength(5)
+    expect(seen[0]!.url).not.toContain('上海')
+    expect(seen[0]!.url).not.toContain('咖啡')
+    expect(JSON.parse(seen[0]!.body!)).toEqual({ q: '咖啡', city: '上海' })
+    expect(JSON.parse(seen[1]!.body!)).toEqual({ q: '咖啡' })
+    expect(JSON.parse(seen[2]!.body!)).toEqual({ q: '咖啡' })
+    expect(JSON.parse(seen[3]!.body!)).toEqual({ q: '咖啡' })
+    expect(JSON.parse(seen[4]!.body!)).toEqual({ q: '咖啡', city: '市'.repeat(20) })
+    for (const req of seen) {
+      expect(req.body).not.toMatch(/lat|lng|location/i)
+    }
+  })
+
+  it('纵深清洗：city 传入坐标串、控制字符或非法符号时客户端即丢弃，请求体不含 city', async () => {
+    const badCities = ['121.473701,31.230416', '上海\u0000\u001f', '上\r\n海', '--', '123456']
+    const { api, seen } = apiReturning(ok({ items: [good] }))
+    for (const city of badCities) {
+      await api.searchPlaces(VID, '咖啡', { city })
+    }
+    expect(seen).toHaveLength(badCities.length)
+    for (let i = 0; i < seen.length; i += 1) {
+      const parsed = JSON.parse(seen[i]!.body!)
+      expect(parsed, JSON.stringify(badCities[i])).toEqual({ q: '咖啡' })
+      expect('city' in parsed, JSON.stringify(badCities[i])).toBe(false)
+    }
+  })
+
   it('坏条目被丢弃：缺 name、空 name、缺 id、detail 非字符串、坐标缺失、非数字、越界、NaN、非对象', async () => {
     const bad: unknown[] = [
       { ...good, name: undefined }, { ...good, name: '' }, { ...good, id: undefined }, { ...good, id: '' },

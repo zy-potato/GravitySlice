@@ -4,7 +4,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { createFakeSiteDb, type FakeSiteDb, type Row } from '../support/fake-site-db'
+import { MAX_QUERY_ROWS, createFakeSiteDb, type FakeSiteDb, type Row } from '../support/fake-site-db'
 
 type Db = { from(t: string): any } // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -222,6 +222,31 @@ describe('过滤、排序、分页、计数', () => {
     expect((await sdb.from('settings').select('key')).data).toHaveLength(2)
     expect((await sdb.from('settings').select('key').limit(3)).data).toHaveLength(3)
     expect((await sdb.from('settings').select('key', { count: 'exact' })).count).toBe(3)
+  })
+
+  it('平台单次查询行数上限守卫（MAX_QUERY_ROWS = 1000）：超限返回 PGRST_LIMIT 错误', async () => {
+    expect(MAX_QUERY_ROWS).toBe(1000)
+    expect((await db.from('signals').select('id').limit(1000)).error).toBeNull()
+    expect((await db.from('signals').select('id').range(0, 999)).error).toBeNull()
+    expect((await db.from('signals').select('id').range(1000, 1999)).error).toBeNull()
+
+    const overLimit = await db.from('signals').select('id').limit(1001)
+    expect(overLimit).toEqual({
+      data: null,
+      error: { code: 'PGRST_LIMIT', status: 500, message: 'limit/range exceeds 1000 rows' },
+      count: null,
+    })
+
+    const overRange = await db.from('signals').select('id').range(0, 1000)
+    expect(overRange).toEqual({
+      data: null,
+      error: { code: 'PGRST_LIMIT', status: 500, message: 'limit/range exceeds 1000 rows' },
+      count: null,
+    })
+
+    const overRangeOffset = await db.from('signals').select('id').range(500, 1500)
+    expect(overRangeOffset.data).toBeNull()
+    expect(overRangeOffset.error?.code).toBe('PGRST_LIMIT')
   })
 })
 

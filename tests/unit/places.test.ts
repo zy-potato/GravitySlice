@@ -15,6 +15,7 @@ import {
   pushRecentPlace,
   searchPlaces,
 } from '@/lib/places'
+import { createMemoryStore } from '@/data/store'
 import { snapToGrid } from '@/lib/grid'
 
 describe('CITIES / PLACES', () => {
@@ -125,6 +126,29 @@ describe('searchPlaces', () => {
       expect(() => searchPlaces(q)).not.toThrow()
     }
     expect(searchPlaces('.*')).toEqual([])
+  })
+
+  it('createMemoryStore.searchPlaces：传入 city 同城优先排序且不丢弃其他城市结果', () => {
+    const store = createMemoryStore()
+    const v = store.ensureVisitor({ ageConfirmedAt: new Date().toISOString() })
+
+    const shHits = store.searchPlaces(v.id, '大学', { city: '上海' })
+    expect(shHits.length).toBeGreaterThan(1)
+    expect(shHits[0]!.city).toBe('上海')
+    expect(shHits.some((h) => h.city !== '上海')).toBe(true)
+    // 同城条目连续排在最前，之后是其他城市
+    const firstNonSh = shHits.findIndex((h) => h.city !== '上海')
+    expect(firstNonSh).toBeGreaterThan(0)
+    expect(shHits.slice(firstNonSh).every((h) => h.city !== '上海')).toBe(true)
+
+    // 换北京偏置（原本上海复旦在表前，应被北京高校反超且仍保留上海/外城结果）
+    const bjHits = store.searchPlaces(v.id, '大学', { city: '北京' })
+    expect(bjHits.length).toBeGreaterThan(2)
+    expect(bjHits[0]!.city).toBe('北京')
+    expect(bjHits.some((h) => h.city === '上海')).toBe(true)
+    const firstNonBj = bjHits.findIndex((h) => h.city !== '北京')
+    expect(firstNonBj).toBeGreaterThan(0)
+    expect(bjHits.slice(firstNonBj).every((h) => h.city !== '北京')).toBe(true)
   })
 })
 

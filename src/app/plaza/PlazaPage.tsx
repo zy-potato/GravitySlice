@@ -193,7 +193,7 @@ export function PlazaPage() {
       toast('帖子和信号都发出了', {
         id: 'post-published',
         description: localNote,
-        duration: 6000,
+        duration: 2500,
         style: { ...ACTION_TOAST_STYLE, ...(localNote ? { borderRadius: 'var(--radius-card)' } : null) },
         classNames: { description: 'text-xs! text-text-secondary!' },
         action: {
@@ -208,7 +208,7 @@ export function PlazaPage() {
       toast(`帖子已发出，信号没发出：${reasonOf(error)}`, {
         id: 'post-published',
         description: localNote,
-        duration: 8000,
+        duration: 2500,
         // 原因长，多半折成两行：用卡片圆角
         style: { ...ACTION_TOAST_STYLE, borderRadius: 'var(--radius-card)' },
         classNames: { description: 'text-xs! text-text-secondary!' },

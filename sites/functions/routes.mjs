@@ -74,6 +74,8 @@ const SEARCHED_NAME_MAX = 40
 const POST_SCAN_BATCH = 100 // 列表每次从库里取多少行
 const POST_SCAN_QUERIES = 16 // 一次列表请求最多查几次库（被过滤得多时宁可少返回几条，带游标让客户端接着翻）
 const POST_TIES_LIMIT = 1000 // 同一毫秒、同一同感数的帖子最多读多少条
+const DB_MAX_ROWS = 1000 // 平台单次查询行数上限（limit / range 跨度一律不得超过此值）
+const COUNT_FALLBACK_PAGES = 50 // 未返回 count 时分页累计的页数上限
 const VIEWER_MARKS_LIMIT = 2000 // 列表时读本人最近多少条同感、收藏（更早的在列表里显示为没点过，详情页准确）
 const MARKED_SCAN_LIMIT = 500 // 「我的同感 / 收藏」最多翻本人多少条标记
 const POST_REPORTS_SCAN_LIMIT = 1000 // 本人最多读多少条帖子举报（列表里隐藏它们）
@@ -87,7 +89,7 @@ export const COMMENTS_LIMIT_MAX = 50
 export const COMMENT_AUTO_HIDE_REPORTS = 3
 export const SOURCE_POST_ID_MAX = 64
 const POST_COMMENTS_SCAN_LIMIT = 5000 // 单帖最多扫描多少条评论
-const COMMENT_PAGE_STEP = 1000 // 平台单次 range 最多 1000 行
+const COMMENT_PAGE_STEP = DB_MAX_ROWS // 平台单次 range 最多 1000 行
 // 图片（DATA §29.3）：上传体上限、每块原始字节数（探针 ⑧ 定最终值）、全站软上限
 export const POST_IMAGE_MAX_BYTES = 400 * 1024
 export const IMAGE_CHUNK_BYTES = 128 * 1024
@@ -95,7 +97,7 @@ export const IMAGE_TOTAL_LIMIT = 200 * 1024 * 1024
 const IMAGE_PENDING_MS = 60 * 60 * 1000 // 上传后 1 小时还没被帖子认领就清掉
 const IMAGE_CLAIM_STALE_MS = 10 * 60 * 1000 // 认领到一半（claimed）超过 10 分钟：帖子在就补成 attached，不在就清掉
 const IMAGE_SWEEP_LIMIT = 20 // 每次顺手清理最多处理几张
-const IMAGE_SCAN_PAGE = 1000 // 数全站图片字节时每页行数
+const IMAGE_SCAN_PAGE = DB_MAX_ROWS - 1 // 数全站图片字节时每页行数（+1 预读合计 1000 <= DB_MAX_ROWS）
 const IMAGE_SCAN_PAGES = 50 // 最多翻几页；翻不完按已满处理（宁可拒收）
 const POST_IMAGE_PATH = '/api/post-images/'
 const SLICES = [
@@ -226,6 +228,18 @@ function createStore(db) {
       for (const result of results) rows.push(...ok(op, result))
     }
     return rows
+  }
+
+  /** 平台未返回 count 时的兜底：按 DB_MAX_ROWS（1000）分页累计，单次 range 跨度永不超过上限 */
+  async function countRows(op, makeQuery) {
+    let total = 0
+    for (let page = 0; page < COUNT_FALLBACK_PAGES; page += 1) {
+      const from = page * DB_MAX_ROWS
+      const batch = ok(op, await makeQuery().range(from, from + DB_MAX_ROWS - 1))
+      total += batch.length
+      if (batch.length < DB_MAX_ROWS) break
+    }
+    return total
   }
 
   const store = {
@@ -501,23 +515,31 @@ function createStore(db) {
     async deleteMark(postId, visitorId, kind) {
       ok('post_marks.delete', await db.from('post_marks').delete().eq('post_id', postId).eq('visitor_id', visitorId).eq('kind', kind))
     },
-    /** 本人最近的同感与收藏（新的在前） */
+    /** 本人最近的同感与收藏（新的在前）；按 DB_MAX_ROWS 分页拉取，普通用户 <1000 条只查 1 次 */
     async marksOfVisitor(visitorId, limit = VIEWER_MARKS_LIMIT) {
-      return ok('post_marks.select',
-        await db.from('post_marks').select('post_id,kind,created_at').eq('visitor_id', visitorId).order('created_at', { ascending: false }).limit(limit))
+      const rows = []
+      for (let from = 0; from < limit; from += DB_MAX_ROWS) {
+        const to = Math.min(from + DB_MAX_ROWS, limit) - 1
+        const step = to - from + 1
+        const batch = ok('post_marks.select',
+          await db.from('post_marks').select('post_id,kind,created_at').eq('visitor_id', visitorId)
+            .order('created_at', { ascending: false }).range(from, to))
+        rows.push(...batch)
+        if (batch.length < step) break
+      }
+      return rows
     },
     async marksOfVisitorKind(visitorId, kind) {
       return ok('post_marks.select',
         await db.from('post_marks').select('post_id,created_at').eq('visitor_id', visitorId).eq('kind', kind)
           .order('created_at', { ascending: false }).limit(MARKED_SCAN_LIMIT))
     },
-    /** 同感人数（权威值）：用 count: 'exact'；平台没给 count 时退回数行 */
+    /** 同感人数（权威值）：用 count: 'exact'；平台没给 count 时退回按页数行 */
     async likeCount(postId) {
       const result = await db.from('post_marks').select('visitor_id', { count: 'exact' }).eq('post_id', postId).eq('kind', 'liked').limit(1)
       ok('post_marks.select', result)
       if (typeof result.count === 'number') return result.count
-      return ok('post_marks.select',
-        await db.from('post_marks').select('visitor_id').eq('post_id', postId).eq('kind', 'liked').range(0, 99999)).length
+      return countRows('post_marks.select', () => db.from('post_marks').select('visitor_id').eq('post_id', postId).eq('kind', 'liked'))
     },
     async deleteMarksOfPost(postId) {
       ok('post_marks.delete', await db.from('post_marks').delete().eq('post_id', postId))
@@ -636,8 +658,7 @@ function createStore(db) {
       const result = await db.from('post_conversions').select('signal_id', { count: 'exact' }).eq('post_id', postId).limit(1)
       ok('post_conversions.select', result)
       if (typeof result.count === 'number') return result.count
-      return ok('post_conversions.select',
-        await db.from('post_conversions').select('signal_id').eq('post_id', postId).range(0, 99999)).length
+      return countRows('post_conversions.select', () => db.from('post_conversions').select('signal_id').eq('post_id', postId))
     },
     async deleteConversionsOfPost(postId) {
       ok('post_conversions.delete', await db.from('post_conversions').delete().eq('post_id', postId))
@@ -886,6 +907,26 @@ function placeQuery(value) {
   if (q === '') throw bad(MSG.placeQueryEmpty)
   if (charLength(q) > PLACE_QUERY_MAX) throw bad(MSG.placeQueryLong)
   return q
+}
+
+const PLACE_CITY_PATTERN = /^[\p{L} ·-]+$/u
+
+function hasControlChar(text) {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+/** 可选粗粒度城市偏置（DATA §19.2）：只收合法城市名，拒收控制字符与数字/逗号/经纬度串；不合法降级为 '' */
+function placeCity(value) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  if (!trimmed || hasControlChar(trimmed)) return ''
+  const normalized = clip(normalizeLine(trimmed), PLACE_CITY_MAX)
+  if (!normalized || !PLACE_CITY_PATTERN.test(normalized) || !/\p{L}/u.test(normalized)) return ''
+  return normalized
 }
 
 /** 高德的字段有值时是字符串，没有值时是空数组 []（官方文档原话），统一成字符串 */
@@ -1489,13 +1530,21 @@ export function application({
   async function searchPlaces(request) {
     const body = await readJson(request)
     const q = placeQuery(body.q)
+    const city = placeCity(body.city)
     if (!amapKeyValue) throw unavailable()
-    const text = await amapGet(AMAP_TEXT_URL, { keywords: q, offset: String(PLACE_HITS_MAX), page: '1', extensions: 'base' })
+    const textParams = { keywords: q, offset: String(PLACE_HITS_MAX), page: '1', extensions: 'base' }
+    if (city) {
+      textParams.city = city
+      textParams.citylimit = 'false'
+    }
+    const text = await amapGet(AMAP_TEXT_URL, textParams)
     let items = placeHits(poiCandidates(text))
     if (items.length === 0) {
       // 关键字搜索没有可用结果（含门牌地址）：再试一次地理编码
       // 高德对无意义地址（如「zxqvjk」）回 status 0 + 20000/30000 段 infocode：按没结果处理（DATA §19.2）
-      const geo = await amapGet(AMAP_GEO_URL, { address: q }, { lenient: true })
+      const geoParams = { address: q }
+      if (city) geoParams.city = city
+      const geo = await amapGet(AMAP_GEO_URL, geoParams, { lenient: true })
       items = geo ? placeHits(geocodeCandidates(geo)) : []
     }
     return json({ items })
@@ -3144,7 +3193,7 @@ export function application({
   async function imageBytes(meta) {
     const count = Number(meta.chunk_count)
     const total = Number(meta.bytes)
-    if (!Number.isInteger(count) || count < 1 || !Number.isInteger(total) || total < 1) return null
+    if (!Number.isInteger(count) || count < 1 || count >= DB_MAX_ROWS || !Number.isInteger(total) || total < 1) return null
     const chunks = await store.chunksOf(meta.id, count)
     if (chunks.length !== count) return null
     const out = new Uint8Array(total)
