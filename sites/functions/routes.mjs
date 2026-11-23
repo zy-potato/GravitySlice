@@ -3004,7 +3004,12 @@ export function application({
       await release()
       throw error
     }
-    // 并发保护：回复写入期间父评论或帖子已被删时立刻清理，不留孤儿行也不占频控名额
+    // 并发保护：写入期间原帖或父评论已被删时立刻清理，不留孤儿行也不占频控名额
+    if (!(await store.postById(post.id))) {
+      await store.deleteCommentRow(row.id)
+      await release()
+      throw notFound(MSG.postNotFound)
+    }
     if (parentId !== null && !(await store.commentById(parentId))) {
       await store.deleteCommentRow(row.id)
       await release()

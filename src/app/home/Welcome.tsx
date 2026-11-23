@@ -25,6 +25,7 @@ export function Welcome({
   const [showHint, setShowHint] = useState(false)
   const checkboxRef = useRef<HTMLInputElement>(null)
   const noticeRef = useRef<HTMLParagraphElement>(null)
+  const checkboxId = useId()
   const hintId = useId()
 
   useEffect(() => {
@@ -83,6 +84,8 @@ export function Welcome({
               {/* 原生勾选框铺满整行、透明：点哪里都是它，键盘、读屏与自动化测试都按原生控件处理 */}
               <input
                 ref={checkboxRef}
+                id={checkboxId}
+                name="age-confirmed"
                 type="checkbox"
                 checked={confirmed}
                 onChange={(event) => {

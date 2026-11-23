@@ -4,7 +4,12 @@
 > 新会话只需读：本文件 + `docs/COLLABORATION.md` + `docs/STATUS.md` 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
 ## 当前位置（2026-11-23 更新）
-- **Qoder 线上 500 紧急修复 + 地点搜索城市偏置 + 轻提示时长收紧已本地完成并提交**：
+- **比赛提交前全面体检 + 赛前收口 + 赛后迭代规划已全部完成并本地提交**：
+  - 独立 `code-reviewer` 全面体检：**0 个代码级阻塞项**（隐私红线、`dev: false`、1000 行上限、双模式构建产物 `local`/`site` 均通过，无 `/design`/`?simulate=`/`amapKey`/`restapi.amap.com` 泄露）。
+  - 赛前收口：清零全站 8 处表单控件缺 `id`/`name`（消除 Chrome DevTools A11y 警告）；新增顶层 `ErrorBoundary` 防偶发渲染白屏；补齐 `site.ts` 举报/拉黑演示人物 `ensureLocalAuthor` 兜底、`routes.mjs` 评论写入后并发删帖保护、以及 `MePage`/`MarkedPostsPage` `demoPostCityOf` 口径统一。
+  - 赛后迭代规划：已输出 [docs/ROADMAP.md](file:///Users/zy/Personal/引力切片GravitySlice/docs/ROADMAP.md)（覆盖账号体系与不可改专属引力号、多方式登录与绑定、广场关注/粉丝/互关与搭子分层、消息中心互动通知栏与轻私信、域名备案与正式内容审核、对象存储与视频转码、独立后端与原生 App/小程序四阶段路线图）。
+  - 四道全绿：`typecheck` 0 错、`lint` 0 错、`GS_REPORT_DATE=2026-11-23 pnpm test` **53 文件 1964 过 28 跳**、`pnpm test:e2e` **606 过 10 跳**。
+- **Qoder 线上 500 紧急修复 + 地点搜索城市偏置 + 轻提示时长收紧已本地完成并提交（`ed7853e`）**：
   - 根因定位与修复（同根因：Qoder 单次查库最多 1000 行）：
     1. Bug 1（`POST /api/posts/list` 500）与 Bug 2（`GET /api/me/marks/*` 500）：`sites/functions/routes.mjs` `store.marksOfVisitor` 由 `.limit(2000)` 改为按 `DB_MAX_ROWS = 1000` 分页 `.range()`（<1000 条标记仅 1 次查询）。
     2. Bug 3（`POST /api/post-images` 500）：`IMAGE_SCAN_PAGE` 由 `1000` 改为 `999`（消除 `store.imageByteRows()` `.limit(1001)` 越界）；同步消除 `likeCount`/`conversionCount` 兜底 `.range(0, 99999)` 隐患并加固 `imageBytes` `chunk_count` 边界。

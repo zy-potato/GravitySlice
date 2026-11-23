@@ -197,7 +197,7 @@ export function PostComposer({
   const returnFocus = useReturnFocus(open)
   /** site 模式（DATA §29.5）：没有视频入口、图片压小并逐张上传、地点可以搜索；fallback 按本机走 */
   const siteMode = useDataMode() === 'site'
-  const ids = { images: useId(), mediaNote: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId(), placeNote: useId() }
+  const ids = { images: useId(), imageFile: useId(), videoFile: useId(), mediaNote: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId(), placeNote: useId() }
   const titleRef = useRef<HTMLHeadingElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
   /** 输入法组字中：不截断，组字结束后再裁到上限（DATA §22.3） */
@@ -1254,6 +1254,8 @@ export function PostComposer({
                 {siteMode ? null : (
                   <input
                     ref={videoInputRef}
+                    id={ids.videoFile}
+                    name="post-video"
                     type="file"
                     accept={VIDEO_ACCEPT}
                     tabIndex={-1}
@@ -1265,6 +1267,8 @@ export function PostComposer({
                 )}
                 <input
                   ref={inputRef}
+                  id={ids.imageFile}
+                  name="post-images"
                   type="file"
                   accept={IMAGE_ACCEPT}
                   multiple
@@ -1737,6 +1741,7 @@ function SelectField({
   testId: string
   children: ReactNode
 }) {
+  const selectId = useId()
   return (
     <label
       className={cx(
@@ -1750,6 +1755,8 @@ function SelectField({
       </span>
       <ChevronDown size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
       <select
+        id={selectId}
+        name={testId}
         aria-label={label}
         data-testid={testId}
         value={value}

@@ -6,7 +6,7 @@ import { DataError, data, type PostMarkKind, type PostView } from '@/data'
 import { storage } from '@/app/storage'
 import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { PostFeed, PostFeedSkeleton } from '@/app/plaza/PostCard'
-import { syncDemoPosts } from '@/app/plaza/plazaSession'
+import { demoPostCityOf, syncDemoPosts } from '@/app/plaza/plazaSession'
 import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
@@ -57,7 +57,7 @@ const press = 'transition-transform duration-press ease-soft active:scale-[0.97]
 export function MarkedPostsPage({ kind }: { kind: PostMarkKind }) {
   const copy = COPY[kind]
   const { visitorId, location } = useShell()
-  const originCityId = location.origin?.city?.id ?? null
+  const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
   const navigate = useNavigate()
   const routeState = useLocation().state as MarkedRouteState | null
   const [feed, setFeed] = useState<Feed>({ status: 'loading' })
@@ -67,8 +67,8 @@ export function MarkedPostsPage({ kind }: { kind: PostMarkKind }) {
     let alive = true
     restoreLocalPostsOnce(visitorId)
       .then(() => {
-        // 直接打开这页时演示帖还没生成：先按当前城市补上，收着的演示帖才看得到
-        syncDemoPosts(originCityId, storage.getDemoHidden())
+        // 直接打开这页时演示帖还没生成：按与广场/详情页同一口径补上，收着的演示帖才看得到
+        syncDemoPosts(demoCityId, storage.getDemoHidden())
         return data.listMarkedPosts(visitorId, kind)
       })
       .then(
@@ -82,7 +82,7 @@ export function MarkedPostsPage({ kind }: { kind: PostMarkKind }) {
     return () => {
       alive = false
     }
-  }, [visitorId, kind, originCityId, reloadTick])
+  }, [visitorId, kind, demoCityId, reloadTick])
 
   const patchPost = useCallback((postId: string, patch: PostPatch) => {
     setFeed((prev) =>

@@ -49,6 +49,7 @@ export function CommentComposer({
   variant,
   ref,
 }: CommentComposerProps) {
+  const inputId = useId()
   const countId = useId()
   const errorId = useId()
   const hintId = useId()
@@ -116,6 +117,8 @@ export function CommentComposer({
       <form onSubmit={submit} className="flex items-end gap-2">
         <textarea
           ref={textareaRef}
+          id={inputId}
+          name="comment"
           rows={1}
           maxLength={2000}
           value={value}

@@ -8,6 +8,7 @@ import { MessagesPage } from '@/app/messages/MessagesPage'
 import { PlazaPage } from '@/app/plaza/PlazaPage'
 import { PostDetailPage } from '@/app/plaza/PostDetailPage'
 import { AppRoot } from '@/app/shell/AppRoot'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 
 const DesignPage = import.meta.env.DEV
   ? lazy(() => import('@/app/design/DesignPage').then((m) => ({ default: m.DesignPage })))
@@ -21,31 +22,33 @@ const DesignPage = import.meta.env.DEV
  */
 export function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        {DesignPage && (
-          <Route
-            path="/design"
-            element={
-              <Suspense fallback={null}>
-                <DesignPage />
-              </Suspense>
-            }
-          />
-        )}
-        {/* 通配跳转放在外壳之外：新访客打开未知路径也立即 replace 回 /，再由首屏判断（K-1） */}
-        <Route path="*" element={<Navigate to="/" replace />} />
-        <Route element={<AppRoot />}>
-          <Route index element={<NearbyPage />} />
-          <Route path="plaza" element={<PlazaPage />} />
-          <Route path="plaza/:postId" element={<PostDetailPage />} />
-          <Route path="messages" element={<MessagesPage />} />
-          <Route path="meet/:roomId" element={<MeetRoomRoute />} />
-          <Route path="me" element={<MePage />} />
-          <Route path="me/liked" element={<MarkedPostsPage key="liked" kind="liked" />} />
-          <Route path="me/favorites" element={<MarkedPostsPage key="favorited" kind="favorited" />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter>
+        <Routes>
+          {DesignPage && (
+            <Route
+              path="/design"
+              element={
+                <Suspense fallback={null}>
+                  <DesignPage />
+                </Suspense>
+              }
+            />
+          )}
+          {/* 通配跳转放在外壳之外：新访客打开未知路径也立即 replace 回 /，再由首屏判断（K-1） */}
+          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route element={<AppRoot />}>
+            <Route index element={<NearbyPage />} />
+            <Route path="plaza" element={<PlazaPage />} />
+            <Route path="plaza/:postId" element={<PostDetailPage />} />
+            <Route path="messages" element={<MessagesPage />} />
+            <Route path="meet/:roomId" element={<MeetRoomRoute />} />
+            <Route path="me" element={<MePage />} />
+            <Route path="me/liked" element={<MarkedPostsPage key="liked" kind="liked" />} />
+            <Route path="me/favorites" element={<MarkedPostsPage key="favorited" kind="favorited" />} />
+          </Route>
+        </Routes>
+      </BrowserRouter>
+    </ErrorBoundary>
   )
 }

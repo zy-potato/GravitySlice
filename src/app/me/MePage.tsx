@@ -7,7 +7,7 @@ import { DataError, MAX_ACTIVE_SIGNALS, data, type PostMarkKind, type SignalView
 import { BuddySections } from '@/app/me/BuddySections'
 import type { MarkedRouteState } from '@/app/me/MarkedPostsPage'
 import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
-import { syncDemoPosts } from '@/app/plaza/plazaSession'
+import { demoPostCityOf, syncDemoPosts } from '@/app/plaza/plazaSession'
 import { storage } from '@/app/storage'
 import { useShell } from '@/app/shell/ShellContext'
 import { SignalResponders } from '@/app/shell/SignalResponders'
@@ -55,15 +55,15 @@ const MARK_ENTRIES: readonly { kind: PostMarkKind; to: string; label: string; ic
  */
 function PlazaMarksSection() {
   const { visitorId, location } = useShell()
-  const originCityId = location.origin?.city?.id ?? null
+  const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
   const [counts, setCounts] = useState<Partial<Record<PostMarkKind, number>>>({})
 
   useEffect(() => {
     let alive = true
     restoreLocalPostsOnce(visitorId)
       .then(() => {
-        // 与列表页同一口径：当前城市的演示帖在场时，收着的演示帖才算数
-        syncDemoPosts(originCityId, storage.getDemoHidden())
+        // 与广场/详情页同一口径：按原点推算的演示帖城市在场时，收着的演示帖才算数
+        syncDemoPosts(demoCityId, storage.getDemoHidden())
         return Promise.all([data.listMarkedPosts(visitorId, 'liked'), data.listMarkedPosts(visitorId, 'favorited')])
       })
       .then(
@@ -75,7 +75,7 @@ function PlazaMarksSection() {
     return () => {
       alive = false
     }
-  }, [visitorId, originCityId])
+  }, [visitorId, demoCityId])
 
   return (
     <section aria-labelledby="me-plaza" className="mt-8">

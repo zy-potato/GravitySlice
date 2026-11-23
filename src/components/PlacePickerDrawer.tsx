@@ -599,6 +599,7 @@ function SearchField({
   onSubmit: () => void
   placeholder: string
 }) {
+  const inputId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   return (
     <form
@@ -618,6 +619,8 @@ function SearchField({
         />
         <input
           ref={inputRef}
+          id={inputId}
+          name="place-search"
           type="search"
           value={value}
           onChange={(event) => onChange(event.target.value)}

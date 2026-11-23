@@ -19,6 +19,7 @@ export interface MeetComposerProps {
  */
 export function MeetComposer({ sending, onSend, note }: MeetComposerProps) {
   const [draft, setDraft] = useState('')
+  const inputId = useId()
   const countId = useId()
   const length = messageLength(draft)
   const left = MEET_MESSAGE_MAX - length
@@ -61,6 +62,8 @@ export function MeetComposer({ sending, onSend, note }: MeetComposerProps) {
       <form onSubmit={(event) => void submit(event)} className="flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <input
+            id={inputId}
+            name="meet-message"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={guardComposition}

@@ -614,13 +614,19 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         (input.targetType === 'signal'
           ? await isDemoSignal(visitorId, input.targetId)
           : await isDemoPerson(input.targetId))
-      if (onDemo) return demo.report(visitorId, input)
+      if (onDemo) {
+        await ensureLocalAuthor(visitorId)
+        return demo.report(visitorId, input)
+      }
       const body = { targetType: input.targetType, targetId: input.targetId, reason: input.reason }
       return call('POST', '/reports', { as: visitorId, body })
     },
 
     async block(visitorId, targetVisitorId) {
-      if (looksDemo(targetVisitorId) || (await isDemoPerson(targetVisitorId))) return demo.block(visitorId, targetVisitorId)
+      if (looksDemo(targetVisitorId) || (await isDemoPerson(targetVisitorId))) {
+        await ensureLocalAuthor(visitorId)
+        return demo.block(visitorId, targetVisitorId)
+      }
       return call('POST', '/blocks', { as: visitorId, body: { targetVisitorId } })
     },
 

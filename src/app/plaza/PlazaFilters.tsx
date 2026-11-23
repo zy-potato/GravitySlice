@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronDown, MapPin } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { clsx as cx } from 'clsx'
@@ -34,6 +34,7 @@ export function PlazaFilters({ value, onChange }: { value: Filters; onChange: (n
  * 点哪里都是它；键盘、读屏、手机系统选择器都按原生控件处理。焦点环画在胶囊上。
  */
 function CitySelect({ cityId, onChange }: { cityId: string | null; onChange: (cityId: string | null) => void }) {
+  const selectId = useId()
   const label = cityId ? (findCity(cityId)?.name ?? '全部城市') : '全部城市'
   return (
     <label
@@ -49,6 +50,8 @@ function CitySelect({ cityId, onChange }: { cityId: string | null; onChange: (ci
       </span>
       <ChevronDown size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
       <select
+        id={selectId}
+        name="plaza-city"
         aria-label="城市"
         data-testid="plaza-city"
         value={cityId ?? ''}
