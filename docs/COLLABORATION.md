@@ -1,6 +1,6 @@
 # COLLABORATION.md — Claude Code 与 Antigravity 双工具解耦与协作契约
 
-> 制定日期：2026-11-21（用户确认）。
+> 制定日期：2026-11-21（用户确认）；2026-11-24 更新为赛后正式版 V1.0–V2.0（路线 1）协作安排。
 > 原则：规范唯一事实来源仍是 `CLAUDE.md` 与 `docs/`；双工具共享同一套文档与验收标准，按职责与里程碑解耦，避免文件冲突与上下文割裂。
 
 ## 1. 主负责人（Active Lead）与交接锁
@@ -8,11 +8,11 @@
 - 任何时刻只允许**一个工具**担任当前轮次的**主负责人（Active Lead）**，独占以下权限：
   - 更新 `docs/STATUS.md`、`docs/HANDOFF.md`、`docs/DECISIONS.md`
   - 执行最终四道验收与本地 `git commit`
-- `docs/HANDOFF.md` 顶部固定记录 `当前接棒：Claude Code` 或 `当前接棒：Antigravity`。
-- 切换工具（包括因额度暂停而交接）必须遵守**交接锁**：
-  1. 交棒方把当前进度写入 `docs/HANDOFF.md` 并执行 `git commit`（未结项则提交为 `<里程碑> 进行中：<停在哪>`）。
+- `docs/HANDOFF.md` 顶部固定记录 `当前接棒：Claude Code` 或 `当前接棒：Antigravity`（或 `待新开会话启动 <里程碑>`）。
+- 切换工具或新开对话必须遵守**交接锁**：
+  1. 交棒方把当前进度写入 `docs/HANDOFF.md` 并执行本地 `git commit`（未结项则提交为 `<里程碑> 进行中：<停在哪>`）。
   2. 若一方因额度耗尽未及 commit，接棒方先用 `git status`、`git log -n 5`、`test-results/.last-run.json` 与 `reviews/`、`reports/` 核查现场，补齐验证与 commit 后再推进。
-  3. 每次任务或里程碑完成向用户汇报时，必须包含：**完成了什么**、**下一步应该做什么**，以及可直接复制的 **Antigravity 新对话提示词** 与 **Claude Code 新对话提示词**（见 `CLAUDE.md` 负责人职责第 5 条）。
+  3. 每次任务或里程碑完成向用户汇报时，必须包含：**完成了什么**、**验收结果**、**下一步应该做什么**，以及可直接复制的 **Antigravity 新对话提示词** 与 **Claude Code 新对话提示词**（见 `CLAUDE.md` 负责人职责第 5 条）。
 
 ## 2. 职责与角色分工（常态优先 + 额度受限时无缝接力）
 
@@ -20,23 +20,28 @@
 
 | 角色 / 领域 | 可写目录 | 常态主担 | 协同 / 交叉审查 |
 | --- | --- | --- | --- |
-| 负责人（Active Lead） | `docs/**`（`DESIGN.md`、`submission/` 除外）、根目录配置、`index.html` | 按里程碑交替（谁有额度谁接棒） | 经 `docs/HANDOFF.md` 与 `git commit` 传棒 |
-| `backend-engineer` | `src/data/**`、`src/lib/**`、`src/demo/**`、`sites/**` | Claude Code 优先（额度暂停时 Antigravity 接力） | 另一工具担任 `code-reviewer` 跨模型审查 |
-| `frontend-engineer` | `src/app/**`、`src/components/**`、`src/styles/**`、`public/**`、`design/**`、`docs/DESIGN.md` | Antigravity 优先（配合浏览器 Agent 做 375/1280 实测） | Claude Code 复核复杂状态逻辑或做 `design-reviewer` |
-| `qa-engineer` | `tests/**`、`reports/**` | 跟随当前主负责人 | 严禁两边同时运行 Playwright |
-| `code-reviewer` / `design-reviewer` | `reviews/code-*.md`、`reviews/design-*.md` | **跨工具互审**（A 写代码 → B 审） | 返工最多两轮，沿用 `run-milestone` 规则 |
-| `launch-manager` | `docs/DEPLOY-QODER.md`、`docs/submission/**`、`README.md` | Antigravity 主担 | Claude Code 复核技术与隐私边界 |
+| 负责人（Active Lead） | `docs/**`（`DESIGN.md` 除外）、根目录配置、`index.html` | 按里程碑交替（谁有额度谁接棒） | 经 `docs/HANDOFF.md` 与 `git commit` 传棒 |
+| `backend-engineer` | `src/data/**`、`src/lib/**`、`src/demo/**`、`server/**`、`sites/**` | Claude Code / Antigravity 均可按轮次接力 | 另一工具或独立 `code-reviewer` 交叉审查 |
+| `frontend-engineer` | `src/app/**`、`src/components/**`、`src/styles/**`、`public/**`、`design/**`、`docs/DESIGN.md` | Antigravity 优先（配合浏览器实测 375/1280） | Claude Code 复核复杂状态逻辑或做 `design-reviewer` |
+| `qa-engineer` | `tests/**`、`reports/**`、`playwright.config.ts` | 跟随当前主负责人 | 严禁两边同时运行 Playwright |
+| `code-reviewer` / `design-reviewer` | `reviews/code-*.md`、`reviews/design-*.md` | 独立审查上下文（推荐跨工具互审） | 返工最多两轮，审至「可合并」 |
+| `launch-manager` | `docs/DEPLOY*.md`、`docs/compliance/**`、`README.md` | Antigravity 主担 | Claude Code 复核安全、合规与隐私边界 |
 
-## 3. 剩余里程碑任务划分（2026-11-21 定）
+## 3. 赛后正式版里程碑划分（V1.0–V2.0，按路线 1 顺序）
 
-| 里程碑 | 主担工具 | 协同方 | 验收重点 |
+> 比赛版（M0–M4-1）已封版归档至 `docs/archive/STATUS-competition.md`；下表按 2026-11-24 已拍板的**路线 1**执行顺序排布，每个小里程碑建议开一个新对话完成。
+
+| 顺序 / 里程碑 | 推荐主担 | 审查重点 | 验收核心 |
 | --- | --- | --- | --- |
-| **M3.5-4a** 站点存储验证 | **Antigravity（立即接力）** | 用户执行 `docs/QODER-VERIFY-M3.5-4a.md` | 补齐本地四道验收与 commit → 回收 Qoder 实测结果写 `DECISIONS.md`、定上传方案并结项 |
-| **M3.5-4b** 站点帖子与图片、发帖高德搜地点 | Claude Code 优先（额度未恢复则 Antigravity 接力） | 另一工具任 `code-reviewer` | 开工前修订 `DATA.md` 帖子地点契约；双实现契约测试全绿；服务端图片 EXIF/XMP 与复扫方案 |
-| **M3.5-4c** 站点评论、视频与转信号 | Claude Code 优先（额度未恢复则 Antigravity 接力） | 另一工具任 `code-reviewer` | 双实现契约测试全绿；双浏览器看到视频帖与评论 → 广场完成 |
-| **M4-1** 打磨与品牌（审查遗留 + PWA + 本机持久化） | **Antigravity 主担**（建议拆批次） | Claude Code 协助数据层遗留或终审 | 清零审查遗留、可添加到主屏幕、浏览器实测 375/1280 深浅色 |
-| **M4-2 / M4-3** 部署准备与比赛材料 | **Antigravity 主担**（`launch-manager`） | Claude Code 复核部署与隐私清单 | `docs/DEPLOY-QODER.md` 演练无误；作品介绍、分镜脚本、截图、README 齐全 |
-| **M4-4** 部署与冒烟 | 用户部署 Qoder + **双工具分别终审** | Antigravity 汇总终审与收尾 | 无痕窗口完整体验；两工具终审清零 → M4 完成 |
+| **1. `V1.0-2` 账号体系与不可改引力号** | Antigravity / Claude Code | `code-reviewer` + `design-reviewer` | 手机+邮箱登录换绑、`slice_id`（`XL`/`GS`+8位随机判重与靓号预留池 + 管理员自选入口）、游客无损升级、契约与内存全通 |
+| **2. `V1.1-1` 个人主页与关注/粉丝/互关** | Antigravity（界面偏重） | `design-reviewer` + `code-reviewer` | `/u/:sliceId` 主页、关注/粉丝/互关三项计数与列表、广场「关注」流、互关与搭子双层标识、拉黑全关系清零 |
+| **3. `V1.1-2` 消息中心互动通知与直达回复** | Antigravity（交互偏重） | `design-reviewer` + `code-reviewer` | 通知分栏与筛选、高频同感聚合、点击直达 `/plaza/:postId?comment=:id` 高亮楼层、行内快捷回复与免打扰 |
+| **4. `V1.0-1` 本机 Docker 独立后端基座** | Claude Code / Antigravity | `code-reviewer`（重点） | PostgreSQL 16 + PostGIS + Redis、`ST_DWithin`、ACID 事务、一次性覆盖比赛版+V1.0-2/V1.1-1/V1.1-2 全套契约、`HttpApi` 适配器与内存同过契约测试 |
+| **5. `V1.0-3` 对象存储 CDN、机审与黑名单** | Claude Code / Antigravity | `code-reviewer` | 签名直传 CDN 去 EXIF、云端图文机审、最小人审后台、黑名单管理查看与解除 |
+| **6. `V1.1-3` 实时通道与互关/搭子轻私信** | Claude Code + Antigravity | `code-reviewer` + `design-reviewer` | WebSocket/SSE 毫秒推送、陌生人私信双端拦截、互关消息请求与搭子直聊 |
+| **7. `V1.0-4` 域名、备案与合规上线准备** | Antigravity（`launch-manager`） | 双方终审 | 香港内测 → 国内主体与 ICP/公安备案迁移指南、`/about` 法律协议与注销申诉闭环 |
+| **8. `V1.2` 媒体生态、搜索与性能瘦身** | 按小里程碑接力 | `code-reviewer` + `design-reviewer` | 去位置短视频转码、搜索/草稿箱/公开地标、Web 首包 `<150KB gzip` 与异常监控 |
+| **9. `V2.0` Monorepo、原生 App 与小程序** | 按小里程碑接力 | `design-reviewer` + `code-reviewer` | `packages/core` 三端共享、Expo App 离线系统 Push、微信小程序回流 |
 
 ## 4. 防冲突红线（双工具共同遵守）
 
@@ -47,15 +52,15 @@
 
 ## 5. Antigravity 原生多智能体编排（2026-11-22 启用）
 
-当 Antigravity 担任主负责人推进多模块里程碑（M4-1a/1b/1c/1d 等）时，通过原生子智能体（`define_subagent` / `invoke_subagent`）组建与 `.claude/agents/` 等效的五角色团队（**不修改 `.claude/`**）：
+当 Antigravity 担任主负责人推进多模块里程碑时，通过原生子智能体（`define_subagent` / `invoke_subagent`）组建与 `.claude/agents/` 等效的五角色团队（**不修改 `.claude/`**）。由于子智能体定义为会话级，每次重开新对话启动新小里程碑时，按 `AGENTS.md` 在首轮并行注册以下五角色即可无缝继续接力：
 
 | 子智能体 | 职责与可写边界 | 隔离与协作约定 |
 | --- | --- | --- |
-| `backend-engineer` | `src/data/**`、`src/lib/**`、`src/demo/**`、`sites/**` | 可与前端按约定接口签名并行，绝不触碰界面与测试目录 |
-| `frontend-engineer` | `src/app/**`、`src/components/**`、`src/styles/**`、`public/**`、`index.html`、`docs/DESIGN.md` | 绝不触碰数据层、站点函数与测试目录 |
+| `backend-engineer` | `src/data/**`、`src/lib/**`、`src/demo/**`、`server/**`、`sites/**` | 可与前端按约定接口签名并行，绝不触碰界面与测试目录 |
+| `frontend-engineer` | `src/app/**`、`src/components/**`、`src/styles/**`、`public/**`、`index.html`、`docs/DESIGN.md` | 绝不触碰数据层、服务端与测试目录 |
 | `qa-engineer` | `tests/**`、`playwright.config.ts`、`reports/test-*.md` | 等前后端交付后再启动，独占 Playwright 端口与产物目录 |
 | `code-reviewer` | **仅写 `reviews/code-*.md`** | 独立上下文对抗审查 `git diff`，严禁改业务代码 |
 | `design-reviewer` | **仅写 `reviews/design-*.md`** | 独立上下文审查观感/无障碍/动效与 375/1280 渲染，严禁改业务代码 |
 
-- 负责人（Active Lead）负责任务拆解、接口对齐、验收四道门禁、更新 `STATUS.md` / `HANDOFF.md` 与本地 `git commit`。
+- 负责人（Active Lead）负责任务拆解、接口对齐、验收四道门禁、更新 `docs/STATUS.md` / `docs/HANDOFF.md` 与本地 `git commit`。
 - 任一审查员结论为「需修改 / 否决」时，由原开发子智能体返工并交审查员复审至「可合并」。

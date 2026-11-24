@@ -1,65 +1,61 @@
-# ARCHITECTURE.md — 技术架构（比赛版）
+# ARCHITECTURE.md — 技术架构（当前基线与 V1.0–V2.0 演进）
 
-> 由负责人维护。比赛版以 Qoder 站点发布为准；M0 站点验证结论见 docs/DECISIONS.md。
-> 更新日期：2026-11-06
+> 由负责人维护；数据接口唯一契约见 `docs/DATA.md`，分阶段演进路线见 `docs/ROADMAP.md` 与 `docs/STATUS.md`。
+> 更新日期：2026-11-24（比赛版封版后升级为正式版演进架构，保留 `local` / `site` 基线，按路线 1 演进至独立 Docker 后端 `api` 与多端 Monorepo）
 
-## 1. 比赛版技术栈
+## 1. 当前与目标技术栈
 
-| 层 | 选型 | 说明 |
+| 层 | 当前基线（已落地） | V1.0–V2.0 正式版演进 |
 | --- | --- | --- |
-| 前端框架 | React 19 + Vite + TypeScript strict + pnpm | tsconfig 开 strict / noUncheckedIndexedAccess / verbatimModuleSyntax |
-| 样式 | Tailwind CSS v4（@tailwindcss/vite，CSS-first @theme 令牌） | 设计令牌落地在 src/styles，规范见 docs/DESIGN.md |
-| 组件 | shadcn/ui 思路自建 + vaul（底部抽屉）+ sonner（轻提示）+ motion（动效）+ lucide-react（图标，strokeWidth 1.5） | 不保留 shadcn 默认外观 |
-| 路由 | react-router-dom（BrowserRouter） | 页面结构见 PRODUCT.md |
-| 数据 | Qoder 站点自带数据库/存储（M0 验证中）；所有读写集中在 `src/data/` 一层 | 赛后换后端只改这一层；接口契约见 docs/DATA.md |
-| 距离 | Haversine（src/lib）；包围盒粗筛 + 精算分档 | 不依赖 PostGIS |
-| 身份 | 访客一键进入，代号/头像种子存 localStorage | 无验证码登录，前端不放任何密钥 |
-| 实时 | 10–15 秒轮询 | P1 再考虑 SSE |
-| 定位 | navigator.geolocation → 手动选地标/默认城市（31.2304,121.4737） | 前端不放高德 Key；M3-6 起 site 模式经站点函数代查高德「Web 服务」搜索接口，Key 放站点密钥 |
-| 测试 | Vitest（契约/单测）+ Playwright（E2E，375×812 与 1280×800） | 性能测试只在本地，不对线上站点压测 |
-| 质量门禁 | pnpm typecheck && pnpm lint && pnpm test；npx impeccable detect | Node 22.12+ |
+| 前端框架 | React 19 + Vite + TypeScript strict（`noUncheckedIndexedAccess` / `verbatimModuleSyntax`）+ pnpm + PWA | 保持不变；`V1.2-3` 路由与重组件懒加载压首包 `<150KB gzip`；`V2.0-1` 抽离 `packages/core` |
+| 样式与组件 | Tailwind CSS v4（CSS-first `@theme` 令牌在 `src/styles/index.css`）+ vaul / sonner / motion / lucide-react（1.5px） | 令牌保持平台无关数值，供 Web / React Native / 小程序共享 |
+| 路由 | `react-router-dom`（BrowserRouter） | 新增 `/u/:sliceId`、账号登录/绑定/安全页、消息通知分栏与深链定位 |
+| 数据访问层 | 统一异步契约 `src/data/`（`DataApi`），含 `local`（内存+本机持久化）与 `site`（Qoder 站点基线）双实现，同过契约测试 | 路线 1 先在 `local` 跑通 `V1.0-2`/`V1.1-1`/`V1.1-2` 契约与 UI；`V1.0-1` 新增 `api`（独立后端 `HttpApi`）适配器，与内存同过全套契约测试 |
+| 后端与存储 | `sites/`（Deno 站点函数 + Postgres 风格库 + 分块存图，比赛版基线保留） | `V1.0-1` 独立后端（TypeScript Node/Fastify 或 Nest/Hono + Drizzle/Prisma）+ **PostgreSQL 16 + PostGIS** + **Redis**；`V1.0-3` 接入对象存储（OSS/COS/R2）预签名直传与 CDN |
+| 空间计算 | Haversine（`src/lib`）包围盒粗筛 + 8 档分档；高德搜索经服务端代理（Key 不进前端） | `V1.0-1` 升级为 PostGIS `ST_DWithin` + GiST 索引；保留 200m/100m 网格吸附隐私红线 |
+| 身份与安全 | 访客身份（`gs.visitorKey` + SHA-256 服务端校验） | `V1.0-2` 正式账号 + 不可改 `slice_id` + 手机/邮箱 OTP + `user_auth_identities`（预留微信/Apple）+ 游客无损升级 + Refresh/Access Token（HttpOnly Cookie 或安全存储） |
+| 实时通信 | 5s/15s 轮询（含回应后快查） | `V1.1-3` 升级 WebSocket / SSE 实时推送（断线重连 + 轮询兜底）；`V2.0-2` 接入系统级离线 Push |
+| 测试与门禁 | Vitest（单测/契约测试）+ Playwright（375×812 WebKit + 1280×800 Chromium）+ `typecheck` / `lint` | 新增独立后端真实容器集成测试与契约对齐套件；保留 `platform-guard` 零 DOM 守护 |
 
-## 2. 目录约定与归属（无任务锁，按目录隔离）
+## 2. 目录约定与归属（按目录隔离）
 
-```
-docs/**            负责人（DESIGN.md 归前端，DATA.md 实现说明归后端）
-src/app/**         前端：页面与路由
-src/components/**  前端：通用组件
+```text
+docs/**            负责人（DESIGN.md 归前端；docs/archive/ 为比赛版历史归档）
+src/app/**         前端：页面、路由、前端本机存储与媒体压缩适配
+src/components/**  前端：通用组件（抽屉、分组列表、播放器等）
 src/styles/**      前端：Tailwind 入口与设计令牌
-public/**          前端：静态资源
-src/data/**        后端：数据访问层（内存实现 + 站点实现）
-src/lib/**         后端：Haversine、网格吸附、敏感词、通用工具
-src/demo/**        后端：演示模式生成器（M1）
-tests/**           测试：fixtures、契约测试、E2E
-reports/**         测试：测试报告
-reviews/**         审查员：审查结论（其他人只读）
-根目录配置          负责人：package.json、tsconfig、vite.config、playwright.config、eslint.config、.env.example
+public/**          前端：静态资源、PWA manifest 与图标
+design/**          前端：品牌图标与演示素材来源登记
+src/data/**        后端：数据访问层契约与适配器（local / site / 未来 api），严禁引用 DOM
+src/lib/**         后端：Haversine、网格吸附、敏感词、引力号生成校验、视频去位置等纯 TS 工具
+src/demo/**        后端：本机演示模式生成器与演示伙伴
+server/**          后端（V1.0-1 起）：独立后端服务、PostgreSQL/PostGIS 迁移、Docker Compose
+sites/**           后端（比赛版基线）：Qoder 站点函数与 SQL 迁移（保持 dev:false，逐步由 server/ 替代）
+tests/**           测试：fixtures、假数据库、契约测试、单测、E2E
+reports/**         测试：性能与测试报告（按日新建，不覆盖旧日期）
+reviews/**         审查员：code / design 独立审查报告（开发角色只读）
+根目录配置          负责人：package.json、tsconfig、vite.config、playwright.config、eslint.config
 ```
 
-界面代码不直接访问数据库，只调用 `src/data` 的函数。跨目录修改由负责人排序。
+界面代码严禁直接访问数据库、原生 `fetch` 业务接口或绕过 `src/data/`；所有业务读写统一走 `src/data` 导出的异步 `DataApi`。
 
-## 3. 数据层设计
+## 3. 数据层与路线 1 契约驱动策略
 
-- `src/data` 对外接口以 docs/DATA.md 为准：getNearbySignals / emitSignal / collapseSignal / respond / accept / decline / listMeetMessages / sendMeetMessage / report / block 等。
-- 两套实现：内存版（前端开发、测试、演示数据）与站点数据库版（联调后切换）；**两者必须通过同一组契约测试**。
-- 过期判断以数据层时间为准，前端倒计时只用于展示；每次读取都过滤已过期信号。
-- 多信号上限（2026-11-09 取代一人一信号）：同一访客同时进行中至多 3 条、每切片 1 条；发新信号不结束旧信号；计数与写入在同一事务/原子操作完成（DATA §11.3）。
-- 回应幂等：同一 (signal_id, responder_id) 只能一条。
+- **契约先行**：每个新模块（`V1.0-2` 账号与引力号、`V1.1-1` 关注图谱、`V1.1-2` 互动通知等）开工前先在 `docs/DATA.md` 定义类型、接口、错误码、隐私与频控规则。
+- **零返工迁移**：路线 1 先落地 `local` 内存实现与完整前端界面、契约测试、E2E；当 `V1.0-1` 起本机 Docker 独立后端时，只需新增 `src/data/api.ts` 与 `server/` 实现同一份 `DataApi` 契约并通过同一组契约测试，前端页面几乎零改动。
+- **时间与一致性**：所有过期、只读、限流、唯一性判定以数据层时钟为准；`V1.0-1` 独立后端起改用 PostgreSQL 原生 ACID 事务与部分唯一索引（如 `UNIQUE (user_id, slice) WHERE status = 'active'`、全局 `UNIQUE (slice_id)`、唯一关注边 `UNIQUE (follower_id, followee_id)`），彻底替代比赛版无事务占位表方案。
 
-## 4. 位置隐私（红线）
+## 4. 位置、媒体与账号隐私红线
 
-1. 坐标在浏览器里先吸附到约 200m 网格再写入，库里不存精确坐标。
-2. 界面只显示距离档位与发起人自填的模糊地标，任何接口不返回他人精确坐标。
-3. 查询原点也吸附到约 100m 网格；限制同一访客短时间反复换原点查询（防三角定位）。
-4. 信号过期后坐标进一步粗化（正式版粗化到约 1km；比赛版按 DATA.md 执行）。
+1. **坐标红线**：精确坐标在客户端先吸附到约 200m 网格再传输，服务端二次吸附；查询原点吸附 100m 网格并做滑窗防三角定位频控；任何响应视图与结构化日志绝不含精确经纬度。
+2. **媒体元数据红线**：图片上传前在端侧剥离 EXIF/APP13 并经服务端白名单复检；短视频在 `V1.2-1` 服务端强制重封装/转码剥离全部 GPS/容器原子，保留 `videoMetadata` 校验兜底。
+3. **账号与安全红线**：手机号/邮箱/密码/验证码/Token 严禁明文进日志与公开视图；前端永不放第三方服务密钥（高德、短信、对象存储签名、机审密钥均只在服务端环境变量注入）；`slice_id` 全局唯一且写入后数据库与应用层双端禁止修改。
 
-## 5. 站点发布注意事项
+## 5. 部署演进与环境规划（2026-11-24 定）
 
-- 个人版 Lite 及以上才支持数据库与公开访问；Free 只有静态页，企业版不能公开。
-- 新站点默认仅自己可见；开公开访问前必须征得用户同意，发布后用无痕窗口冒烟。
-- 每次修改后要重新发布才生效；AI 生成内容标识无法去除，布局要给它留位置（不遮挡底部按钮）。
-- 限免期有用量额度：不压测线上、演示数据只在本机生成、提交前录演示视频兜底。
-
-## 6. 赛后正式版（预留，不在本轮范围）
-
-Next.js（App Router）全栈单仓 + PostgreSQL 16/PostGIS + Redis + Drizzle + Better Auth（emailOTP/phoneNumber）+ 阿里云短信认证 + 高德定位（gcoord 统一 GCJ-02）+ Docker Compose 部署香港服务器 + Caddy HTTPS。附近查询用 `ST_DWithin` + GiST 索引；`UNIQUE (user_id, slice) WHERE status='active'` 保证每切片一条（总数 3 条在事务内计数）。迁移时只替换 `src/data` 站点实现为真实后端 API。
+1. **本地开发期**：
+   - `V1.0-2` / `V1.1-1` / `V1.1-2`：`pnpm dev`（`local` 内存模式，零外部依赖）。
+   - `V1.0-1` 起：本机 Docker（Mac 推荐 OrbStack 或 Docker Desktop）一键 `docker compose up` 启动 PostgreSQL 16 + PostGIS + Redis + 独立后端服务。
+2. **小范围种子内测期**：使用同一套 Docker Compose 部署至香港轻量云服务器 + 海外解析域名 + Caddy 自动 HTTPS，**无需 ICP 备案**即可支持大陆与海外种子用户直连实测。
+3. **正式对外上线期（`V1.0-4`）**：公域推广、接入国内短信签名/微信公众号或上架应用商店/小程序前，完成企业主体、工信部 ICP 备案与公安联网备案，并将同一套 Docker 镜像平滑迁回国内云节点（阿里云/腾讯云）+ 国内对象存储与 CDN，业务代码零改写。
+4. **多端演进（`V2.0`）**：将零 DOM 依赖的 `src/data/`、`src/lib/`、`src/demo/` 与设计令牌抽至 `packages/core`，Web、React Native / Expo 原生 App、微信小程序共用同一份核心逻辑与契约测试。
