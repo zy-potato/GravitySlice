@@ -589,6 +589,22 @@ function demoComments(
   return result
 }
 
+/** 12 位演示帖作者 demo-pv-${cityId}-0..11 的口语化短简介（≤80 字，无坐标与敏感词，DATA §33.4） */
+const DEMO_AUTHOR_BIOS: readonly string[] = [
+  '周末不是在找新开的咖啡店，就是在球场边热身投篮。',
+  '燕麦拿铁要半糖，羽毛球双打稳一点就好，约球随时喊我。',
+  '加班后专治饿肚子的深夜面馆爱好者，顺便也折腾手柄和小工具。',
+  '一个人吃火锅总点不齐菜，正在攒各种周末一起逛吃的小伙伴。',
+  '喜欢天暗下来之后去室外球场走走，吹吹风比什么都解压。',
+  '下午场羽毛球常驻选手，回家自己磨豆手冲一杯最舒服。',
+  '午休习惯出门溜达四十分钟，顺手记点路上的小事。',
+  '通勤路上爱看树叶变黄，晚上写点有趣的小玩意儿。',
+  '连输五把也不慌，心态稳住就能慢慢打回来，欢迎一起开黑。',
+  '最近在把学到的东西拆成小卡片，每天推进一点点就算赚到。',
+  '想到顺手的小需求就拿工具搭个原型，边学边改挺有意思的。',
+  '下班喜欢慢慢走一段路，专门收集天色刚暗下来的那十分钟。',
+]
+
 /** 每个 store 当前的演示帖登记；换城市先清旧的，同城重复调用不重建 */
 const registry = new WeakMap<DemoStore, DemoPostsResult>()
 
@@ -621,12 +637,16 @@ export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = de
   registry.set(store, result)
 
   const names = rng.shuffle(NAME_ADJECTIVES.flatMap((adj) => NAME_ANIMALS.map((animal) => `${adj}的${animal}`)))
-  const visitors: SeedVisitorInput[] = visitorIds.map((id, i) => ({
-    id,
-    name: names[i] ?? '散步的企鹅',
-    avatarSeed: `${id}-${Math.floor(rng.next() * 0xffffffff).toString(36)}`,
-    isDemo: true,
-  }))
+  const visitors: SeedVisitorInput[] = visitorIds.map((id, i) => {
+    const bio = i < AUTHOR_COUNT ? DEMO_AUTHOR_BIOS[i] : undefined
+    return {
+      id,
+      name: names[i] ?? '散步的企鹅',
+      avatarSeed: `${id}-${Math.floor(rng.next() * 0xffffffff).toString(36)}`,
+      isDemo: true,
+      ...(bio !== undefined ? { bio } : {}),
+    }
+  })
   const seeded = store.seed({ visitors })
   // 时间基准对齐到整小时：同一小时内（含刷新、换城市再换回）重建出的帖子与评论时间完全相同，
   // 本人已恢复的评论与回复不会因重建而排到被回复的那条之前。显式传入 now 时原样使用。

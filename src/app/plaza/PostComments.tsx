@@ -1,7 +1,9 @@
 import { memo, useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { Link } from 'react-router-dom'
 import { CloudOff, MessageSquare, MoreHorizontal } from 'lucide-react'
 import { clsx as cx } from 'clsx'
-import type { CommentView } from '@/data'
+import type { CommentView, SocialRelation } from '@/data'
+import { userProfilePath } from '@/app/profile/profilePath'
 import {
   COMMENTS_TITLE_ID,
   canExpand,
@@ -13,6 +15,7 @@ import {
 import { Button } from '@/components/Button'
 import { DemoBadge, QuietTag } from '@/components/DemoBadge'
 import { formatActivityAgo, formatRecordTime } from '@/components/format'
+import { RelationBadges } from '@/components/RelationBadges'
 import { useMinuteNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
@@ -60,6 +63,7 @@ function CommentRow({
   handlers,
   fresh,
   postAuthorId,
+  authorRelation,
 }: {
   comment: CommentView
   reply: boolean
@@ -67,6 +71,8 @@ function CommentRow({
   handlers: CommentHandlers
   /** 帖子作者：他的评论与回复带「作者」小标（前端比较，不改契约） */
   postAuthorId: string
+  /** 当前查看者与该条评论作者的双层关系 */
+  authorRelation?: SocialRelation
   /** 刚发出的那一条：挂上时淡入（state-in）；加载更多、展开出来的不播，免得一屏一起动 */
   fresh: boolean
 }) {
@@ -109,8 +115,20 @@ function CommentRow({
     >
       <VisitorAvatar seed={comment.author.avatarSeed} avatarUrl={comment.author.avatarUrl} size={reply ? 20 : 32} />
       <div className="min-w-0 flex-1">
-        <p className={cx('flex min-w-0 items-center gap-2 text-xs text-text-secondary', reply && 'min-h-5')}>
-          <span className="min-w-0 truncate font-medium">{comment.author.name}</span>
+        <p className={cx('flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-text-secondary', reply && 'min-h-5')}>
+          <Link
+            to={userProfilePath(comment.author)}
+            data-testid="comment-author-link"
+            className={cx(
+              'focus-ring relative inline-flex min-w-[3.5em] max-w-full items-center rounded-sm font-medium hover:text-text',
+              "after:absolute after:inset-x-0 after:-inset-y-3 after:content-['']",
+            )}
+          >
+            <span className="block truncate">{comment.author.name}</span>
+          </Link>
+          {authorRelation && (authorRelation.isBuddy || authorRelation.isMutual) ? (
+            <RelationBadges isBuddy={authorRelation.isBuddy} isMutual={authorRelation.isMutual} />
+          ) : null}
           {tag ? (
             <QuietTag testId={comment.isMine ? 'comment-tag-mine' : 'comment-tag-author'}>
               <span className="sr-only">（</span>
@@ -212,12 +230,14 @@ const ThreadItem = memo(function ThreadItem({
   onExpand,
   freshId,
   postAuthorId,
+  relations,
 }: {
   thread: ThreadState
   handlers: CommentHandlers
   onExpand: (topId: string) => void
   freshId: string | null
   postAuthorId: string
+  relations?: ReadonlyMap<string, SocialRelation>
 }) {
   const replies = [...thread.replies, ...thread.added]
   const remaining = remainingOf(thread)
@@ -231,6 +251,7 @@ const ThreadItem = memo(function ThreadItem({
         handlers={handlers}
         fresh={thread.comment.id === freshId}
         postAuthorId={postAuthorId}
+        authorRelation={relations?.get(thread.comment.author.id)}
       />
       {replies.length > 0 || expandable ? (
         <div className="pl-11">
@@ -244,6 +265,7 @@ const ThreadItem = memo(function ThreadItem({
                   handlers={handlers}
                   fresh={reply.id === freshId}
                   postAuthorId={postAuthorId}
+                  authorRelation={relations?.get(reply.author.id)}
                 />
               ))}
             </ul>
@@ -315,6 +337,8 @@ export interface PostCommentsProps {
   listRef?: Ref<HTMLDivElement>
   /** 帖子作者的访客 id：评论里标「作者」 */
   postAuthorId: string
+  /** 评论与回复作者的双层关系映射 */
+  relations?: ReadonlyMap<string, SocialRelation>
   /** rail：区头右侧只对键盘可见的「写评论」，直接跳到底部输入框（不用 Tab 过整个列表） */
   onSkipToComposer?: () => void
 }
@@ -338,6 +362,7 @@ export function PostComments({
   headingRef,
   listRef,
   postAuthorId,
+  relations,
   onSkipToComposer,
 }: PostCommentsProps) {
   const rail = layout === 'rail'
@@ -397,6 +422,7 @@ export function PostComments({
               handlers={handlers}
               onExpand={onExpand}
               postAuthorId={postAuthorId}
+              relations={relations}
               // 只把与这一组有关的 id 传下去：别的组 memo 不失效
               freshId={freshId && (thread.comment.id === freshId || [...thread.replies, ...thread.added].some((r) => r.id === freshId)) ? freshId : null}
             />

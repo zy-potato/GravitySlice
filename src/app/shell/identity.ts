@@ -2,7 +2,9 @@ import {
   DataError,
   data,
   exportLocalAccounts,
+  exportLocalFollows,
   restoreLocalAccounts,
+  restoreLocalFollows,
   type AccountView,
 } from '@/data'
 import { newId, newVisitorKey } from '@/lib/id'
@@ -49,8 +51,41 @@ export function bootstrapLocalAccounts(): void {
   if (getDataMode() === 'site' || accountsBootstrapped) return
   accountsBootstrapped = true
   const stored = storage.getAccounts()
+  const nowMs = Date.now()
+  const currentVisitorId = storage.getVisitorId()
+  const canRestoreCurrent = currentVisitorId !== null && storage.getProfile() !== null
+  const expiredAccounts = stored.filter(
+    (acc) =>
+      acc.status === 'pending_deletion' &&
+      typeof acc.deletionScheduledAt === 'string' &&
+      Date.parse(acc.deletionScheduledAt) <= nowMs &&
+      (!canRestoreCurrent || acc.id !== currentVisitorId),
+  )
+
   if (stored.length > 0) {
     restoreLocalAccounts(stored)
+  }
+
+  const expiredIds = new Set(expiredAccounts.map((acc) => acc.id))
+  if (expiredAccounts.length > 0) {
+    for (const expired of expiredAccounts) {
+      if (expired.avatarUrl) void deleteAvatarMedia(expired.avatarUrl)
+      void purgeDeletedVisitorLocalData(expired.id)
+      if (storage.getVisitorId() === expired.id) {
+        storage.clearIdentity()
+      }
+    }
+    storage.setAccounts(exportLocalAccounts())
+  }
+
+  const storedFollows = storage.getFollows()
+  const activeFollows =
+    expiredIds.size > 0
+      ? storedFollows.filter((rec) => !expiredIds.has(rec.followerId) && !expiredIds.has(rec.followeeId))
+      : storedFollows
+  restoreLocalFollows(activeFollows)
+  if (expiredIds.size > 0) {
+    storage.setFollows(exportLocalFollows())
   }
 }
 
@@ -106,6 +141,15 @@ export function persistLocalAccounts(activeAccount?: AccountView | null): void {
 }
 
 /**
+ * 关注/取关/拉黑/注销/迁移后同步落盘 gs.follows（仅 local / fallback 模式，DATA §33.4）。
+ */
+export function persistLocalFollows(): void {
+  if (getDataMode() === 'site') return
+  bootstrapLocalAccounts()
+  storage.setFollows(exportLocalFollows())
+}
+
+/**
  * 清理已完成 7 天永久注销的账号在本机的全部痕迹（保留其余未注销的 gs.accounts 记录）。
  */
 export function cleanupCompletedAccountDeletion(visitorId: string, oldAvatarUrl?: string | null): void {
@@ -118,6 +162,7 @@ export function cleanupCompletedAccountDeletion(visitorId: string, oldAvatarUrl?
   }
   if (getDataMode() !== 'site') {
     storage.setAccounts(exportLocalAccounts())
+    persistLocalFollows()
   }
 }
 

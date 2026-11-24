@@ -24,6 +24,7 @@ import {
 import { RECENT_PLACES_MAX, storage } from '@/app/storage'
 import { Welcome } from '@/app/home/Welcome'
 import { migrateLocalVisitorData, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import { resetPlazaSession } from '@/app/plaza/plazaSession'
 import { originFromPlace, restoreOrigin, useOrigin } from '@/app/nearby/useOrigin'
 import { AppShell } from '@/app/shell/AppShell'
 import { ComposeDrawer } from '@/app/shell/ComposeDrawer'
@@ -36,6 +37,7 @@ import {
   logoutCurrentIdentity,
   meFromAccount,
   persistLocalAccounts,
+  persistLocalFollows,
   readReturningVisitor,
   renameVisitor,
   restoreVisitor,
@@ -142,6 +144,7 @@ export function AppRoot() {
         if (phaseKind.current === 'welcome') return
         if (storage.getVisitorId() === activeId.current) storage.clearIdentity()
         retireIdentity()
+        resetPlazaSession()
         identityRenewed.current = true
         phaseKind.current = 'welcome'
         toast.dismiss()
@@ -236,8 +239,15 @@ export function AppRoot() {
   )
 
   const [blockTick, setBlockTick] = useState(0)
+  const [socialTick, setSocialTick] = useState(0)
+  const notifySocialChanged = useCallback(() => {
+    setSocialTick((tick) => tick + 1)
+  }, [])
   const notifyBlocked = useCallback(() => {
     setBlockTick((tick) => tick + 1)
+    setSocialTick((tick) => tick + 1)
+    resetPlazaSession({ keepFilters: true })
+    persistLocalFollows()
     void refreshMeetRooms()
     void refreshMySignals()
   }, [refreshMeetRooms, refreshMySignals])
@@ -254,6 +264,7 @@ export function AppRoot() {
     if (!latest) {
       cleanupCompletedAccountDeletion(visitorId)
       retireIdentity()
+      resetPlazaSession()
       toast.dismiss()
       setComposeOpen(false)
       setPickerOpen(false)
@@ -269,9 +280,14 @@ export function AppRoot() {
       if (result.migratedFromVisitorId && result.migratedFromVisitorId !== result.account.id) {
         await migrateLocalVisitorData(result.migratedFromVisitorId, result.account.id)
       }
+      if (result.account.id !== visitorId) {
+        resetPlazaSession()
+      }
       const nextMe = activateAccountSession(result.account)
+      persistLocalFollows()
       setPhase({ kind: 'entered', me: nextMe, account: result.account, fromWelcome: false })
       setBlockTick((tick) => tick + 1)
+      setSocialTick((tick) => tick + 1)
       // 仅原地升级（visitorId 不变）时主动刷新；跨账号切换由 setPhase 变更 visitorId 触发对应 hook 重新加载，避免旧闭包 visitorId 污染缓存
       if (result.account.id === visitorId) {
         void refreshMySignals()
@@ -291,6 +307,7 @@ export function AppRoot() {
   const logoutAccount = useCallback(() => {
     logoutCurrentIdentity()
     retireIdentity()
+    resetPlazaSession()
     toast.dismiss()
     setComposeOpen(false)
     setPickerOpen(false)
@@ -347,6 +364,8 @@ export function AppRoot() {
             findMeetRoom,
             blockTick,
             notifyBlocked,
+            socialTick,
+            notifySocialChanged,
           }
         : null,
     [
@@ -382,6 +401,8 @@ export function AppRoot() {
       findMeetRoom,
       blockTick,
       notifyBlocked,
+      socialTick,
+      notifySocialChanged,
     ],
   )
 
@@ -424,6 +445,7 @@ export function AppRoot() {
   }
 
   function handleWelcomeAuthenticated(result: AuthenticateResult) {
+    resetPlazaSession()
     const nextMe = activateAccountSession(result.account)
     setWelcomeNotice(null)
     setPhase({ kind: 'entered', me: nextMe, account: result.account, fromWelcome: true })

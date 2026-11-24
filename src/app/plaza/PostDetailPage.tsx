@@ -7,11 +7,11 @@ import {
   useState,
 } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft, CloudOff, FileQuestion, MapPin } from 'lucide-react'
 import { toast } from 'sonner'
 import { clsx as cx } from 'clsx'
-import { DataError, data, type CommentView, type PostView } from '@/data'
+import { DataError, data, type CommentView, type PostView, type SocialRelation } from '@/data'
 import { useDataMode } from '@/app/dataMode'
 import { storage } from '@/app/storage'
 import { CommentComposer } from '@/app/plaza/CommentComposer'
@@ -32,11 +32,15 @@ import {
   spokenDuration,
   useDesktopLayout,
 } from '@/app/plaza/postLayout'
-import { demoPostCityOf, plazaSession, syncDemoPosts } from '@/app/plaza/plazaSession'
+import { demoPostCityOf, invalidateFollowingCache, plazaSession, syncDemoPosts } from '@/app/plaza/plazaSession'
 import { TextCover } from '@/app/plaza/TextCover'
 import { PostVideoPlayer } from '@/app/plaza/PostVideoPlayer'
 import { commentDomId, useComments } from '@/app/plaza/useComments'
 import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
+import { FollowPillButton } from '@/app/profile/FollowPillButton'
+import { userProfilePath } from '@/app/profile/profilePath'
+import { useSocialRelations } from '@/app/profile/useSocialRelations'
+import { persistLocalFollows } from '@/app/shell/identity'
 import { useRailSlot } from '@/app/shell/railSlot'
 import { SafetyDrawer, type SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { useShell } from '@/app/shell/ShellContext'
@@ -44,6 +48,7 @@ import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
 import { EmptyState } from '@/components/EmptyState'
 import { formatActivityAgo, formatRecordTime } from '@/components/format'
+import { RelationBadges } from '@/components/RelationBadges'
 import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
 import { useNow } from '@/components/useNow'
@@ -162,17 +167,25 @@ export function PostDetailPage() {
         >
           <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
         </button>
-        {post ? <VisitorAvatar seed={post.author.avatarSeed} avatarUrl={post.author.avatarUrl} size={32} /> : null}
-        <h1 tabIndex={-1} className="min-w-0 truncate text-base font-semibold outline-none">
-          {post ? (
-            <>
-              {post.author.name}
-              <span className="sr-only">的帖子</span>
-            </>
-          ) : (
-            '帖子'
-          )}
-        </h1>
+        {post ? (
+          <h1 tabIndex={-1} className="min-w-0 outline-none">
+            <Link
+              to={userProfilePath(post.author)}
+              data-testid="post-author-link"
+              className="focus-ring inline-flex h-11 max-w-full min-w-0 items-center gap-2 rounded-card px-1 transition-transform duration-press ease-soft active:scale-[0.98]"
+            >
+              <VisitorAvatar seed={post.author.avatarSeed} avatarUrl={post.author.avatarUrl} size={32} />
+              <span className="min-w-0 truncate text-base font-semibold">
+                {post.author.name}
+                <span className="sr-only">的帖子</span>
+              </span>
+            </Link>
+          </h1>
+        ) : (
+          <h1 tabIndex={-1} className="min-w-0 truncate text-base font-semibold outline-none">
+            帖子
+          </h1>
+        )}
         {post?.isDemo ? <DemoBadge /> : null}
         {post ? <ConvertAction post={post} /> : null}
       </header>
@@ -255,9 +268,11 @@ function PostBody({
 }) {
   /** 自己的帖子只在本机（local / fallback）；site 模式帖子在站点上，别人打得开（DATA §29.2） */
   const onDevice = useDataMode() !== 'site'
-  const { visitorId } = useShell()
+  const { visitorId, blockTick, socialTick, notifySocialChanged } = useShell()
   const { toggleLike, toggleFavorite } = usePostToggles(visitorId, onPatch)
   const [safetyOpen, setSafetyOpen] = useState(false)
+  const [followBusy, setFollowBusy] = useState(false)
+  const [followOverride, setFollowOverride] = useState<{ tick: number; relation: SocialRelation } | null>(null)
   /** 剪贴板用不了时给出的地址，可手动复制 */
   const [manualUrl, setManualUrl] = useState<string | null>(null)
   const shareRef = useRef<HTMLButtonElement>(null)
@@ -284,6 +299,39 @@ function PostBody({
     [onPatch, postKey],
   )
   const comments = useComments(visitorId, post.id, onCount)
+  const relationTargetIds = useMemo(() => {
+    const ids = [post.author.id]
+    for (const thread of comments.threads) {
+      ids.push(thread.comment.author.id)
+      for (const reply of thread.replies) ids.push(reply.author.id)
+      for (const added of thread.added) ids.push(added.author.id)
+    }
+    return ids
+  }, [post.author.id, comments.threads])
+  const socialRelations = useSocialRelations(visitorId, relationTargetIds, socialTick + blockTick)
+  const authorRelation =
+    followOverride && followOverride.tick === socialTick + blockTick
+      ? followOverride.relation
+      : socialRelations.get(post.author.id)
+
+  async function toggleFollowAuthor() {
+    if (followBusy || post.isMine) return
+    setFollowBusy(true)
+    try {
+      const currentFollowing = authorRelation?.isFollowing ?? false
+      const result = currentFollowing
+        ? await data.unfollowUser(visitorId, post.author.id)
+        : await data.followUser(visitorId, post.author.id)
+      persistLocalFollows()
+      invalidateFollowingCache()
+      setFollowOverride({ tick: socialTick + blockTick + 1, relation: result.relation })
+      notifySocialChanged()
+    } catch (error) {
+      toast.error(reasonOf(error, '操作未成功，请稍后重试'), { id: 'post-author-follow' })
+    } finally {
+      setFollowBusy(false)
+    }
+  }
   const [draft, setDraft] = useState('')
   const [replyTo, setReplyTo] = useState<CommentView | null>(null)
   const [sending, setSending] = useState(false)
@@ -555,6 +603,7 @@ function PostBody({
       headingRef={headingRef}
       listRef={listRef}
       postAuthorId={post.author.id}
+      relations={socialRelations}
       onSkipToComposer={inRail ? () => textareaRef.current?.focus() : undefined}
       composer={inRail ? composer : undefined}
       entry={
@@ -640,6 +689,40 @@ function PostBody({
       </div>
 
       <div className="px-4 pt-4">
+        {!post.isMine ? (
+          <div
+            data-testid="post-author-bar"
+            className="mb-3 flex min-h-11 items-center gap-2.5 border-b border-line pb-3"
+          >
+            <Link
+              to={userProfilePath(post.author)}
+              className="focus-ring flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-card py-1 transition-transform duration-press ease-soft active:scale-[0.98]"
+            >
+              <VisitorAvatar seed={post.author.avatarSeed} avatarUrl={post.author.avatarUrl} size={32} />
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 truncate text-sm font-medium text-text">{post.author.name}</span>
+                  {authorRelation && (authorRelation.isBuddy || authorRelation.isMutual) ? (
+                    <RelationBadges isBuddy={authorRelation.isBuddy} isMutual={authorRelation.isMutual} />
+                  ) : null}
+                  {post.isDemo ? <DemoBadge quiet /> : null}
+                </span>
+                {post.author.sliceId ? (
+                  <span className="block truncate text-xs text-text-secondary tnum">
+                    引力号：{post.author.sliceId}
+                  </span>
+                ) : null}
+              </span>
+            </Link>
+            <FollowPillButton
+              testId="post-author-follow"
+              relation={authorRelation}
+              busy={followBusy}
+              targetName={post.author.name}
+              onClick={() => void toggleFollowAuthor()}
+            />
+          </div>
+        ) : null}
         {post.title ? (
           <h2 data-testid="post-title" className="text-lg font-semibold break-words text-pretty">
             {post.title}

@@ -19,6 +19,7 @@ export const ALLOWED_KEYS = [
   'gs.visitorKey',
   'gs.profile',
   'gs.accounts',
+  'gs.follows',
   'gs.origin',
   'gs.radius',
   'gs.slice',
@@ -229,6 +230,26 @@ export async function assertPrivacy(page: Page, precise: { latitude: number; lon
           expect(ident.maskedIdentifier, '邮箱须脱敏').toMatch(/^[^@\s]\*\*\*[^@\s]?@[^@\s]+\.[^@\s]+$/)
         }
       }
+    }
+  }
+  const followsRaw = ls['gs.follows']
+  if (followsRaw !== undefined) {
+    expect(followsRaw, 'gs.follows 含坐标字段').not.toMatch(
+      /"(lat|lng|latGrid|lngGrid|latitude|longitude|coordinate|coordinates|origin)":/,
+    )
+    expect(followsRaw, 'gs.follows 含明文凭证或验证码字段').not.toMatch(
+      /"(phone|email|identifier|identifierHash|rawIdentifier|code|demoCode|password|secret|token|visitorKey)":/,
+    )
+    const parsedFollows = JSON.parse(followsRaw) as unknown
+    expect(Array.isArray(parsedFollows), 'gs.follows 须为数组').toBe(true)
+    for (const rec of parsedFollows as Array<Record<string, unknown>>) {
+      expect(Object.keys(rec).sort(), 'gs.follows 记录只允许 3 键').toEqual(['createdAt', 'followeeId', 'followerId'])
+      expect(typeof rec.followerId).toBe('string')
+      expect(typeof rec.followeeId).toBe('string')
+      expect(rec.followerId).not.toBe(rec.followeeId)
+      expect(String(rec.followerId).startsWith('demo-')).toBe(false)
+      expect(typeof rec.createdAt).toBe('string')
+      expect(Number.isNaN(Date.parse(String(rec.createdAt)))).toBe(false)
     }
   }
   for (const value of Object.values(ls)) {

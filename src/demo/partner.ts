@@ -282,6 +282,13 @@ export function withDemoPartner(
     adminAssignSliceId: (...a) => api.adminAssignSliceId(...a),
     requestAccountDeletion: (...a) => api.requestAccountDeletion(...a),
     cancelAccountDeletion: (...a) => api.cancelAccountDeletion(...a),
+    getUserProfile: (...a) => api.getUserProfile(...a),
+    listUserPosts: (...a) => api.listUserPosts(...a),
+    followUser: (...a) => api.followUser(...a),
+    unfollowUser: (...a) => api.unfollowUser(...a),
+    listFollows: (...a) => api.listFollows(...a),
+    getSocialCounts: (...a) => api.getSocialCounts(...a),
+    getSocialRelations: (...a) => api.getSocialRelations(...a),
     disposeDemoPartner() {
       if (disposed) return
       cancelAll()

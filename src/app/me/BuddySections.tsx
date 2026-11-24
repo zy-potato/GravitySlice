@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { CloudOff, Handshake, MapPinCheck } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, type BuddyView, type MeetRoomView } from '@/data'
 import { buddiesOf, useBuddies } from '@/app/me/useBuddies'
+import { userProfilePath } from '@/app/profile/profilePath'
+import { useSocialRelations } from '@/app/profile/useSocialRelations'
 import { useShell } from '@/app/shell/ShellContext'
 import { roomsOf } from '@/app/shell/useMeetRooms'
 import { BuddyBadge } from '@/components/BuddyBadge'
@@ -11,6 +14,7 @@ import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
 import { formatMeetDay } from '@/components/format'
 import { InlineButton } from '@/components/InlineButton'
+import { MutualBadge } from '@/components/RelationBadges'
 import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
 import { useNow } from '@/components/useNow'
@@ -55,9 +59,11 @@ export function BuddySections() {
 }
 
 function BuddiesSection() {
-  const { visitorId, location, meetRooms, blockTick, refreshMeetRooms } = useShell()
+  const { visitorId, location, meetRooms, blockTick, socialTick, refreshMeetRooms } = useShell()
   const { state, refresh, remove } = useBuddies(visitorId, blockTick, location.origin?.point)
   const buddies = buddiesOf(state)
+  const buddyIds = useMemo(() => buddies.map((buddy) => buddy.peer.id), [buddies])
+  const relations = useSocialRelations(visitorId, buddyIds, socialTick + blockTick)
   const stats = useMemo(() => statsByPeer(metRooms(roomsOf(meetRooms))), [meetRooms])
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [retrying, setRetrying] = useState(false)
@@ -106,6 +112,7 @@ function BuddiesSection() {
             key={buddy.peer.id}
             buddy={buddy}
             stat={stats.get(buddy.peer.id) ?? null}
+            isMutual={relations.get(buddy.peer.id)?.isMutual ?? false}
             onRemove={() => removeBuddy(buddy)}
           />
         ))}
@@ -132,15 +139,16 @@ function BuddiesSection() {
 interface BuddyRowProps {
   buddy: BuddyView
   stat: MeetStat | null
+  isMutual?: boolean
   /** 解除：成功后这一行由列表移除；返回是否成功 */
   onRemove: () => Promise<boolean>
 }
 
 /**
- * 一位搭子：32px 头像 + 代号 +「演示」；第二行碰面次数与最近一次（切片图标 + 名称 · 哪天），
+ * 一位搭子：32px 头像 + 代号 +（兼互关时「互关」）+「演示」；第二行碰面次数与最近一次（切片图标 + 名称 · 哪天），
  * 房间列表里还没有碰面记录时写「哪天成为搭子」。右侧「解除」，点了原地展开二次确认（同「结束」信号的做法）。
  */
-function BuddyRow({ buddy, stat, onRemove }: BuddyRowProps) {
+function BuddyRow({ buddy, stat, isMutual = false, onRemove }: BuddyRowProps) {
   const now = useNow()
   const [confirming, setConfirming] = useState(false)
   const [removing, setRemoving] = useState(false)
@@ -170,34 +178,41 @@ function BuddyRow({ buddy, stat, onRemove }: BuddyRowProps) {
   return (
     <li className="px-4 py-3" data-testid="buddy-row" data-peer-id={peer.id}>
       <div className="flex min-h-11 items-center gap-3">
-        <VisitorAvatar seed={peer.avatarSeed} avatarUrl={peer.avatarUrl} size={32} />
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <p className="min-w-0 truncate text-sm font-medium">{peer.name}</p>
-            {buddy.isDemo ? <DemoBadge /> : null}
-          </div>
-          {stat ? (
-            // 每项自带前导「·」（.meta-item，同 SignalCard 元信息行）：整行左移 16px 并裁掉，折行后行首的分隔符不可见
-            <p
-              className="-ml-4 flex min-w-0 flex-wrap items-center text-xs text-text-secondary tnum [clip-path:inset(0_0_0_16px)]"
-              data-testid="buddy-stat"
-            >
-              <span className="meta-item whitespace-nowrap">碰面 {stat.count} 次</span>
-              <span className="sr-only">，</span>
-              <span className="meta-item inline-flex items-center gap-1 whitespace-nowrap">
-                最近
-                <SliceIcon slice={stat.latest.slice} size={16} />
-                {sliceMeta(stat.latest.slice).name}
+        <Link
+          to={userProfilePath(peer)}
+          data-testid="buddy-profile-link"
+          className="focus-ring flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-card text-left transition-transform duration-press ease-soft active:scale-[0.99]"
+        >
+          <VisitorAvatar seed={peer.avatarSeed} avatarUrl={peer.avatarUrl} size={32} />
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 truncate text-sm font-medium">{peer.name}</span>
+              {isMutual ? <MutualBadge /> : null}
+              {buddy.isDemo ? <DemoBadge /> : null}
+            </span>
+            {stat ? (
+              // 每项自带前导「·」（.meta-item，同 SignalCard 元信息行）：整行左移 16px 并裁掉，折行后行首的分隔符不可见
+              <span
+                className="-ml-4 flex min-w-0 flex-wrap items-center text-xs text-text-secondary tnum [clip-path:inset(0_0_0_16px)]"
+                data-testid="buddy-stat"
+              >
+                <span className="meta-item whitespace-nowrap">碰面 {stat.count} 次</span>
+                <span className="sr-only">，</span>
+                <span className="meta-item inline-flex items-center gap-1 whitespace-nowrap">
+                  最近
+                  <SliceIcon slice={stat.latest.slice} size={16} />
+                  {sliceMeta(stat.latest.slice).name}
+                </span>
+                <span className="sr-only">，</span>
+                <span className="meta-item whitespace-nowrap">{formatMeetDay(stat.latest.createdAt, now)}</span>
               </span>
-              <span className="sr-only">，</span>
-              <span className="meta-item whitespace-nowrap">{formatMeetDay(stat.latest.createdAt, now)}</span>
-            </p>
-          ) : (
-            <p className="text-xs text-text-secondary" data-testid="buddy-stat">
-              {formatMeetDay(buddy.since, now)}成为搭子
-            </p>
-          )}
-        </div>
+            ) : (
+              <span className="block text-xs text-text-secondary" data-testid="buddy-stat">
+                {formatMeetDay(buddy.since, now)}成为搭子
+              </span>
+            )}
+          </span>
+        </Link>
         {confirming ? null : (
           <InlineButton
             ref={removeRef}

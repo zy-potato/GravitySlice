@@ -1,10 +1,12 @@
 import {
   RADIUS_OPTIONS,
   SLICES,
+  STORED_FOLLOWS_MAX,
   type RadiusMeters,
   type SliceKey,
   type StoredAccountRecord,
   type StoredComments,
+  type StoredFollowRecord,
   type StoredLocalSession,
   type StoredPostConversion,
   type StoredPostMarks,
@@ -41,6 +43,7 @@ const KEYS = {
   visitorKey: 'gs.visitorKey',
   profile: 'gs.profile',
   accounts: 'gs.accounts',
+  follows: 'gs.follows',
   origin: 'gs.origin',
   radius: 'gs.radius',
   recentPlaces: 'gs.recentPlaces',
@@ -308,6 +311,28 @@ export const storage = {
       return
     }
     write(KEYS.accounts, records.slice(0, ACCOUNTS_MAX))
+  },
+
+  /**
+   * 本机关注关系（DATA §33.4）：仅含非演示发起方的关注记录（followerId, followeeId, createdAt），不含坐标或凭证。
+   * 逐条校验交由 restoreLocalFollows 处理；空数组时移除键。
+   */
+  getFollows(): StoredFollowRecord[] {
+    const value = read(KEYS.follows)
+    if (!Array.isArray(value)) return []
+    return value
+      .filter(
+        (item): item is StoredFollowRecord =>
+          typeof item === 'object' && item !== null && !Array.isArray(item),
+      )
+      .slice(0, STORED_FOLLOWS_MAX)
+  },
+  setFollows(records: readonly StoredFollowRecord[]) {
+    if (records.length === 0) {
+      remove(KEYS.follows)
+      return
+    }
+    write(KEYS.follows, records.slice(0, STORED_FOLLOWS_MAX))
   },
 
   /** 清理单个访客在本机的附表缓存（游客合并登录或账号彻底注销后调用，DATA §32.5） */

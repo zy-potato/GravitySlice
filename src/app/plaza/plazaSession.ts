@@ -1,4 +1,4 @@
-import type { PostView, SliceKey } from '@/data'
+import type { PlazaFeedTab, PostView, SliceKey } from '@/data'
 import { clearDemoPosts, ensureDemoPosts } from '@/demo'
 import { snapToGrid } from '@/lib/grid'
 import { nearestCity } from '@/lib/places'
@@ -10,6 +10,7 @@ import { nearestCity } from '@/lib/places'
 export type PostSort = 'latest' | 'hot'
 
 export interface PlazaFilters {
+  tab: PlazaFeedTab
   /** null = 全部城市 */
   cityId: string | null
   /** null = 全部话题 */
@@ -21,7 +22,7 @@ export const plazaSession: {
   filters: PlazaFilters | null
   /** 用户自己改过城市：之后原点变了也不再跟着改 */
   cityTouched: boolean
-  lastList: { key: string; items: PostView[] } | null
+  lastList: { key: string; tab: PlazaFeedTab; items: PostView[] } | null
   /** 点进详情的那张卡片与当时的滚动位置；回到列表用掉即清 */
   returnTo: { postId: string; scrollY: number } | null
 } = {
@@ -31,8 +32,27 @@ export const plazaSession: {
   returnTo: null,
 }
 
-export function listKey(filters: PlazaFilters, demoHidden: boolean): string {
-  return `${filters.cityId ?? '*'}|${filters.slice ?? '*'}|${filters.sort}|${demoHidden ? 'nodemo' : 'demo'}`
+export function listKey(filters: PlazaFilters, demoHidden: boolean, visitorId: string): string {
+  const cityKey = filters.tab === 'local' ? (filters.cityId ?? '*') : '-'
+  const sortKey = filters.tab === 'local' ? filters.sort : 'auto'
+  return `${visitorId}|${filters.tab}|${cityKey}|${filters.slice ?? '*'}|${sortKey}|${demoHidden ? 'nodemo' : 'demo'}`
+}
+
+/** 退出登录、切换账号、注销完成、身份失效或拉黑时清理广场会话缓存（CODE P1-1） */
+export function resetPlazaSession(options?: { keepFilters?: boolean }): void {
+  plazaSession.lastList = null
+  plazaSession.returnTo = null
+  if (!options?.keepFilters) {
+    plazaSession.filters = null
+    plazaSession.cityTouched = false
+  }
+}
+
+/** 关注关系变更时仅使「关注流」列表缓存失效 */
+export function invalidateFollowingCache(): void {
+  if (plazaSession.lastList?.tab === 'following') {
+    plazaSession.lastList = null
+  }
 }
 
 /**

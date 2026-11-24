@@ -1,6 +1,6 @@
 import { snapToGrid } from '@/lib/grid'
 import { isAvatarSeed } from '@/lib/id'
-import { inspectSliceId } from '@/lib/sliceId'
+import { inspectSliceId, isValidSliceId, normalizeSliceId } from '@/lib/sliceId'
 import type { DataApi } from './api'
 import {
   DataError,
@@ -35,6 +35,7 @@ import {
   type StoredPostMarks,
   type ResponseView,
   type SignalView,
+  type UserProfileView,
   type Visitor,
   type VisitorPublic,
 } from './store'
@@ -711,16 +712,18 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     },
 
     async listPosts(viewerId, query = {}) {
+      if (query.tab === 'following') return { items: [], nextCursor: null }
       const sort = query.sort ?? 'latest'
       const cursor = query.cursor ?? null
-      const body = { cityId: query.cityId ?? null, slice: query.slice ?? null, sort, cursor }
+      const cityId = query.tab === 'discover' ? null : (query.cityId ?? null)
+      const body = { cityId, slice: query.slice ?? null, sort, cursor }
       // 演示帖只出现在第一页：与站点第一页按同一排序合并；之后的页只有站点帖，游标用站点的
       const [page, demos] = await Promise.all([
         call<{ items: PostView[]; nextCursor: string | null }>('POST', '/posts/list', { as: viewerId, body }),
         cursor !== null
           ? Promise.resolve([] as PostView[])
           : ensureLocalAuthor(viewerId)
-              .then(() => demo.listPosts(viewerId, { ...query, cursor: null }))
+              .then(() => demo.listPosts(viewerId, { ...query, cityId, cursor: null }))
               .then((local) => local.items.filter((post) => post.isDemo))
               .catch((): PostView[] => []),
       ])
@@ -931,6 +934,55 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
 
     async cancelAccountDeletion() {
       return rejectSiteAccountWrite()
+    },
+
+    // ---- 个人主页与关注 / 粉丝 / 互关（DATA §33.5）：历史比赛版站点只读降级兼容
+    async getUserProfile(viewerId, handle): Promise<UserProfileView | null> {
+      const trimmed = typeof handle === 'string' ? handle.trim() : ''
+      if (!trimmed || isValidSliceId(normalizeSliceId(trimmed))) return null
+      const visitor = await api.getVisitor(trimmed)
+      if (!visitor) return null
+      return {
+        visitor: {
+          id: visitor.id,
+          name: visitor.name,
+          avatarSeed: visitor.avatarSeed,
+          isDemo: visitor.isDemo,
+        },
+        sliceId: null,
+        bio: '',
+        isRegistered: false,
+        isMe: visitor.id === viewerId,
+        isDemo: visitor.isDemo,
+        counts: { followingCount: 0, followerCount: 0, mutualCount: 0 },
+        relation: { isFollowing: false, isFollower: false, isMutual: false, isBuddy: false },
+        postCount: 0,
+        createdAt: visitor.createdAt,
+      }
+    },
+
+    async listUserPosts() {
+      return { items: [], nextCursor: null }
+    },
+
+    async followUser() {
+      throw new DataError('当前站点模式暂未开放关注服务，请使用本机模式或等待独立后端接入', 'not_implemented')
+    },
+
+    async unfollowUser() {
+      throw new DataError('当前站点模式暂未开放关注服务，请使用本机模式或等待独立后端接入', 'not_implemented')
+    },
+
+    async listFollows() {
+      return { items: [], nextCursor: null, total: 0 }
+    },
+
+    async getSocialCounts() {
+      return { followingCount: 0, followerCount: 0, mutualCount: 0 }
+    },
+
+    async getSocialRelations() {
+      return {}
     },
   }
   return api

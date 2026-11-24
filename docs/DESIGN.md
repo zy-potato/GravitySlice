@@ -302,3 +302,30 @@ Tailwind v4 用 `@theme inline` 把语义变量映射成 `bg-bg`、`text-text-se
 ## 10. 自检与质量门禁
 
 `pnpm typecheck && pnpm lint` 通过；`npx impeccable detect src/app src/components src/styles`；Playwright 在 375 / 768 / 1024 / 1280 / 1440 五种宽度、浅色与深色下截图核对（见 reports/screens-*）。对比度抽查：文字/底 ≥ 4.5:1，大字 ≥ 3:1，强调色按 §1.2 表执行。
+
+## 11. V1.1-1 个人主页、关注列表与双层关系标识
+
+### 11.1 路由布局与导航保留
+
+- **个人主页 `/u/:sliceId`**（`src/app/profile/UserProfilePage.tsx`）与 **关注 / 粉丝 / 互关列表 `/u/:sliceId/follows`、`/me/follows`**（`src/app/profile/FollowListPage.tsx`）均保留底部标签栏 / 侧栏 / 桌面右栏，不使用 `bare` 收起模式；`/me/follows` 延续「我的」高亮。
+- 吸顶实底页头（高 56、`border-b border-line bg-bg`）：左侧 44px 返回键（有站内历史 `navigate(-1)`，直开链接回广场或个人主页）、`h1`（`tabIndex=-1` 接换页焦点）、非本人主页右侧 44px「更多」（打开 `SafetyDrawer` `kind: 'visitor'`）。
+- **宽屏轻提示顶距**：`AppToaster` 的 `WIDE_TOP_BY_PAGE` 同步纳入 `/u/:sliceId/follows` 与 `/me/follows`（`112px`，避开 56px 页头及吸顶下方的 `follows-tabs`）与 `/u/:sliceId`（`88px`，置后匹配），避免提示压住 56px 吸顶页头或关系列表标签条。
+- **隐私与拉黑不可见态**：不存在、已注销或存在双向拉黑时统一展示中性 `EmptyState`（「暂时看不到这个主页 / 列表」），**严禁出现「拉黑」字样**；个人主页及全站任何页面**严禁出现陌生人私信按钮或坐标字段**。
+
+### 11.2 三项计数规范
+
+- 个人主页名片区与「我的」页 `IdentityCard` 均在简介下方提供等宽 3 格社交计数栏（最小高 44、`divide-x divide-line`、`tnum`）：**关注** / **粉丝** / **互关**，整格可点跳转对应 Tab（`?tab=following|followers|mutual`）。
+- 本人无 `sliceId` 时从「我的」页跳 `/me/follows?tab=...`，有 `sliceId` 时 `/u/:sliceId` 自动规范化为大写引力号路径。
+
+### 11.3 双层关系徽章层级（线上「互关」与线下「搭子」严格分层）
+
+- **`MutualBadge`**（`src/components/RelationBadges.tsx`）：20 高胶囊（与 `DemoBadge` 同高）、`1px` `--line-strong` 描边、`text-xs` 次级文字色、文案「互关」（`data-testid="mutual-badge"`）。
+- **`RelationBadges`**：先渲染线下高信任实底 `BuddyBadge`（「搭子」），再渲染线上描边 `MutualBadge`（「互关」）；两者兼有时并排展示，绝不混淆概念。
+- 同步出现在：个人主页名片、关注/粉丝/互关列表行（作者名与徽章行 `flex-wrap`、名称 `min-w-[3.5em]`，极窄列下自动折行保持可读）、广场帖子卡片独立紧凑关系行（位于正文下方、底部作者行之上，`grid` 下贴合 `mt-auto` 随底行底边对齐，确保 375px 双列下作者底行纯净为 `20px 头像 + 作者代号(truncate) + 同感按钮`，互不遮挡与溢入热区）、帖子详情作者条（`<Link>` `min-h-11` 热区）、评论区作者行（「我 / 作者」`QuietTag` 之前，`comment-author-link` 使用 `after:-inset-y-3` 扩至 ≥44px 热区且不设 `overflow-hidden` 裁切伪元素）以及「我的 → 搭子」行。
+
+### 11.4 广场三流切换与中性关注按钮
+
+- **广场三流切换条**（`PlazaFilters`，`role="tablist"`，`data-testid="plaza-feed-tabs"`，关联 `aria-controls="plaza-feed-panel"` 与列表区 `role="tabpanel"`）：`发现` / `同城`（默认）/ `关注`，沿用中性滑块胶囊（`bg-subtle` 底 + `bg-surface` 1px `--line-strong` 滑块，不占强调色），支持 `ArrowLeft`/`ArrowRight`/`Home`/`End` 键盘切换。仅「同城」显示城市下拉与「最新 / 最热」切换；「发现」走衰减综合热度混合流，「关注」按时间线展示已关注作者帖子，两者均保留话题芯片。
+- **中性关注按钮设计**（遵循 §1.2「全站唯一强调色不稀释」）：
+  - **个人主页**（单一焦点操作）：未关注时使用 `Button variant="primary"`（「关注」/「回关」），已关注时转为 `variant="secondary"`（「已关注」/「互相关注」），下方对互关/搭子展示一行克制双层关系说明。
+  - **关注列表行与帖子详情作者条**（`FollowPillButton`）：未关注采用高对比中性实底胶囊（`bg-text text-bg`，「关注」/「回关」），已关注采用 `--subtle` 次级文字胶囊（「已关注」/「互相关注」），视觉 32px 高、伪元素扩至 44px 热区；不铺满屏信号橙，确保全局主按钮「发起」与详情页「转成信号」保持唯一强调焦点。

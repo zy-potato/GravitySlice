@@ -34,7 +34,8 @@ const MOBILE_DETAIL_TOP = 68
 const WIDE_TOP = 16
 const WIDE_TOP_BY_PAGE: readonly (readonly [RegExp, number])[] = [
   [/^\/plaza\/?$/, 72],
-  [/^\/(plaza|meet)\/[^/]+/, 88],
+  [/^\/(?:u\/[^/]+\/follows|me\/follows)/, 112],
+  [/^\/(plaza|meet|u)\/[^/]+/, 88],
   [/^\/me\/(liked|favorites)/, 88],
 ]
 

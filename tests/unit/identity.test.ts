@@ -10,7 +10,7 @@ import { isAvatarSeed, isVisitorId, isVisitorKey, newAvatarSeed, newId, newVisit
 describe('createLocalApi', () => {
   const T0 = Date.UTC(2026, 10, 9, 4, 0, 0)
 
-  it('对象上没有 seed / prune，其余 48 个方法都在', () => {
+  it('对象上没有 seed / prune，其余 55 个方法都在', () => {
     const api = createLocalApi(createMemoryStore({ now: () => T0 })) as unknown as Record<string, unknown>
     expect('seed' in api).toBe(false)
     expect('prune' in api).toBe(false)
@@ -27,6 +27,8 @@ describe('createLocalApi', () => {
         'bindIdentity', 'verifyOldIdentityForRebind', 'rebindIdentity', 'unbindIdentity',
         'updateProfile', 'checkSliceIdAvailability', 'adminAssignSliceId',
         'requestAccountDeletion', 'cancelAccountDeletion',
+        'getUserProfile', 'listUserPosts', 'followUser', 'unfollowUser',
+        'listFollows', 'getSocialCounts', 'getSocialRelations',
       ].sort(),
     )
     for (const fn of Object.values(api)) expect(typeof fn).toBe('function')
@@ -77,6 +79,8 @@ describe('createLocalApi', () => {
       'bindIdentity', 'verifyOldIdentityForRebind', 'rebindIdentity', 'unbindIdentity',
       'updateProfile', 'checkSliceIdAvailability', 'adminAssignSliceId',
       'requestAccountDeletion', 'cancelAccountDeletion',
+      'getUserProfile', 'listUserPosts', 'followUser', 'unfollowUser',
+      'listFollows', 'getSocialCounts', 'getSocialRelations',
     ] as const
     for (const name of names) {
       const spy = vi.spyOn(store, name as 'getVisitor').mockReturnValue(`ret-${name}` as never)

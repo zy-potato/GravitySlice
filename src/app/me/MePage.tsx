@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { AlertCircle, ChevronRight, CloudOff, Copy, Heart, Radar, Star, type LucideIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
-import { DataError, MAX_ACTIVE_SIGNALS, data, type AccountView, type PostMarkKind, type SignalView } from '@/data'
+import { DataError, MAX_ACTIVE_SIGNALS, data, type AccountView, type PostMarkKind, type SignalView, type SocialCounts } from '@/data'
 import { AccountSecuritySection } from '@/app/me/AccountSecuritySection'
 import { AdminSliceIdSheet } from '@/app/me/AdminSliceIdSheet'
 import { AuthDrawer, type AuthDrawerTarget } from '@/app/me/AuthDrawer'
@@ -11,9 +11,9 @@ import { BuddySections } from '@/app/me/BuddySections'
 import { DeleteAccountSheet } from '@/app/me/DeleteAccountSheet'
 import type { MarkedRouteState } from '@/app/me/MarkedPostsPage'
 import { ProfileEditSheet } from '@/app/me/ProfileEditSheet'
-import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
-import { demoPostCityOf, syncDemoPosts } from '@/app/plaza/plazaSession'
-import { storage } from '@/app/storage'
+import { demoPostCityOf } from '@/app/plaza/plazaSession'
+import { prepareLocalSocialData } from '@/app/profile/profileHelpers'
+import { copyText, userProfilePath } from '@/app/profile/profilePath'
 import { useShell } from '@/app/shell/ShellContext'
 import { SignalResponders } from '@/app/shell/SignalResponders'
 import { responseSummary, responsesFor } from '@/app/shell/useResponses'
@@ -40,33 +40,8 @@ function formatScheduledDeletion(iso: string | null): string {
   return `${month}月${day}日 ${hh}:${mm}`
 }
 
-async function copyText(text: string): Promise<boolean> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text)
-      return true
-    } catch {
-      // 回退到选区复制
-    }
-  }
-  try {
-    const el = document.createElement('textarea')
-    el.value = text
-    el.setAttribute('readonly', '')
-    el.style.position = 'fixed'
-    el.style.opacity = '0'
-    document.body.appendChild(el)
-    el.select()
-    const ok = document.execCommand('copy')
-    document.body.removeChild(el)
-    return ok
-  } catch {
-    return false
-  }
-}
-
 /**
- * 我的（`/me`）：注销冷静期横幅（若有）→ 个人名片卡（头像、昵称、不可改引力号、简介、升级引导、编辑资料）
+ * 我的（`/me`）：注销冷静期横幅（若有）→ 个人名片卡（头像、昵称、不可改引力号、简介、三项社交计数、主页入口、升级引导、编辑资料）
  * → 广场同感/收藏 → 我发起的信号 → 搭子 → 碰面记录 → 账号与安全。
  */
 export function MePage() {
@@ -74,13 +49,23 @@ export function MePage() {
     visitorId,
     me,
     account,
+    location,
     refreshAccount,
     applyAccount,
     switchAccountSession,
     logoutAccount,
     refreshMySignals,
+    socialTick,
+    blockTick,
   } = useShell()
 
+  const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
+  const originPoint = location.origin?.point ?? null
+  const [socialCounts, setSocialCounts] = useState<SocialCounts>({
+    followingCount: 0,
+    followerCount: 0,
+    mutualCount: 0,
+  })
   const [profileOpen, setProfileOpen] = useState(false)
   const [authTarget, setAuthTarget] = useState<AuthDrawerTarget | null>(null)
   const [authOpen, setAuthOpen] = useState(false)
@@ -93,6 +78,22 @@ export function MePage() {
   useEffect(() => {
     void refreshAccount().catch(() => undefined)
   }, [refreshAccount])
+
+  // 同步当前账号的关注 / 粉丝 / 互关三项计数（DATA §33.3）
+  useEffect(() => {
+    let alive = true
+    prepareLocalSocialData(visitorId, originPoint, demoCityId)
+      .then(() => data.getSocialCounts(visitorId))
+      .then(
+        (counts) => {
+          if (alive) setSocialCounts(counts)
+        },
+        () => undefined,
+      )
+    return () => {
+      alive = false
+    }
+  }, [visitorId, demoCityId, originPoint, socialTick, blockTick])
 
   function openAuth(target: AuthDrawerTarget) {
     setAuthTarget(target)
@@ -113,7 +114,9 @@ export function MePage() {
         ) : null}
 
         <IdentityCard
+          visitorId={visitorId}
           account={account}
+          socialCounts={socialCounts}
           pendingReservedSliceId={pendingReservedSliceId}
           onEditProfile={() => setProfileOpen(true)}
           onUpgrade={() => openAuth({ mode: 'upgrade' })}
@@ -249,13 +252,17 @@ function DeletionCoolingBanner({
 }
 
 function IdentityCard({
+  visitorId,
   account,
+  socialCounts,
   pendingReservedSliceId,
   onEditProfile,
   onUpgrade,
   onLogin,
 }: {
+  visitorId: string
   account: AccountView | null
+  socialCounts: SocialCounts
   pendingReservedSliceId: string | null
   onEditProfile: () => void
   onUpgrade: () => void
@@ -335,6 +342,33 @@ function IdentityCard({
         </div>
       </div>
 
+      <div className="grid grid-cols-3 divide-x divide-line border-t border-line">
+        <Link
+          to="/me/follows?tab=following"
+          data-testid="me-count-following"
+          className="focus-ring-inset flex min-h-11 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
+        >
+          <span className="text-base font-semibold text-text tnum">{socialCounts.followingCount}</span>
+          <span className="text-xs text-text-secondary">关注</span>
+        </Link>
+        <Link
+          to="/me/follows?tab=followers"
+          data-testid="me-count-followers"
+          className="focus-ring-inset flex min-h-11 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
+        >
+          <span className="text-base font-semibold text-text tnum">{socialCounts.followerCount}</span>
+          <span className="text-xs text-text-secondary">粉丝</span>
+        </Link>
+        <Link
+          to="/me/follows?tab=mutual"
+          data-testid="me-count-mutual"
+          className="focus-ring-inset flex min-h-11 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
+        >
+          <span className="text-base font-semibold text-text tnum">{socialCounts.mutualCount}</span>
+          <span className="text-xs text-text-secondary">互关</span>
+        </Link>
+      </div>
+
       {!isRegistered ? (
         <div className="border-t border-line px-4 py-3.5">
           <p className="text-sm font-medium">升级正式账号，领取专属引力号</p>
@@ -368,6 +402,18 @@ function IdentityCard({
       ) : null}
 
       <div className="border-t border-line">
+        <Link
+          to={userProfilePath({ id: visitorId, sliceId: account?.sliceId })}
+          data-testid="me-open-profile"
+          className="focus-ring-inset flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left text-sm transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.99]"
+        >
+          <span className="flex-1">我的主页</span>
+          <span className="shrink-0 text-xs text-text-secondary">公开资料与帖子</span>
+          <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+        </Link>
+      </div>
+
+      <div className="border-t border-line">
         <button
           type="button"
           data-testid="me-edit-profile"
@@ -389,17 +435,15 @@ const MARK_ENTRIES: readonly { kind: PostMarkKind; to: string; label: string; ic
 ]
 
 function PlazaMarksSection() {
-  const { visitorId, location } = useShell()
+  const { visitorId, location, blockTick } = useShell()
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
+  const originPoint = location.origin?.point ?? null
   const [counts, setCounts] = useState<Partial<Record<PostMarkKind, number>>>({})
 
   useEffect(() => {
     let alive = true
-    restoreLocalPostsOnce(visitorId)
-      .then(() => {
-        syncDemoPosts(demoCityId, storage.getDemoHidden())
-        return Promise.all([data.listMarkedPosts(visitorId, 'liked'), data.listMarkedPosts(visitorId, 'favorited')])
-      })
+    prepareLocalSocialData(visitorId, originPoint, demoCityId)
+      .then(() => Promise.all([data.listMarkedPosts(visitorId, 'liked'), data.listMarkedPosts(visitorId, 'favorited')]))
       .then(
         ([liked, favorited]) => {
           if (alive) setCounts({ liked: liked.length, favorited: favorited.length })
@@ -409,7 +453,7 @@ function PlazaMarksSection() {
     return () => {
       alive = false
     }
-  }, [visitorId, demoCityId])
+  }, [visitorId, originPoint, demoCityId, blockTick])
 
   return (
     <section aria-labelledby="me-plaza" className="mt-8">

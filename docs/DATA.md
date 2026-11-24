@@ -2177,3 +2177,139 @@ export interface AccountView {
   - `localPosts.ts` 的 `pruneOrphanImages()` 将当前本机账号引用中的 `avatar-*` 键纳入受保护集合，不被当作帖子孤儿图误删；更换头像或彻底注销时主动清理旧头像二进制。
 - **游客合并登录的本机存储归并**：
   - 当游客在 `authenticateWithCode` 中合并至已有正式账号（`migratedFromVisitorId !== null && migratedFromVisitorId !== account.id`）时，前端将 IndexedDB `POSTS` 表中 `visitorId === migratedFromVisitorId` 的帖子记录重绑至 `account.id`，并将合并后的标记、评论、转换与会话落盘至 `account.id` 名下后清除旧游客键。
+
+---
+
+## 33. V1.1-1 个人主页与关注 / 粉丝 / 互关契约（2026-11-24）
+
+> 范围：按路线 1 落地个人主页（`/u/:sliceId`）、关注 / 粉丝 / 互关三项计数与列表页、广场「发现 / 同城 / 关注」流、「互关（线上）」与「搭子（线下认证）」双层标识、拉黑全关系双向清零、以及 `gs.follows` 本机持久化（`V1.0-1` 起由独立后端通过同一组契约测试）。
+> **不做**：陌生人一键私信与互关/搭子轻私信（`V1.1-3`）；互动通知中心（`V1.1-2`）；黑名单查看与解除界面（`V1.0-3`）；隐私隐藏关注列表开关（后续版本按需补齐）。
+
+### 33.1 社交图谱与双层关系分层
+
+- **关注有向边**：`(followerId, followeeId, createdAt)`，不可自关注。
+- **三项计数模型（参考 TikTok）**：
+  - **关注量（`followingCount`）**：我关注的有效可见用户数；
+  - **粉丝量（`followerCount`）**：关注我的有效可见用户数；
+  - **互关量（`mutualCount`）**：双向均存在关注且有效可见的用户数。
+- **双层关系严格正交**：
+  - **互关（线上内容关系，`isMutual`）**：双向关注成立，解锁关注流优先看与轻标识，不代表线下碰过面；
+  - **搭子（线下高信任认证，`isBuddy`）**：由接头房间双方碰面并互点「下次还约」成立。**`removeBuddy` 不取消关注，`unfollowUser` 不解除搭子**。
+- **拉黑双向全关系清零**：
+  - `block(A, B)` 自动双向清除 `A→B` 关注、`B→A` 关注、互关、搭子与双方搭子意愿；
+  - 双方互不可见个人主页（`getUserProfile` 返回 `null`，**不泄露拉黑事实**）、互不可见公开帖子（`listUserPosts` 返回空页）、互不出现在任何关注/粉丝/互关列表中；
+  - 双方调用 `followUser` 均被拒绝：`DataError('暂时无法关注该用户', 'forbidden')`（中性文案，不暴露拉黑方向与原因）。
+
+### 33.2 类型、常量与红线守卫（`src/data/store.ts`）
+
+```ts
+export const FOLLOWS_PAGE_SIZE = 40
+export const FOLLOWS_LIMIT_MAX = 100
+export const FOLLOW_HOURLY_LIMIT = 60
+export const STORED_FOLLOWS_MAX = 1000
+
+export type FollowTab = 'following' | 'followers' | 'mutual'
+export type PlazaFeedTab = 'discover' | 'local' | 'following'
+
+export interface SocialCounts {
+  followingCount: number
+  followerCount: number
+  mutualCount: number
+}
+
+export interface SocialRelation {
+  isFollowing: boolean
+  isFollower: boolean
+  isMutual: boolean
+  isBuddy: boolean
+}
+
+export interface UserProfileView {
+  visitor: VisitorPublic
+  sliceId: string | null
+  bio: string
+  isRegistered: boolean
+  isMe: boolean
+  isDemo: boolean
+  counts: SocialCounts
+  relation: SocialRelation
+  postCount: number
+  createdAt: string
+}
+
+export interface FollowItemView {
+  user: VisitorPublic
+  bio: string
+  isRegistered: boolean
+  followedAt: string
+  relation: SocialRelation
+}
+
+export interface FollowPage {
+  items: FollowItemView[]
+  nextCursor: string | null
+  total: number
+}
+
+export interface FollowMutationResult {
+  targetVisitorId: string
+  relation: SocialRelation
+  viewerCounts: SocialCounts
+  targetCounts: SocialCounts
+}
+
+export interface StoredFollowRecord {
+  followerId: string
+  followeeId: string
+  createdAt: string
+}
+
+export interface SeedFollowInput {
+  followerId: string
+  followeeId: string
+  createdAt?: string
+}
+```
+
+- **`PostQuery` 兼容扩展**：新增可选字段 `tab?: PlazaFeedTab`（缺省 `'local'`，保持既有调用 100% 不变）。
+- **`SeedVisitorInput` 与 `SeedInput` 扩展**：`SeedVisitorInput` 新增可选 `bio?: string`（写入内部 `AccountState.bio`，**不挂载到 `VisitorPublic`**）；`SeedInput` 新增可选 `follows?: SeedFollowInput[]`。
+- **既有视图键集守卫**：`VisitorPublic`（游客/演示无自定义头像时保持 4 键）与 `PostView`（保持 19 键）结构不变；双层标识通过 `getSocialRelations` 批量获取。
+- **红线编译守卫**：`SocialCounts`、`SocialRelation`、`UserProfileView`、`FollowItemView`、`FollowPage`、`FollowMutationResult`、`StoredFollowRecord` 全部加入 `ViewsContainNoCoordinates`；`UserProfileView`、`FollowItemView`、`FollowPage`、`FollowMutationResult` 全部加入 `ViewsContainNoRawCredentials`。
+
+### 33.3 函数契约（7 个新增方法，同步进 `DataStore` / `DataApi` / `createLocalApi` / `data` / `withDemoPartner` / `site.ts`）
+
+| 函数 | 行为、校验、权限与排序 | 典型错误 `reason`（`code`） |
+| --- | --- | --- |
+| `getUserProfile(viewerId, handle)` | 先结算到期注销、校验 `viewerId` 存在（否则 `unauthorized`）。`handle` 去首尾空白：若匹配 `/^(XL\|GS)\d{8}$/i` 先转大写按 `sliceId` 查找，否则按 `visitorId` 查找（兼容演示访客与未升级游客）。目标不存在、已永久注销或与 `viewerId` 任一方向拉黑一律返回 `null`。`counts` 与 `listFollows` 同口径（排除已删除、当前不在内存或任一方向拉黑的账号，保证计数与列表长度恒等）；`postCount` 为对 `viewerId` 可见的公开帖子数 | `身份校验失败，请重新进入` (`unauthorized`) |
+| `listUserPosts(viewerId, targetVisitorId, options?)` | 校验 `viewerId`；目标不存在、被拉黑或 `limit` 外一律返回空页 `{ items: [], nextCursor: null }`；可见帖子按 `createdAt DESC, id ASC` 游标分页（默认 `POSTS_PAGE_SIZE = 60`、上限 `POSTS_PAGE_SIZE`） | `身份校验失败，请重新进入` (`unauthorized`) |
+| `followUser(viewerId, targetVisitorId)` | 校验 `viewerId`；若 `viewerId` 处于 `pending_deletion` 冷静期 → 拒绝；`targetVisitorId === viewerId` → 拒绝；目标不存在 → `not_found`；任一方向拉黑 → `forbidden`（中性文案）；已关注 → 幂等直接返回最新 `FollowMutationResult` 且**不占频控**；未关注 → 校验过去 1 小时新建关注数 `< FOLLOW_HOURLY_LIMIT (60)`，写入记录并返回最新关系与双方计数 | `账号正在注销冷静期，撤销注销后才能关注他人` (`forbidden`)、`不能关注自己` (`forbidden`)、`用户不存在` (`not_found`)、`暂时无法关注该用户` (`forbidden`)、`关注操作太频繁了，稍后再试` (`rate_limited`) |
+| `unfollowUser(viewerId, targetVisitorId)` | 校验 `viewerId`；`targetVisitorId === viewerId` → `forbidden`；删除单向关注边（不影响对方对自己的关注，也不解除搭子），幂等不频控，返回最新关系与双方计数（目标不存在或被拉黑时 `targetCounts` 返回全 0） | `不能对当前账号执行此操作` (`forbidden`) |
+| `listFollows(viewerId, targetVisitorId, tab, options?)` | 校验 `viewerId` 与 `tab`（`'following' \| 'followers' \| 'mutual'`，非法 `tab` 抛 `invalid_input`）；目标不存在或与 `viewerId` 任一方向拉黑返回 `{ items: [], nextCursor: null, total: 0 }`；列表**同时剔除**与 `viewerId` 或 `targetVisitorId` 任一方向拉黑及当前不在内存的对象，保证列表项数 `total` 与 `SocialCounts` 一致。排序：`followedAt DESC, userId ASC`（`mutual` 取双方较晚的关注时刻）；每项 `relation` 均以 **`viewerId` 视角**计算；默认 `FOLLOWS_PAGE_SIZE = 40`、上限 `FOLLOWS_LIMIT_MAX = 100` | `无效的列表类型` (`invalid_input`) |
+| `getSocialCounts(viewerId, targetVisitorId?)` | 快捷返回本人或目标的 `SocialCounts`；目标不存在或与 `viewerId` 拉黑返回全 0 | `身份校验失败，请重新进入` (`unauthorized`) |
+| `getSocialRelations(viewerId, targetVisitorIds)` | 校验 `viewerId`；将去重后的至多 `FOLLOWS_LIMIT_MAX (100)` 个非自/非空 `targetVisitorIds` 映射为 `Record<string, SocialRelation>`（被拉黑、不存在或自己均返回全 `false`），供广场、帖子详情与评论区批量渲染双层标识 | `身份校验失败，请重新进入` (`unauthorized`) |
+
+- **`listPosts(viewerId, query)` 新增 `tab` 规则**：
+  - `tab` 缺省或 `'local'`：保持现有行为（按 `cityId` / `slice` / `sort`）；
+  - `tab === 'discover'`：忽略 `cityId` 聚合全城，保留 `slice` 筛选；若显式传入 `sort: 'latest' | 'hot'` 则按对应规则排序，否则按衰减综合热度 $\text{score} = \frac{\text{likes} + \text{commentCount} \times 2 + \text{signalCount} \times 3 + 1}{(\text{ageHours} + 2)^{0.75}}$ 降序、再按 `createdAt DESC, id ASC` 排序；
+  - `tab === 'following'`：忽略 `cityId`，仅筛选 `viewerId` 已关注作者的可见帖子，保留 `slice` 筛选，按 `createdAt DESC, id ASC` 排序（传 `sort: 'hot'` 时按热序）。
+
+### 33.4 游客合并、注销清理、演示数据与本机持久化
+
+- **游客合并（`mergeGuestIntoAccount`）**：将游客的关注与粉丝关系无损迁移至目标正式账号（跳过迁移后指向自己的自关注、去重保留较早时间、拉黑优先过滤）。
+- **注销彻底清理（`purgeDeletedAccount`）**：永久清除已注销账号发起的关注、被关注记录与关注频控事件。
+- **演示清理保护（`prune`）**：清理演示访客时，保留真实访客（非演示）对固定 ID 演示用户的关注记录（同 `blocks` 的 `keeps` 规则）；计数与列表按当前内存中可见访客实时计算，确保计数与列表一致。
+- **本机持久化（`gs.follows`）**：
+  - `MemoryStoreFollows`：`exportFollows()` / `importFollows(records)`；`src/data/index.ts` 导出 `exportLocalFollows()` 与 `restoreLocalFollows(raw)`（截断上限并校验非自关注、ID 格式、严格 ISO 时间且不晚于未来 24h、总数 ≤ `STORED_FOLLOWS_MAX`）。
+  - `src/app/storage.ts` 新增 `gs.follows` 读写；仅存 `(followerId, followeeId, createdAt)`，绝不含坐标或敏感凭证。
+  - `local` 模式多账号同机切换：`localPosts.ts` 在恢复本机数据时同步恢复 `gs.accounts` 中其他本机已注册账号在 IndexedDB 的帖子，以便同机切换账号后可互看主页与关注流。
+- **演示作者简介（`src/demo/posts.ts`）**：为 12 位演示帖作者 `demo-pv-${cityId}-0..11` 提供口语、真实的短简介 `bio`（≤80 字），供个人主页展示。
+
+### 33.5 `site` 适配器与前端调用约定
+
+- **`src/data/site.ts`**：`followUser` / `unfollowUser` 抛 `not_implemented`；`getUserProfile` 仅对存在访客返回只读视图（计数全 0）；`listUserPosts` / `listFollows` 返回空页；`getSocialCounts` 返回全 0；`getSocialRelations` 返回空映射；`listPosts` 遇到 `tab === 'following'` 直接返回空页、`tab === 'discover'` 传 `cityId: null`。
+- **前端路由与交互**：
+  - `/u/:sliceId`：个人主页（支持正式引力号与无 `sliceId` 演示/游客 ID，已有 `sliceId` 时自动 `replace` 至规范大写引力号路径）；
+  - `/u/:sliceId/follows` 与 `/me/follows`：关注 / 粉丝 / 互关三 Tab 列表页（支持 `?tab=following|followers|mutual`、键盘 `tablist` 切换与就地关注/回关/取关）；
+  - 广场顶部新增「发现 / 同城 / 关注」切换条（默认「同城」保持既往体验）；
+  - 双层标识分层：`BuddyBadge`（搭子）优先于 `MutualBadge`（互关），同步出现在个人主页、关注列表、广场卡片、帖子详情作者条、评论区与「我的 → 搭子」行；
+  - 拉黑入口保留在个人主页页头「更多」抽屉内，拉黑后主页立即呈现中性不可见状态（绝不出现「拉黑」提示词），同时同步刷新三项计数与广场列表。

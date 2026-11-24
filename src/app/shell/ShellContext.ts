@@ -76,6 +76,10 @@ export interface ShellValue {
   blockTick: number
   /** 拉黑成功后调用 */
   notifyBlocked: () => void
+  /** 每关注/取关/拉黑/切账号时递增（DATA §33）：全站社交计数、关注流与双层标识据此同步 */
+  socialTick: number
+  /** 关注/取关成功后调用 */
+  notifySocialChanged: () => void
 }
 
 /** 附近页置顶「我发起的」卡片的标题 id：发出成功、抽屉关闭后焦点交给它 */

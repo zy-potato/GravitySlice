@@ -56,5 +56,12 @@ export function createLocalApi(store: DataStore): DataApi {
     adminAssignSliceId: async (...a) => store.adminAssignSliceId(...a),
     requestAccountDeletion: async (...a) => store.requestAccountDeletion(...a),
     cancelAccountDeletion: async (...a) => store.cancelAccountDeletion(...a),
+    getUserProfile: async (...a) => store.getUserProfile(...a),
+    listUserPosts: async (...a) => store.listUserPosts(...a),
+    followUser: async (...a) => store.followUser(...a),
+    unfollowUser: async (...a) => store.unfollowUser(...a),
+    listFollows: async (...a) => store.listFollows(...a),
+    getSocialCounts: async (...a) => store.getSocialCounts(...a),
+    getSocialRelations: async (...a) => store.getSocialRelations(...a),
   }
 }

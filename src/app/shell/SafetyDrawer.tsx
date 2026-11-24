@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { DataError, REPORT_REASON_MAX, data } from '@/data'
 import { persistComments, persistLocalSession, persistPostMarks } from '@/app/plaza/localPosts'
+import { persistLocalFollows } from '@/app/shell/identity'
 import { useShell } from '@/app/shell/ShellContext'
 import { SafetySheet, type SafetySubject } from '@/components/SafetySheet'
 
@@ -74,6 +75,7 @@ export function SafetyDrawer({ open, onOpenChange, target, onBlocked, onReported
     try {
       await data.block(visitorId, target.visitorId)
       void persistLocalSession(visitorId)
+      persistLocalFollows()
       toast.success(`已拉黑${target.name}`, { id: 'safety-block' })
       notifyBlocked()
       onBlocked?.()

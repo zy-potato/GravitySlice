@@ -12,7 +12,7 @@
  */
 import { createLocalApi, type DataApi } from '@/data/api'
 import { createSiteApi } from '@/data/site'
-import { inspectSliceId } from '@/lib/sliceId'
+import { inspectSliceId, isValidSliceId, normalizeSliceId } from '@/lib/sliceId'
 import {
   DataError,
   NICKNAME_CHANGE_LIMIT,
@@ -21,6 +21,7 @@ import {
   type EmitSignalInput,
   type EnsureVisitorInput,
   type NearbyQuery,
+  type UserProfileView,
   type Visitor,
 } from '@/data/store'
 import type { ContractCtx, ContractImpl } from './contract-suite'
@@ -479,6 +480,41 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     },
     async requestAccountDeletion() { return rejectSiteAccountWrite() },
     async cancelAccountDeletion() { return rejectSiteAccountWrite() },
+
+    // ---- 个人主页与关注 / 粉丝 / 互关（DATA §33.5）：与 src/data/site.ts 对齐只读降级兼容
+    async getUserProfile(viewerId, handle): Promise<UserProfileView | null> {
+      const trimmed = typeof handle === 'string' ? handle.trim() : ''
+      if (!trimmed || isValidSliceId(normalizeSliceId(trimmed))) return null
+      const visitor = await api.getVisitor(trimmed)
+      if (!visitor) return null
+      return {
+        visitor: {
+          id: visitor.id,
+          name: visitor.name,
+          avatarSeed: visitor.avatarSeed,
+          isDemo: visitor.isDemo,
+        },
+        sliceId: null,
+        bio: '',
+        isRegistered: false,
+        isMe: visitor.id === viewerId,
+        isDemo: visitor.isDemo,
+        counts: { followingCount: 0, followerCount: 0, mutualCount: 0 },
+        relation: { isFollowing: false, isFollower: false, isMutual: false, isBuddy: false },
+        postCount: 0,
+        createdAt: visitor.createdAt,
+      }
+    },
+    async listUserPosts() { return { items: [], nextCursor: null } },
+    async followUser() {
+      throw new DataError('当前站点模式暂未开放关注服务，请使用本机模式或等待独立后端接入', 'not_implemented')
+    },
+    async unfollowUser() {
+      throw new DataError('当前站点模式暂未开放关注服务，请使用本机模式或等待独立后端接入', 'not_implemented')
+    },
+    async listFollows() { return { items: [], nextCursor: null, total: 0 } },
+    async getSocialCounts() { return { followingCount: 0, followerCount: 0, mutualCount: 0 } },
+    async getSocialRelations() { return {} },
   }
 
   return {

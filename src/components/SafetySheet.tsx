@@ -37,6 +37,8 @@ export interface SafetySubject {
   isDemo: boolean
   /** kind = signal 时的切片名，写在菜单第二行 */
   sliceName?: string
+  /** kind = visitor 时的菜单第二行副标题（缺省「接头的对方」） */
+  subtitle?: string
   /** kind = signal 时信号的那句话、kind = post 时帖子的标题或首行、kind = comment 时评论的前几个字：菜单标题用它，认得出是哪一条 */
   message?: string
 }
@@ -160,7 +162,13 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
                   <>
                     <VisitorAvatar seed={subject.avatarSeed} avatarUrl={subject.avatarUrl} size={20} />
                     <span className="min-w-0 truncate">
-                      {isSignal ? `发起人 ${name}` : isPost ? `作者 ${name}` : isComment ? `评论的人 ${name}` : '接头的对方'}
+                      {isSignal
+                        ? `发起人 ${name}`
+                        : isPost
+                          ? `作者 ${name}`
+                          : isComment
+                            ? `评论的人 ${name}`
+                            : (subject.subtitle ?? '接头的对方')}
                     </span>
                     {isSignal && subject.sliceName ? (
                       <span className="shrink-0">

@@ -1,0 +1,604 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import {
+  ChevronLeft,
+  CloudOff,
+  Copy,
+  Images,
+  MoreHorizontal,
+  Share,
+  UserCheck,
+  UserPlus,
+  UserX,
+} from 'lucide-react'
+import { clsx as cx } from 'clsx'
+import { toast } from 'sonner'
+import {
+  data,
+  isValidSliceId,
+  normalizeSliceId,
+  type PostView,
+  type SocialRelation,
+  type UserProfileView,
+} from '@/data'
+import { PostFeed, PostFeedSkeleton } from '@/app/plaza/PostCard'
+import { demoPostCityOf, invalidateFollowingCache, plazaSession } from '@/app/plaza/plazaSession'
+import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
+import { canHistoryBack, errorReason, prepareLocalSocialData } from '@/app/profile/profileHelpers'
+import { copyText, userFollowsPath, userProfilePath } from '@/app/profile/profilePath'
+import { persistLocalFollows } from '@/app/shell/identity'
+import { SafetyDrawer } from '@/app/shell/SafetyDrawer'
+import { useShell } from '@/app/shell/ShellContext'
+import { Button } from '@/components/Button'
+import { DemoBadge } from '@/components/DemoBadge'
+import { EmptyState } from '@/components/EmptyState'
+import { RelationBadges } from '@/components/RelationBadges'
+import { VisitorAvatar } from '@/components/VisitorAvatar'
+
+type ProfileState =
+  | { status: 'loading' }
+  | { status: 'error'; reason: string }
+  | { status: 'missing' }
+  | {
+      status: 'ready'
+      profile: UserProfileView
+      posts: PostView[]
+      postsNextCursor: string | null
+      loadingMore: boolean
+      moreError: string | null
+    }
+
+const SLOW_MS = 300
+const press = 'transition-[transform,background-color,color] duration-press ease-soft active:scale-[0.97]'
+
+function relationNoteOf(relation: SocialRelation): string | null {
+  if (relation.isBuddy && relation.isMutual) return '你们已在广场互关 · 也是线下认证过的搭子'
+  if (relation.isBuddy) return '你们已线下认证为搭子'
+  if (relation.isMutual) return '已在广场互关'
+  return null
+}
+
+/**
+ * 个人主页（`/u/:sliceId`，DATA §33.3 & §33.5）：
+ * 支持传入不可改引力号 `sliceId` 或访客 `id`（若已有正式引力号则自动 replace 规范路径）；
+ * 展示个人名片、三项社交计数（关注/粉丝/互关）、关注/取关（非本人）或编辑/分享（本人）、公开帖子瀑布流/网格；
+ * 拉黑或已注销统一呈现中性不可见态，不泄露原因。
+ */
+export function UserProfilePage() {
+  const { sliceId: rawHandle = '' } = useParams()
+  const { visitorId, location, blockTick, notifySocialChanged } = useShell()
+  const navigate = useNavigate()
+  const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
+  const originPoint = location.origin?.point ?? null
+
+  const [state, setState] = useState<ProfileState>({ status: 'loading' })
+  const [reloadTick, setReloadTick] = useState(0)
+  const [followBusy, setFollowBusy] = useState(false)
+  const [safetyOpen, setSafetyOpen] = useState(false)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const canonicalSkipRef = useRef<{
+    toHandle: string
+    visitorId: string
+    blockTick: number
+    reloadTick: number
+  } | null>(null)
+
+  useEffect(() => {
+    const trimmedHandle = rawHandle.trim()
+    const skip = canonicalSkipRef.current
+    if (
+      skip &&
+      skip.toHandle === trimmedHandle &&
+      skip.visitorId === visitorId &&
+      skip.blockTick === blockTick &&
+      skip.reloadTick === reloadTick
+    ) {
+      canonicalSkipRef.current = null
+      return
+    }
+
+    const queryHandle = isValidSliceId(trimmedHandle) ? normalizeSliceId(trimmedHandle) : trimmedHandle
+    let alive = true
+    const slow = setTimeout(() => {
+      if (alive) setState({ status: 'loading' })
+    }, SLOW_MS)
+
+    const load = async () => {
+      await prepareLocalSocialData(visitorId, originPoint, demoCityId)
+      const profile = await data.getUserProfile(visitorId, queryHandle)
+      if (!profile) return null
+      const postsPage = await data.listUserPosts(visitorId, profile.visitor.id)
+      return { profile, postsPage }
+    }
+
+    load()
+      .then(
+        (result) => {
+          if (!alive) return
+          if (!result) {
+            setState({ status: 'missing' })
+            return
+          }
+          const { profile, postsPage } = result
+          if (profile.sliceId && trimmedHandle !== profile.sliceId) {
+            canonicalSkipRef.current = {
+              toHandle: profile.sliceId,
+              visitorId,
+              blockTick,
+              reloadTick,
+            }
+            navigate(userProfilePath({ id: profile.visitor.id, sliceId: profile.sliceId }), { replace: true })
+          }
+          setState({
+            status: 'ready',
+            profile,
+            posts: postsPage.items,
+            postsNextCursor: postsPage.nextCursor,
+            loadingMore: false,
+            moreError: null,
+          })
+        },
+        (error: unknown) => {
+          if (!alive) return
+          setState({ status: 'error', reason: errorReason(error, '网络开小差了，请稍后重试') })
+        },
+      )
+      .finally(() => clearTimeout(slow))
+
+    return () => {
+      alive = false
+      clearTimeout(slow)
+    }
+  }, [visitorId, rawHandle, demoCityId, originPoint, blockTick, reloadTick, navigate])
+
+  const patchPost = useCallback((postId: string, patch: PostPatch) => {
+    setState((prev) =>
+      prev.status === 'ready'
+        ? { ...prev, posts: prev.posts.map((item) => (item.id === postId ? patch(item) : item)) }
+        : prev,
+    )
+    if (plazaSession.lastList) {
+      plazaSession.lastList = {
+        ...plazaSession.lastList,
+        items: plazaSession.lastList.items.map((item) => (item.id === postId ? patch(item) : item)),
+      }
+    }
+  }, [])
+  const { toggleLike } = usePostToggles(visitorId, patchPost)
+
+  const profile = state.status === 'ready' ? state.profile : null
+  const profileVisitorId = profile?.visitor.id ?? ''
+  const profileRelation = profile?.relation ?? null
+  const relationsMap = useMemo(() => {
+    if (!profileVisitorId || !profileRelation) return undefined
+    return new Map<string, SocialRelation>([[profileVisitorId, profileRelation]])
+  }, [profileVisitorId, profileRelation])
+
+  function goBack() {
+    if (canHistoryBack()) navigate(-1)
+    else navigate('/plaza')
+  }
+
+  async function handleCopySliceId() {
+    if (!profile?.sliceId) return
+    const ok = await copyText(profile.sliceId)
+    if (ok) toast.success('已复制引力号', { id: 'profile-copy-slice-id' })
+    else toast(`引力号：${profile.sliceId}`, { id: 'profile-copy-slice-id' })
+  }
+
+  async function handleShareProfile() {
+    if (!profile) return
+    const url = `${window.location.origin}${userProfilePath({ id: profile.visitor.id, sliceId: profile.sliceId })}`
+    const ok = await copyText(url)
+    if (ok) {
+      toast.success('主页链接已复制', { id: 'profile-share' })
+    } else {
+      toast(url, { id: 'profile-share' })
+    }
+  }
+
+  async function handleFollowToggle() {
+    if (state.status !== 'ready' || followBusy) return
+    const target = state.profile
+    setFollowBusy(true)
+    try {
+      const result = target.relation.isFollowing
+        ? await data.unfollowUser(visitorId, target.visitor.id)
+        : await data.followUser(visitorId, target.visitor.id)
+      persistLocalFollows()
+      invalidateFollowingCache()
+      notifySocialChanged()
+      setState((prev) =>
+        prev.status === 'ready' && prev.profile.visitor.id === result.targetVisitorId
+          ? {
+              ...prev,
+              profile: {
+                ...prev.profile,
+                relation: result.relation,
+                counts: result.targetCounts,
+              },
+            }
+          : prev,
+      )
+    } catch (error) {
+      toast.error(errorReason(error, '操作未成功，请稍后重试'), { id: 'profile-follow' })
+    } finally {
+      setFollowBusy(false)
+    }
+  }
+
+  async function handleLoadMorePosts() {
+    if (state.status !== 'ready' || !state.postsNextCursor || state.loadingMore) return
+    const cursor = state.postsNextCursor
+    const targetId = state.profile.visitor.id
+    setState((prev) => (prev.status === 'ready' ? { ...prev, loadingMore: true, moreError: null } : prev))
+    try {
+      const page = await data.listUserPosts(visitorId, targetId, { cursor })
+      setState((prev) => {
+        if (prev.status !== 'ready' || prev.profile.visitor.id !== targetId) return prev
+        const seen = new Set(prev.posts.map((p) => p.id))
+        const appended = page.items.filter((item) => !seen.has(item.id))
+        return {
+          ...prev,
+          posts: [...prev.posts, ...appended],
+          postsNextCursor: page.nextCursor,
+          loadingMore: false,
+          moreError: null,
+        }
+      })
+    } catch (error) {
+      setState((prev) =>
+        prev.status === 'ready'
+          ? { ...prev, loadingMore: false, moreError: errorReason(error, '没加载出来，请稍后重试') }
+          : prev,
+      )
+    }
+  }
+
+  const relationNote = profile && !profile.isMe ? relationNoteOf(profile.relation) : null
+  const followsHandle = profile ? (profile.sliceId ?? profile.visitor.id) : ''
+  const isSelfGuest = Boolean(profile && profile.isMe && !profile.sliceId)
+
+  return (
+    <div data-testid="user-profile" aria-busy={state.status === 'loading'}>
+      <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-line bg-bg pr-2 pl-2">
+        <button
+          type="button"
+          onClick={goBack}
+          aria-label="返回"
+          data-testid="profile-back"
+          className={cx(
+            'focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text',
+            press,
+          )}
+        >
+          <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
+        </button>
+        <h1 ref={titleRef} tabIndex={-1} className="min-w-0 flex-1 truncate text-base font-semibold outline-none">
+          {profile ? profile.visitor.name : '个人主页'}
+        </h1>
+        {profile && !profile.isMe ? (
+          <button
+            type="button"
+            onClick={() => setSafetyOpen(true)}
+            aria-label="更多"
+            aria-haspopup="dialog"
+            data-testid="profile-more"
+            className={cx(
+              'focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary hover:text-text',
+              press,
+            )}
+          >
+            <MoreHorizontal size={20} strokeWidth={1.5} aria-hidden />
+          </button>
+        ) : null}
+      </header>
+
+      {state.status === 'loading' ? (
+        <ProfileSkeleton />
+      ) : state.status === 'error' ? (
+        <div className="px-4 pt-4" data-testid="profile-error">
+          <div className="rounded-card bg-surface">
+            <EmptyState
+              icon={CloudOff}
+              title="主页没打开"
+              description={state.reason}
+              action={
+                <Button
+                  variant="secondary"
+                  className="px-6"
+                  onClick={() => {
+                    setState({ status: 'loading' })
+                    setReloadTick((tick) => tick + 1)
+                  }}
+                >
+                  重试
+                </Button>
+              }
+            />
+          </div>
+        </div>
+      ) : state.status === 'missing' ? (
+        <div className="px-4 pt-4" data-testid="profile-missing">
+          <div className="rounded-card bg-surface">
+            <EmptyState
+              icon={UserX}
+              titleClassName="break-keep"
+              title="暂时看不到这个主页"
+              description="这个用户可能已注销，或者当前内容不可查看。"
+              action={
+                <Button variant="secondary" className="px-6" onClick={() => navigate('/plaza', { replace: true })}>
+                  回到广场
+                </Button>
+              }
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="px-4 pt-4">
+          <section aria-label="用户资料" className="overflow-hidden rounded-card bg-surface">
+            <div className="flex items-start gap-4 px-4 py-4">
+              <VisitorAvatar
+                seed={state.profile.visitor.avatarSeed}
+                avatarUrl={state.profile.visitor.avatarUrl}
+                size={56}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <p data-testid="profile-name" className="min-w-0 text-lg font-semibold break-words">
+                    {state.profile.visitor.name}
+                  </p>
+                  <RelationBadges
+                    isBuddy={state.profile.relation.isBuddy}
+                    isMutual={state.profile.relation.isMutual}
+                  />
+                  {state.profile.isDemo ? <DemoBadge /> : null}
+                </div>
+
+                {state.profile.sliceId ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <span data-testid="profile-slice-id" className="text-xs text-text-secondary tnum">
+                      引力号：{state.profile.sliceId}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="profile-copy-slice-id"
+                      aria-label={`复制引力号 ${state.profile.sliceId}`}
+                      onClick={() => void handleCopySliceId()}
+                      className="focus-ring -my-2 inline-flex min-h-11 min-w-11 scroll-mt-16 cursor-pointer items-center justify-center gap-1 rounded-card px-2 text-xs text-text-secondary transition-[color,transform] duration-press ease-soft hover:text-text active:scale-[0.97]"
+                    >
+                      <Copy size={14} strokeWidth={1.5} aria-hidden />
+                      复制
+                    </button>
+                  </div>
+                ) : (
+                  <p data-testid="profile-guest-hint" className="mt-1 text-xs text-text-secondary text-pretty">
+                    {state.profile.isDemo ? '演示体验账号，暂未分配专属引力号' : '暂未升级正式账号，暂无专属引力号'}
+                  </p>
+                )}
+
+                <p
+                  data-testid="profile-bio"
+                  className={cx(
+                    'mt-1.5 [overflow-wrap:anywhere]',
+                    state.profile.bio ? 'text-sm text-text' : 'text-xs text-text-secondary',
+                  )}
+                >
+                  {state.profile.bio || '还没有写简介'}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 divide-x divide-line border-t border-line">
+              <Link
+                to={userFollowsPath(followsHandle, 'following', isSelfGuest)}
+                data-testid="profile-count-following"
+                className="focus-ring-inset flex min-h-11 scroll-mt-16 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
+              >
+                <span className="text-base font-semibold text-text tnum">
+                  {state.profile.counts.followingCount}
+                </span>
+                <span className="text-xs text-text-secondary">关注</span>
+              </Link>
+              <Link
+                to={userFollowsPath(followsHandle, 'followers', isSelfGuest)}
+                data-testid="profile-count-followers"
+                className="focus-ring-inset flex min-h-11 scroll-mt-16 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
+              >
+                <span className="text-base font-semibold text-text tnum">
+                  {state.profile.counts.followerCount}
+                </span>
+                <span className="text-xs text-text-secondary">粉丝</span>
+              </Link>
+              <Link
+                to={userFollowsPath(followsHandle, 'mutual', isSelfGuest)}
+                data-testid="profile-count-mutual"
+                className="focus-ring-inset flex min-h-11 scroll-mt-16 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
+              >
+                <span className="text-base font-semibold text-text tnum">
+                  {state.profile.counts.mutualCount}
+                </span>
+                <span className="text-xs text-text-secondary">互关</span>
+              </Link>
+            </div>
+
+            <div className="border-t border-line px-4 py-3.5">
+              {state.profile.isMe ? (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="flex-1 scroll-mt-16"
+                    onClick={() => navigate('/me')}
+                  >
+                    编辑资料
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    data-testid="profile-share-btn"
+                    className="flex-1 scroll-mt-16 gap-1.5"
+                    onClick={() => void handleShareProfile()}
+                  >
+                    <Share size={18} strokeWidth={1.5} aria-hidden />
+                    复制主页链接
+                  </Button>
+                </div>
+              ) : (
+                <div>
+                  <Button
+                    type="button"
+                    variant={state.profile.relation.isFollowing ? 'secondary' : 'primary'}
+                    data-testid="profile-follow-btn"
+                    aria-pressed={state.profile.relation.isFollowing}
+                    aria-disabled={followBusy || undefined}
+                    aria-busy={followBusy || undefined}
+                    onClick={() => void handleFollowToggle()}
+                    className="w-full scroll-mt-16 gap-1.5"
+                  >
+                    {state.profile.relation.isFollowing ? (
+                      <>
+                        <UserCheck size={18} strokeWidth={1.5} aria-hidden />
+                        {state.profile.relation.isMutual ? '互相关注' : '已关注'}
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus size={18} strokeWidth={1.5} aria-hidden />
+                        {state.profile.relation.isFollower ? '回关' : '关注'}
+                      </>
+                    )}
+                  </Button>
+                  {relationNote ? (
+                    <p
+                      data-testid="profile-relation-note"
+                      className="mt-2.5 text-center text-xs text-text-secondary text-pretty"
+                    >
+                      {relationNote}
+                    </p>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section aria-labelledby="profile-posts-heading" className="mt-6">
+            <div className="mb-2 flex items-baseline justify-between px-1">
+              <h2 id="profile-posts-heading" className="text-xs text-text-secondary">
+                公开帖子
+              </h2>
+              <p className="text-xs text-text-secondary tnum">
+                <span data-testid="profile-post-count">{state.profile.postCount}</span>
+                <span className="sr-only"> 篇</span>
+              </p>
+            </div>
+
+            {state.posts.length === 0 ? (
+              <div className="rounded-card bg-surface" data-testid="profile-posts-empty">
+                <EmptyState
+                  icon={Images}
+                  title="还没有公开帖子"
+                  description={state.profile.isMe ? '去广场发第一篇，说说现在在做什么。' : '对方还没有在广场发过帖子。'}
+                  action={
+                    state.profile.isMe ? (
+                      <Button variant="secondary" className="px-6" onClick={() => navigate('/plaza')}>
+                        去广场发帖
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              </div>
+            ) : (
+              <>
+                <PostFeed posts={state.posts} relations={relationsMap} onToggleLike={toggleLike} />
+                {state.postsNextCursor ? (
+                  <div className="mt-4">
+                    {state.moreError ? (
+                      <p role="alert" className="mb-2 text-center text-xs text-text-secondary">
+                        {state.moreError}
+                      </p>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      data-testid="profile-posts-load-more"
+                      aria-busy={state.loadingMore || undefined}
+                      aria-disabled={state.loadingMore || undefined}
+                      onClick={() => void handleLoadMorePosts()}
+                      className="w-full scroll-mt-16"
+                    >
+                      {state.loadingMore ? '正在加载…' : state.moreError ? '重试' : '加载更多帖子'}
+                    </Button>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </section>
+        </div>
+      )}
+
+      <SafetyDrawer
+        open={safetyOpen}
+        onOpenChange={setSafetyOpen}
+        target={
+          profile && !profile.isMe
+            ? {
+                kind: 'visitor',
+                name: profile.visitor.name,
+                avatarSeed: profile.visitor.avatarSeed,
+                avatarUrl: profile.visitor.avatarUrl,
+                isDemo: profile.isDemo,
+                subtitle: profile.sliceId
+                  ? `引力号：${profile.sliceId}`
+                  : profile.isDemo
+                    ? '演示用户'
+                    : '广场用户',
+                visitorId: profile.visitor.id,
+              }
+            : null
+        }
+        returnFallback={() => titleRef.current}
+        onBlocked={() => {
+          if (!profile) return
+          if (plazaSession.lastList) {
+            plazaSession.lastList = {
+              ...plazaSession.lastList,
+              items: plazaSession.lastList.items.filter((item) => item.author.id !== profile.visitor.id),
+            }
+          }
+          setState({ status: 'missing' })
+        }}
+      />
+    </div>
+  )
+}
+
+function ProfileSkeleton() {
+  return (
+    <div role="status" aria-label="正在加载个人主页" data-testid="profile-skeleton" className="px-4 pt-4">
+      <div className="animate-pulse overflow-hidden rounded-card bg-surface">
+        <div className="flex items-start gap-4 px-4 py-4">
+          <span className="size-14 shrink-0 rounded-full bg-subtle" />
+          <div className="flex flex-1 flex-col gap-2 pt-1">
+            <span className="h-5 w-28 rounded-full bg-subtle" />
+            <span className="h-3.5 w-36 rounded-full bg-subtle" />
+            <span className="h-3.5 w-48 rounded-full bg-subtle" />
+          </div>
+        </div>
+        <div className="grid grid-cols-3 border-t border-line py-3">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex flex-col items-center gap-1.5">
+              <span className="h-4 w-8 rounded-full bg-subtle" />
+              <span className="h-3 w-8 rounded-full bg-subtle" />
+            </div>
+          ))}
+        </div>
+        <div className="border-t border-line px-4 py-3.5">
+          <span className="block h-11 w-full rounded-card bg-subtle" />
+        </div>
+      </div>
+      <div className="mt-6">
+        <PostFeedSkeleton label="正在加载公开帖子" />
+      </div>
+    </div>
+  )
+}

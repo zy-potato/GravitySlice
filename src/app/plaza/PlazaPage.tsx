@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CloudOff, ImagePlus, Images } from 'lucide-react'
+import { CloudOff, ImagePlus, Images, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, MAX_ACTIVE_SIGNALS, data, type PostView, type SliceKey } from '@/data'
 import { snapToGrid } from '@/lib/grid'
@@ -18,6 +18,7 @@ import {
   type PlazaFilters as Filters,
 } from '@/app/plaza/plazaSession'
 import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
+import { useSocialRelations } from '@/app/profile/useSocialRelations'
 import { noteOf, planSignalFromPost, sliceGateOf } from '@/app/shell/postSignal'
 import { useShell } from '@/app/shell/ShellContext'
 import { signalsOf } from '@/app/shell/useMySignals'
@@ -29,6 +30,8 @@ import { sliceMeta } from '@/components/slices'
 import { ACTION_TOAST_STYLE } from '@/components/toast-styles'
 
 type Feed = { status: 'loading' } | { status: 'error'; reason: string } | { status: 'ready'; items: PostView[] }
+
+const EMPTY_POSTS: PostView[] = []
 
 /** 换筛选后约 300ms 新结果还没到，才把旧列表换成骨架（本机几乎同步，不闪） */
 const SLOW_MS = 300
@@ -53,14 +56,24 @@ function cardOf(postId: string): HTMLElement | null {
  * local 模式帖子与图片只在本机；site 模式帖子在站点上，演示帖仍只在本机生成（DATA §29.2）。
  */
 export function PlazaPage() {
-  const { visitorId, location, mySignals, refreshMySignals, addMySignal, setSlice, composeFromPost } = useShell()
+  const {
+    visitorId,
+    location,
+    mySignals,
+    refreshMySignals,
+    addMySignal,
+    setSlice,
+    composeFromPost,
+    blockTick,
+    socialTick,
+  } = useShell()
   const navigate = useNavigate()
   const originCityId = location.origin?.city?.id ?? null
   /** 演示帖按哪个城市建：与附近页同一套规则（demoPostCityOf），不用上面这个筛选缺省值 */
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
 
   const [filters, setFilters] = useState<Filters>(
-    () => plazaSession.filters ?? { cityId: originCityId, slice: null, sort: 'latest' },
+    () => plazaSession.filters ?? { tab: 'local', cityId: originCityId, slice: null, sort: 'latest' },
   )
   const [cityTouched, setCityTouched] = useState(plazaSession.cityTouched)
   // 城市默认跟着原点走（原点晚到、或在别处换了位置）；用户自己选过城市就不再跟
@@ -75,7 +88,7 @@ export function PlazaPage() {
   }, [filters, cityTouched])
 
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
-  const key = listKey(filters, demoHidden)
+  const key = listKey(filters, demoHidden, visitorId)
   const [feed, setFeed] = useState<Feed>(() =>
     readSimulate() === 'error'
       ? { status: 'error', reason: '网络开小差了，请稍后重试' }
@@ -101,13 +114,18 @@ export function PlazaPage() {
         ? Promise.reject(new DataError('网络开小差了，请稍后重试'))
         : restoreLocalPostsOnce(visitorId).then(() => {
             syncDemoPosts(demoCityId, demoHidden)
-            return data.listPosts(visitorId, { cityId: filters.cityId, slice: filters.slice, sort: filters.sort })
+            return data.listPosts(visitorId, {
+              tab: filters.tab,
+              cityId: filters.tab === 'local' ? filters.cityId : undefined,
+              slice: filters.slice,
+              sort: filters.tab === 'local' ? filters.sort : undefined,
+            })
           })
     load
       .then(
         (page) => {
           if (!alive) return
-          plazaSession.lastList = { key, items: page.items }
+          plazaSession.lastList = { key, tab: filters.tab, items: page.items }
           setFeed({ status: 'ready', items: page.items })
         },
         (error: unknown) => {
@@ -119,7 +137,23 @@ export function PlazaPage() {
       alive = false
       clearTimeout(slow)
     }
-  }, [visitorId, demoCityId, demoHidden, filters.cityId, filters.slice, filters.sort, key, reloadTick])
+  }, [
+    visitorId,
+    demoCityId,
+    demoHidden,
+    filters.tab,
+    filters.cityId,
+    filters.slice,
+    filters.sort,
+    key,
+    reloadTick,
+    blockTick,
+    socialTick,
+  ])
+
+  const feedItems = feed.status === 'ready' ? feed.items : EMPTY_POSTS
+  const authorIds = useMemo(() => feedItems.map((item) => item.author.id), [feedItems])
+  const relations = useSocialRelations(visitorId, authorIds, socialTick + blockTick)
 
   // 从详情回来：滚回原来的位置，焦点回到点开的那张卡片（等外壳「换页回顶部」之后再做）
   const ready = feed.status === 'ready'
@@ -221,8 +255,11 @@ export function PlazaPage() {
     post: PostView,
     { savedLocally, withSignal }: { savedLocally: boolean; withSignal: boolean },
   ) {
-    // 自己的帖子要马上看得到：筛选挡住它就放宽，排序回到最新，回到顶部
+    // 自己的帖子要马上看得到：关注流自动切回同城（自己不在自己的关注列表里），筛选挡住它就放宽，排序回到最新，回到顶部
     const next: Filters = { ...filters, sort: 'latest' }
+    if (next.tab === 'following') {
+      next.tab = 'local'
+    }
     if (next.cityId !== null && post.cityId !== next.cityId) {
       next.cityId = post.cityId
       setCityTouched(true)
@@ -241,7 +278,10 @@ export function PlazaPage() {
     toast(savedLocally ? '帖子发好了' : '帖子发好了，但这台设备没存下来，刷新后就没了', { id: 'post-published' })
   }
 
-  const scopeName = [filters.cityId ? findCity(filters.cityId)?.name : null, filters.slice ? `「${sliceMeta(filters.slice).name}」` : null]
+  const scopeName = [
+    filters.tab === 'local' && filters.cityId ? findCity(filters.cityId)?.name : null,
+    filters.slice ? `「${sliceMeta(filters.slice).name}」` : null,
+  ]
     .filter(Boolean)
     .join('的')
 
@@ -260,12 +300,18 @@ export function PlazaPage() {
           附近的人在分享什么。看到想一起做的，<span className="whitespace-nowrap">点进去「转成信号」。</span>
         </p>
 
-        <PlazaFilters value={filters} onChange={updateFilters} />
+        <PlazaFilters value={filters} panelId="plaza-feed-panel" onChange={updateFilters} />
 
         <p role="status" className="sr-only">
           {feed.status === 'ready' ? (feed.items.length > 0 ? `共 ${feed.items.length} 篇帖子` : '没有帖子') : ''}
         </p>
-        <div className="mt-3" aria-busy={feed.status === 'loading'}>
+        <div
+          id="plaza-feed-panel"
+          role="tabpanel"
+          aria-labelledby={`plaza-tab-${filters.tab}`}
+          className="mt-3"
+          aria-busy={feed.status === 'loading'}
+        >
           {feed.status === 'loading' ? (
             <PostFeedSkeleton />
           ) : feed.status === 'error' ? (
@@ -289,46 +335,96 @@ export function PlazaPage() {
               />
             </div>
           ) : feed.items.length === 0 ? (
-            <div className="rounded-card bg-surface" data-testid="plaza-empty">
-              <EmptyState
-                icon={Images}
-                titleClassName="break-keep"
-                title={demoHidden ? '还没有真实的帖子' : scopeName ? `${scopeName}还没有帖子` : '广场还是空的'}
-                description={
-                  demoHidden
-                    ? '演示帖子已隐藏。打开它看看广场长什么样，或者自己发第一篇。'
-                    : scopeName
-                      ? '换个城市或话题看看，或者自己发第一篇。'
-                      : '发第一篇，说说现在在做什么。'
-                }
-                action={
-                  <div className="flex flex-col items-center gap-2">
-                    {demoHidden ? (
-                      <Button variant="secondary" className="px-6" onClick={() => changeDemoShown(true)}>
-                        显示演示帖子
-                      </Button>
-                    ) : scopeName ? (
+            filters.tab === 'following' ? (
+              <div className="rounded-card bg-surface" data-testid="plaza-following-empty">
+                <EmptyState
+                  icon={Users}
+                  titleClassName="break-keep"
+                  title={
+                    filters.slice
+                      ? `关注的人在「${sliceMeta(filters.slice).name}」还没有帖子`
+                      : '关注流还是空的'
+                  }
+                  description={
+                    filters.slice
+                      ? '试试看关注的人的全部话题，或去「发现」看看大家在分享什么。'
+                      : '去「发现」或「同城」逛逛，关注感兴趣的人，对方的新帖子会出现在这里。'
+                  }
+                  action={
+                    <div className="flex flex-col items-center gap-2">
+                      {filters.slice ? (
+                        <Button
+                          variant="secondary"
+                          className="px-6"
+                          onClick={() => updateFilters({ slice: null })}
+                        >
+                          看全部话题
+                        </Button>
+                      ) : null}
                       <Button
-                        variant="secondary"
+                        variant={filters.slice ? 'text' : 'secondary'}
                         className="px-6"
-                        onClick={() => updateFilters({ cityId: null, slice: null })}
+                        data-testid="plaza-go-discover"
+                        onClick={() => updateFilters({ tab: 'discover', slice: null })}
                       >
-                        看全部城市和话题
+                        去发现看看
                       </Button>
-                    ) : null}
-                    <Button
-                      variant={demoHidden || scopeName ? 'text' : 'secondary'}
-                      className="px-6"
-                      onClick={openComposer}
-                    >
-                      发一篇
-                    </Button>
-                  </div>
-                }
-              />
-            </div>
+                    </div>
+                  }
+                />
+              </div>
+            ) : (
+              <div className="rounded-card bg-surface" data-testid="plaza-empty">
+                <EmptyState
+                  icon={Images}
+                  titleClassName="break-keep"
+                  title={demoHidden ? '还没有真实的帖子' : scopeName ? `${scopeName}还没有帖子` : '广场还是空的'}
+                  description={
+                    demoHidden
+                      ? '演示帖子已隐藏。打开它看看广场长什么样，或者自己发第一篇。'
+                      : scopeName
+                        ? filters.tab === 'local'
+                          ? '换个城市或话题看看，或者自己发第一篇。'
+                          : '换个话题看看，或者自己发第一篇。'
+                        : '发第一篇，说说现在在做什么。'
+                  }
+                  action={
+                    <div className="flex flex-col items-center gap-2">
+                      {demoHidden ? (
+                        <Button variant="secondary" className="px-6" onClick={() => changeDemoShown(true)}>
+                          显示演示帖子
+                        </Button>
+                      ) : scopeName ? (
+                        <Button
+                          variant="secondary"
+                          className="px-6"
+                          onClick={() =>
+                            updateFilters(filters.tab === 'local' ? { cityId: null, slice: null } : { slice: null })
+                          }
+                        >
+                          {filters.tab === 'local' ? '看全部城市和话题' : '看全部话题'}
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant={demoHidden || scopeName ? 'text' : 'secondary'}
+                        className="px-6"
+                        onClick={openComposer}
+                      >
+                        发一篇
+                      </Button>
+                    </div>
+                  }
+                />
+              </div>
+            )
           ) : (
-            <PostFeed posts={feed.items} freshId={freshId} onOpen={rememberOpened} onToggleLike={toggleLike} />
+            <PostFeed
+              posts={feed.items}
+              freshId={freshId}
+              relations={relations}
+              onOpen={rememberOpened}
+              onToggleLike={toggleLike}
+            />
           )}
         </div>
       </div>

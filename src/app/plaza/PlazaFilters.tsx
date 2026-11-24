@@ -2,11 +2,17 @@ import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronDown, MapPin } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { clsx as cx } from 'clsx'
-import type { SliceKey } from '@/data'
+import type { PlazaFeedTab, SliceKey } from '@/data'
 import { CITIES, findCity } from '@/lib/places'
 import type { PlazaFilters as Filters, PostSort } from '@/app/plaza/plazaSession'
 import { SliceIcon } from '@/components/SliceIcon'
 import { SLICES } from '@/components/slices'
+
+const FEED_TABS: readonly { value: PlazaFeedTab; label: string; testId: string }[] = [
+  { value: 'discover', label: '发现', testId: 'plaza-tab-discover' },
+  { value: 'local', label: '同城', testId: 'plaza-tab-local' },
+  { value: 'following', label: '关注', testId: 'plaza-tab-following' },
+]
 
 const SORTS: readonly { value: PostSort; label: string }[] = [
   { value: 'latest', label: '最新' },
@@ -14,17 +20,102 @@ const SORTS: readonly { value: PostSort; label: string }[] = [
 ]
 
 /**
- * 广场筛选（DATA §20.5）：城市（原生下拉，手机上是系统选择器）+ 最新 / 最热 + 话题。
+ * 广场筛选（DATA §20.5、§33.3）：顶部三流切换（发现 / 同城 / 关注）+「同城」下城市与最新/最热 + 话题胶囊。
  * 全部中性色，不占强调色；换任何一项都由调用方重新取列表。
  */
-export function PlazaFilters({ value, onChange }: { value: Filters; onChange: (next: Partial<Filters>) => void }) {
+export function PlazaFilters({
+  value,
+  onChange,
+  panelId = 'plaza-feed-panel',
+}: {
+  value: Filters
+  onChange: (next: Partial<Filters>) => void
+  panelId?: string
+}) {
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-3">
-        <CitySelect cityId={value.cityId} onChange={(cityId) => onChange({ cityId })} />
-        <SortSwitch value={value.sort} onChange={(sort) => onChange({ sort })} />
-      </div>
+      <FeedTabBar value={value.tab} panelId={panelId} onChange={(tab) => onChange({ tab })} />
+      {value.tab === 'local' ? (
+        <div className="flex items-center justify-between gap-3">
+          <CitySelect cityId={value.cityId} onChange={(cityId) => onChange({ cityId })} />
+          <SortSwitch value={value.sort} onChange={(sort) => onChange({ sort })} />
+        </div>
+      ) : null}
       <SliceChips value={value.slice} onChange={(slice) => onChange({ slice })} />
+    </div>
+  )
+}
+
+/** 广场视图切换：发现 / 同城 / 关注，WAI-ARIA tablist + 中性滑块胶囊 */
+function FeedTabBar({
+  value,
+  panelId,
+  onChange,
+}: {
+  value: PlazaFeedTab
+  panelId: string
+  onChange: (tab: PlazaFeedTab) => void
+}) {
+  const reduceMotion = useReducedMotion()
+  const refs = useRef(new Map<PlazaFeedTab, HTMLButtonElement>())
+  const index = Math.max(0, FEED_TABS.findIndex((tab) => tab.value === value))
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const last = FEED_TABS.length - 1
+    let next = -1
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = index === last ? 0 : index + 1
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = index === 0 ? last : index - 1
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = last
+    const target = FEED_TABS[next]
+    if (!target) return
+    event.preventDefault()
+    onChange(target.value)
+    refs.current.get(target.value)?.focus()
+  }
+
+  return (
+    <div
+      role="tablist"
+      aria-label="广场视图"
+      data-testid="plaza-feed-tabs"
+      onKeyDown={handleKeyDown}
+      className="relative flex h-11 w-full rounded-card bg-subtle px-0.5"
+    >
+      <motion.span
+        aria-hidden
+        initial={false}
+        animate={{ x: `${index * 100}%` }}
+        transition={reduceMotion ? { duration: 0 } : { type: 'spring', duration: 0.3, bounce: 0 }}
+        style={{ width: `calc((100% - 4px) / ${FEED_TABS.length})` }}
+        className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface"
+      />
+      {FEED_TABS.map((tab) => {
+        const active = tab.value === value
+        return (
+          <button
+            key={tab.value}
+            ref={(node) => {
+              if (node) refs.current.set(tab.value, node)
+              else refs.current.delete(tab.value)
+            }}
+            id={tab.testId}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            aria-controls={panelId}
+            tabIndex={active ? 0 : -1}
+            data-testid={tab.testId}
+            onClick={() => onChange(tab.value)}
+            className={cx(
+              'focus-ring relative h-11 min-w-0 flex-1 cursor-pointer rounded-[10px] text-sm transition-colors duration-micro',
+              active ? 'font-medium text-text' : 'text-text-secondary hover:text-text',
+            )}
+          >
+            <span className="relative">{tab.label}</span>
+          </button>
+        )
+      })}
     </div>
   )
 }

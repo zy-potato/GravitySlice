@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Heart, Play } from 'lucide-react'
 import { clsx as cx } from 'clsx'
-import type { PostImage, PostView } from '@/data'
+import type { PostImage, PostView, SocialRelation } from '@/data'
 import {
   ASPECT_CSS,
   firstLine,
@@ -16,6 +16,7 @@ import { CardLikeButton } from '@/app/plaza/PostActions'
 import { PostPicture } from '@/app/plaza/PostPicture'
 import { TextCover } from '@/app/plaza/TextCover'
 import { DemoBadge } from '@/components/DemoBadge'
+import { RelationBadges } from '@/components/RelationBadges'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
 /** 叠在图片上的小标签（演示、张数）：深色半透明实底 + 白字，任何照片上都读得清，不用毛玻璃 */
@@ -51,6 +52,7 @@ export const PostCard = memo(function PostCard({
   layout,
   fresh = false,
   eager = false,
+  relation,
   onOpen,
   onToggleLike,
 }: {
@@ -60,6 +62,8 @@ export const PostCard = memo(function PostCard({
   fresh?: boolean
   /** 首屏的封面：不懒加载 */
   eager?: boolean
+  /** 当前查看者与作者的双层关系（搭子 / 互关） */
+  relation?: SocialRelation
   onOpen?: (postId: string) => void
   /** 点同感：不传就只展示数量（没有按钮） */
   onToggleLike?: (post: PostView) => void
@@ -71,11 +75,14 @@ export const PostCard = memo(function PostCard({
     : post.images[0]
   const caption = post.title ?? firstLine(post.text)
   const grid = layout === 'grid'
+  const hasBadges = Boolean(relation && (relation.isBuddy || relation.isMutual))
   const label = [
     post.isDemo ? '演示' : null,
     // 截断处的标点去掉，免得后面接分隔符读成「。，」
     [...caption].slice(0, 40).join('').replace(/[，。！？、；：,.!?;:\s]+$/u, '') || (video ? '视频帖子' : '图片帖子'),
     post.author.name,
+    relation?.isBuddy ? '搭子' : null,
+    relation?.isMutual ? '互关' : null,
     video ? `视频 ${spokenDuration(video.durationMs)}` : null,
     post.images.length > 1 ? `共 ${post.images.length} 张图` : null,
     // 有同感按钮时数量由按钮念，链接里不重复
@@ -143,22 +150,29 @@ export const PostCard = memo(function PostCard({
               {caption}
             </span>
           ) : null}
-          <span className={cx('flex items-center gap-1.5 text-xs text-text-secondary', grid ? 'mt-auto pt-2' : 'mt-2')}>
-            <VisitorAvatar seed={post.author.avatarSeed} avatarUrl={post.author.avatarUrl} size={20} />
-            <span className="min-w-0 flex-1 truncate">{post.author.name}</span>
-            {onToggleLike ? (
-              // 给盖在上面的同感按钮让位：与按钮里的心形 + 数量同宽
-              <span aria-hidden className="invisible flex shrink-0 items-center gap-1">
-                <span className="size-4" />
-                {post.likeCount > 0 ? <span className="tnum">{post.likeCount}</span> : null}
-              </span>
-            ) : post.likeCount > 0 ? (
-              <span className="flex shrink-0 items-center gap-1" data-testid="post-likes">
-                <Heart size={16} strokeWidth={1.5} aria-hidden />
-                <span className="tnum">{post.likeCount}</span>
-                <span className="sr-only">人有同感</span>
+          <span className={cx('flex flex-col', grid ? 'mt-auto pt-2' : 'mt-2')}>
+            {hasBadges ? (
+              <span className="mb-2 flex min-w-0 flex-wrap items-center gap-1">
+                <RelationBadges isBuddy={relation?.isBuddy} isMutual={relation?.isMutual} />
               </span>
             ) : null}
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary">
+              <VisitorAvatar seed={post.author.avatarSeed} avatarUrl={post.author.avatarUrl} size={20} />
+              <span className="min-w-0 flex-1 truncate">{post.author.name}</span>
+              {onToggleLike ? (
+                // 给盖在上面的同感按钮让位：与按钮里的心形 + 数量同宽
+                <span aria-hidden className="invisible flex shrink-0 items-center gap-1">
+                  <span className="size-4" />
+                  {post.likeCount > 0 ? <span className="tnum">{post.likeCount}</span> : null}
+                </span>
+              ) : post.likeCount > 0 ? (
+                <span className="flex shrink-0 items-center gap-1" data-testid="post-likes">
+                  <Heart size={16} strokeWidth={1.5} aria-hidden />
+                  <span className="tnum">{post.likeCount}</span>
+                  <span className="sr-only">人有同感</span>
+                </span>
+              ) : null}
+            </span>
           </span>
         </span>
       </Link>
@@ -194,7 +208,7 @@ function fitCells(bodies: readonly Element[]) {
   })
 }
 
-function MasonryFeed({ posts, freshId, onOpen, onToggleLike }: FeedProps) {
+function MasonryFeed({ posts, freshId, relations, onOpen, onToggleLike }: FeedProps) {
   const listRef = useRef<HTMLUListElement>(null)
   useLayoutEffect(() => {
     const list = listRef.current
@@ -220,6 +234,7 @@ function MasonryFeed({ posts, freshId, onOpen, onToggleLike }: FeedProps) {
               layout="masonry"
               fresh={post.id === freshId}
               eager={i < EAGER_COVERS}
+              relation={relations?.get(post.author.id)}
               onOpen={onOpen}
               onToggleLike={onToggleLike}
             />
@@ -233,6 +248,7 @@ function MasonryFeed({ posts, freshId, onOpen, onToggleLike }: FeedProps) {
 interface FeedProps {
   posts: readonly PostView[]
   freshId?: string | null
+  relations?: ReadonlyMap<string, SocialRelation>
   /** 传稳定的函数（useCallback）：卡片是 memo 的，开关发帖抽屉时不必整列表重渲染 */
   onOpen?: (postId: string) => void
   /** 同上，也要稳定 */
@@ -244,9 +260,19 @@ interface FeedProps {
  * - 手机 <768：双列瀑布流（小红书式），列间距 8，DOM 顺序 = 列表顺序（读屏与 Tab 顺序同排序）
  * - ≥768：卡片网格，平板 3 列、电脑 1024–1279 2 列、≥1280 3 列，封面统一 3:4，同一行底边对齐
  */
-export function PostFeed({ posts, freshId, onOpen, onToggleLike }: FeedProps) {
+export function PostFeed({ posts, freshId, relations, onOpen, onToggleLike }: FeedProps) {
   const wide = useWideLayout()
-  if (!wide) return <MasonryFeed posts={posts} freshId={freshId} onOpen={onOpen} onToggleLike={onToggleLike} />
+  if (!wide) {
+    return (
+      <MasonryFeed
+        posts={posts}
+        freshId={freshId}
+        relations={relations}
+        onOpen={onOpen}
+        onToggleLike={onToggleLike}
+      />
+    )
+  }
   return (
     <ul data-testid="post-feed" data-layout="grid" className="grid grid-cols-3 gap-3 lg:grid-cols-2 xl:grid-cols-3">
       {posts.map((post, i) => (
@@ -256,6 +282,7 @@ export function PostFeed({ posts, freshId, onOpen, onToggleLike }: FeedProps) {
             layout="grid"
             fresh={post.id === freshId}
             eager={i < EAGER_COVERS}
+            relation={relations?.get(post.author.id)}
             onOpen={onOpen}
             onToggleLike={onToggleLike}
           />

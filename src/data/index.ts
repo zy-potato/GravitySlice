@@ -13,6 +13,7 @@ import {
   SESSION_WISHED_MAX,
   SIGNAL_NOTE_MAX,
   SLICES,
+  STORED_FOLLOWS_MAX,
   TTL_MINUTES,
   type PostVideo,
   type PostView,
@@ -21,6 +22,7 @@ import {
   type StoredAccountRecord,
   type StoredComment,
   type StoredComments,
+  type StoredFollowRecord,
   type StoredLocalResponse,
   type StoredLocalSession,
   type StoredLocalSignal,
@@ -97,6 +99,13 @@ export const data: DataApi = {
   adminAssignSliceId: (...a) => current.adminAssignSliceId(...a),
   requestAccountDeletion: (...a) => current.requestAccountDeletion(...a),
   cancelAccountDeletion: (...a) => current.cancelAccountDeletion(...a),
+  getUserProfile: (...a) => current.getUserProfile(...a),
+  listUserPosts: (...a) => current.listUserPosts(...a),
+  followUser: (...a) => current.followUser(...a),
+  unfollowUser: (...a) => current.unfollowUser(...a),
+  listFollows: (...a) => current.listFollows(...a),
+  getSocialCounts: (...a) => current.getSocialCounts(...a),
+  getSocialRelations: (...a) => current.getSocialRelations(...a),
 }
 
 /**
@@ -468,4 +477,33 @@ export function exportLocalAccounts(): StoredAccountRecord[] {
 export function restoreLocalAccounts(raw: unknown): number {
   if (!Array.isArray(raw)) return 0
   return store.importAccounts(raw as StoredAccountRecord[])
+}
+
+/** 导出本机关注关系（DATA §33.4）：仅保留非演示发起方的关注记录（含对演示作者的关注），最多 STORED_FOLLOWS_MAX 条 */
+export function exportLocalFollows(): StoredFollowRecord[] {
+  return store.exportFollows()
+}
+
+/**
+ * 刷新后把本机保留的关注关系恢复进本机 store（DATA §33.4）。
+ * 先截断至 RESTORED_RAW_MAX 再逐条严格校验 ID、非自关注与 ISO 时间，最多导入 STORED_FOLLOWS_MAX 条，返回实际导入条数。
+ * 允许目标演示作者此刻尚未加载（稍后 syncDemoPosts 生成后生效）。
+ */
+export function restoreLocalFollows(raw: unknown): number {
+  if (!Array.isArray(raw)) return 0
+  const seen = new Set<string>()
+  const accepted: StoredFollowRecord[] = []
+  for (const entry of (raw as unknown[]).slice(0, RESTORED_RAW_MAX)) {
+    if (accepted.length >= STORED_FOLLOWS_MAX) break
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue
+    const { followerId, followeeId, createdAt } = entry as Record<string, unknown>
+    if (!isMarkedPostId(followerId) || !isMarkedPostId(followeeId) || followerId === followeeId) continue
+    if (followerId.startsWith('demo-')) continue
+    if (!isRestorableCreatedAt(createdAt)) continue
+    const key = `${followerId}:${followeeId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    accepted.push({ followerId, followeeId, createdAt })
+  }
+  return store.importFollows(accepted)
 }

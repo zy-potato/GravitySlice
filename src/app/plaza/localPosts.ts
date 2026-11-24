@@ -14,6 +14,7 @@ import {
   type StoredPost,
 } from '@/data'
 import { getDataMode, resumeLocalDemoPartner } from '@/app/dataMode'
+import { bootstrapLocalAccounts, persistLocalFollows } from '@/app/shell/identity'
 import { storage } from '@/app/storage'
 import { forgetImages, idbKeyOf, rememberImages, toStoredImage } from '@/app/plaza/localMedia'
 import { BY_VISITOR, IMAGES, POSTS, openPlazaDb, openPlazaDbStatus, runTx } from '@/app/plaza/plazaDb'
@@ -236,6 +237,26 @@ const sessionReady = new Set<string>()
 async function restore(visitorId: string): Promise<void> {
   const isSite = getDataMode() === 'site'
   const records = isSite ? [] : await readRecords(visitorId)
+  const otherAccountPosts: { visitorId: string; records: StoredPost[] }[] = []
+  if (!isSite) {
+    bootstrapLocalAccounts()
+    const seenIds = new Set<string>([visitorId])
+    const otherIds: string[] = []
+    for (const acc of storage.getAccounts()) {
+      if (!seenIds.has(acc.id)) {
+        seenIds.add(acc.id)
+        otherIds.push(acc.id)
+      }
+    }
+    if (otherIds.length > 0) {
+      const loaded = await Promise.all(
+        otherIds.map(async (id) => ({ visitorId: id, records: await readRecords(id) })),
+      )
+      for (const entry of loaded) {
+        if (entry.records.length > 0) otherAccountPosts.push(entry)
+      }
+    }
+  }
   const marks = storage.getPostMarks(visitorId)
   const comments = storage.getComments(visitorId)
   const conversions = storage.getPostConversions(visitorId)
@@ -244,7 +265,15 @@ async function restore(visitorId: string): Promise<void> {
   if (records.length > 0 || marks !== null || comments !== null || conversions !== null || session !== null) {
     await ensureLocalViewer(visitorId).catch(() => undefined)
   }
+  if (!isSite && otherAccountPosts.length > 0) {
+    for (const entry of otherAccountPosts) {
+      await ensureLocalViewer(entry.visitorId).catch(() => undefined)
+    }
+  }
   if (records.length > 0) restoreLocalPosts(visitorId, records)
+  for (const entry of otherAccountPosts) {
+    restoreLocalPosts(entry.visitorId, entry.records)
+  }
   if (marks !== null) {
     if (restoreLocalPostMarks(visitorId, marks)) marksReady.add(visitorId)
   } else {
@@ -384,6 +413,7 @@ export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId
   conversionsReady.delete(fromVisitorId)
   sessionReady.delete(fromVisitorId)
   restoring.delete(fromVisitorId)
+  persistLocalFollows()
 }
 
 /**
@@ -399,29 +429,31 @@ export async function purgeDeletedVisitorLocalData(visitorId: string): Promise<v
 
   if (getDataMode() === 'site') return
   const db = await openPlazaDb()
-  if (!db) return
-  try {
-    const removedMedia: string[] = []
-    await runTx(db, [IMAGES, POSTS], 'readwrite', (tx) => {
-      const postsStore = tx.objectStore(POSTS)
-      const imagesStore = tx.objectStore(IMAGES)
-      const req = postsStore.index(BY_VISITOR).getAll(visitorId)
-      req.onsuccess = () => {
-        for (const raw of (req.result as unknown[]) ?? []) {
-          const record = raw as Partial<PostRecord> | null
-          if (!record || typeof record.id !== 'string' || record.visitorId !== visitorId) continue
-          postsStore.delete(record.id)
-          if (record.post && typeof record.post === 'object') {
-            for (const key of mediaKeysOf(record.post as Pick<PostView, 'images' | 'video'>)) {
-              imagesStore.delete(key)
-              removedMedia.push(key)
+  if (db) {
+    try {
+      const removedMedia: string[] = []
+      await runTx(db, [IMAGES, POSTS], 'readwrite', (tx) => {
+        const postsStore = tx.objectStore(POSTS)
+        const imagesStore = tx.objectStore(IMAGES)
+        const req = postsStore.index(BY_VISITOR).getAll(visitorId)
+        req.onsuccess = () => {
+          for (const raw of (req.result as unknown[]) ?? []) {
+            const record = raw as Partial<PostRecord> | null
+            if (!record || typeof record.id !== 'string' || record.visitorId !== visitorId) continue
+            postsStore.delete(record.id)
+            if (record.post && typeof record.post === 'object') {
+              for (const key of mediaKeysOf(record.post as Pick<PostView, 'images' | 'video'>)) {
+                imagesStore.delete(key)
+                removedMedia.push(key)
+              }
             }
           }
         }
-      }
-    })
-    if (removedMedia.length > 0) forgetImages(removedMedia)
-  } catch {
-    // 静默兜底
+      })
+      if (removedMedia.length > 0) forgetImages(removedMedia)
+    } catch {
+      // 静默兜底
+    }
   }
+  persistLocalFollows()
 }

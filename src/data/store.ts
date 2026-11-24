@@ -19,6 +19,7 @@ import {
   generateRandomSliceId,
   inspectSliceId,
   isValidSliceId,
+  normalizeSliceId,
   type SliceIdInspection,
 } from '@/lib/sliceId'
 
@@ -431,11 +432,14 @@ export interface CreatePostInput {
   searchedPlace?: SearchedPlace | null
 }
 
+export type PlazaFeedTab = 'discover' | 'local' | 'following'
+
 export interface PostQuery {
   cityId?: string | null
   slice?: SliceKey | null
   sort?: 'latest' | 'hot'
   cursor?: string | null
+  tab?: PlazaFeedTab
 }
 
 export interface PostPage {
@@ -658,6 +662,73 @@ export interface StoredAccountRecord {
   deletionScheduledAt: string | null
 }
 
+/** V1.1-1 个人主页与关注 / 粉丝 / 互关常量与视图类型（DATA §33.2） */
+export const FOLLOWS_PAGE_SIZE = 40
+export const FOLLOWS_LIMIT_MAX = 100
+export const FOLLOW_HOURLY_LIMIT = 60
+export const STORED_FOLLOWS_MAX = 1000
+
+export type FollowTab = 'following' | 'followers' | 'mutual'
+
+export interface SocialCounts {
+  followingCount: number
+  followerCount: number
+  mutualCount: number
+}
+
+export interface SocialRelation {
+  isFollowing: boolean
+  isFollower: boolean
+  isMutual: boolean
+  isBuddy: boolean
+}
+
+export interface UserProfileView {
+  visitor: VisitorPublic
+  sliceId: string | null
+  bio: string
+  isRegistered: boolean
+  isMe: boolean
+  isDemo: boolean
+  counts: SocialCounts
+  relation: SocialRelation
+  postCount: number
+  createdAt: string
+}
+
+export interface FollowItemView {
+  user: VisitorPublic
+  bio: string
+  isRegistered: boolean
+  followedAt: string
+  relation: SocialRelation
+}
+
+export interface FollowPage {
+  items: FollowItemView[]
+  nextCursor: string | null
+  total: number
+}
+
+export interface FollowMutationResult {
+  targetVisitorId: string
+  relation: SocialRelation
+  viewerCounts: SocialCounts
+  targetCounts: SocialCounts
+}
+
+export interface StoredFollowRecord {
+  followerId: string
+  followeeId: string
+  createdAt: string
+}
+
+export interface SeedFollowInput {
+  followerId: string
+  followeeId: string
+  createdAt?: string
+}
+
 type CoordinateField =
   | 'lat'
   | 'lng'
@@ -704,7 +775,14 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof NicknameQuotaView
     | keyof AuthenticateResult
     | keyof StoredAccountRecord
-    | keyof StoredAuthIdentity,
+    | keyof StoredAuthIdentity
+    | keyof SocialCounts
+    | keyof SocialRelation
+    | keyof UserProfileView
+    | keyof FollowItemView
+    | keyof FollowPage
+    | keyof FollowMutationResult
+    | keyof StoredFollowRecord,
     CoordinateField
   > extends never
     ? true
@@ -730,7 +808,14 @@ export type ViewsContainNoRawCredentials = AssertTrue<
     | keyof MeetRoomView
     | keyof BuddyView
     | keyof AccountView
-    | keyof AuthIdentityView,
+    | keyof AuthIdentityView
+    | keyof SocialCounts
+    | keyof SocialRelation
+    | keyof UserProfileView
+    | keyof FollowItemView
+    | keyof FollowPage
+    | keyof FollowMutationResult
+    | keyof StoredFollowRecord,
     RawCredentialField
   > extends never
     ? true
@@ -865,9 +950,10 @@ export const COMMENT_HOURLY_LIMIT = 30
 /** 不同举报人达到这个数，评论对作者以外的所有人不可见 */
 export const COMMENT_AUTO_HIDE_REPORTS = 3
 
-/** seed 访客可标记为演示访客；公开的 ensureVisitor 不接受 isDemo */
+/** seed 访客可标记为演示访客与初始简介；公开的 ensureVisitor 不接受 isDemo */
 export interface SeedVisitorInput extends EnsureVisitorInput {
   isDemo?: boolean
+  bio?: string
 }
 
 export interface SeedSignalInput {
@@ -930,6 +1016,7 @@ export interface SeedInput {
   signals?: SeedSignalInput[]
   posts?: SeedPostInput[]
   comments?: SeedCommentInput[]
+  follows?: SeedFollowInput[]
 }
 
 export interface SeedResult {
@@ -1006,6 +1093,15 @@ export interface DataStore {
   requestAccountDeletion(visitorId: string, input: RequestAccountDeletionInput): AccountView
   cancelAccountDeletion(visitorId: string): AccountView
 
+  /** 个人主页与关注 / 粉丝 / 互关（DATA §33.3） */
+  getUserProfile(viewerId: string, handle: string): UserProfileView | null
+  listUserPosts(viewerId: string, targetVisitorId: string, options?: PageOptions): PostPage
+  followUser(viewerId: string, targetVisitorId: string): FollowMutationResult
+  unfollowUser(viewerId: string, targetVisitorId: string): FollowMutationResult
+  listFollows(viewerId: string, targetVisitorId: string, tab: FollowTab, options?: PageOptions): FollowPage
+  getSocialCounts(viewerId: string, targetVisitorId?: string): SocialCounts
+  getSocialRelations(viewerId: string, targetVisitorIds: string[]): Record<string, SocialRelation>
+
   /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
   seed(input: SeedInput): SeedResult
 }
@@ -1049,6 +1145,12 @@ export interface MemoryStoreSession {
 export interface MemoryStoreAccounts {
   exportAccounts(): StoredAccountRecord[]
   importAccounts(records: StoredAccountRecord[]): number
+}
+
+/** 内存实现专属能力：本机关注关系的导出与导入（DATA §33.4） */
+export interface MemoryStoreFollows {
+  exportFollows(): StoredFollowRecord[]
+  importFollows(records: StoredFollowRecord[]): number
 }
 
 /** 存储层的评论；replyToId 是被回复的那条评论（一级或回复），视图里的 replyTo 读取时再推出 */
@@ -1301,10 +1403,10 @@ function decodeCursor(cursor: unknown): { ms: number; id: string } | null {
   return { ms: Number(match[1]), id: match[2] as string }
 }
 
-function pageLimit(limit: unknown, fallback: number): number {
+function pageLimit(limit: unknown, fallback: number, max = COMMENTS_LIMIT_MAX): number {
   if (limit === undefined || limit === null) return fallback
   if (typeof limit !== 'number' || !Number.isFinite(limit)) throw new DataError(COMMENT_PAGE_INVALID, 'invalid_input')
-  return Math.min(COMMENTS_LIMIT_MAX, Math.max(1, Math.floor(limit)))
+  return Math.min(max, Math.max(1, Math.floor(limit)))
 }
 
 /** 一级评论：新的在前，同刻按 id 升序 */
@@ -1652,16 +1754,26 @@ function normalizeNicknameField(raw: unknown): string {
   return cleaned
 }
 
+function cleanBioText(raw: string): string {
+  const collapsed = raw.replace(STRIPPED_CHARS, '').replace(/\s+/g, ' ').trim()
+  return bareText(collapsed).trim() === '' ? '' : collapsed
+}
+
 function normalizeBioField(raw: unknown, checkSensitiveWords: boolean): string {
   if (typeof raw !== 'string') throw new DataError('简介格式无效', 'invalid_input', 'bio')
-  const collapsed = raw.replace(STRIPPED_CHARS, '').replace(/\s+/g, ' ').trim()
-  const cleaned = bareText(collapsed).trim() === '' ? '' : collapsed
+  const cleaned = cleanBioText(raw)
   if ([...cleaned].length > BIO_MAX) throw new DataError(`简介不能超过 ${BIO_MAX} 字`, 'invalid_input', 'bio')
   if (checkSensitiveWords && cleaned !== '') {
     const hit = containsSensitive(sensitiveText(cleaned))
     if (hit) throw new DataError(`简介包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'bio')
   }
   return cleaned
+}
+
+/** seed 专用简介规整：安全截断至 BIO_MAX，绕过敏感词检查 */
+function sanitizeSeedBio(raw: string): string {
+  const cleaned = cleanBioText(raw)
+  return clipGraphemes(cleaned, BIO_MAX).trim()
 }
 
 function generateSixDigitCode(): string {
@@ -1682,7 +1794,8 @@ export function createMemoryStore(
   MemoryStoreComments &
   MemoryStorePostConversions &
   MemoryStoreSession &
-  MemoryStoreAccounts {
+  MemoryStoreAccounts &
+  MemoryStoreFollows {
   const now = options.now ?? ((): number => Date.now())
   const iso = (): string => new Date(now()).toISOString()
 
@@ -1700,6 +1813,10 @@ export function createMemoryStore(
   const wishes = new Map<string, BuddyWish>()
   /** 搭子关系，按无序的一对人一条，键见 pairKey */
   const buddies = new Map<string, BuddyPair>()
+  /** 关注有向边，键 `${followerId}:${followeeId}`（DATA §33） */
+  const follows = new Map<string, StoredFollowRecord>()
+  /** 新建关注频控事件时间戳，按 followerId 记（DATA §33） */
+  const followRateEvents = new Map<string, number[]>()
   /**
    * 帖子的同感、收藏（帖子 id → 访客 id → 点的时刻）与举报隐藏（帖子 id → 举报过的访客，DATA §25.1）。
    * 按帖子 id 记、不挂在帖子上：演示帖被清掉后记录仍在，同 id 重建后照常生效（修 L-2）
@@ -1838,13 +1955,17 @@ export function createMemoryStore(
       }
     }
 
-    // 5. 移除搭子、意愿、拉黑与举报
+    // 5. 移除搭子、意愿、关注、拉黑与举报
     for (const [key, wish] of wishes) {
       if (wish.wisherId === targetId || wish.targetId === targetId) wishes.delete(key)
     }
     for (const [key, pair] of buddies) {
       if (pair.aId === targetId || pair.bId === targetId) buddies.delete(key)
     }
+    for (const [key, record] of follows) {
+      if (record.followerId === targetId || record.followeeId === targetId) follows.delete(key)
+    }
+    followRateEvents.delete(targetId)
     for (const [key, blk] of blocks) {
       if (blk.blockerId === targetId || blk.blockedId === targetId) blocks.delete(key)
     }
@@ -2029,7 +2150,7 @@ export function createMemoryStore(
     const targetVisitor = visitors.get(targetId)
     if (!guestVisitor || !targetVisitor || guestId === targetId) return
 
-    // 1. 拉黑合并（优先执行，供后续可见性与搭子冲突判断）
+    // 1. 拉黑合并（优先执行，供后续可见性、搭子与关注冲突判断）
     for (const [key, blk] of [...blocks]) {
       if (blk.blockerId === guestId) {
         blocks.delete(key)
@@ -2039,6 +2160,7 @@ export function createMemoryStore(
             blocks.set(nextKey, { blockerId: targetId, blockedId: blk.blockedId, createdAt: blk.createdAt })
           }
           dropBuddyPair(targetId, blk.blockedId)
+          dropFollowPair(targetId, blk.blockedId)
         }
       } else if (blk.blockedId === guestId) {
         blocks.delete(key)
@@ -2048,6 +2170,7 @@ export function createMemoryStore(
             blocks.set(nextKey, { blockerId: blk.blockerId, blockedId: targetId, createdAt: blk.createdAt })
           }
           dropBuddyPair(blk.blockerId, targetId)
+          dropFollowPair(blk.blockerId, targetId)
         }
       }
     }
@@ -2244,6 +2367,29 @@ export function createMemoryStore(
       }
     }
 
+    // 8.5 关注与粉丝关系归并去重（跳过自关注与拉黑，保留较早关注时间，清游客侧边与频控）
+    for (const [key, rec] of [...follows]) {
+      if (rec.followerId !== guestId && rec.followeeId !== guestId) continue
+      follows.delete(key)
+      const nextFollower = rec.followerId === guestId ? targetId : rec.followerId
+      const nextFollowee = rec.followeeId === guestId ? targetId : rec.followeeId
+      if (nextFollower === nextFollowee || isBlocked(nextFollower, nextFollowee)) continue
+      const nextKey = `${nextFollower}:${nextFollowee}`
+      const existing = follows.get(nextKey)
+      if (!existing) {
+        follows.set(nextKey, { followerId: nextFollower, followeeId: nextFollowee, createdAt: rec.createdAt })
+      } else {
+        const recMs = Date.parse(rec.createdAt)
+        const existingMs = Date.parse(existing.createdAt)
+        const recEarlier =
+          !Number.isNaN(recMs) && !Number.isNaN(existingMs) ? recMs < existingMs : rec.createdAt < existing.createdAt
+        if (recEarlier) {
+          follows.set(nextKey, { ...existing, createdAt: rec.createdAt })
+        }
+      }
+    }
+    followRateEvents.delete(guestId)
+
     // 9. 举报记录归并去重（彻底消除正向与反向自举报，并清理空集合键）
     const isSelfReportTarget = (rep: Report): boolean =>
       (rep.targetType === 'visitor' && rep.targetId === targetId) ||
@@ -2356,6 +2502,113 @@ export function createMemoryStore(
     buddies.delete(pairKey(a, b))
     wishes.delete(`${a}:${b}`)
     wishes.delete(`${b}:${a}`)
+  }
+
+  /** 双向清除这对人的关注关系（block、importSession、mergeGuestIntoAccount 共用） */
+  function dropFollowPair(a: string, b: string): void {
+    follows.delete(`${a}:${b}`)
+    follows.delete(`${b}:${a}`)
+  }
+
+  function laterIso(a: string, b: string): string {
+    const aMs = Date.parse(a)
+    const bMs = Date.parse(b)
+    if (!Number.isNaN(aMs) && !Number.isNaN(bMs)) return aMs >= bMs ? a : b
+    return a >= b ? a : b
+  }
+
+  /** 关注边对端可见性：双方当前在内存，且与 viewerId 和 targetVisitorId 均无拉黑 */
+  function isVisibleFollowPeer(viewerId: string, targetVisitorId: string, otherId: string): boolean {
+    if (otherId === targetVisitorId || !visitors.has(otherId)) return false
+    return !isBlocked(targetVisitorId, otherId) && !isBlocked(viewerId, otherId)
+  }
+
+  function collectFollowPeers(
+    viewerId: string,
+    targetVisitorId: string,
+    tab: FollowTab,
+  ): { peer: Visitor; followedAt: string; createdAtMs: number; id: string }[] {
+    if (!visitors.has(targetVisitorId) || isBlocked(viewerId, targetVisitorId)) return []
+    const entries: { peer: Visitor; followedAt: string; createdAtMs: number; id: string }[] = []
+    for (const record of follows.values()) {
+      let otherId: string
+      let followedAt: string
+      if (tab === 'following') {
+        if (record.followerId !== targetVisitorId) continue
+        otherId = record.followeeId
+        followedAt = record.createdAt
+      } else if (tab === 'followers') {
+        if (record.followeeId !== targetVisitorId) continue
+        otherId = record.followerId
+        followedAt = record.createdAt
+      } else {
+        if (record.followerId !== targetVisitorId) continue
+        otherId = record.followeeId
+        const reverse = follows.get(`${otherId}:${targetVisitorId}`)
+        if (!reverse) continue
+        followedAt = laterIso(record.createdAt, reverse.createdAt)
+      }
+      if (!isVisibleFollowPeer(viewerId, targetVisitorId, otherId)) continue
+      const peer = visitors.get(otherId)!
+      entries.push({
+        peer,
+        followedAt,
+        createdAtMs: Date.parse(followedAt),
+        id: peer.id,
+      })
+    }
+    return entries
+  }
+
+  function computeSocialCounts(viewerId: string, targetVisitorId: string): SocialCounts {
+    if (!visitors.has(targetVisitorId) || isBlocked(viewerId, targetVisitorId)) {
+      return { followingCount: 0, followerCount: 0, mutualCount: 0 }
+    }
+    let followingCount = 0
+    let followerCount = 0
+    let mutualCount = 0
+    for (const record of follows.values()) {
+      if (record.followerId === targetVisitorId) {
+        const otherId = record.followeeId
+        if (!isVisibleFollowPeer(viewerId, targetVisitorId, otherId)) continue
+        followingCount += 1
+        if (follows.has(`${otherId}:${targetVisitorId}`)) mutualCount += 1
+      } else if (record.followeeId === targetVisitorId) {
+        const otherId = record.followerId
+        if (!isVisibleFollowPeer(viewerId, targetVisitorId, otherId)) continue
+        followerCount += 1
+      }
+    }
+    return { followingCount, followerCount, mutualCount }
+  }
+
+  function computeSocialRelation(viewerId: string, targetVisitorId: string): SocialRelation {
+    if (!targetVisitorId || targetVisitorId === viewerId || !visitors.has(targetVisitorId) || isBlocked(viewerId, targetVisitorId)) {
+      return { isFollowing: false, isFollower: false, isMutual: false, isBuddy: false }
+    }
+    const isFollowing = follows.has(`${viewerId}:${targetVisitorId}`)
+    const isFollower = follows.has(`${targetVisitorId}:${viewerId}`)
+    return {
+      isFollowing,
+      isFollower,
+      isMutual: isFollowing && isFollower,
+      isBuddy: areBuddies(viewerId, targetVisitorId),
+    }
+  }
+
+  function resolveProfileTarget(handle: string): Visitor | undefined {
+    if (typeof handle !== 'string') return undefined
+    const trimmed = handle.trim()
+    if (!trimmed) return undefined
+    if (/^(XL|GS)\d{8}$/i.test(trimmed)) {
+      const normalized = normalizeSliceId(trimmed)
+      const ownerId = sliceIdOwners.get(normalized)
+      if (!ownerId) return undefined
+      const acc = accounts.get(ownerId)
+      if (!acc || acc.sliceId !== normalized) return undefined
+      return visitors.get(ownerId)
+    }
+    return visitors.get(trimmed)
   }
 
   /** 双方在这间房里各发过至少一条消息 */
@@ -2911,10 +3164,17 @@ export function createMemoryStore(
         if (input.ageConfirmedAt && !existing.ageConfirmedAt) {
           existing.ageConfirmedAt = input.ageConfirmedAt
         }
+        if (fromSeed && typeof input.bio === 'string') {
+          ensureAccountState(existing).bio = sanitizeSeedBio(input.bio)
+        }
         return { ...existing }
       }
     }
-    return { ...createVisitor(input, fromSeed) }
+    const created = createVisitor(input, fromSeed)
+    if (fromSeed && typeof input.bio === 'string') {
+      ensureAccountState(created).bio = sanitizeSeedBio(input.bio)
+    }
+    return { ...created }
   }
 
   function createVisitor(input: SeedVisitorInput, fromSeed: boolean): Visitor {
@@ -3359,11 +3619,16 @@ export function createMemoryStore(
       if (visitorId === targetVisitorId) throw new DataError('不能拉黑自己', 'forbidden')
       const key = `${visitorId}:${targetVisitorId}`
       const existing = blocks.get(key)
-      if (existing) return { ...existing }
+      if (existing) {
+        dropBuddyPair(visitorId, targetVisitorId)
+        dropFollowPair(visitorId, targetVisitorId)
+        return { ...existing }
+      }
       const record: Block = { blockerId: visitorId, blockedId: targetVisitorId, createdAt: iso() }
       blocks.set(key, record)
-      // 有拉黑关系的两个人之间不存在搭子关系，双方意愿一并删（DATA §18.2）
+      // 有拉黑关系的两个人之间不存在搭子与关注关系，双向全清除（DATA §18.2、§33.1）
       dropBuddyPair(visitorId, targetVisitorId)
+      dropFollowPair(visitorId, targetVisitorId)
       return { ...record }
     },
 
@@ -3471,19 +3736,35 @@ export function createMemoryStore(
 
     listPosts(viewerId: string, query: PostQuery = {}): PostPage {
       requirePostVisitor(viewerId)
-      const cityId = query.cityId ?? null
+      const tab: PlazaFeedTab = query.tab ?? 'local'
+      const cityId = tab === 'local' ? (query.cityId ?? null) : null
       const slice = query.slice ?? null
       const items: Post[] = []
       for (const post of posts.values()) {
         if (cityId !== null && post.cityId !== cityId) continue
         if (slice !== null && post.slice !== slice) continue
+        if (tab === 'following' && !follows.has(`${viewerId}:${post.authorId}`)) continue
         if (!canSeePost(post, viewerId)) continue
         items.push(post)
       }
       const byLatest = (a: Post, b: Post): number => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)
+      const likes = (post: Post): number => post.likeCount + (postLikes.get(post.id)?.size ?? 0)
+      if (tab === 'discover' && query.sort !== 'latest' && query.sort !== 'hot') {
+        const nowMs = now()
+        const scored = items.map((post) => {
+          const createdMs = Date.parse(post.createdAt)
+          const ageHours = Number.isNaN(createdMs) ? 0 : Math.max(0, (nowMs - createdMs) / 3_600_000)
+          const engagement = likes(post) + commentCountOf(post, viewerId) * 2 + signalCountOf(post) * 3 + 1
+          return { post, score: engagement / (ageHours + 2) ** 0.75 }
+        })
+        scored.sort((a, b) => b.score - a.score || byLatest(a.post, b.post))
+        return {
+          items: scored.slice(0, POSTS_PAGE_SIZE).map((entry) => postView(entry.post, viewerId)),
+          nextCursor: null,
+        }
+      }
       if (query.sort === 'hot') {
         // 「最热」按实时 likeCount（预置值 + 同感人数，DATA §25.1）
-        const likes = (post: Post): number => post.likeCount + (postLikes.get(post.id)?.size ?? 0)
         items.sort((a, b) => likes(b) - likes(a) || byLatest(a, b))
       } else {
         items.sort(byLatest)
@@ -3812,13 +4093,14 @@ export function createMemoryStore(
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
 
-      // 拉黑优先（逆序插入，保持再导出时最新在前）；同时清理对应搭子与意愿保持不变量
+      // 拉黑优先（逆序插入，保持再导出时最新在前）；同时清理对应搭子、意愿与关注保持不变量
       for (let i = session.blockedIds.length - 1; i >= 0; i -= 1) {
         const blockedId = session.blockedIds[i]!
         if (!blockedId || blockedId === visitorId) continue
         const key = `${visitorId}:${blockedId}`
         if (!blocks.has(key)) blocks.set(key, { blockerId: visitorId, blockedId, createdAt: nowIso })
         dropBuddyPair(visitorId, blockedId)
+        dropFollowPair(visitorId, blockedId)
       }
 
       // 搭子意愿（逆序插入）
@@ -4650,6 +4932,156 @@ export function createMemoryStore(
       return buildAccountView(visitor)
     },
 
+    getUserProfile(viewerId: string, handle: string): UserProfileView | null {
+      requirePostVisitor(viewerId)
+      const target = resolveProfileTarget(handle)
+      if (!target || isBlocked(viewerId, target.id)) return null
+      const acc = accounts.get(target.id)
+      const isRegistered = acc?.isRegistered === true
+      let postCount = 0
+      for (const post of posts.values()) {
+        if (post.authorId === target.id && canSeePost(post, viewerId)) postCount += 1
+      }
+      return {
+        visitor: publicOf(target),
+        sliceId: isRegistered ? (acc?.sliceId ?? null) : null,
+        bio: acc?.bio ?? '',
+        isRegistered,
+        isMe: target.id === viewerId,
+        isDemo: target.isDemo,
+        counts: computeSocialCounts(viewerId, target.id),
+        relation: computeSocialRelation(viewerId, target.id),
+        postCount,
+        createdAt: target.createdAt,
+      }
+    },
+
+    listUserPosts(viewerId: string, targetVisitorId: string, options: PageOptions = {}): PostPage {
+      requirePostVisitor(viewerId)
+      if (typeof targetVisitorId !== 'string' || !visitors.has(targetVisitorId) || isBlocked(viewerId, targetVisitorId)) {
+        return { items: [], nextCursor: null }
+      }
+      const opts: PageOptions = typeof options === 'object' && options !== null ? options : {}
+      const cursor = decodeCursor(opts.cursor)
+      const limit = pageLimit(opts.limit, POSTS_PAGE_SIZE, POSTS_PAGE_SIZE)
+      const visible: { post: Post; createdAtMs: number; id: string }[] = []
+      for (const post of posts.values()) {
+        if (post.authorId === targetVisitorId && canSeePost(post, viewerId)) {
+          visible.push({ post, createdAtMs: Date.parse(post.createdAt), id: post.id })
+        }
+      }
+      visible.sort(compareTopLevel)
+      const page = pageAfter(visible, cursor, limit, compareTopLevel)
+      return {
+        items: page.items.map((entry) => postView(entry.post, viewerId)),
+        nextCursor: page.nextCursor,
+      }
+    },
+
+    followUser(viewerId: string, targetVisitorId: string): FollowMutationResult {
+      requirePostVisitor(viewerId)
+      if (accounts.get(viewerId)?.status === 'pending_deletion') {
+        throw new DataError('账号正在注销冷静期，撤销注销后才能关注他人', 'forbidden')
+      }
+      if (targetVisitorId === viewerId) {
+        throw new DataError('不能关注自己', 'forbidden')
+      }
+      if (typeof targetVisitorId !== 'string' || !visitors.has(targetVisitorId)) {
+        throw new DataError('用户不存在', 'not_found')
+      }
+      if (isBlocked(viewerId, targetVisitorId)) {
+        throw new DataError('暂时无法关注该用户', 'forbidden')
+      }
+      const key = `${viewerId}:${targetVisitorId}`
+      if (!follows.has(key)) {
+        const nowMs = now()
+        const recent = (followRateEvents.get(viewerId) ?? []).filter((ts) => ts > nowMs - 60 * 60 * 1000 && ts <= nowMs)
+        if (recent.length >= FOLLOW_HOURLY_LIMIT) {
+          throw new DataError('关注操作太频繁了，稍后再试', 'rate_limited')
+        }
+        follows.set(key, {
+          followerId: viewerId,
+          followeeId: targetVisitorId,
+          createdAt: new Date(nowMs).toISOString(),
+        })
+        recent.push(nowMs)
+        followRateEvents.set(viewerId, recent)
+      }
+      return {
+        targetVisitorId,
+        relation: computeSocialRelation(viewerId, targetVisitorId),
+        viewerCounts: computeSocialCounts(viewerId, viewerId),
+        targetCounts: computeSocialCounts(viewerId, targetVisitorId),
+      }
+    },
+
+    unfollowUser(viewerId: string, targetVisitorId: string): FollowMutationResult {
+      requirePostVisitor(viewerId)
+      if (targetVisitorId === viewerId) {
+        throw new DataError('不能对当前账号执行此操作', 'forbidden')
+      }
+      const safeTargetId = typeof targetVisitorId === 'string' ? targetVisitorId : ''
+      if (safeTargetId) {
+        follows.delete(`${viewerId}:${safeTargetId}`)
+      }
+      return {
+        targetVisitorId: safeTargetId,
+        relation: computeSocialRelation(viewerId, safeTargetId),
+        viewerCounts: computeSocialCounts(viewerId, viewerId),
+        targetCounts: computeSocialCounts(viewerId, safeTargetId),
+      }
+    },
+
+    listFollows(viewerId: string, targetVisitorId: string, tab: FollowTab, options: PageOptions = {}): FollowPage {
+      requirePostVisitor(viewerId)
+      if (tab !== 'following' && tab !== 'followers' && tab !== 'mutual') {
+        throw new DataError('无效的列表类型', 'invalid_input')
+      }
+      if (typeof targetVisitorId !== 'string' || !visitors.has(targetVisitorId) || isBlocked(viewerId, targetVisitorId)) {
+        return { items: [], nextCursor: null, total: 0 }
+      }
+      const opts: PageOptions = typeof options === 'object' && options !== null ? options : {}
+      const cursor = decodeCursor(opts.cursor)
+      const limit = pageLimit(opts.limit, FOLLOWS_PAGE_SIZE, FOLLOWS_LIMIT_MAX)
+      const all = collectFollowPeers(viewerId, targetVisitorId, tab)
+      all.sort(compareTopLevel)
+      const page = pageAfter(all, cursor, limit, compareTopLevel)
+      const items: FollowItemView[] = page.items.map((entry) => {
+        const acc = accounts.get(entry.peer.id)
+        return {
+          user: publicOf(entry.peer),
+          bio: acc?.bio ?? '',
+          isRegistered: acc?.isRegistered === true,
+          followedAt: entry.followedAt,
+          relation: computeSocialRelation(viewerId, entry.peer.id),
+        }
+      })
+      return { items, nextCursor: page.nextCursor, total: all.length }
+    },
+
+    getSocialCounts(viewerId: string, targetVisitorId?: string): SocialCounts {
+      requirePostVisitor(viewerId)
+      const targetId = targetVisitorId === undefined ? viewerId : targetVisitorId
+      if (typeof targetId !== 'string') {
+        return { followingCount: 0, followerCount: 0, mutualCount: 0 }
+      }
+      return computeSocialCounts(viewerId, targetId)
+    },
+
+    getSocialRelations(viewerId: string, targetVisitorIds: string[]): Record<string, SocialRelation> {
+      requirePostVisitor(viewerId)
+      const result: Record<string, SocialRelation> = {}
+      if (!Array.isArray(targetVisitorIds)) return result
+      const seen = new Set<string>()
+      for (const rawId of targetVisitorIds) {
+        if (typeof rawId !== 'string' || rawId === '' || seen.has(rawId)) continue
+        seen.add(rawId)
+        if (seen.size > FOLLOWS_LIMIT_MAX) break
+        result[rawId] = computeSocialRelation(viewerId, rawId)
+      }
+      return result
+    },
+
     exportAccounts(): StoredAccountRecord[] {
       settleOverdueDeletions()
       const exported: StoredAccountRecord[] = []
@@ -4899,6 +5331,51 @@ export function createMemoryStore(
       return imported
     },
 
+    exportFollows(): StoredFollowRecord[] {
+      settleOverdueDeletions()
+      const exported: StoredFollowRecord[] = []
+      for (const record of follows.values()) {
+        if (record.followerId === record.followeeId) continue
+        if (isBlocked(record.followerId, record.followeeId)) continue
+        if (record.followerId.startsWith('demo-') || visitors.get(record.followerId)?.isDemo === true) continue
+        exported.push({
+          followerId: record.followerId,
+          followeeId: record.followeeId,
+          createdAt: record.createdAt,
+        })
+      }
+      exported.sort(
+        (a, b) =>
+          b.createdAt.localeCompare(a.createdAt) ||
+          a.followerId.localeCompare(b.followerId) ||
+          a.followeeId.localeCompare(b.followeeId),
+      )
+      return exported.slice(0, STORED_FOLLOWS_MAX)
+    },
+
+    importFollows(records: StoredFollowRecord[]): number {
+      settleOverdueDeletions()
+      if (!Array.isArray(records)) return 0
+      const maxFutureMs = now() + 24 * 60 * 60 * 1000
+      let imported = 0
+      for (const raw of (records as unknown[]).slice(0, ACCOUNT_RAW_SCAN_MAX)) {
+        if (imported >= STORED_FOLLOWS_MAX) break
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue
+        const { followerId, followeeId, createdAt } = raw as Record<string, unknown>
+        if (typeof followerId !== 'string' || followerId.length < 1 || followerId.length > 64) continue
+        if (typeof followeeId !== 'string' || followeeId.length < 1 || followeeId.length > 64) continue
+        if (followerId === followeeId) continue
+        if (followerId.startsWith('demo-') || visitors.get(followerId)?.isDemo === true) continue
+        if (!isStrictIsoString(createdAt) || Date.parse(createdAt) > maxFutureMs) continue
+        if (isBlocked(followerId, followeeId)) continue
+        const key = `${followerId}:${followeeId}`
+        if (follows.has(key)) continue
+        follows.set(key, { followerId, followeeId, createdAt })
+        imported += 1
+      }
+      return imported
+    },
+
     prune(input: { signalIds?: string[]; visitorIds?: string[]; postIds?: string[] }): void {
       const postIds = new Set(input.postIds ?? [])
       const signalIds = new Set(input.signalIds ?? [])
@@ -4934,6 +5411,12 @@ export function createMemoryStore(
         if (visitorIds.has(record.blockerId)) blocks.delete(key)
         else if (visitorIds.has(record.blockedId) && !keeps(record.blockerId)) blocks.delete(key)
       }
+      // 关注同拉黑口径（DATA §33.4）：保护真实访客对固定 ID 演示用户的关注记录；被清理访客发起与非真实访客对演示访客的关注删除
+      for (const [key, record] of follows) {
+        if (visitorIds.has(record.followerId)) follows.delete(key)
+        else if (visitorIds.has(record.followeeId) && !keeps(record.followerId)) follows.delete(key)
+      }
+      for (const id of visitorIds) followRateEvents.delete(id)
       for (const marks of [postLikes, postFavorites]) {
         for (const [postId, byVisitor] of marks) {
           for (const actorId of byVisitor.keys()) {
@@ -5101,6 +5584,19 @@ export function createMemoryStore(
         }
         comments.set(comment.id, comment)
         createdComments.push(comment.id)
+      }
+      for (const seedFollow of input.follows ?? []) {
+        if (typeof seedFollow !== 'object' || seedFollow === null) continue
+        const { followerId, followeeId, createdAt } = seedFollow
+        if (typeof followerId !== 'string' || typeof followeeId !== 'string') continue
+        if (!followerId || !followeeId || followerId === followeeId) continue
+        if (!visitors.has(followerId) || !visitors.has(followeeId)) continue
+        if (isBlocked(followerId, followeeId)) continue
+        const key = `${followerId}:${followeeId}`
+        if (follows.has(key)) continue
+        const at = createdAt ?? iso()
+        if (Number.isNaN(Date.parse(at))) throw new DataError('createdAt 时间无效', 'invalid_input')
+        follows.set(key, { followerId, followeeId, createdAt: at })
       }
       return { visitors: createdVisitors, signals: createdSignals, posts: createdPosts, comments: createdComments }
     },
