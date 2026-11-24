@@ -1,14 +1,15 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，下次会话先读这里）
 
-> 当前接棒：**待交接（Antigravity 已完成 M4-1 全四段：M4-1a/1b/1c/1d → M4-1 全部完成）**；下一步由用户统一去 Qoder 联调检查并回传问题，随后可由 Antigravity 或 Claude Code 接棒修复 bug / 推进 M4-2
+> 当前接棒：**待启动赛后 V1.0（比赛版已提交封版）**；比赛版全部里程碑（M0–M4-1 + 线上 500 热修 + 赛前体检收口）已归档至 `docs/archive/STATUS-competition.md`，`docs/STATUS.md` 已重写为赛后正式版（V1.0–V2.0）迭代看板。
 > 新会话只需读：本文件 + `docs/COLLABORATION.md` + `docs/STATUS.md` 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
-## 当前位置（2026-11-23 更新）
-- **比赛提交前全面体检 + 赛前收口 + 赛后迭代规划已全部完成并本地提交**：
-  - 独立 `code-reviewer` 全面体检：**0 个代码级阻塞项**（隐私红线、`dev: false`、1000 行上限、双模式构建产物 `local`/`site` 均通过，无 `/design`/`?simulate=`/`amapKey`/`restapi.amap.com` 泄露）。
-  - 赛前收口：清零全站 8 处表单控件缺 `id`/`name`（消除 Chrome DevTools A11y 警告）；新增顶层 `ErrorBoundary` 防偶发渲染白屏；补齐 `site.ts` 举报/拉黑演示人物 `ensureLocalAuthor` 兜底、`routes.mjs` 评论写入后并发删帖保护、以及 `MePage`/`MarkedPostsPage` `demoPostCityOf` 口径统一。
-  - 赛后迭代规划：已输出 [docs/ROADMAP.md](file:///Users/zy/Personal/引力切片GravitySlice/docs/ROADMAP.md)（覆盖账号体系与不可改专属引力号、多方式登录与绑定、广场关注/粉丝/互关与搭子分层、消息中心互动通知栏与轻私信、域名备案与正式内容审核、对象存储与视频转码、独立后端与原生 App/小程序四阶段路线图）。
-  - 四道全绿：`typecheck` 0 错、`lint` 0 错、`GS_REPORT_DATE=2026-11-23 pnpm test` **53 文件 1964 过 28 跳**、`pnpm test:e2e` **606 过 10 跳**。
+## 当前位置（2026-11-24 更新）
+- **比赛版已封版提交**（最终代码基线 `2a60628`，四道全绿：单测 53 文件 1964 过 28 跳、全量 E2E 606 过 10 跳；线上 Qoder 公开访问与全部接口正常）。
+- **赛后迭代规划与状态看板已就绪**：
+  - 详细规划：[docs/ROADMAP.md](file:///Users/zy/Personal/引力切片GravitySlice/docs/ROADMAP.md)（6 大能力模块 + 关系梯度总表 + 四阶段路线图 + 数据表增量草案）。
+  - 里程碑看板：[docs/STATUS.md](file:///Users/zy/Personal/引力切片GravitySlice/docs/STATUS.md)（已切分为 `V1.0-1~4`、`V1.1-1~3`、`V1.2-1~3`、`V2.0-1~3` 共 13 个单会话可闭环小里程碑）。
+  - 比赛版历史归档：[docs/archive/STATUS-competition.md](file:///Users/zy/Personal/引力切片GravitySlice/docs/archive/STATUS-competition.md)（原 455 行 M0–M4 完整记录）。
+- **下一步**：待用户确认 `docs/STATUS.md` 文末 4 项 V1.0 前置决策并指定首个启动小里程碑后，由 Antigravity 或 Claude Code 开工执行。
 - **Qoder 线上 500 紧急修复 + 地点搜索城市偏置 + 轻提示时长收紧已本地完成并提交（`ed7853e`）**：
   - 根因定位与修复（同根因：Qoder 单次查库最多 1000 行）：
     1. Bug 1（`POST /api/posts/list` 500）与 Bug 2（`GET /api/me/marks/*` 500）：`sites/functions/routes.mjs` `store.marksOfVisitor` 由 `.limit(2000)` 改为按 `DB_MAX_ROWS = 1000` 分页 `.range()`（<1000 条标记仅 1 次查询）。
@@ -33,13 +34,12 @@
 - 文档同步：`docs/DATA.md`（§25/§27）与 `docs/DESIGN.md`（§1.1/§8）已全部对齐。
 
 ## 未完成与卡点
-- 尚未执行 `git push`（严守红线，所有提交均留在本地 `main` 分支）。
-- 用户计划在 Qoder 统一拉取检查/实测（参考合并清单 `docs/QODER-VERIFY-M3.5-4bc.md` 及 M4-1 全功能），反馈 bug 后统一修复。
+- 本地最新文档提交尚未 `git push`（按项目红线仅本地提交）。
+- 赛后 V1.0 尚未开工，等待用户确认 `docs/STATUS.md` 文末 4 项前置决策（部署选型、首批登录方式、引力号号段、启动切入点）。
 
 ## 下一步（按顺序）
-1. 用户决定是否推送并在 Qoder 统一实测验收（注意 `sites/functions/index.ts` 当前为 `dev: false`）。
-2. 根据 Qoder 实测反馈集中修复平台差异或 bug。
-3. 进入 **M4-2（部署准备）→ M4-3（比赛材料）→ M4-4（部署与冒烟）**。
+1. 用户拍板 `docs/STATUS.md` 中的 4 项 V1.0 前置决策，确认首个开工小里程碑（如 `V1.0-1` 独立后端或 `V1.0-2` 账号体系）。
+2. 按 `docs/STATUS.md` 推进 **Phase 1（V1.0）→ Phase 2（V1.1）→ Phase 3（V1.2）→ Phase 4（V2.0）**。
 
 ## 约定提醒
 - **`sites/functions/index.ts` 的 `dev`**：仓库与工作区现在都是 `dev: false`。用户做平台验证时可能临时改成 `true`（未提交），提交时不要带进去。
