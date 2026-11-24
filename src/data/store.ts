@@ -1,9 +1,29 @@
+import {
+  AUTH_PROVIDERS,
+  hashIdentifier,
+  maskEmail,
+  maskPhone,
+  normalizeEmail,
+  normalizePhone,
+  type ActiveAuthProvider,
+  type AuthProvider,
+} from '@/lib/auth'
 import { bandOrder, boundingBox, distanceBand, inBoundingBox, type DistanceBand } from '@/lib/distance'
 import { snapToGrid } from '@/lib/grid'
+import { sha256Hex } from '@/lib/hash'
 import { haversineMeters } from '@/lib/haversine'
 import { newAvatarSeed, newId } from '@/lib/id'
 import { CITIES, PLACES } from '@/lib/places'
 import { containsSensitive } from '@/lib/sensitive'
+import {
+  generateRandomSliceId,
+  inspectSliceId,
+  isValidSliceId,
+  type SliceIdInspection,
+} from '@/lib/sliceId'
+
+export * from '@/lib/sliceId'
+export * from '@/lib/auth'
 
 export type SliceKey = 'fresh-air' | 'coffee' | 'meal' | 'basketball' | 'badminton' | 'gaming'
 
@@ -107,6 +127,8 @@ export interface VisitorPublic {
   name: string
   avatarSeed: string
   isDemo: boolean
+  sliceId?: string
+  avatarUrl?: string
 }
 
 /** 对外信号视图：红线——不含任何坐标字段 */
@@ -469,6 +491,173 @@ export const SESSION_BLOCKED_MAX = 500
 export const SESSION_BUDDIES_MAX = 200
 export const SESSION_WISHED_MAX = 200
 
+/** V1.0-2 账号体系、引力号与注销常量（DATA §32） */
+export const BIO_MAX = 80
+export const NICKNAME_CHANGE_LIMIT = 2
+export const NICKNAME_CHANGE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
+export const AUTH_CODE_COOLDOWN_SECONDS = 60
+export const AUTH_CODE_TTL_MS = 5 * 60 * 1000
+export const AUTH_CODE_MAX_ATTEMPTS = 5
+export const AUTH_CODE_HOURLY_LIMIT = 10
+export const REBIND_TICKET_TTL_MS = 10 * 60 * 1000
+export const ACCOUNT_DELETION_COOLING_MS = 7 * 24 * 60 * 60 * 1000
+export const STORED_ACCOUNTS_MAX = 20
+
+export type AccountStatus = 'guest' | 'active' | 'pending_deletion'
+export type AuthCodePurpose =
+  | 'login_or_register'
+  | 'upgrade'
+  | 'bind'
+  | 'rebind_verify_old'
+  | 'rebind_bind_new'
+  | 'unbind'
+  | 'delete_account'
+
+export interface AuthIdentityView {
+  id: string
+  provider: AuthProvider
+  maskedIdentifier: string
+  verifiedAt: string
+}
+
+export interface NicknameQuotaView {
+  limit: number
+  remaining: number
+  nextAvailableAt: string | null
+}
+
+export interface AccountView {
+  id: string
+  isRegistered: boolean
+  status: AccountStatus
+  sliceId: string | null
+  name: string
+  avatarSeed: string
+  avatarUrl: string | null
+  bio: string
+  ageConfirmedAt: string | null
+  createdAt: string
+  identities: AuthIdentityView[]
+  nicknameQuota: NicknameQuotaView
+  deletionRequestedAt: string | null
+  deletionScheduledAt: string | null
+}
+
+export interface SendAuthCodeInput {
+  visitorId?: string
+  provider: AuthProvider
+  identifier?: string
+  identityId?: string
+  purpose: AuthCodePurpose
+}
+
+export interface SendAuthCodeResult {
+  maskedTarget: string
+  expiresAt: string
+  cooldownSeconds: number
+  demoCode?: string
+}
+
+export interface AuthenticateWithCodeInput {
+  provider: AuthProvider
+  identifier: string
+  code: string
+  ageConfirmed?: boolean
+  guestVisitorId?: string | null
+  mergeGuestData?: boolean
+  adminReservedSliceId?: string
+}
+
+export interface AuthenticateResult {
+  account: AccountView
+  isNewAccount: boolean
+  restoredFromDeletion: boolean
+  migratedFromVisitorId: string | null
+}
+
+export interface UpgradeGuestInput {
+  provider: AuthProvider
+  identifier: string
+  code: string
+  nickname?: string
+  adminReservedSliceId?: string
+}
+
+export interface BindIdentityInput {
+  provider: AuthProvider
+  identifier: string
+  code: string
+}
+
+export interface VerifyOldIdentityInput {
+  identityId: string
+  code: string
+}
+
+export interface VerifyOldIdentityResult {
+  rebindTicket: string
+  expiresAt: string
+}
+
+export interface RebindIdentityInput {
+  identityId: string
+  rebindTicket: string
+  newIdentifier: string
+  code: string
+}
+
+export interface UnbindIdentityInput {
+  identityId: string
+  code: string
+}
+
+export interface UpdateProfileInput {
+  name?: string
+  bio?: string
+  avatarUrl?: string | null
+  avatarSeed?: string
+}
+
+export interface SliceIdCheckResult extends SliceIdInspection {
+  available: boolean
+}
+
+export interface AdminAssignSliceIdInput {
+  targetVisitorId: string
+  sliceId: string
+}
+
+export interface RequestAccountDeletionInput {
+  identityId: string
+  code: string
+  reason?: string
+}
+
+export interface StoredAuthIdentity {
+  id: string
+  provider: AuthProvider
+  identifierHash: string
+  maskedIdentifier: string
+  verifiedAt: string
+}
+
+export interface StoredAccountRecord {
+  id: string
+  name: string
+  avatarSeed: string
+  ageConfirmedAt: string | null
+  createdAt: string
+  isRegistered: boolean
+  status: AccountStatus
+  sliceId: string | null
+  avatarUrl: string | null
+  bio: string
+  identities: StoredAuthIdentity[]
+  nicknameChangedAt: string[]
+  deletionRequestedAt: string | null
+  deletionScheduledAt: string | null
+}
+
 type CoordinateField =
   | 'lat'
   | 'lng'
@@ -509,8 +698,40 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof CommentPage
     | keyof ReplyPage
     | keyof StoredComment
-    | keyof StoredComments,
+    | keyof StoredComments
+    | keyof AccountView
+    | keyof AuthIdentityView
+    | keyof NicknameQuotaView
+    | keyof AuthenticateResult
+    | keyof StoredAccountRecord
+    | keyof StoredAuthIdentity,
     CoordinateField
+  > extends never
+    ? true
+    : false
+>
+
+type RawCredentialField =
+  | 'phone'
+  | 'email'
+  | 'identifierHash'
+  | 'password'
+  | 'token'
+  | 'secret'
+  | 'demoCode'
+  | 'code'
+/** 类型级红线守卫：对外公共视图与账号视图严禁包含明文手机号、明文邮箱、凭证哈希、验证码或密钥（DATA §32） */
+export type ViewsContainNoRawCredentials = AssertTrue<
+  Extract<
+    | keyof VisitorPublic
+    | keyof SignalView
+    | keyof PostView
+    | keyof CommentView
+    | keyof MeetRoomView
+    | keyof BuddyView
+    | keyof AccountView
+    | keyof AuthIdentityView,
+    RawCredentialField
   > extends never
     ? true
     : false
@@ -525,7 +746,10 @@ export type PostField = 'title' | 'text' | 'place' | 'images'
 /** createComment 的输入拒绝（空、超长、敏感词）与频控带的字段（DATA §26.1） */
 export type CommentField = 'comment'
 
-export type DataErrorField = EmitField | PostField | CommentField
+/** 账号与资料接口出错字段（DATA §32.3） */
+export type AccountField = 'phone' | 'email' | 'code' | 'bio' | 'avatar' | 'sliceId' | 'name'
+
+export type DataErrorField = EmitField | PostField | CommentField | AccountField
 
 export class DataError extends Error {
   readonly reason: string
@@ -767,6 +991,21 @@ export interface DataStore {
   listComments(visitorId: string, postId: string, options?: PageOptions): CommentPage
   listReplies(visitorId: string, commentId: string, options?: PageOptions): ReplyPage
 
+  /** 账号体系、不可改专属引力号与游客无损升级（DATA §32.4） */
+  getAccount(visitorId: string): AccountView | null
+  sendAuthCode(input: SendAuthCodeInput): SendAuthCodeResult
+  authenticateWithCode(input: AuthenticateWithCodeInput): AuthenticateResult
+  upgradeGuestAccount(visitorId: string, input: UpgradeGuestInput): AccountView
+  bindIdentity(visitorId: string, input: BindIdentityInput): AccountView
+  verifyOldIdentityForRebind(visitorId: string, input: VerifyOldIdentityInput): VerifyOldIdentityResult
+  rebindIdentity(visitorId: string, input: RebindIdentityInput): AccountView
+  unbindIdentity(visitorId: string, input: UnbindIdentityInput): AccountView
+  updateProfile(visitorId: string, input: UpdateProfileInput): AccountView
+  checkSliceIdAvailability(sliceId: string): SliceIdCheckResult
+  adminAssignSliceId(input: AdminAssignSliceIdInput): AccountView
+  requestAccountDeletion(visitorId: string, input: RequestAccountDeletionInput): AccountView
+  cancelAccountDeletion(visitorId: string): AccountView
+
   /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
   seed(input: SeedInput): SeedResult
 }
@@ -804,6 +1043,12 @@ export interface MemoryStoreSession {
   exportSession(visitorId: string): StoredLocalSession
   /** 幂等导入（同 id 跳过，不覆盖已有记录）；跳过 demo- 开头的信号与回应；访客不存在时什么都不做 */
   importSession(visitorId: string, session: StoredLocalSession): void
+}
+
+/** 内存实现专属能力：本机账号注册表的导出与导入（DATA §32.5） */
+export interface MemoryStoreAccounts {
+  exportAccounts(): StoredAccountRecord[]
+  importAccounts(records: StoredAccountRecord[]): number
 }
 
 /** 存储层的评论；replyToId 是被回复的那条评论（一级或回复），视图里的 replyTo 读取时再推出 */
@@ -1298,9 +1543,146 @@ function pairKey(x: string, y: string): string {
   return `${a}|${b}`
 }
 
+interface AccountState {
+  id: string
+  isRegistered: boolean
+  status: AccountStatus
+  sliceId: string | null
+  avatarUrl: string | null
+  bio: string
+  identities: StoredAuthIdentity[]
+  nicknameChangedAt: string[]
+  deletionRequestedAt: string | null
+  deletionScheduledAt: string | null
+}
+
+interface AuthChallenge {
+  provider: ActiveAuthProvider
+  identifierHash: string
+  purpose: AuthCodePurpose
+  visitorId: string | null
+  identityId: string | null
+  codeHash: string
+  expiresAtMs: number
+  attempts: number
+}
+
+interface RebindTicketRecord {
+  ticket: string
+  visitorId: string
+  identityId: string
+  provider: ActiveAuthProvider
+  expiresAtMs: number
+}
+
+const IDB_AVATAR_REF = /^idb:avatar-[A-Za-z0-9_-]{1,64}$/
+const SITE_AVATAR_REF = /^\/api\/avatars\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const AVATAR_SEED_SAFE = /^[A-Za-z0-9_-]{1,64}$/
+const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/
+const ACCOUNT_RAW_SCAN_MAX = 2000
+
+const AUTH_CODE_PURPOSES: readonly AuthCodePurpose[] = [
+  'login_or_register',
+  'upgrade',
+  'bind',
+  'rebind_verify_old',
+  'rebind_bind_new',
+  'unbind',
+  'delete_account',
+]
+
+function isAvatarUrl(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length <= POST_REF_MAX &&
+    (IDB_AVATAR_REF.test(value) || SITE_AVATAR_REF.test(value))
+  )
+}
+
+function isStrictIsoString(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const ms = Date.parse(value)
+  return !Number.isNaN(ms) && new Date(ms).toISOString() === value
+}
+
+function isActiveAuthProvider(provider: AuthProvider): provider is ActiveAuthProvider {
+  return provider === 'phone' || provider === 'email'
+}
+
+function requireActiveProvider(provider: unknown): ActiveAuthProvider {
+  if (typeof provider !== 'string' || !(AUTH_PROVIDERS as readonly string[]).includes(provider)) {
+    throw new DataError('未知的登录方式', 'invalid_input')
+  }
+  if (!isActiveAuthProvider(provider as AuthProvider)) {
+    throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+  }
+  return provider as ActiveAuthProvider
+}
+
+function normalizeAndMaskTarget(
+  provider: ActiveAuthProvider,
+  rawIdentifier: unknown,
+): { normalized: string; identifierHash: string; maskedTarget: string } {
+  const raw = typeof rawIdentifier === 'string' ? rawIdentifier : ''
+  if (provider === 'phone') {
+    const normalized = normalizePhone(raw)
+    if (!normalized) throw new DataError('请输入正确的 11 位手机号', 'invalid_input', 'phone')
+    return {
+      normalized,
+      identifierHash: hashIdentifier('phone', normalized),
+      maskedTarget: maskPhone(normalized),
+    }
+  }
+  const normalized = normalizeEmail(raw)
+  if (!normalized) throw new DataError('请输入正确的邮箱地址', 'invalid_input', 'email')
+  return {
+    normalized,
+    identifierHash: hashIdentifier('email', normalized),
+    maskedTarget: maskEmail(normalized),
+  }
+}
+
+function normalizeNicknameField(raw: unknown): string {
+  if (typeof raw !== 'string') throw new DataError('昵称不能为空', 'invalid_input', 'name')
+  const cleaned = raw.replace(STRIPPED_CHARS, '').replace(/\s+/g, ' ').trim()
+  if (bareText(cleaned).trim() === '') throw new DataError('昵称不能为空', 'invalid_input', 'name')
+  if ([...cleaned].length > 20) throw new DataError('昵称不能超过 20 字', 'invalid_input', 'name')
+  const hit = containsSensitive(sensitiveText(cleaned))
+  if (hit) throw new DataError(`昵称包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'name')
+  return cleaned
+}
+
+function normalizeBioField(raw: unknown, checkSensitiveWords: boolean): string {
+  if (typeof raw !== 'string') throw new DataError('简介格式无效', 'invalid_input', 'bio')
+  const collapsed = raw.replace(STRIPPED_CHARS, '').replace(/\s+/g, ' ').trim()
+  const cleaned = bareText(collapsed).trim() === '' ? '' : collapsed
+  if ([...cleaned].length > BIO_MAX) throw new DataError(`简介不能超过 ${BIO_MAX} 字`, 'invalid_input', 'bio')
+  if (checkSensitiveWords && cleaned !== '') {
+    const hit = containsSensitive(sensitiveText(cleaned))
+    if (hit) throw new DataError(`简介包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'bio')
+  }
+  return cleaned
+}
+
+function generateSixDigitCode(): string {
+  const buf = new Uint32Array(1)
+  const limit = Math.floor(0x1_0000_0000 / 1_000_000) * 1_000_000
+  while (true) {
+    globalThis.crypto.getRandomValues(buf)
+    const val = buf[0]!
+    if (val < limit) return String(val % 1_000_000).padStart(6, '0')
+  }
+}
+
 export function createMemoryStore(
   options: MemoryStoreOptions = {},
-): DataStore & MemoryStorePrune & MemoryStorePostMarks & MemoryStoreComments & MemoryStorePostConversions & MemoryStoreSession {
+): DataStore &
+  MemoryStorePrune &
+  MemoryStorePostMarks &
+  MemoryStoreComments &
+  MemoryStorePostConversions &
+  MemoryStoreSession &
+  MemoryStoreAccounts {
   const now = options.now ?? ((): number => Date.now())
   const iso = (): string => new Date(now()).toISOString()
 
@@ -1340,7 +1722,574 @@ export function createMemoryStore(
   const conversions = new Map<string, PostConversion>()
   const conversionsByPost = new Map<string, Set<string>>()
 
+  /** 账号与凭证索引（DATA §32）：只存单向哈希与脱敏串，绝不存明文手机号/邮箱/验证码 */
+  const accounts = new Map<string, AccountState>()
+  const sliceIdOwners = new Map<string, string>()
+  const identityOwners = new Map<string, { visitorId: string; identityId: string }>()
+  const pendingDeletionIds = new Set<string>()
+  const authChallenges = new Map<string, AuthChallenge>()
+  const authLastUnconsumedSentAt = new Map<string, number>()
+  const authLastPurposeSentAt = new Map<string, number>()
+  const authHourlySends = new Map<string, number[]>()
+  const rebindTickets = new Map<string, RebindTicketRecord>()
+
+  const identityKeyOf = (provider: AuthProvider, identifierHash: string): string => `${provider}:${identifierHash}`
+  const challengeKeyOf = (provider: AuthProvider, identifierHash: string, purpose: AuthCodePurpose): string =>
+    `${provider}:${identifierHash}:${purpose}`
+  const codeDigestOf = (provider: AuthProvider, identifierHash: string, purpose: AuthCodePurpose, code: string): string =>
+    sha256Hex(`gs-code-v1:${provider}:${identifierHash}:${purpose}:${code}`)
+
+  function detachAccountIndexes(visitorId: string): void {
+    const acc = accounts.get(visitorId)
+    if (!acc) return
+    if (acc.sliceId && sliceIdOwners.get(acc.sliceId) === visitorId) {
+      sliceIdOwners.delete(acc.sliceId)
+    }
+    for (const item of acc.identities) {
+      const k = identityKeyOf(item.provider, item.identifierHash)
+      if (identityOwners.get(k)?.visitorId === visitorId) {
+        identityOwners.delete(k)
+      }
+    }
+    pendingDeletionIds.delete(visitorId)
+    for (const [tKey, ticket] of rebindTickets) {
+      if (ticket.visitorId === visitorId) rebindTickets.delete(tKey)
+    }
+  }
+
+  function purgeAccountRecordOnly(visitorId: string): void {
+    detachAccountIndexes(visitorId)
+    accounts.delete(visitorId)
+  }
+
+  /** 彻底清理到期注销账号及其全部关联资产（DATA §32.4） */
+  function purgeDeletedAccount(targetId: string): void {
+    purgeAccountRecordOnly(targetId)
+
+    // 1. 删除其发布的帖子（连带标记、举报、评论、转换）
+    for (const [postId, post] of [...posts]) {
+      if (post.authorId === targetId) {
+        posts.delete(postId)
+        dropPostMarks(postId)
+      }
+    }
+
+    // 2. 删除其在他人帖子下发出的评论（一级评论连带删回复）
+    for (const comment of [...comments.values()]) {
+      if (comment.authorId !== targetId) continue
+      if (comment.parentId === null) {
+        for (const reply of [...comments.values()]) {
+          if (reply.parentId === comment.id) dropComment(reply.id)
+        }
+      }
+      dropComment(comment.id)
+    }
+
+    // 3. 清理同感、收藏、举报隐藏与转换记录
+    for (const marks of [postLikes, postFavorites]) {
+      for (const [postId, byVisitor] of marks) {
+        byVisitor.delete(targetId)
+        if (byVisitor.size === 0) marks.delete(postId)
+      }
+    }
+    for (const [postId, hiders] of postHides) {
+      hiders.delete(targetId)
+      if (hiders.size === 0) postHides.delete(postId)
+    }
+    for (const [commentId, hiders] of commentHides) {
+      hiders.delete(targetId)
+      if (hiders.size === 0) commentHides.delete(commentId)
+    }
+    for (const [commentId, byReporter] of commentReports) {
+      byReporter.delete(targetId)
+      if (byReporter.size === 0) commentReports.delete(commentId)
+    }
+    for (const record of [...conversions.values()]) {
+      if (record.visitorId === targetId) dropConversion(record.signalId)
+    }
+
+    // 4. 移除信号、回应、接头房间与消息
+    const removedSignalIds = new Set<string>()
+    for (const [sigId, sig] of signals) {
+      if (sig.visitorId === targetId) {
+        removedSignalIds.add(sigId)
+        signals.delete(sigId)
+      }
+    }
+    for (const [respId, resp] of responses) {
+      if (resp.responderId === targetId || removedSignalIds.has(resp.signalId)) {
+        responses.delete(respId)
+      }
+    }
+    const removedRoomIds = new Set<string>()
+    for (const [roomId, room] of rooms) {
+      if (room.initiatorId === targetId || room.responderId === targetId || removedSignalIds.has(room.signalId)) {
+        removedRoomIds.add(roomId)
+        rooms.delete(roomId)
+      }
+    }
+    for (const [msgId, msg] of messages) {
+      if (removedRoomIds.has(msg.roomId) || msg.senderId === targetId) {
+        messages.delete(msgId)
+      }
+    }
+
+    // 5. 移除搭子、意愿、拉黑与举报
+    for (const [key, wish] of wishes) {
+      if (wish.wisherId === targetId || wish.targetId === targetId) wishes.delete(key)
+    }
+    for (const [key, pair] of buddies) {
+      if (pair.aId === targetId || pair.bId === targetId) buddies.delete(key)
+    }
+    for (const [key, blk] of blocks) {
+      if (blk.blockerId === targetId || blk.blockedId === targetId) blocks.delete(key)
+    }
+    for (const [repId, rep] of reports) {
+      if (rep.reporterId === targetId || (rep.targetType === 'visitor' && rep.targetId === targetId)) {
+        reports.delete(repId)
+        if (rep.targetType === 'post') {
+          const set = postReporters.get(rep.targetId)
+          set?.delete(targetId)
+          if (set?.size === 0) postReporters.delete(rep.targetId)
+        }
+      } else if (rep.targetType === 'signal' && removedSignalIds.has(rep.targetId)) {
+        reports.delete(repId)
+      }
+    }
+
+    visitors.delete(targetId)
+  }
+
+  /** 惰性结算已满 7 天冷静期的注销申请；无待注销账号时 O(1) 返回 */
+  function settleOverdueDeletions(): void {
+    if (pendingDeletionIds.size === 0) return
+    const t = now()
+    for (const id of [...pendingDeletionIds]) {
+      const acc = accounts.get(id)
+      if (!acc || acc.status !== 'pending_deletion' || !acc.deletionScheduledAt) {
+        pendingDeletionIds.delete(id)
+        continue
+      }
+      const scheduledMs = Date.parse(acc.deletionScheduledAt)
+      if (!Number.isNaN(scheduledMs) && scheduledMs <= t) {
+        purgeDeletedAccount(id)
+      }
+    }
+  }
+
+  function findAccountByIdentity(provider: AuthProvider, identifierHash: string): AccountState | undefined {
+    const owner = identityOwners.get(identityKeyOf(provider, identifierHash))
+    if (!owner) return undefined
+    const acc = accounts.get(owner.visitorId)
+    return acc?.isRegistered ? acc : undefined
+  }
+
+  function ensureAccountState(visitor: Visitor): AccountState {
+    let acc = accounts.get(visitor.id)
+    if (!acc) {
+      acc = {
+        id: visitor.id,
+        isRegistered: false,
+        status: 'guest',
+        sliceId: null,
+        avatarUrl: null,
+        bio: '',
+        identities: [],
+        nicknameChangedAt: [],
+        deletionRequestedAt: null,
+        deletionScheduledAt: null,
+      }
+      accounts.set(visitor.id, acc)
+    }
+    return acc
+  }
+
+  function computeNicknameQuota(account: AccountState | undefined, nowMs: number): NicknameQuotaView {
+    if (!account || !account.isRegistered) {
+      return {
+        limit: NICKNAME_CHANGE_LIMIT,
+        remaining: NICKNAME_CHANGE_LIMIT,
+        nextAvailableAt: null,
+      }
+    }
+    const activeChanges = account.nicknameChangedAt
+      .map((ts) => Date.parse(ts))
+      .filter((ms) => !Number.isNaN(ms) && ms + NICKNAME_CHANGE_WINDOW_MS > nowMs)
+      .sort((a, b) => a - b)
+    const used = activeChanges.length
+    const remaining = Math.max(0, NICKNAME_CHANGE_LIMIT - used)
+    if (remaining > 0) {
+      return { limit: NICKNAME_CHANGE_LIMIT, remaining, nextAvailableAt: null }
+    }
+    const earliestBlockingMs = activeChanges[used - NICKNAME_CHANGE_LIMIT]!
+    return {
+      limit: NICKNAME_CHANGE_LIMIT,
+      remaining: 0,
+      nextAvailableAt: new Date(earliestBlockingMs + NICKNAME_CHANGE_WINDOW_MS).toISOString(),
+    }
+  }
+
+  function buildAccountView(visitor: Visitor): AccountView {
+    const acc = accounts.get(visitor.id)
+    const isRegistered = acc?.isRegistered === true
+    return {
+      id: visitor.id,
+      isRegistered,
+      status: acc?.status ?? 'guest',
+      sliceId: isRegistered ? (acc?.sliceId ?? null) : null,
+      name: visitor.name,
+      avatarSeed: visitor.avatarSeed,
+      avatarUrl: acc?.avatarUrl ?? null,
+      bio: acc?.bio ?? '',
+      ageConfirmedAt: visitor.ageConfirmedAt,
+      createdAt: visitor.createdAt,
+      identities: isRegistered
+        ? (acc?.identities ?? []).map((item) => ({
+            id: item.id,
+            provider: item.provider,
+            maskedIdentifier: item.maskedIdentifier,
+            verifiedAt: item.verifiedAt,
+          }))
+        : [],
+      nicknameQuota: computeNicknameQuota(acc, now()),
+      deletionRequestedAt: acc?.status === 'pending_deletion' ? (acc.deletionRequestedAt ?? null) : null,
+      deletionScheduledAt: acc?.status === 'pending_deletion' ? (acc.deletionScheduledAt ?? null) : null,
+    }
+  }
+
+  function requireRealAccountVisitor(visitorId: string): Visitor {
+    const visitor = visitors.get(visitorId)
+    if (!visitor || visitor.isDemo) {
+      throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+    }
+    return visitor
+  }
+
+  function allocateSliceId(adminReservedSliceId?: string): string {
+    if (adminReservedSliceId !== undefined) {
+      const info = inspectSliceId(adminReservedSliceId)
+      if (!info.valid) {
+        throw new DataError('引力号格式无效，需为 XL 或 GS 加 8 位数字', 'invalid_input', 'sliceId')
+      }
+      if (sliceIdOwners.has(info.normalized)) {
+        throw new DataError('该引力号已被占用', 'conflict', 'sliceId')
+      }
+      return info.normalized
+    }
+    return generateRandomSliceId((id) => sliceIdOwners.has(id))
+  }
+
+  function checkAuthChallenge(
+    provider: ActiveAuthProvider,
+    identifierHash: string,
+    purpose: AuthCodePurpose,
+    rawCode: unknown,
+    expectedVisitorId?: string,
+  ): string {
+    const trimmed = typeof rawCode === 'string' ? rawCode.trim() : ''
+    if (!/^\d{6}$/.test(trimmed)) {
+      throw new DataError('请输入 6 位数字验证码', 'invalid_input', 'code')
+    }
+    const key = challengeKeyOf(provider, identifierHash, purpose)
+    const challenge = authChallenges.get(key)
+    if (!challenge) {
+      throw new DataError('验证码错误，请核对后重试', 'invalid_input', 'code')
+    }
+    if (now() >= challenge.expiresAtMs) {
+      authChallenges.delete(key)
+      throw new DataError('验证码已过期，请重新获取', 'invalid_input', 'code')
+    }
+    if (challenge.attempts >= AUTH_CODE_MAX_ATTEMPTS) {
+      throw new DataError('验证码错误次数过多，请重新获取', 'invalid_input', 'code')
+    }
+    if (expectedVisitorId !== undefined && challenge.visitorId !== null && challenge.visitorId !== expectedVisitorId) {
+      challenge.attempts += 1
+      throw new DataError('验证码错误，请核对后重试', 'invalid_input', 'code')
+    }
+    const expectedHash = codeDigestOf(provider, identifierHash, purpose, trimmed)
+    if (expectedHash !== challenge.codeHash) {
+      challenge.attempts += 1
+      throw new DataError('验证码错误，请核对后重试', 'invalid_input', 'code')
+    }
+    return key
+  }
+
+  function consumeAuthChallenge(challengeKey: string, provider: ActiveAuthProvider, identifierHash: string): void {
+    authChallenges.delete(challengeKey)
+    authLastUnconsumedSentAt.delete(identityKeyOf(provider, identifierHash))
+  }
+
+  /** 将未升级游客的全部资产无损归并到目标正式账号，并删除游客空壳（DATA §32.4） */
+  function mergeGuestIntoAccount(guestId: string, targetId: string, nowIso: string): void {
+    const guestVisitor = visitors.get(guestId)
+    const targetVisitor = visitors.get(targetId)
+    if (!guestVisitor || !targetVisitor || guestId === targetId) return
+
+    // 1. 拉黑合并（优先执行，供后续可见性与搭子冲突判断）
+    for (const [key, blk] of [...blocks]) {
+      if (blk.blockerId === guestId) {
+        blocks.delete(key)
+        if (blk.blockedId !== targetId) {
+          const nextKey = `${targetId}:${blk.blockedId}`
+          if (!blocks.has(nextKey)) {
+            blocks.set(nextKey, { blockerId: targetId, blockedId: blk.blockedId, createdAt: blk.createdAt })
+          }
+          dropBuddyPair(targetId, blk.blockedId)
+        }
+      } else if (blk.blockedId === guestId) {
+        blocks.delete(key)
+        if (blk.blockerId !== targetId) {
+          const nextKey = `${blk.blockerId}:${targetId}`
+          if (!blocks.has(nextKey)) {
+            blocks.set(nextKey, { blockerId: blk.blockerId, blockedId: targetId, createdAt: blk.createdAt })
+          }
+          dropBuddyPair(blk.blockerId, targetId)
+        }
+      }
+    }
+
+    // 2. 信号归并（遵守同切片 <= 1、进行中总数 <= MAX_ACTIVE_SIGNALS；超出自动 collapse 保留历史）
+    let activeCount = 0
+    const activeSlices = new Set<SliceKey>()
+    for (const sig of signals.values()) {
+      if (sig.visitorId === targetId && sig.status === 'active') {
+        activeCount += 1
+        activeSlices.add(sig.slice)
+      }
+    }
+    const guestSignals = [...signals.values()]
+      .filter((sig) => sig.visitorId === guestId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
+
+    for (const sig of guestSignals) {
+      if (sig.isDemo) {
+        signals.delete(sig.id)
+        continue
+      }
+      if (sig.status === 'active') {
+        if (activeSlices.has(sig.slice) || activeCount >= MAX_ACTIVE_SIGNALS) {
+          sig.status = 'collapsed'
+          sig.endedAt = nowIso
+        } else {
+          activeSlices.add(sig.slice)
+          activeCount += 1
+        }
+      }
+      sig.visitorId = targetId
+    }
+
+    // 3. 帖子改挂 targetId（清理 targetId 此前对该帖的隐藏/自举报）
+    for (const post of posts.values()) {
+      if (post.authorId === guestId) {
+        post.authorId = targetId
+        postHides.get(post.id)?.delete(targetId)
+        postReporters.get(post.id)?.delete(targetId)
+      }
+    }
+
+    // 4. 同感、收藏与举报隐藏合并去重
+    for (const marks of [postLikes, postFavorites]) {
+      for (const [, byVisitor] of marks) {
+        const guestAt = byVisitor.get(guestId)
+        if (guestAt === undefined) continue
+        byVisitor.delete(guestId)
+        const targetAt = byVisitor.get(targetId)
+        if (targetAt === undefined || guestAt > targetAt) {
+          byVisitor.set(targetId, guestAt)
+        }
+      }
+    }
+    for (const [postId, hiders] of postHides) {
+      if (!hiders.has(guestId)) continue
+      hiders.delete(guestId)
+      const post = posts.get(postId)
+      if (!post || post.authorId !== targetId) hiders.add(targetId)
+      if (hiders.size === 0) postHides.delete(postId)
+    }
+
+    // 5. 评论、评论隐藏与转换记录归并
+    for (const comment of comments.values()) {
+      if (comment.authorId === guestId) {
+        comment.authorId = targetId
+        commentHides.get(comment.id)?.delete(targetId)
+        commentReports.get(comment.id)?.delete(targetId)
+      }
+    }
+    for (const [commentId, hiders] of commentHides) {
+      if (!hiders.has(guestId)) continue
+      hiders.delete(guestId)
+      const c = comments.get(commentId)
+      if (!c || c.authorId !== targetId) hiders.add(targetId)
+      if (hiders.size === 0) commentHides.delete(commentId)
+    }
+    for (const conv of conversions.values()) {
+      if (conv.visitorId === guestId) conv.visitorId = targetId
+    }
+
+    // 6. 回应归并（跳过指向本人信号或拉黑冲突项；同信号去重）
+    for (const [respId, resp] of [...responses]) {
+      const sig = signals.get(resp.signalId)
+      if (sig?.visitorId === targetId && resp.responderId === targetId) {
+        responses.delete(respId)
+        continue
+      }
+      if (resp.responderId !== guestId) continue
+      if (sig && (sig.visitorId === targetId || isBlocked(targetId, sig.visitorId))) {
+        responses.delete(respId)
+        continue
+      }
+      const existing = findResponse(resp.signalId, targetId)
+      if (existing) {
+        if (resp.status === 'accepted' && existing.status !== 'accepted') {
+          existing.status = 'accepted'
+        } else if (resp.status === 'pending' && existing.status === 'declined') {
+          existing.status = 'pending'
+        }
+        responses.delete(respId)
+      } else {
+        resp.responderId = targetId
+      }
+    }
+
+    // 7. 消息发送者重绑与接头房间归并（跳过自房间或拉黑冲突项，同信号同回应者合并消息）
+    for (const msg of messages.values()) {
+      if (msg.senderId === guestId) msg.senderId = targetId
+    }
+    for (const [roomId, room] of [...rooms]) {
+      const nextInitiator = room.initiatorId === guestId ? targetId : room.initiatorId
+      const nextResponder = room.responderId === guestId ? targetId : room.responderId
+      if (nextInitiator === room.initiatorId && nextResponder === room.responderId) continue
+      if (nextInitiator === nextResponder || isBlocked(nextInitiator, nextResponder)) {
+        rooms.delete(roomId)
+        for (const [msgId, msg] of messages) {
+          if (msg.roomId === roomId) messages.delete(msgId)
+        }
+        continue
+      }
+      let duplicateRoom: MeetRoom | undefined
+      for (const other of rooms.values()) {
+        if (other.id !== roomId && other.signalId === room.signalId && other.responderId === nextResponder) {
+          duplicateRoom = other
+          break
+        }
+      }
+      if (duplicateRoom) {
+        for (const msg of messages.values()) {
+          if (msg.roomId === roomId) msg.roomId = duplicateRoom.id
+        }
+        rooms.delete(roomId)
+      } else {
+        room.initiatorId = nextInitiator
+        room.responderId = nextResponder
+      }
+    }
+
+    // 8. 搭子意愿与搭子关系合并去重
+    for (const [key, wish] of [...wishes]) {
+      if (wish.wisherId !== guestId && wish.targetId !== guestId) continue
+      wishes.delete(key)
+      const wisherId = wish.wisherId === guestId ? targetId : wish.wisherId
+      const otherId = wish.targetId === guestId ? targetId : wish.targetId
+      if (wisherId === otherId || isBlocked(wisherId, otherId)) continue
+      const nextKey = `${wisherId}:${otherId}`
+      if (!wishes.has(nextKey)) {
+        wishes.set(nextKey, { wisherId, targetId: otherId, roomId: wish.roomId, createdAt: wish.createdAt })
+      }
+    }
+    for (const [key, pair] of [...buddies]) {
+      if (pair.aId !== guestId && pair.bId !== guestId) continue
+      buddies.delete(key)
+      const peerId = pair.aId === guestId ? pair.bId : pair.aId
+      if (peerId === targetId || isBlocked(targetId, peerId)) continue
+      const [aId, bId] = orderedPair(targetId, peerId)
+      const pKey = pairKey(aId, bId)
+      if (!buddies.has(pKey)) {
+        buddies.set(pKey, { aId, bId, roomId: pair.roomId, createdAt: pair.createdAt })
+      }
+      const mine = `${targetId}:${peerId}`
+      if (!wishes.has(mine)) wishes.set(mine, { wisherId: targetId, targetId: peerId, roomId: pair.roomId, createdAt: pair.createdAt })
+      const theirs = `${peerId}:${targetId}`
+      if (!wishes.has(theirs)) wishes.set(theirs, { wisherId: peerId, targetId, roomId: pair.roomId, createdAt: pair.createdAt })
+    }
+    // 合并后若形成双向意愿则补齐搭子对
+    for (const wish of wishes.values()) {
+      if (wish.wisherId !== targetId) continue
+      const peerId = wish.targetId
+      if (wishes.has(`${peerId}:${targetId}`) && !isBlocked(targetId, peerId)) {
+        const [aId, bId] = orderedPair(targetId, peerId)
+        const pKey = pairKey(aId, bId)
+        if (!buddies.has(pKey)) {
+          buddies.set(pKey, { aId, bId, roomId: wish.roomId, createdAt: nowIso })
+        }
+      }
+    }
+
+    // 9. 举报记录归并去重
+    for (const [repId, rep] of [...reports]) {
+      if (rep.targetType === 'visitor' && rep.targetId === guestId) {
+        if (rep.reporterId === targetId) {
+          reports.delete(repId)
+        } else {
+          rep.targetId = targetId
+        }
+        continue
+      }
+      if (rep.reporterId !== guestId) continue
+      const isSelf =
+        (rep.targetType === 'visitor' && rep.targetId === targetId) ||
+        (rep.targetType === 'signal' && signals.get(rep.targetId)?.visitorId === targetId) ||
+        (rep.targetType === 'post' && posts.get(rep.targetId)?.authorId === targetId) ||
+        (rep.targetType === 'comment' && comments.get(rep.targetId)?.authorId === targetId)
+      if (isSelf) {
+        reports.delete(repId)
+        if (rep.targetType === 'post') postReporters.get(rep.targetId)?.delete(guestId)
+        continue
+      }
+      let duplicate = false
+      for (const other of reports.values()) {
+        if (other.id !== repId && other.reporterId === targetId && other.targetType === rep.targetType && other.targetId === rep.targetId) {
+          duplicate = true
+          break
+        }
+      }
+      if (rep.targetType === 'post') {
+        const set = postReporters.get(rep.targetId)
+        if (set?.has(guestId)) {
+          set.delete(guestId)
+          set.add(targetId)
+        }
+      }
+      if (duplicate) {
+        reports.delete(repId)
+      } else {
+        rep.reporterId = targetId
+      }
+    }
+    for (const [, byReporter] of commentReports) {
+      const guestRep = byReporter.get(guestId)
+      if (!guestRep) continue
+      byReporter.delete(guestId)
+      if (!byReporter.has(targetId)) {
+        byReporter.set(targetId, { ...guestRep, reporterId: targetId })
+      }
+    }
+
+    // 10. 年龄确认与资料兜底继承，删除游客空壳
+    if (!targetVisitor.ageConfirmedAt && guestVisitor.ageConfirmedAt) {
+      targetVisitor.ageConfirmedAt = guestVisitor.ageConfirmedAt
+    }
+    const guestAcc = accounts.get(guestId)
+    const targetAcc = ensureAccountState(targetVisitor)
+    if (guestAcc) {
+      if (!targetAcc.avatarUrl && guestAcc.avatarUrl) targetAcc.avatarUrl = guestAcc.avatarUrl
+      if (!targetAcc.bio && guestAcc.bio) targetAcc.bio = guestAcc.bio
+    }
+    purgeAccountRecordOnly(guestId)
+    visitors.delete(guestId)
+  }
+
   function requireVisitor(visitorId: string): Visitor {
+    settleOverdueDeletions()
     const visitor = visitors.get(visitorId)
     if (!visitor) throw new DataError('访客不存在')
     return visitor
@@ -1375,8 +2324,9 @@ export function createMemoryStore(
     return false
   }
 
-  /** 读取时惰性过期：把到期仍 active 的信号落为 expired */
+  /** 读取时惰性过期：把到期仍 active 的信号落为 expired，并惰性结算到期注销账号 */
   function expireOverdue(): void {
+    settleOverdueDeletions()
     const t = now()
     for (const signal of signals.values()) {
       if (signal.status === 'active' && Date.parse(signal.expiresAt) <= t) {
@@ -1387,10 +2337,26 @@ export function createMemoryStore(
   }
 
   function publicOf(visitor: Visitor): VisitorPublic {
-    return { id: visitor.id, name: visitor.name, avatarSeed: visitor.avatarSeed, isDemo: visitor.isDemo }
+    const pub: VisitorPublic = {
+      id: visitor.id,
+      name: visitor.name,
+      avatarSeed: visitor.avatarSeed,
+      isDemo: visitor.isDemo,
+    }
+    const acc = accounts.get(visitor.id)
+    if (acc) {
+      if (typeof acc.sliceId === 'string' && acc.sliceId !== '') {
+        pub.sliceId = acc.sliceId
+      }
+      if (typeof acc.avatarUrl === 'string' && acc.avatarUrl !== '') {
+        pub.avatarUrl = acc.avatarUrl
+      }
+    }
+    return pub
   }
 
   function requirePostVisitor(visitorId: string): void {
+    settleOverdueDeletions()
     if (!visitors.has(visitorId)) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
   }
 
@@ -1974,17 +2940,34 @@ export function createMemoryStore(
 
   return {
     ensureVisitor(input: EnsureVisitorInput = {}): Visitor {
+      settleOverdueDeletions()
       return ensureVisitorImpl(input)
     },
 
     getVisitor(visitorId: string): Visitor | null {
+      settleOverdueDeletions()
       const visitor = visitors.get(visitorId)
       return visitor ? { ...visitor } : null
     },
 
     updateVisitorName(visitorId: string, name: string): Visitor {
+      settleOverdueDeletions()
       const visitor = requireVisitor(visitorId)
-      visitor.name = checkVisitorName(name)
+      const nextName = checkVisitorName(name)
+      const obfuscatedHit = containsSensitive(sensitiveText(nextName))
+      if (obfuscatedHit) throw new DataError(`代号包含敏感词「${obfuscatedHit}」，请修改后重试`)
+      if (nextName !== visitor.name) {
+        const acc = accounts.get(visitorId)
+        if (acc?.isRegistered) {
+          const nowMs = now()
+          const quota = computeNicknameQuota(acc, nowMs)
+          if (quota.remaining <= 0) {
+            throw new DataError('昵称 30 天内最多修改 2 次，请稍后再试', 'rate_limited', 'name')
+          }
+          acc.nicknameChangedAt.push(new Date(nowMs).toISOString())
+        }
+        visitor.name = nextName
+      }
       return { ...visitor }
     },
 
@@ -2373,6 +3356,7 @@ export function createMemoryStore(
     },
 
     searchPlaces(visitorId: string, query: string, options?: PlaceSearchOptions): PlaceHit[] {
+      settleOverdueDeletions()
       if (!visitors.has(visitorId)) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
       const q = typeof query === 'string' ? query.trim() : ''
       if (q === '') throw new DataError('输入要搜索的地点', 'invalid_input')
@@ -2876,10 +3860,994 @@ export function createMemoryStore(
       }
     },
 
+    getAccount(visitorId: string): AccountView | null {
+      expireOverdue()
+      const visitor = visitors.get(visitorId)
+      if (!visitor || visitor.isDemo) return null
+      return buildAccountView(visitor)
+    },
+
+    sendAuthCode(input: SendAuthCodeInput): SendAuthCodeResult {
+      expireOverdue()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const purpose = input.purpose
+      if (typeof purpose !== 'string' || !(AUTH_CODE_PURPOSES as readonly string[]).includes(purpose)) {
+        throw new DataError('验证码用途无效', 'invalid_input')
+      }
+      const provider = requireActiveProvider(input.provider)
+
+      let identifierHash: string
+      let maskedTarget: string
+      let resolvedIdentityId: string | null = null
+
+      if (purpose === 'rebind_verify_old' || purpose === 'unbind' || purpose === 'delete_account') {
+        if (typeof input.visitorId !== 'string' || !input.visitorId) {
+          throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+        }
+        const visitor = requireRealAccountVisitor(input.visitorId)
+        const acc = accounts.get(visitor.id)
+        if (!acc || !acc.isRegistered) {
+          if (purpose === 'delete_account') {
+            throw new DataError('当前为游客身份，无需注销正式账号', 'invalid_input')
+          }
+          throw new DataError('请先升级为正式账号', 'forbidden')
+        }
+        if (purpose === 'delete_account' && acc.status === 'pending_deletion') {
+          throw new DataError('账号已处于注销冷静期', 'conflict')
+        }
+        if (acc.status === 'pending_deletion' && purpose !== 'delete_account') {
+          throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+        }
+
+        let bound: StoredAuthIdentity | undefined
+        if (typeof input.identityId === 'string' && input.identityId) {
+          bound = acc.identities.find((item) => item.id === input.identityId)
+          if (bound && bound.provider !== provider) {
+            throw new DataError('未找到对应的绑定方式', 'not_found')
+          }
+        } else if (typeof input.identifier === 'string' && input.identifier) {
+          const parsed = normalizeAndMaskTarget(provider, input.identifier)
+          bound = acc.identities.find(
+            (item) => item.provider === provider && item.identifierHash === parsed.identifierHash,
+          )
+        }
+        if (!bound) {
+          throw new DataError('未找到对应的绑定方式', 'not_found')
+        }
+        if (!isActiveAuthProvider(bound.provider)) {
+          throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+        }
+        if (purpose === 'unbind' && acc.identities.length <= 1) {
+          throw new DataError('至少保留一种登录方式，无法解绑', 'conflict')
+        }
+        identifierHash = bound.identifierHash
+        maskedTarget = bound.maskedIdentifier
+        resolvedIdentityId = bound.id
+      } else {
+        const parsed = normalizeAndMaskTarget(provider, input.identifier)
+        identifierHash = parsed.identifierHash
+        maskedTarget = parsed.maskedTarget
+        const existingOwner = findAccountByIdentity(provider, identifierHash)
+
+        if (purpose === 'upgrade') {
+          if (input.visitorId !== undefined) {
+            const visitor = requireRealAccountVisitor(input.visitorId)
+            if (accounts.get(visitor.id)?.isRegistered) {
+              throw new DataError('当前已是正式账号', 'conflict')
+            }
+          }
+          if (existingOwner) {
+            throw new DataError(
+              provider === 'phone'
+                ? '该手机号已绑定其他账号，可直接登录并合并本机数据'
+                : '该邮箱已绑定其他账号，可直接登录并合并本机数据',
+              'conflict',
+              provider,
+            )
+          }
+        } else if (purpose === 'bind') {
+          if (input.visitorId !== undefined) {
+            const visitor = requireRealAccountVisitor(input.visitorId)
+            const acc = accounts.get(visitor.id)
+            if (!acc || !acc.isRegistered) {
+              throw new DataError('请先升级为正式账号', 'forbidden')
+            }
+            if (acc.status === 'pending_deletion') {
+              throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+            }
+            if (acc.identities.some((item) => item.provider === provider)) {
+              throw new DataError('已绑定该类型登录方式，请使用换绑', 'conflict')
+            }
+          }
+          if (existingOwner) {
+            throw new DataError(
+              provider === 'phone' ? '该手机号已被其他账号绑定' : '该邮箱已被其他账号绑定',
+              'conflict',
+              provider,
+            )
+          }
+        } else if (purpose === 'rebind_bind_new') {
+          if (input.visitorId !== undefined) {
+            const visitor = requireRealAccountVisitor(input.visitorId)
+            const acc = accounts.get(visitor.id)
+            if (!acc || !acc.isRegistered) {
+              throw new DataError('请先升级为正式账号', 'forbidden')
+            }
+            if (acc.status === 'pending_deletion') {
+              throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+            }
+            if (existingOwner && existingOwner.id === visitor.id) {
+              throw new DataError(
+                provider === 'phone' ? '新号码不能与当前绑定相同' : '新邮箱不能与当前绑定相同',
+                'conflict',
+                provider,
+              )
+            }
+          }
+          if (existingOwner) {
+            throw new DataError(
+              provider === 'phone' ? '该手机号已被其他账号绑定' : '该邮箱已被其他账号绑定',
+              'conflict',
+              provider,
+            )
+          }
+        }
+      }
+
+      const nowMs = now()
+      const targetKey = identityKeyOf(provider, identifierHash)
+      const purposeKey = challengeKeyOf(provider, identifierHash, purpose)
+
+      const unconsumedAt = authLastUnconsumedSentAt.get(targetKey)
+      if (unconsumedAt !== undefined && nowMs - unconsumedAt < AUTH_CODE_COOLDOWN_SECONDS * 1000) {
+        throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
+      }
+      const samePurposeAt = authLastPurposeSentAt.get(purposeKey)
+      if (samePurposeAt !== undefined && nowMs - samePurposeAt < AUTH_CODE_COOLDOWN_SECONDS * 1000) {
+        throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
+      }
+
+      const recentSends = (authHourlySends.get(targetKey) ?? []).filter(
+        (ts) => ts > nowMs - 60 * 60 * 1000 && ts <= nowMs,
+      )
+      if (recentSends.length >= AUTH_CODE_HOURLY_LIMIT) {
+        throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
+      }
+      recentSends.push(nowMs)
+      authHourlySends.set(targetKey, recentSends)
+      authLastUnconsumedSentAt.set(targetKey, nowMs)
+      authLastPurposeSentAt.set(purposeKey, nowMs)
+
+      const demoCode = generateSixDigitCode()
+      const expiresAtMs = nowMs + AUTH_CODE_TTL_MS
+      authChallenges.set(purposeKey, {
+        provider,
+        identifierHash,
+        purpose,
+        visitorId: typeof input.visitorId === 'string' && input.visitorId ? input.visitorId : null,
+        identityId: resolvedIdentityId,
+        codeHash: codeDigestOf(provider, identifierHash, purpose, demoCode),
+        expiresAtMs,
+        attempts: 0,
+      })
+
+      return {
+        maskedTarget,
+        expiresAt: new Date(expiresAtMs).toISOString(),
+        cooldownSeconds: AUTH_CODE_COOLDOWN_SECONDS,
+        demoCode,
+      }
+    },
+
+    authenticateWithCode(input: AuthenticateWithCodeInput): AuthenticateResult {
+      expireOverdue()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const provider = requireActiveProvider(input.provider)
+      const { identifierHash, maskedTarget } = normalizeAndMaskTarget(provider, input.identifier)
+      const challengeKey = checkAuthChallenge(provider, identifierHash, 'login_or_register', input.code)
+
+      const existingOwner = findAccountByIdentity(provider, identifierHash)
+      const nowIso = iso()
+
+      if (existingOwner) {
+        const targetVisitor = visitors.get(existingOwner.id)
+        if (!targetVisitor) {
+          throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+        }
+        let restoredFromDeletion = false
+        if (existingOwner.status === 'pending_deletion') {
+          existingOwner.status = 'active'
+          existingOwner.deletionRequestedAt = null
+          existingOwner.deletionScheduledAt = null
+          pendingDeletionIds.delete(existingOwner.id)
+          restoredFromDeletion = true
+        }
+        if (input.ageConfirmed === true && !targetVisitor.ageConfirmedAt) {
+          targetVisitor.ageConfirmedAt = nowIso
+        }
+
+        let migratedFromVisitorId: string | null = null
+        const guestId = typeof input.guestVisitorId === 'string' && input.guestVisitorId ? input.guestVisitorId : null
+        if (guestId && guestId !== existingOwner.id && input.mergeGuestData !== false) {
+          const guestVisitor = visitors.get(guestId)
+          if (guestVisitor && !guestVisitor.isDemo && !accounts.get(guestId)?.isRegistered) {
+            mergeGuestIntoAccount(guestId, existingOwner.id, nowIso)
+            migratedFromVisitorId = guestId
+          }
+        }
+
+        consumeAuthChallenge(challengeKey, provider, identifierHash)
+        return {
+          account: buildAccountView(targetVisitor),
+          isNewAccount: false,
+          restoredFromDeletion,
+          migratedFromVisitorId,
+        }
+      }
+
+      const guestId = typeof input.guestVisitorId === 'string' && input.guestVisitorId ? input.guestVisitorId : null
+      const guestCandidate = guestId ? visitors.get(guestId) : undefined
+      const upgradableGuest =
+        guestCandidate && !guestCandidate.isDemo && !accounts.get(guestCandidate.id)?.isRegistered
+          ? guestCandidate
+          : undefined
+
+      const isAdult = input.ageConfirmed === true || Boolean(upgradableGuest?.ageConfirmedAt)
+      if (!isAdult) {
+        throw new DataError('请先确认年满 18 岁', 'invalid_input')
+      }
+
+      const allocatedSliceId = allocateSliceId(input.adminReservedSliceId)
+      consumeAuthChallenge(challengeKey, provider, identifierHash)
+
+      let targetVisitor: Visitor
+      let migratedFromVisitorId: string | null = null
+
+      if (upgradableGuest) {
+        if (!upgradableGuest.ageConfirmedAt) {
+          upgradableGuest.ageConfirmedAt = nowIso
+        }
+        targetVisitor = upgradableGuest
+        migratedFromVisitorId = upgradableGuest.id
+      } else {
+        targetVisitor = createVisitor({ ageConfirmedAt: nowIso }, false)
+      }
+
+      const acc = ensureAccountState(targetVisitor)
+      const identity: StoredAuthIdentity = {
+        id: newId(),
+        provider,
+        identifierHash,
+        maskedIdentifier: maskedTarget,
+        verifiedAt: nowIso,
+      }
+      acc.isRegistered = true
+      acc.status = 'active'
+      acc.sliceId = allocatedSliceId
+      acc.identities = [identity]
+      acc.deletionRequestedAt = null
+      acc.deletionScheduledAt = null
+      sliceIdOwners.set(allocatedSliceId, targetVisitor.id)
+      identityOwners.set(identityKeyOf(provider, identifierHash), {
+        visitorId: targetVisitor.id,
+        identityId: identity.id,
+      })
+
+      return {
+        account: buildAccountView(targetVisitor),
+        isNewAccount: true,
+        restoredFromDeletion: false,
+        migratedFromVisitorId,
+      }
+    },
+
+    upgradeGuestAccount(visitorId: string, input: UpgradeGuestInput): AccountView {
+      expireOverdue()
+      const visitor = requireRealAccountVisitor(visitorId)
+      const existingAcc = accounts.get(visitorId)
+      if (existingAcc?.isRegistered) {
+        throw new DataError('当前已是正式账号', 'conflict')
+      }
+      requireAdult(visitor)
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const provider = requireActiveProvider(input.provider)
+      const { identifierHash, maskedTarget } = normalizeAndMaskTarget(provider, input.identifier)
+
+      if (findAccountByIdentity(provider, identifierHash)) {
+        throw new DataError(
+          provider === 'phone'
+            ? '该手机号已绑定其他账号，可直接登录并合并本机数据'
+            : '该邮箱已绑定其他账号，可直接登录并合并本机数据',
+          'conflict',
+          provider,
+        )
+      }
+
+      const challengeKey = checkAuthChallenge(provider, identifierHash, 'upgrade', input.code, visitorId)
+      const nextNickname = input.nickname !== undefined ? normalizeNicknameField(input.nickname) : undefined
+      const allocatedSliceId = allocateSliceId(input.adminReservedSliceId)
+
+      consumeAuthChallenge(challengeKey, provider, identifierHash)
+
+      if (nextNickname !== undefined) {
+        visitor.name = nextNickname
+      }
+      const nowIso = iso()
+      const acc = ensureAccountState(visitor)
+      const identity: StoredAuthIdentity = {
+        id: newId(),
+        provider,
+        identifierHash,
+        maskedIdentifier: maskedTarget,
+        verifiedAt: nowIso,
+      }
+      acc.isRegistered = true
+      acc.status = 'active'
+      acc.sliceId = allocatedSliceId
+      acc.identities = [identity]
+      acc.deletionRequestedAt = null
+      acc.deletionScheduledAt = null
+      sliceIdOwners.set(allocatedSliceId, visitor.id)
+      identityOwners.set(identityKeyOf(provider, identifierHash), {
+        visitorId: visitor.id,
+        identityId: identity.id,
+      })
+
+      return buildAccountView(visitor)
+    },
+
+    bindIdentity(visitorId: string, input: BindIdentityInput): AccountView {
+      expireOverdue()
+      const visitor = requireRealAccountVisitor(visitorId)
+      const acc = accounts.get(visitor.id)
+      if (!acc || !acc.isRegistered) {
+        throw new DataError('请先升级为正式账号', 'forbidden')
+      }
+      if (acc.status === 'pending_deletion') {
+        throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+      }
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const provider = requireActiveProvider(input.provider)
+      const { identifierHash, maskedTarget } = normalizeAndMaskTarget(provider, input.identifier)
+
+      if (acc.identities.some((item) => item.provider === provider)) {
+        throw new DataError('已绑定该类型登录方式，请使用换绑', 'conflict')
+      }
+      if (findAccountByIdentity(provider, identifierHash)) {
+        throw new DataError(
+          provider === 'phone' ? '该手机号已被其他账号绑定' : '该邮箱已被其他账号绑定',
+          'conflict',
+          provider,
+        )
+      }
+
+      const challengeKey = checkAuthChallenge(provider, identifierHash, 'bind', input.code, visitorId)
+      consumeAuthChallenge(challengeKey, provider, identifierHash)
+
+      const identity: StoredAuthIdentity = {
+        id: newId(),
+        provider,
+        identifierHash,
+        maskedIdentifier: maskedTarget,
+        verifiedAt: iso(),
+      }
+      acc.identities.push(identity)
+      identityOwners.set(identityKeyOf(provider, identifierHash), {
+        visitorId: visitor.id,
+        identityId: identity.id,
+      })
+      return buildAccountView(visitor)
+    },
+
+    verifyOldIdentityForRebind(visitorId: string, input: VerifyOldIdentityInput): VerifyOldIdentityResult {
+      expireOverdue()
+      const visitor = requireRealAccountVisitor(visitorId)
+      const acc = accounts.get(visitor.id)
+      if (!acc || !acc.isRegistered) {
+        throw new DataError('请先升级为正式账号', 'forbidden')
+      }
+      if (acc.status === 'pending_deletion') {
+        throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+      }
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const bound = acc.identities.find((item) => item.id === input.identityId)
+      if (!bound) {
+        throw new DataError('未找到对应的绑定方式', 'not_found')
+      }
+      if (!isActiveAuthProvider(bound.provider)) {
+        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      }
+
+      const challengeKey = checkAuthChallenge(
+        bound.provider,
+        bound.identifierHash,
+        'rebind_verify_old',
+        input.code,
+        visitorId,
+      )
+      consumeAuthChallenge(challengeKey, bound.provider, bound.identifierHash)
+
+      for (const [tKey, rec] of rebindTickets) {
+        if (rec.visitorId === visitorId && rec.identityId === bound.id) {
+          rebindTickets.delete(tKey)
+        }
+      }
+      const rebindTicket = newId()
+      const expiresAtMs = now() + REBIND_TICKET_TTL_MS
+      rebindTickets.set(rebindTicket, {
+        ticket: rebindTicket,
+        visitorId,
+        identityId: bound.id,
+        provider: bound.provider,
+        expiresAtMs,
+      })
+
+      return {
+        rebindTicket,
+        expiresAt: new Date(expiresAtMs).toISOString(),
+      }
+    },
+
+    rebindIdentity(visitorId: string, input: RebindIdentityInput): AccountView {
+      expireOverdue()
+      const visitor = requireRealAccountVisitor(visitorId)
+      const acc = accounts.get(visitor.id)
+      if (!acc || !acc.isRegistered) {
+        throw new DataError('请先升级为正式账号', 'forbidden')
+      }
+      if (acc.status === 'pending_deletion') {
+        throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+      }
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const bound = acc.identities.find((item) => item.id === input.identityId)
+      if (!bound) {
+        throw new DataError('未找到对应的绑定方式', 'not_found')
+      }
+      if (!isActiveAuthProvider(bound.provider)) {
+        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      }
+
+      const ticketRecord = typeof input.rebindTicket === 'string' ? rebindTickets.get(input.rebindTicket) : undefined
+      if (
+        !ticketRecord ||
+        ticketRecord.visitorId !== visitorId ||
+        ticketRecord.identityId !== bound.id ||
+        now() >= ticketRecord.expiresAtMs
+      ) {
+        if (ticketRecord && now() >= ticketRecord.expiresAtMs) {
+          rebindTickets.delete(ticketRecord.ticket)
+        }
+        throw new DataError('换绑验证已过期，请重新验证原账号', 'unauthorized')
+      }
+
+      const { identifierHash: newHash, maskedTarget: newMasked } = normalizeAndMaskTarget(
+        bound.provider,
+        input.newIdentifier,
+      )
+      if (newHash === bound.identifierHash) {
+        throw new DataError(
+          bound.provider === 'phone' ? '新号码不能与当前绑定相同' : '新邮箱不能与当前绑定相同',
+          'conflict',
+          bound.provider,
+        )
+      }
+      const owner = findAccountByIdentity(bound.provider, newHash)
+      if (owner) {
+        throw new DataError(
+          bound.provider === 'phone' ? '该手机号已被其他账号绑定' : '该邮箱已被其他账号绑定',
+          'conflict',
+          bound.provider,
+        )
+      }
+
+      const challengeKey = checkAuthChallenge(
+        bound.provider,
+        newHash,
+        'rebind_bind_new',
+        input.code,
+        visitorId,
+      )
+      consumeAuthChallenge(challengeKey, bound.provider, newHash)
+
+      identityOwners.delete(identityKeyOf(bound.provider, bound.identifierHash))
+      bound.identifierHash = newHash
+      bound.maskedIdentifier = newMasked
+      bound.verifiedAt = iso()
+      identityOwners.set(identityKeyOf(bound.provider, newHash), {
+        visitorId: visitor.id,
+        identityId: bound.id,
+      })
+      rebindTickets.delete(ticketRecord.ticket)
+
+      return buildAccountView(visitor)
+    },
+
+    unbindIdentity(visitorId: string, input: UnbindIdentityInput): AccountView {
+      expireOverdue()
+      const visitor = requireRealAccountVisitor(visitorId)
+      const acc = accounts.get(visitor.id)
+      if (!acc || !acc.isRegistered) {
+        throw new DataError('请先升级为正式账号', 'forbidden')
+      }
+      if (acc.status === 'pending_deletion') {
+        throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+      }
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const idx = acc.identities.findIndex((item) => item.id === input.identityId)
+      if (idx === -1) {
+        throw new DataError('未找到对应的绑定方式', 'not_found')
+      }
+      const bound = acc.identities[idx]!
+      if (acc.identities.length <= 1) {
+        throw new DataError('至少保留一种登录方式，无法解绑', 'conflict')
+      }
+      if (!isActiveAuthProvider(bound.provider)) {
+        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      }
+
+      const challengeKey = checkAuthChallenge(bound.provider, bound.identifierHash, 'unbind', input.code, visitorId)
+      consumeAuthChallenge(challengeKey, bound.provider, bound.identifierHash)
+
+      acc.identities.splice(idx, 1)
+      identityOwners.delete(identityKeyOf(bound.provider, bound.identifierHash))
+      for (const [tKey, rec] of rebindTickets) {
+        if (rec.visitorId === visitorId && rec.identityId === bound.id) {
+          rebindTickets.delete(tKey)
+        }
+      }
+
+      return buildAccountView(visitor)
+    },
+
+    updateProfile(visitorId: string, input: UpdateProfileInput): AccountView {
+      expireOverdue()
+      const visitor = requireRealAccountVisitor(visitorId)
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const acc = accounts.get(visitor.id)
+      const currentSliceId = acc?.sliceId ?? null
+      if ('sliceId' in input) {
+        const rawSlice = (input as { sliceId?: unknown }).sliceId
+        if (rawSlice !== undefined && rawSlice !== currentSliceId) {
+          throw new DataError('引力号一经生成永久不可修改', 'forbidden', 'sliceId')
+        }
+      }
+
+      const nowMs = now()
+      let nextName: string | undefined
+      if (input.name !== undefined) {
+        nextName = normalizeNicknameField(input.name)
+        if (nextName !== visitor.name && acc?.isRegistered) {
+          const quota = computeNicknameQuota(acc, nowMs)
+          if (quota.remaining <= 0) {
+            throw new DataError('昵称 30 天内最多修改 2 次，请稍后再试', 'rate_limited', 'name')
+          }
+        }
+      }
+
+      let nextBio: string | undefined
+      if (input.bio !== undefined) {
+        nextBio = normalizeBioField(input.bio, true)
+      }
+
+      let nextAvatarUrl: string | null | undefined
+      if (input.avatarUrl !== undefined) {
+        if (input.avatarUrl !== null && !isAvatarUrl(input.avatarUrl)) {
+          throw new DataError('头像地址无效，请重新上传', 'invalid_input', 'avatar')
+        }
+        nextAvatarUrl = input.avatarUrl
+      }
+
+      let nextAvatarSeed: string | undefined
+      if (input.avatarSeed !== undefined) {
+        if (typeof input.avatarSeed !== 'string' || !AVATAR_SEED_SAFE.test(input.avatarSeed)) {
+          throw new DataError('头像地址无效，请重新上传', 'invalid_input', 'avatar')
+        }
+        nextAvatarSeed = input.avatarSeed
+      }
+
+      const state = ensureAccountState(visitor)
+      if (nextName !== undefined && nextName !== visitor.name) {
+        visitor.name = nextName
+        if (state.isRegistered) {
+          state.nicknameChangedAt.push(new Date(nowMs).toISOString())
+        }
+      }
+      if (nextBio !== undefined) {
+        state.bio = nextBio
+      }
+      if (nextAvatarUrl !== undefined) {
+        state.avatarUrl = nextAvatarUrl
+      }
+      if (nextAvatarSeed !== undefined) {
+        visitor.avatarSeed = nextAvatarSeed
+      }
+
+      return buildAccountView(visitor)
+    },
+
+    checkSliceIdAvailability(sliceId: string): SliceIdCheckResult {
+      expireOverdue()
+      const info = inspectSliceId(sliceId)
+      const available = info.valid && !info.reserved && !sliceIdOwners.has(info.normalized)
+      return { ...info, available }
+    },
+
+    adminAssignSliceId(input: AdminAssignSliceIdInput): AccountView {
+      expireOverdue()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const visitor =
+        typeof input.targetVisitorId === 'string' ? visitors.get(input.targetVisitorId) : undefined
+      if (!visitor || visitor.isDemo) {
+        throw new DataError('目标账号不存在', 'not_found')
+      }
+      const acc = accounts.get(visitor.id)
+      if (!acc || !acc.isRegistered) {
+        throw new DataError('请先升级为正式账号', 'forbidden')
+      }
+
+      const info = inspectSliceId(input.sliceId)
+      if (!info.valid) {
+        throw new DataError('引力号格式无效，需为 XL 或 GS 加 8 位数字', 'invalid_input', 'sliceId')
+      }
+      const existingOwner = sliceIdOwners.get(info.normalized)
+      if (existingOwner && existingOwner !== visitor.id) {
+        throw new DataError('该引力号已被占用', 'conflict', 'sliceId')
+      }
+
+      if (acc.sliceId && acc.sliceId !== info.normalized && sliceIdOwners.get(acc.sliceId) === visitor.id) {
+        sliceIdOwners.delete(acc.sliceId)
+      }
+      acc.sliceId = info.normalized
+      sliceIdOwners.set(info.normalized, visitor.id)
+      return buildAccountView(visitor)
+    },
+
+    requestAccountDeletion(visitorId: string, input: RequestAccountDeletionInput): AccountView {
+      expireOverdue()
+      const visitor = requireRealAccountVisitor(visitorId)
+      const acc = accounts.get(visitor.id)
+      if (!acc || !acc.isRegistered) {
+        throw new DataError('当前为游客身份，无需注销正式账号', 'invalid_input')
+      }
+      if (acc.status === 'pending_deletion') {
+        throw new DataError('账号已处于注销冷静期', 'conflict')
+      }
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      if (input.reason !== undefined) {
+        if (typeof input.reason !== 'string') {
+          throw new DataError('请求内容无效', 'invalid_input')
+        }
+        const reasonProblem = lengthProblem(input.reason, REPORT_REASON_MAX, '注销原因')
+        if (reasonProblem) throw new DataError(reasonProblem, 'invalid_input')
+      }
+
+      const bound = acc.identities.find((item) => item.id === input.identityId)
+      if (!bound) {
+        throw new DataError('未找到对应的绑定方式', 'not_found')
+      }
+      if (!isActiveAuthProvider(bound.provider)) {
+        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      }
+
+      const challengeKey = checkAuthChallenge(
+        bound.provider,
+        bound.identifierHash,
+        'delete_account',
+        input.code,
+        visitorId,
+      )
+      consumeAuthChallenge(challengeKey, bound.provider, bound.identifierHash)
+
+      const nowMs = now()
+      const nowIso = new Date(nowMs).toISOString()
+      for (const signal of signals.values()) {
+        if (signal.visitorId === visitorId && signal.status === 'active') {
+          signal.status = 'collapsed'
+          signal.endedAt = nowIso
+        }
+      }
+
+      acc.status = 'pending_deletion'
+      acc.deletionRequestedAt = nowIso
+      acc.deletionScheduledAt = new Date(nowMs + ACCOUNT_DELETION_COOLING_MS).toISOString()
+      pendingDeletionIds.add(visitorId)
+
+      return buildAccountView(visitor)
+    },
+
+    cancelAccountDeletion(visitorId: string): AccountView {
+      expireOverdue()
+      const visitor = requireRealAccountVisitor(visitorId)
+      const acc = accounts.get(visitor.id)
+      if (!acc || !acc.isRegistered || acc.status !== 'pending_deletion') {
+        throw new DataError('当前账号不在注销冷静期', 'conflict')
+      }
+      acc.status = 'active'
+      acc.deletionRequestedAt = null
+      acc.deletionScheduledAt = null
+      pendingDeletionIds.delete(visitorId)
+      return buildAccountView(visitor)
+    },
+
+    exportAccounts(): StoredAccountRecord[] {
+      settleOverdueDeletions()
+      const exported: StoredAccountRecord[] = []
+      for (const [id, acc] of accounts) {
+        const visitor = visitors.get(id)
+        if (!visitor || visitor.isDemo) continue
+        if (!acc.isRegistered && acc.avatarUrl === null && acc.bio === '') continue
+        exported.push({
+          id: visitor.id,
+          name: visitor.name,
+          avatarSeed: visitor.avatarSeed,
+          ageConfirmedAt: visitor.ageConfirmedAt,
+          createdAt: visitor.createdAt,
+          isRegistered: acc.isRegistered,
+          status: acc.status,
+          sliceId: acc.sliceId,
+          avatarUrl: acc.avatarUrl,
+          bio: acc.bio,
+          identities: acc.identities.map((item) => ({ ...item })),
+          nicknameChangedAt: [...acc.nicknameChangedAt],
+          deletionRequestedAt: acc.deletionRequestedAt,
+          deletionScheduledAt: acc.deletionScheduledAt,
+        })
+      }
+      // 正式账号优先，再按 createdAt 降序，最多保留 STORED_ACCOUNTS_MAX 条
+      exported.sort(
+        (a, b) =>
+          Number(b.isRegistered) - Number(a.isRegistered) ||
+          b.createdAt.localeCompare(a.createdAt) ||
+          a.id.localeCompare(b.id),
+      )
+      return exported.slice(0, STORED_ACCOUNTS_MAX)
+    },
+
+    importAccounts(records: StoredAccountRecord[]): number {
+      settleOverdueDeletions()
+      if (!Array.isArray(records)) return 0
+      const nowMs = now()
+      const seenIds = new Set<string>()
+      let imported = 0
+
+      for (const raw of (records as unknown[]).slice(0, ACCOUNT_RAW_SCAN_MAX)) {
+        if (imported >= STORED_ACCOUNTS_MAX) break
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue
+        const rec = raw as Record<string, unknown>
+        if (rec.isDemo === true) continue
+
+        const id = rec.id
+        if (typeof id !== 'string' || id.length < 1 || id.length > 64 || id.startsWith('demo-') || seenIds.has(id)) {
+          continue
+        }
+        if (visitors.get(id)?.isDemo === true) continue
+
+        if (typeof rec.name !== 'string') continue
+        const cleanName = rec.name.replace(STRIPPED_CHARS, '').replace(/\s+/g, ' ').trim()
+        if (bareText(cleanName).trim() === '' || [...cleanName].length > 20) continue
+
+        const avatarSeed = rec.avatarSeed
+        if (typeof avatarSeed !== 'string' || !AVATAR_SEED_SAFE.test(avatarSeed)) continue
+
+        const createdAt = rec.createdAt
+        if (!isStrictIsoString(createdAt)) continue
+
+        const ageConfirmedAt = rec.ageConfirmedAt
+        if (ageConfirmedAt !== null && !isStrictIsoString(ageConfirmedAt)) {
+          continue
+        }
+
+        const isRegistered = rec.isRegistered
+        if (typeof isRegistered !== 'boolean') continue
+
+        const status = rec.status
+        if (!isRegistered) {
+          if (status !== 'guest') continue
+        } else if (status !== 'active' && status !== 'pending_deletion') {
+          continue
+        }
+
+        const sliceId = rec.sliceId
+        if (!isRegistered) {
+          if (sliceId !== null) continue
+        } else {
+          if (!isValidSliceId(sliceId)) continue
+          const currentSliceOwner = sliceIdOwners.get(sliceId)
+          if (currentSliceOwner && currentSliceOwner !== id) continue
+        }
+
+        const avatarUrl = rec.avatarUrl
+        if (avatarUrl !== null && !isAvatarUrl(avatarUrl)) continue
+
+        let cleanBio: string
+        try {
+          cleanBio = normalizeBioField(rec.bio, false)
+        } catch {
+          continue
+        }
+
+        if (!Array.isArray(rec.identities)) continue
+        if (!isRegistered && rec.identities.length !== 0) continue
+        if (isRegistered && (rec.identities.length < 1 || rec.identities.length > 10)) continue
+
+        const validIdentities: StoredAuthIdentity[] = []
+        const seenProviders = new Set<AuthProvider>()
+        const seenIdentityIds = new Set<string>()
+        let identitiesOk = true
+
+        for (const rawIdentity of rec.identities as unknown[]) {
+          if (typeof rawIdentity !== 'object' || rawIdentity === null || Array.isArray(rawIdentity)) {
+            identitiesOk = false
+            break
+          }
+          const item = rawIdentity as Record<string, unknown>
+          const identId = item.id
+          const provider = item.provider
+          const identifierHash = item.identifierHash
+          const maskedIdentifier = item.maskedIdentifier
+          const verifiedAt = item.verifiedAt
+
+          if (typeof identId !== 'string' || identId.length < 1 || identId.length > 64 || seenIdentityIds.has(identId)) {
+            identitiesOk = false
+            break
+          }
+          if (typeof provider !== 'string' || !(AUTH_PROVIDERS as readonly string[]).includes(provider)) {
+            identitiesOk = false
+            break
+          }
+          const typedProvider = provider as AuthProvider
+          if (seenProviders.has(typedProvider)) {
+            identitiesOk = false
+            break
+          }
+          if (typeof identifierHash !== 'string' || !SHA256_HEX_PATTERN.test(identifierHash)) {
+            identitiesOk = false
+            break
+          }
+          if (typeof maskedIdentifier !== 'string' || maskedIdentifier.length < 3 || maskedIdentifier.length > 120) {
+            identitiesOk = false
+            break
+          }
+          if (typedProvider === 'phone' && !maskedIdentifier.includes('****')) {
+            identitiesOk = false
+            break
+          }
+          if (typedProvider === 'email' && !maskedIdentifier.includes('***')) {
+            identitiesOk = false
+            break
+          }
+          if (!isStrictIsoString(verifiedAt)) {
+            identitiesOk = false
+            break
+          }
+          const currentOwner = identityOwners.get(identityKeyOf(typedProvider, identifierHash))
+          if (currentOwner && currentOwner.visitorId !== id) {
+            identitiesOk = false
+            break
+          }
+
+          seenProviders.add(typedProvider)
+          seenIdentityIds.add(identId)
+          validIdentities.push({
+            id: identId,
+            provider: typedProvider,
+            identifierHash,
+            maskedIdentifier,
+            verifiedAt,
+          })
+        }
+        if (!identitiesOk) continue
+
+        if (!Array.isArray(rec.nicknameChangedAt)) continue
+        const validNicknameTimes: string[] = []
+        let nicknameTimesOk = true
+        for (const rawTs of (rec.nicknameChangedAt as unknown[]).slice(0, 50)) {
+          if (!isStrictIsoString(rawTs)) {
+            nicknameTimesOk = false
+            break
+          }
+          validNicknameTimes.push(rawTs)
+        }
+        if (!nicknameTimesOk) continue
+
+        const deletionRequestedAt = rec.deletionRequestedAt
+        const deletionScheduledAt = rec.deletionScheduledAt
+        if (status !== 'pending_deletion') {
+          if (deletionRequestedAt !== null || deletionScheduledAt !== null) continue
+        } else {
+          if (!isStrictIsoString(deletionRequestedAt) || !isStrictIsoString(deletionScheduledAt)) continue
+          const reqMs = Date.parse(deletionRequestedAt)
+          const schedMs = Date.parse(deletionScheduledAt)
+          if (schedMs < reqMs) continue
+          if (schedMs <= nowMs) {
+            // 已过注销结算时刻：若本机已有残留记录则彻底清掉，不导入过期账号
+            if (visitors.has(id) || accounts.has(id)) {
+              purgeDeletedAccount(id)
+            }
+            continue
+          }
+        }
+
+        seenIds.add(id)
+        detachAccountIndexes(id)
+
+        const existingVisitor = visitors.get(id)
+        if (existingVisitor) {
+          existingVisitor.name = cleanName
+          existingVisitor.avatarSeed = avatarSeed
+          existingVisitor.ageConfirmedAt = ageConfirmedAt ?? existingVisitor.ageConfirmedAt
+        } else {
+          visitors.set(id, {
+            id,
+            name: cleanName,
+            avatarSeed,
+            ageConfirmedAt,
+            isDemo: false,
+            createdAt,
+          })
+        }
+
+        const nextAcc: AccountState = {
+          id,
+          isRegistered,
+          status: status as AccountStatus,
+          sliceId: isRegistered ? (sliceId as string) : null,
+          avatarUrl: avatarUrl as string | null,
+          bio: cleanBio,
+          identities: validIdentities,
+          nicknameChangedAt: validNicknameTimes,
+          deletionRequestedAt: deletionRequestedAt as string | null,
+          deletionScheduledAt: deletionScheduledAt as string | null,
+        }
+        accounts.set(id, nextAcc)
+        if (nextAcc.sliceId) {
+          sliceIdOwners.set(nextAcc.sliceId, id)
+        }
+        for (const item of validIdentities) {
+          identityOwners.set(identityKeyOf(item.provider, item.identifierHash), {
+            visitorId: id,
+            identityId: item.id,
+          })
+        }
+        if (nextAcc.status === 'pending_deletion') {
+          pendingDeletionIds.add(id)
+        }
+        imported += 1
+      }
+
+      return imported
+    },
+
     prune(input: { signalIds?: string[]; visitorIds?: string[]; postIds?: string[] }): void {
       const postIds = new Set(input.postIds ?? [])
       const signalIds = new Set(input.signalIds ?? [])
       const visitorIds = new Set(input.visitorIds ?? [])
+      // 保护真实正式账号（DATA §32）：清理演示访客时绝不误删真实正式账号及其 identities / sliceId
+      for (const id of [...visitorIds]) {
+        if (accounts.get(id)?.isRegistered === true && visitors.get(id)?.isDemo === false) {
+          visitorIds.delete(id)
+        }
+      }
       for (const id of signalIds) signals.delete(id)
       for (const [id, response] of responses) {
         if (signalIds.has(response.signalId) || visitorIds.has(response.responderId)) responses.delete(id)
@@ -2950,7 +4918,10 @@ export function createMemoryStore(
           dropConversion(record.signalId)
         }
       }
-      for (const id of visitorIds) visitors.delete(id)
+      for (const id of visitorIds) {
+        purgeAccountRecordOnly(id)
+        visitors.delete(id)
+      }
       // 搭子关系与意愿按人记，房间删了仍保留；涉及被移除访客的才删（DATA §18.2）
       for (const [key, wish] of wishes) {
         if (visitorIds.has(wish.wisherId) || visitorIds.has(wish.targetId)) wishes.delete(key)

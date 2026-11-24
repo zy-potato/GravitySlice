@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { Check } from 'lucide-react'
 import { clsx as cx } from 'clsx'
+import type { AuthenticateResult } from '@/data'
+import { AuthDrawer } from '@/app/me/AuthDrawer'
 import { BrandLockup } from '@/components/BrandMark'
 import { Button } from '@/components/Button'
 import { HowToPlay } from '@/components/HowToPlay'
@@ -9,20 +11,24 @@ import { HowToPlay } from '@/components/HowToPlay'
 /**
  * 首屏（新访客）：品牌 + 一句话 + 怎么玩 +「我已年满 18 岁」+「进入」（DATA §11.2 第 1 步）。
  * 未勾选点「进入」不进入：勾选框旁出现内联提示，焦点移到勾选框；按钮始终可点（不置灰），键盘与读屏都能走通。
+ * 下方提供克制的文字入口「已有账号？手机号 / 邮箱登录」，支持未进入前直接登录已有账号或注册新正式账号。
  */
 export function Welcome({
   onEnter,
   entering,
   notice = null,
+  onAuthenticated,
 }: {
   onEnter: () => void
   entering: boolean
-  /** 进入相关的说明（身份失效被送回首屏、进入失败的原因）：内联在勾选框上方，不用轻提示——手机上轻提示会盖住勾选框和按钮 */
+  /** 进入相关的说明（身份失效或账号完成注销后回到首屏、进入失败原因）：内联在勾选框上方 */
   notice?: string | null
+  onAuthenticated?: (result: AuthenticateResult) => Promise<void> | void
 }) {
   const reduceMotion = useReducedMotion()
   const [confirmed, setConfirmed] = useState(false)
   const [showHint, setShowHint] = useState(false)
+  const [authOpen, setAuthOpen] = useState(false)
   const checkboxRef = useRef<HTMLInputElement>(null)
   const noticeRef = useRef<HTMLParagraphElement>(null)
   const checkboxId = useId()
@@ -51,7 +57,7 @@ export function Welcome({
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col px-4 pt-16 pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+64px)] sm:justify-center sm:pt-12">
+    <main className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col px-4 pt-16 pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+48px)] sm:justify-center sm:pt-12">
       <motion.div {...enter} className="flex flex-1 flex-col sm:flex-none">
         <header>
           <BrandLockup size="lg" />
@@ -132,8 +138,26 @@ export function Welcome({
           <p className="mt-3 text-center text-xs text-text-secondary text-pretty">
             不用注册。进入后会问一次定位，不给也能看。
           </p>
+          <div className="mt-1 flex justify-center">
+            <button
+              type="button"
+              data-testid="welcome-login-trigger"
+              onClick={() => setAuthOpen(true)}
+              className="focus-ring inline-flex min-h-11 cursor-pointer items-center rounded-card px-3 text-xs text-text-secondary transition-[color,transform] duration-press ease-soft hover:text-text active:scale-[0.97]"
+            >
+              已有账号？手机号 / 邮箱登录
+            </button>
+          </div>
         </div>
       </motion.div>
+
+      <AuthDrawer
+        open={authOpen}
+        onOpenChange={setAuthOpen}
+        target={{ mode: 'login', context: 'welcome' }}
+        initialAgeConfirmed={confirmed}
+        onAuthenticated={onAuthenticated}
+      />
     </main>
   )
 }

@@ -1,5 +1,6 @@
 import {
   ensureLocalViewer,
+  exportLocalAccounts,
   exportLocalComments,
   exportLocalPostConversions,
   exportLocalPostMarks,
@@ -166,8 +167,24 @@ function referencedImageKeys(rows: readonly unknown[]): Set<string> | null {
   return keys
 }
 
+/** 收集本机账号注册表与当前内存账号引用的自定义头像键（DATA §32.5），防止刷新时被孤儿清理误删 */
+function collectReferencedAvatarKeys(target: Set<string>): void {
+  for (const acc of storage.getAccounts()) {
+    if (typeof acc.avatarUrl === 'string') {
+      const key = idbKeyOf(acc.avatarUrl)
+      if (key) target.add(key)
+    }
+  }
+  for (const acc of exportLocalAccounts()) {
+    if (typeof acc.avatarUrl === 'string') {
+      const key = idbKeyOf(acc.avatarUrl)
+      if (key) target.add(key)
+    }
+  }
+}
+
 /**
- * 清掉没有任何帖子记录引用的图片（旧版本发帖中途失败留下的孤儿）。
+ * 清掉没有任何帖子记录与账号头像引用的图片（旧版本发帖中途失败或未清干净留下的孤儿）。
  * 读记录、读图片键、删除都在同一个读写事务里（见文件头第 2 条）；读不出、看不懂就不清，宁可多占空间。
  */
 async function pruneOrphanImages(): Promise<void> {
@@ -180,6 +197,7 @@ async function pruneOrphanImages(): Promise<void> {
       rows.onsuccess = () => {
         const referenced = referencedImageKeys(rows.result as unknown[])
         if (!referenced) return
+        collectReferencedAvatarKeys(referenced)
         const stored = table.getAllKeys()
         stored.onsuccess = () => {
           for (const key of stored.result) {
@@ -314,4 +332,96 @@ export function restoreLocalPostsOnce(visitorId: string): Promise<void> {
     restoring.set(visitorId, pending)
   }
   return pending
+}
+
+/**
+ * 游客「登录已有账号并合并数据」切换到 toVisitorId 时的本机落盘归并（DATA §32.5）：
+ * 1. 先确保 toVisitorId 在本机原有的历史帖子与附表已恢复（与刚从 fromVisitorId 合并进内存的数据取并集）；
+ * 2. 把 IndexedDB POSTS 表中 visitorId === fromVisitorId 的帖子记录改写归属到 toVisitorId；
+ * 3. 将合并后的 marks / comments / conversions / localSession 持久化到 toVisitorId 名下，并清除 fromVisitorId 的旧键。
+ */
+export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId: string): Promise<void> {
+  if (!fromVisitorId || !toVisitorId || fromVisitorId === toVisitorId) return
+  await restoreLocalPostsOnce(toVisitorId)
+  const isSite = getDataMode() === 'site'
+
+  if (!isSite) {
+    const db = await openPlazaDb()
+    if (db) {
+      try {
+        await runTx(db, POSTS, 'readwrite', (tx) => {
+          const store = tx.objectStore(POSTS)
+          const req = store.index(BY_VISITOR).getAll(fromVisitorId)
+          req.onsuccess = () => {
+            for (const raw of (req.result as unknown[]) ?? []) {
+              const record = raw as Partial<PostRecord> | null
+              if (record && typeof record.id === 'string' && record.visitorId === fromVisitorId && record.post) {
+                store.put({ id: record.id, visitorId: toVisitorId, post: record.post } satisfies PostRecord)
+              }
+            }
+          }
+        })
+      } catch {
+        // IndexedDB 改写失败不影响当次内存态使用
+      }
+    }
+  }
+
+  marksReady.add(toVisitorId)
+  commentsReady.add(toVisitorId)
+  conversionsReady.add(toVisitorId)
+  storage.setPostMarks(toVisitorId, exportLocalPostMarks(toVisitorId))
+  storage.setComments(toVisitorId, exportLocalComments(toVisitorId))
+  storage.setPostConversions(toVisitorId, exportLocalPostConversions(toVisitorId))
+  if (!isSite) {
+    sessionReady.add(toVisitorId)
+    storage.setLocalSession(toVisitorId, exportLocalSession(toVisitorId))
+  }
+
+  storage.clearVisitorArtifacts(fromVisitorId)
+  marksReady.delete(fromVisitorId)
+  commentsReady.delete(fromVisitorId)
+  conversionsReady.delete(fromVisitorId)
+  sessionReady.delete(fromVisitorId)
+  restoring.delete(fromVisitorId)
+}
+
+/**
+ * 账号 7 天注销冷静期期满并彻底清理后，移除该访客在本机 IndexedDB 与 localStorage 残留的帖子、媒体及附表（DATA §32.5）。
+ */
+export async function purgeDeletedVisitorLocalData(visitorId: string): Promise<void> {
+  storage.clearVisitorArtifacts(visitorId)
+  marksReady.delete(visitorId)
+  commentsReady.delete(visitorId)
+  conversionsReady.delete(visitorId)
+  sessionReady.delete(visitorId)
+  restoring.delete(visitorId)
+
+  if (getDataMode() === 'site') return
+  const db = await openPlazaDb()
+  if (!db) return
+  try {
+    const removedMedia: string[] = []
+    await runTx(db, [IMAGES, POSTS], 'readwrite', (tx) => {
+      const postsStore = tx.objectStore(POSTS)
+      const imagesStore = tx.objectStore(IMAGES)
+      const req = postsStore.index(BY_VISITOR).getAll(visitorId)
+      req.onsuccess = () => {
+        for (const raw of (req.result as unknown[]) ?? []) {
+          const record = raw as Partial<PostRecord> | null
+          if (!record || typeof record.id !== 'string' || record.visitorId !== visitorId) continue
+          postsStore.delete(record.id)
+          if (record.post && typeof record.post === 'object') {
+            for (const key of mediaKeysOf(record.post as Pick<PostView, 'images' | 'video'>)) {
+              imagesStore.delete(key)
+              removedMedia.push(key)
+            }
+          }
+        }
+      }
+    })
+    if (removedMedia.length > 0) forgetImages(removedMedia)
+  } catch {
+    // 静默兜底
+  }
 }

@@ -1,9 +1,11 @@
 import { snapToGrid } from '@/lib/grid'
 import { isAvatarSeed } from '@/lib/id'
+import { inspectSliceId } from '@/lib/sliceId'
 import type { DataApi } from './api'
 import {
   DataError,
   NEARBY_LIMIT,
+  NICKNAME_CHANGE_LIMIT,
   PLACE_CITY_MAX,
   POSTS_PAGE_SIZE,
   compareNearby,
@@ -88,9 +90,25 @@ function siteImageDisplayRef(ref: string, baseUrl: string): string {
 const byLatestPost = (a: PostView, b: PostView): number => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)
 const byHotPost = (a: PostView, b: PostView): number => b.likeCount - a.likeCount || byLatestPost(a, b)
 
-/** 站点错误体里认的 field：发信号的各字段、发帖的标题正文、地点与图片（DATA §29.1、code C-2）、评论 */
+/** 站点错误体里认的 field：发信号的各字段、发帖的标题正文、地点与图片（DATA §29.1、code C-2）、评论、账号字段（DATA §32.3） */
 const ERROR_FIELDS: readonly string[] = [
-  'slice', 'note', 'placeLabel', 'need', 'ttl', 'place', 'title', 'text', 'images', 'comment',
+  'slice',
+  'note',
+  'placeLabel',
+  'need',
+  'ttl',
+  'place',
+  'title',
+  'text',
+  'images',
+  'comment',
+  'phone',
+  'email',
+  'code',
+  'bio',
+  'avatar',
+  'sliceId',
+  'name',
 ] satisfies DataErrorField[]
 
 interface ErrorBody {
@@ -417,7 +435,12 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     }
   }
 
-  return {
+  const SITE_ACCOUNT_UNAVAILABLE = '当前站点模式暂未开放账号服务，请使用本机模式或等待独立后端接入'
+  const rejectSiteAccountWrite = (): never => {
+    throw new DataError(SITE_ACCOUNT_UNAVAILABLE, 'not_implemented')
+  }
+
+  const api: DataApi = {
     async ensureVisitor(input: EnsureVisitorInput = {}) {
       const id = input.id ?? me()
       // 不发 name（服务端生成），只发合法的 avatarSeed 与 ageConfirmed（DATA §11.2 第 4 步）
@@ -817,7 +840,83 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       }
       return hits
     },
+
+    // ---- 账号体系与引力号（DATA §32）：比赛版站点只读降级兼容，写操作返回 not_implemented
+    async getAccount(visitorId) {
+      const visitor = await api.getVisitor(visitorId)
+      if (!visitor || visitor.isDemo) return null
+      return {
+        id: visitor.id,
+        isRegistered: false,
+        status: 'guest',
+        sliceId: null,
+        name: visitor.name,
+        avatarSeed: visitor.avatarSeed,
+        avatarUrl: null,
+        bio: '',
+        ageConfirmedAt: visitor.ageConfirmedAt,
+        createdAt: visitor.createdAt,
+        identities: [],
+        nicknameQuota: {
+          limit: NICKNAME_CHANGE_LIMIT,
+          remaining: NICKNAME_CHANGE_LIMIT,
+          nextAvailableAt: null,
+        },
+        deletionRequestedAt: null,
+        deletionScheduledAt: null,
+      }
+    },
+
+    async sendAuthCode() {
+      return rejectSiteAccountWrite()
+    },
+
+    async authenticateWithCode() {
+      return rejectSiteAccountWrite()
+    },
+
+    async upgradeGuestAccount() {
+      return rejectSiteAccountWrite()
+    },
+
+    async bindIdentity() {
+      return rejectSiteAccountWrite()
+    },
+
+    async verifyOldIdentityForRebind() {
+      return rejectSiteAccountWrite()
+    },
+
+    async rebindIdentity() {
+      return rejectSiteAccountWrite()
+    },
+
+    async unbindIdentity() {
+      return rejectSiteAccountWrite()
+    },
+
+    async updateProfile() {
+      return rejectSiteAccountWrite()
+    },
+
+    async checkSliceIdAvailability(sliceId) {
+      const info = inspectSliceId(sliceId)
+      return { ...info, available: info.valid && !info.reserved }
+    },
+
+    async adminAssignSliceId() {
+      throw new DataError('无管理员权限', 'forbidden')
+    },
+
+    async requestAccountDeletion() {
+      return rejectSiteAccountWrite()
+    },
+
+    async cancelAccountDeletion() {
+      return rejectSiteAccountWrite()
+    },
   }
+  return api
 }
 
 export interface SitePostImageUploaderOptions {

@@ -170,7 +170,7 @@ function BuddyRow({ buddy, stat, onRemove }: BuddyRowProps) {
   return (
     <li className="px-4 py-3" data-testid="buddy-row" data-peer-id={peer.id}>
       <div className="flex min-h-11 items-center gap-3">
-        <VisitorAvatar seed={peer.avatarSeed} size={32} />
+        <VisitorAvatar seed={peer.avatarSeed} avatarUrl={peer.avatarUrl} size={32} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <p className="min-w-0 truncate text-sm font-medium">{peer.name}</p>
@@ -272,7 +272,7 @@ function MeetRecordsSection() {
       <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface" data-testid="meet-records">
         {rooms.map((room) => (
           <li key={room.id} className="flex min-h-11 items-center gap-3 px-4 py-3" data-testid="meet-record">
-            <VisitorAvatar seed={room.peer.avatarSeed} size={32} />
+            <VisitorAvatar seed={room.peer.avatarSeed} avatarUrl={room.peer.avatarUrl} size={32} />
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-2">
                 <p className="min-w-0 truncate text-sm font-medium">{room.peer.name}</p>

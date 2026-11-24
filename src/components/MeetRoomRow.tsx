@@ -33,7 +33,12 @@ export function MeetRoomRow({ room, myId, href, readOnly, now }: MeetRoomRowProp
       data-readonly={readOnly}
       className="focus-ring-inset flex min-h-11 items-start gap-3 px-4 py-3 transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.99]"
     >
-      <VisitorAvatar seed={room.peer.avatarSeed} size={32} className={cx('mt-0.5', readOnly && 'opacity-50')} />
+      <VisitorAvatar
+        seed={room.peer.avatarSeed}
+        avatarUrl={room.peer.avatarUrl}
+        size={32}
+        className={cx('mt-0.5', readOnly && 'opacity-50')}
+      />
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
           <span className={cx('min-w-0 truncate text-sm font-medium', readOnly && 'text-text-secondary')}>

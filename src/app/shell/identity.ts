@@ -1,17 +1,69 @@
-import { DataError, data } from '@/data'
+import {
+  DataError,
+  data,
+  exportLocalAccounts,
+  restoreLocalAccounts,
+  type AccountView,
+} from '@/data'
 import { newId, newVisitorKey } from '@/lib/id'
+import { getDataMode } from '@/app/dataMode'
+import { deleteAvatarMedia } from '@/app/me/avatarMedia'
+import { purgeDeletedVisitorLocalData } from '@/app/plaza/localPosts'
 import { storage, type StoredProfile } from '@/app/storage'
 
-/** 界面里「我」的身份：只有公开字段（id 公开、代号、头像种子），密钥不进 React 状态 */
+/** 界面里「我」的身份：只有公开字段（id、昵称/代号、几何种子、可选自定义头像与引力号），密钥不进 React 状态 */
 export interface Me {
   id: string
   name: string
   avatarSeed: string
+  avatarUrl?: string | null
+  sliceId?: string | null
 }
 
 export interface ReturningVisitor {
   id: string
   profile: StoredProfile
+}
+
+export interface RestoredIdentity {
+  me: Me
+  account: AccountView | null
+}
+
+export const DELETED_ACCOUNT_NOTICE = '原账号已完成注销，你可以重新进入或注册新账号'
+
+export class DeletedAccountError extends Error {
+  constructor() {
+    super(DELETED_ACCOUNT_NOTICE)
+    this.name = 'DeletedAccountError'
+  }
+}
+
+let accountsBootstrapped = false
+
+/**
+ * 启动时在 local / fallback 模式下同步将 gs.accounts 恢复进内存 store（DATA §32.5）。
+ * 若站点模式后续因网络退回 fallback，再次调用时也会立即补做一次。
+ */
+export function bootstrapLocalAccounts(): void {
+  if (getDataMode() === 'site' || accountsBootstrapped) return
+  accountsBootstrapped = true
+  const stored = storage.getAccounts()
+  if (stored.length > 0) {
+    restoreLocalAccounts(stored)
+  }
+}
+
+bootstrapLocalAccounts()
+
+export function meFromAccount(account: AccountView): Me {
+  return {
+    id: account.id,
+    name: account.name,
+    avatarSeed: account.avatarSeed,
+    avatarUrl: account.avatarUrl,
+    sliceId: account.sliceId,
+  }
 }
 
 /**
@@ -33,40 +85,96 @@ function ensureVisitorKey(): string {
   return key
 }
 
+/** 严守红线：gs.profile 严格只写 { name, avatarSeed, ageConfirmedAt } 三键 */
 function saveProfile(name: string, avatarSeed: string, ageConfirmedAt: string) {
   storage.setProfile({ name, avatarSeed, ageConfirmedAt })
 }
 
 /**
- * 回访者幂等重建：local 模式刷新后内存清空，用缓存的代号与头像种子重建，刷新前后不变。
- * 服务端（站点模式）返回的代号 / 头像与缓存不同时以服务端为准，覆盖缓存（§11.2 第 4 步）。
- * 缓存的代号被数据层拒绝（以「代号」开头的原因）时，不带代号再建一次。
+ * 账号注册/升级/绑定/换绑/改资料/申请或撤销注销后同步落盘 gs.accounts，并同步当前会话的 gs.profile。
  */
-export async function restoreVisitor({ id, profile }: ReturningVisitor): Promise<Me> {
+export function persistLocalAccounts(activeAccount?: AccountView | null): void {
+  if (getDataMode() !== 'site') {
+    bootstrapLocalAccounts()
+    storage.setAccounts(exportLocalAccounts())
+  }
+  if (activeAccount && storage.getVisitorId() === activeAccount.id) {
+    const existing = storage.getProfile()
+    const ageConfirmedAt = activeAccount.ageConfirmedAt ?? existing?.ageConfirmedAt ?? new Date().toISOString()
+    saveProfile(activeAccount.name, activeAccount.avatarSeed, ageConfirmedAt)
+  }
+}
+
+/**
+ * 清理已完成 7 天永久注销的账号在本机的全部痕迹（保留其余未注销的 gs.accounts 记录）。
+ */
+export function cleanupCompletedAccountDeletion(visitorId: string, oldAvatarUrl?: string | null): void {
+  const avatarToClean =
+    oldAvatarUrl ?? storage.getAccounts().find((item) => item.id === visitorId)?.avatarUrl ?? null
+  if (avatarToClean) void deleteAvatarMedia(avatarToClean)
+  void purgeDeletedVisitorLocalData(visitorId)
+  if (storage.getVisitorId() === visitorId) {
+    storage.clearIdentity()
+  }
+  if (getDataMode() !== 'site') {
+    storage.setAccounts(exportLocalAccounts())
+  }
+}
+
+/**
+ * 回访者幂等重建：
+ * - 若本机 id 曾是 gs.accounts 中的正式账号，先查 data.getAccount(id)：返回 null 说明 7 天注销冷静期已满并彻底清理，
+ *   立即清掉本机身份与残留并抛 DeletedAccountError 回到首屏提示，绝不误调 ensureVisitor 重建成新游客！
+ * - 普通游客按缓存的代号与头像种子幂等重建。
+ */
+export async function restoreVisitor({ id, profile }: ReturningVisitor): Promise<RestoredIdentity> {
+  bootstrapLocalAccounts()
+  const priorRegistered = storage.getAccounts().find((acc) => acc.id === id && acc.isRegistered) ?? null
+
+  if (priorRegistered) {
+    const existingAccount = await data.getAccount(id)
+    if (!existingAccount) {
+      cleanupCompletedAccountDeletion(id, priorRegistered.avatarUrl)
+      throw new DeletedAccountError()
+    }
+    ensureVisitorKey()
+    persistLocalAccounts(existingAccount)
+    return { me: meFromAccount(existingAccount), account: existingAccount }
+  }
+
   ensureVisitorKey()
   const base = { id, avatarSeed: profile.avatarSeed, ageConfirmedAt: profile.ageConfirmedAt }
   let visitor
   try {
     visitor = await data.ensureVisitor({ ...base, name: profile.name })
   } catch (error) {
-    // 缓存的代号不再通过校验（词表扩充、本机数据被改）：不带代号重建一次，换一个随机代号，
-    // 否则「重试」会一直失败（code C-2）。新代号随后按下面的比较写回 gs.profile
     if (!(error instanceof DataError && error.reason.startsWith('代号'))) throw error
     visitor = await data.ensureVisitor(base)
   }
   if (visitor.name !== profile.name || visitor.avatarSeed !== profile.avatarSeed) {
     saveProfile(visitor.name, visitor.avatarSeed, visitor.ageConfirmedAt ?? profile.ageConfirmedAt)
   }
-  return { id: visitor.id, name: visitor.name, avatarSeed: visitor.avatarSeed }
+  const account = await data.getAccount(visitor.id).catch(() => null)
+  return {
+    me: account
+      ? meFromAccount(account)
+      : {
+          id: visitor.id,
+          name: visitor.name,
+          avatarSeed: visitor.avatarSeed,
+          avatarUrl: null,
+          sliceId: null,
+        },
+    account,
+  }
 }
 
 /**
  * 新访客点「进入」（已勾选年满 18 岁，DATA §11.2 第 2 步）：
- * 本机 id 与密钥**两者都在且合法**才复用，否则两者一起重新生成（不把旧 id 配上新密钥）；
- * 先写 gs.visitorId / gs.visitorKey（站点适配器的 getKey 要读到），再登记访客，成功后才写 gs.profile。
- * 401 恢复（第 5 步）由外壳统一处理（AppRoot + src/app/dataMode.ts）。
+ * 本机 id 与密钥两者都在且合法才复用，否则两者一起重新生成；先写 id/key，再登记访客，成功后写 gs.profile。
  */
-export async function enterAsNewVisitor(): Promise<Me> {
+export async function enterAsNewVisitor(): Promise<RestoredIdentity> {
+  bootstrapLocalAccounts()
   const storedId = storage.getVisitorId()
   const storedKey = storage.getVisitorKey()
   const reuse = storedId !== null && storedKey !== null
@@ -77,16 +185,53 @@ export async function enterAsNewVisitor(): Promise<Me> {
   const ageConfirmedAt = new Date().toISOString()
   const visitor = await data.ensureVisitor({ id, ageConfirmedAt })
   saveProfile(visitor.name, visitor.avatarSeed, visitor.ageConfirmedAt ?? ageConfirmedAt)
-  return { id: visitor.id, name: visitor.name, avatarSeed: visitor.avatarSeed }
+  const account = await data.getAccount(visitor.id).catch(() => null)
+  return {
+    me: account
+      ? meFromAccount(account)
+      : {
+          id: visitor.id,
+          name: visitor.name,
+          avatarSeed: visitor.avatarSeed,
+          avatarUrl: null,
+          sliceId: null,
+        },
+    account,
+  }
 }
 
 /**
- * 改代号（DATA §11.2 第 6 步）：数据层按 §5 校验（1–20 字、敏感词），成功后覆盖 gs.profile.name。
- * 失败 reject DataError，原因由调用方内联展示。
+ * 登录/注册正式账号成功后切换本机当前身份会话。
  */
-export async function renameVisitor(id: string, name: string): Promise<Me> {
-  const visitor = await data.updateVisitorName(id, name)
-  const profile = storage.getProfile()
-  if (profile) saveProfile(visitor.name, profile.avatarSeed, profile.ageConfirmedAt)
-  return { id: visitor.id, name: visitor.name, avatarSeed: visitor.avatarSeed }
+export function activateAccountSession(account: AccountView): Me {
+  bootstrapLocalAccounts()
+  if (storage.getVisitorId() !== account.id || storage.getVisitorKey() === null) {
+    storage.setVisitorId(account.id)
+    storage.setVisitorKey(newVisitorKey())
+  }
+  const existingProfile = storage.getProfile()
+  const ageConfirmedAt = account.ageConfirmedAt ?? existingProfile?.ageConfirmedAt ?? new Date().toISOString()
+  saveProfile(account.name, account.avatarSeed, ageConfirmedAt)
+  persistLocalAccounts(account)
+  return meFromAccount(account)
+}
+
+/**
+ * 退出当前正式账号：清除 gs.visitorId / gs.visitorKey / gs.profile，保留 gs.accounts 以便重新验证码登录找回。
+ */
+export function logoutCurrentIdentity(): void {
+  if (getDataMode() !== 'site') {
+    bootstrapLocalAccounts()
+    storage.setAccounts(exportLocalAccounts())
+  }
+  storage.clearIdentity()
+}
+
+/**
+ * 改昵称/代号：调用 updateProfile（与 updateVisitorName 同步受正式账号 30 天 2 次配额与敏感词校验），并同步落盘。
+ */
+export async function renameVisitor(id: string, name: string): Promise<RestoredIdentity> {
+  const account = await data.updateProfile(id, { name })
+  persistLocalAccounts(account)
+  return { me: meFromAccount(account), account }
 }

@@ -162,7 +162,7 @@ export function PostDetailPage() {
         >
           <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
         </button>
-        {post ? <VisitorAvatar seed={post.author.avatarSeed} size={32} /> : null}
+        {post ? <VisitorAvatar seed={post.author.avatarSeed} avatarUrl={post.author.avatarUrl} size={32} /> : null}
         <h1 tabIndex={-1} className="min-w-0 truncate text-base font-semibold outline-none">
           {post ? (
             <>
@@ -266,6 +266,7 @@ function PostBody({
     kind: 'post',
     name: post.author.name,
     avatarSeed: post.author.avatarSeed,
+    avatarUrl: post.author.avatarUrl,
     isDemo: post.isDemo,
     message: caption ? [...caption].slice(0, 24).join('') : undefined,
     visitorId: post.author.id,
@@ -505,6 +506,7 @@ function PostBody({
         kind: 'comment',
         name: commentSafety.author.name,
         avatarSeed: commentSafety.author.avatarSeed,
+        avatarUrl: commentSafety.author.avatarUrl,
         isDemo: commentSafety.isDemo,
         message: [...commentSafety.text].slice(0, 24).join('') + ([...commentSafety.text].length > 24 ? '…' : ''),
         visitorId: commentSafety.author.id,

@@ -38,7 +38,7 @@ function NavIcon({ icon: Icon, active }: { icon: LucideIcon | null; active: bool
         active ? 'shadow-[0_0_0_1.5px_var(--text)]' : 'shadow-[0_0_0_1.5px_transparent]',
       )}
     >
-      <VisitorAvatar seed={me.avatarSeed} size={20} />
+      <VisitorAvatar seed={me.avatarSeed} avatarUrl={me.avatarUrl} size={20} />
     </span>
   )
 }
@@ -297,16 +297,22 @@ function DesktopRail({ localOnly, inRoom }: { localOnly: boolean; inRoom: boolea
       {localOnly ? <LocalOnlyNote variant="rail" className="mt-3" /> : null}
       <Link
         to="/me"
-        aria-label={`我的代号：${me.name}，打开「我的」`}
+        aria-label={
+          me.sliceId
+            ? `我的代号：${me.name}，引力号 ${me.sliceId}，打开「我的」`
+            : `我的代号：${me.name}，打开「我的」`
+        }
         className={cx(
           'focus-ring mt-auto flex min-h-14 items-center gap-3 rounded-card px-3 py-2 hover:bg-subtle',
           press,
         )}
       >
-        <VisitorAvatar seed={me.avatarSeed} size={32} />
+        <VisitorAvatar seed={me.avatarSeed} avatarUrl={me.avatarUrl} size={32} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{me.name}</span>
-          <span className="block text-xs text-text-secondary">我的代号</span>
+          <span className={cx('block truncate text-xs text-text-secondary', me.sliceId && 'tnum')}>
+            {me.sliceId ? `引力号 · ${me.sliceId}` : '我的代号'}
+          </span>
         </span>
       </Link>
     </div>

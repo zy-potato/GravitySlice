@@ -2070,3 +2070,110 @@ interface CreatePostInput {
   - `claim()` 在 `keepOnOver === true` 时，复核读库抛错也不撤销刚写入的行（M2-3）。
   - `outOfChina(lat, lng)` 在粗矩形基础上增加境外常见区域排除矩形（韩国/朝鲜半岛、日本、蒙古、东南亚、台湾东侧海域等），避免境外地点误做 GCJ-02 反算，中国境内城市均正常反算（M3-6 低-1）。
   - `amapGet` 的 `lenient` 分支收紧：仅当 `String(body.status) === '0'` 且 `infocode` 为 5 位数字且 `!amapServiceFailure(infocode)` 时返回 `null`，缺字段或异常 JSON 一律 503（M3-6 复-低-1）。
+
+---
+
+## 32. V1.0-2 账号体系、不可改专属引力号与游客无损升级契约（2026-11-24）
+
+> 范围：按路线 1 落地正式账号体系契约与 `local` 内存实现（`V1.0-1` 起由 PostgreSQL 16 + Redis 独立后端与 `HttpApi` 适配器通过同一组契约测试；历史比赛版 `site` 适配器对读取做只读访客降级兼容、对账号写接口返回 `not_implemented`）。
+> 隐私与安全红线：
+> 1. 任何对外公共视图（`VisitorPublic`、`SignalView`、`PostView`、`CommentView`、`MeetRoomView`、`BuddyView`）及本人视图（`AccountView`、`AuthIdentityView`）**严禁包含坐标字段，且严禁包含明文手机号、明文邮箱、凭证哈希、验证码或密钥**（由 `ViewsContainNoCoordinates` 与 `ViewsContainNoRawCredentials` 编译期类型守卫双重强制）。
+> 2. 内存与本机持久化（`gs.accounts`）对手机号/邮箱仅保存确定性单向摘要 `identifierHash`（SHA-256）与脱敏展示串 `maskedIdentifier`（如 `138****8000`、`a***z@example.com`），绝不落盘或打印明文手机号、邮箱与验证码。
+
+### 32.1 专属引力号（`sliceId`）与靓号预留池规则（`src/lib/sliceId.ts`，平台无关）
+
+- **格式**：2 位大写字母前缀（`'XL'` 或 `'GS'` 等概率随机二选一）+ 8 位数字（`00000000`–`99999999`），严格匹配正则 `SLICE_ID_PATTERN = /^(XL|GS)\d{8}$/`。输入比较与搜人时先经 `normalizeSliceId(raw)`（去首尾空白并转大写），存储与展示一律大写。
+- **不可修改铁律**：普通账号一旦分配 `sliceId`，终身全局唯一且**永久不可修改**；`updateProfile` 不提供修改入口，且运行时若传入任何不同于当前值的 `sliceId` 字段，直接抛 `DataError('引力号一经生成永久不可修改', 'forbidden', 'sliceId')`。
+- **靓号预留池（`inspectSliceId` / `isReservedSliceId`）**：普通注册与游客升级的随机发放器（`generateRandomSliceId`）自动跳过以下 7 类预留号段，仅管理员预留入口可指定分配：
+  1. `all_zero`：8 位全零（`00000000`，文案「全零预留号」）；
+  2. `low_number`：前 5 位及以上为 `0` 的极小号段（`00000001`–`00000999`，文案「极小号段预留号」）；
+  3. `round_million`：后 5 位及以上全 `0` 的整十万/百万/千万号（如 `10000000`、`52000000`，文案「整号预留号」）；
+  4. `repeating`：任意连续 ≥ 5 位相同数字（如 `88888888`、`12388888`）或末尾连续 4 位相同数字（如 `12346666`、`12348888`，文案「连同豹子预留号」）；
+  5. `sequential`：包含连续 ≥ 6 位严格递增（步长 `+1`）或严格递减（步长 `-1`）数字（如 `01234567`、`12345678`、`87654321`、`00123456`，文案「顺子连号预留号」）；
+  6. `pattern`：`AABBCCDD`（四组相邻成对）、`AAAABBBB`（前四同+后四同）、`ABABABAB`（双位四连循环）、`ABCDABCD`（前四后四重复）、`ABCDDCBA`（8 位回文）（文案「对称规律预留号」）；
+  7. `auspicious`：包含 `5201314` 或 `1314520`（文案「纪念连号预留号」）。
+
+### 32.2 登录渠道、凭证规整与哈希（`src/lib/auth.ts` + `src/lib/hash.ts`，平台无关）
+
+- **渠道枚举**：`export type AuthProvider = 'phone' | 'email' | 'wechat_mp' | 'wechat_app' | 'apple'`。
+  - `V1.0-2` 开放 `'phone'` 与 `'email'`；`'wechat_mp' | 'wechat_app' | 'apple'` 数据结构已预留，调用认证接口时抛 `DataError('该登录方式将在后续版本开放', 'not_implemented')`。
+- **手机号规整与脱敏**：去首尾空白及内部空格/短横线，剥离可选 `+86` 或 `86`（带分隔符）前缀后须匹配中国大陆 11 位手机号 `/^1[3-9]\d{9}$/`；不合法抛 `DataError('请输入正确的 11 位手机号', 'invalid_input', 'phone')`。脱敏格式：`138****8000`（前 3 + `****` + 后 4）。
+- **邮箱规整与脱敏**：`trim().toLowerCase()`，总长 ≤ 120，无空白与控制字符，满足标准 `local@domain.tld` 且无连续点号；不合法抛 `DataError('请输入正确的邮箱地址', 'invalid_input', 'email')`。脱敏格式：`local` 长度 ≤ 2 时 `${local[0]}***@${domain}`，长度 > 2 时 `${local[0]}***${local[local.length - 1]}@${domain}`。
+- **单向标识哈希**：`hashIdentifier(provider, normalized)` 使用纯 TypeScript SHA-256 计算 `sha256Hex("gs-auth-v1:" + provider + ":" + normalized)`（64 位小写十六进制）。全局唯一约束：`UNIQUE(provider, identifierHash)`（已彻底注销账号除外）。
+
+### 32.3 实体与对外视图增量
+
+```ts
+export type AccountStatus = 'guest' | 'active' | 'pending_deletion'
+
+export type AuthCodePurpose =
+  | 'login_or_register'
+  | 'upgrade'
+  | 'bind'
+  | 'rebind_verify_old'
+  | 'rebind_bind_new'
+  | 'unbind'
+  | 'delete_account'
+
+export interface AuthIdentityView {
+  id: string
+  provider: AuthProvider
+  maskedIdentifier: string
+  verifiedAt: string
+}
+
+export interface NicknameQuotaView {
+  limit: number                  // NICKNAME_CHANGE_LIMIT = 2（30 天窗口）
+  remaining: number              // 0..2
+  nextAvailableAt: string | null // remaining === 0 时最早释放额度的 ISO 时间
+}
+
+export interface AccountView {
+  id: string
+  isRegistered: boolean
+  status: AccountStatus
+  sliceId: string | null
+  name: string
+  avatarSeed: string
+  avatarUrl: string | null
+  bio: string
+  ageConfirmedAt: string | null
+  createdAt: string
+  identities: AuthIdentityView[]
+  nicknameQuota: NicknameQuotaView
+  deletionRequestedAt: string | null
+  deletionScheduledAt: string | null
+}
+```
+
+- **`VisitorPublic` 兼容扩展**：新增可选属性 `sliceId?: string` 与 `avatarUrl?: string`。**关键兼容约定**：当访客为未升级游客或演示访客且未设置自定义头像时，`toPublic` 返回对象**不挂载** `sliceId` 与 `avatarUrl` 键（保持 `['avatarSeed', 'id', 'isDemo', 'name']` 四键精确不变，100% 兼容既有契约断言）；当升级为正式账号或设置了自定义头像时，挂载对应的 `sliceId` / `avatarUrl`，使全站信号、房间、搭子、广场帖子与评论实时透出自定义头像与引力号。
+- **`DataErrorField` 扩展**：新增 `'phone' | 'email' | 'code' | 'bio' | 'avatar' | 'sliceId' | 'name'`。
+
+### 32.4 函数契约（`DataStore` 与异步 `DataApi` 同步导出）
+
+| 函数 | 行为、校验与权限 | 典型错误 `reason`（`code` / `field`） |
+| --- | --- | --- |
+| `getAccount(visitorId)` | 先惰性结算到期注销（`now >= deletionScheduledAt` 时彻底清理并返回 `null`）；不存在或演示访客返回 `null`；未升级真实访客返回 `status: 'guest'` 视图；正式账号返回完整 `AccountView` | — |
+| `sendAuthCode(input)` | 校验渠道与目标格式、按 `purpose` 预检占用/归属冲突；60 秒冷却（`AUTH_CODE_COOLDOWN_SECONDS = 60`）+ 每目标每小时 10 次上限；验证码 6 位数字、5 分钟有效、最多输错 5 次。仅 `local` 内存实现返回 `demoCode` 供本机交互预览与测试，绝不写日志 | `请输入正确的 11 位手机号` (`phone`)、`请输入正确的邮箱地址` (`email`)、`该手机号已绑定其他账号，可直接登录并合并本机数据` (`conflict`/`phone`)、`该手机号已被其他账号绑定` (`conflict`/`phone`)、`至少保留一种登录方式，无法解绑` (`conflict`)、`发送太频繁，请稍后再试` (`rate_limited`/`code`) |
+| `authenticateWithCode(input)` | 校验 `login_or_register` 验证码（一次性消费）。① 凭证已绑定正式账号：若处于 `pending_deletion` 冷静期则自动恢复 `active`（`restoredFromDeletion: true`）；若传了未注册 `guestVisitorId` 且 `mergeGuestData !== false`，将该游客的信号（超上限进行中信号自动 `collapse` 保留历史）、回应、接头房间、搭子、帖子、同感、收藏、评论、转信号与拉黑无损归并至该账号（返回 `migratedFromVisitorId`）。② 凭证未绑定：须已确认年满 18 岁；若有未注册 `guestVisitorId` 则原地升级该访客 ID，否则创建新正式账号，分配唯一 `sliceId`（或管理员可选 `adminReservedSliceId`） | `请输入 6 位数字验证码` (`code`)、`验证码已过期，请重新获取` (`code`)、`验证码错误，请核对后重试` (`code`)、`请先确认年满 18 岁` (`invalid_input`) |
+| `upgradeGuestAccount(visitorId, input)` | 比赛版游客在应用内一键升级正式账号：须已确认 18 岁且当前为 `guest`；校验 `upgrade` 验证码与凭证未被占用；可选初始 `nickname`（1–20 字+敏感词，**不计入** 30 天改名限频）；原地升级 `visitorId` 并分配不可改 `sliceId`（支持可选 `adminReservedSliceId`），历史资产 0 丢失 | `当前已是正式账号` (`conflict`)、`该手机号已绑定其他账号，可直接登录并合并本机数据` (`conflict`/`phone`) |
+| `bindIdentity(visitorId, input)` | 正式活跃账号新增绑定另一登录方式（手机补绑邮箱或邮箱补绑手机）；同 `provider` 已有绑定须走换绑 | `请先升级为正式账号` (`forbidden`)、`已绑定该类型登录方式，请使用换绑` (`conflict`)、`该邮箱已被其他账号绑定` (`conflict`/`email`) |
+| `verifyOldIdentityForRebind(visitorId, input)` | 换绑第 1 步：校验本人已绑定 `identityId` 的 `rebind_verify_old` 验证码，返回 10 分钟有效的单次 `rebindTicket` | `未找到对应的绑定方式` (`not_found`)、`验证码错误，请核对后重试` (`code`) |
+| `rebindIdentity(visitorId, input)` | 换绑第 2 步：校验 `(visitorId, identityId, rebindTicket)` 有效，校验新目标的 `rebind_bind_new` 验证码与全局唯一性，原子替换绑定并作废票据；失败不影响原绑定 | `换绑验证已过期，请重新验证原账号` (`unauthorized`)、`新号码不能与当前绑定相同` (`conflict`/`phone`)、`该手机号已被其他账号绑定` (`conflict`/`phone`) |
+| `unbindIdentity(visitorId, input)` | 解绑指定 `identityId`：须先保证解绑后剩余绑定数 `>= 1`，并校验 `unbind` 验证码 | `至少保留一种登录方式，无法解绑` (`conflict`) |
+| `updateProfile(visitorId, input)` | 更新头像、昵称、简介（游客与正式账号均可改资料，严禁改 `sliceId`）。① `name`：1–20 字 + `sensitiveText`；正式账号名称实际变化时受 **30 天最多 2 次**（`NICKNAME_CHANGE_LIMIT = 2`、`NICKNAME_CHANGE_WINDOW_MS = 30d`）限制，`updateVisitorName` 同步受此限制。② `bio`：换行并空格、去首尾空白后 0–80 字（`BIO_MAX = 80`）+ `sensitiveText`。③ `avatarUrl`：仅允许 `null`、`idb:avatar-<id>` 或 `/api/avatars/<uuid>` 白名单 | `引力号一经生成永久不可修改` (`forbidden`/`sliceId`)、`昵称 30 天内最多修改 2 次，请稍后再试` (`rate_limited`/`name`)、`简介不能超过 80 字` (`invalid_input`/`bio`)、`简介包含敏感词「××」，请修改后重试` (`invalid_input`/`bio`)、`头像地址无效，请重新上传` (`invalid_input`/`avatar`) |
+| `checkSliceIdAvailability(sliceId)` | 纯校验 + 占用查询：返回 `{ valid, normalized, reserved, reservedReason, reservedLabel, available }` | — |
+| `adminAssignSliceId(input)` | 管理员预留靓号分配入口（仅 `local` 管理入口与后续 `V1.0-1` 服务端管理脚本可用，`site` 适配器抛 `forbidden`）：校验 `sliceId` 格式 `/^(XL|GS)\d{8}$/` 且未被其他账号占用（允许分配预留池内靓号），绑定至目标账号 | `引力号格式无效，需为 XL 或 GS 加 8 位数字` (`invalid_input`/`sliceId`)、`该引力号已被占用` (`conflict`/`sliceId`)、`无管理员权限` (`forbidden`) |
+| `requestAccountDeletion(visitorId, input)` | 合规注销申请：须为正式账号并校验已绑定 `identityId` 的 `delete_account` 验证码；自动 `collapse` 本人全部进行中信号；进入 7 天冷静期（`ACCOUNT_DELETION_COOLING_MS = 7d`），置 `status: 'pending_deletion'` 与 `deletionScheduledAt` | `当前为游客身份，无需注销正式账号` (`invalid_input`)、`验证码错误，请核对后重试` (`code`) |
+| `cancelAccountDeletion(visitorId)` | 冷静期内随时撤销注销申请，恢复 `status: 'active'` | `当前账号不在注销冷静期` (`conflict`) |
+
+### 32.5 本机持久化与多媒体适配（`local` / `fallback` 模式）
+
+- **账号注册表持久化（`gs.accounts`）**：
+  - `src/data/index.ts` 导出 `exportLocalAccounts()` 与 `restoreLocalAccounts(records)`，`src/app/storage.ts` 经 `gs.accounts` 存取（最多保留 20 个本机账号，保留 `gs.profile` 原有 3 键结构不变以兼容游客与既有测试）。
+  - 单条记录只含 `id`、`name`、`avatarSeed`、`ageConfirmedAt`、`createdAt`、`isRegistered`、`status`、`sliceId`、`avatarUrl`、`bio`、`identities`（仅 `id`/`provider`/`identifierHash`/`maskedIdentifier`/`verifiedAt`）、`nicknameChangedAt`、`deletionRequestedAt`、`deletionScheduledAt`——**不含任何坐标、明文手机号、明文邮箱或验证码**。
+- **自定义头像存储与去 EXIF**：
+  - 前端使用 `prepareImage` + `CropEditor`（固定 `1:1`）+ `renderCrop`（输出正方形，JPEG 分支经 `stripJpegMetadata` 剥离 EXIF/APP1/APP13）写入 IndexedDB `gs-plaza` 的 `IMAGES` 表（`ArrayBuffer + mimeType`，键名 `avatar-<uuid>`，引用 `idb:avatar-<uuid>`）。
+  - `localPosts.ts` 的 `pruneOrphanImages()` 将当前本机账号引用中的 `avatar-*` 键纳入受保护集合，不被当作帖子孤儿图误删；更换头像或彻底注销时主动清理旧头像二进制。
+- **游客合并登录的本机存储归并**：
+  - 当游客在 `authenticateWithCode` 中合并至已有正式账号（`migratedFromVisitorId !== null && migratedFromVisitorId !== account.id`）时，前端将 IndexedDB `POSTS` 表中 `visitorId === migratedFromVisitorId` 的帖子记录重绑至 `account.id`，并将合并后的标记、评论、转换与会话落盘至 `account.id` 名下后清除旧游客键。

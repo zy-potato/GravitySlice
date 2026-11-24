@@ -128,7 +128,11 @@ export function useResponses(
       )
       toast(message, {
         id: `responders-${signalId}`,
-        icon: createElement(VisitorAvatar, { seed: first.responder.avatarSeed, size: 20 }),
+        icon: createElement(VisitorAvatar, {
+          seed: first.responder.avatarSeed,
+          avatarUrl: first.responder.avatarUrl,
+          size: 20,
+        }),
         action: {
           label: '去看看',
           onClick: () => {

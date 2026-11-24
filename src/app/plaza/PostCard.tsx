@@ -144,7 +144,7 @@ export const PostCard = memo(function PostCard({
             </span>
           ) : null}
           <span className={cx('flex items-center gap-1.5 text-xs text-text-secondary', grid ? 'mt-auto pt-2' : 'mt-2')}>
-            <VisitorAvatar seed={post.author.avatarSeed} size={20} />
+            <VisitorAvatar seed={post.author.avatarSeed} avatarUrl={post.author.avatarUrl} size={20} />
             <span className="min-w-0 flex-1 truncate">{post.author.name}</span>
             {onToggleLike ? (
               // 给盖在上面的同感按钮让位：与按钮里的心形 + 数量同宽

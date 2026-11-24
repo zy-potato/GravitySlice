@@ -56,7 +56,7 @@ export function useJoinWatch(visitorId: string | null, { refreshMeetRooms, findM
       void refreshMeetRooms()
       toast('对方同意了', {
         id: `join-accepted-${signal.id}`,
-        icon: <VisitorAvatar seed={signal.initiator.avatarSeed} size={20} />,
+        icon: <VisitorAvatar seed={signal.initiator.avatarSeed} avatarUrl={signal.initiator.avatarUrl} size={20} />,
         description: signal.initiator.name,
         duration: 2500,
         style: { ...ACTION_TOAST_STYLE, borderRadius: 'var(--radius-card)' },

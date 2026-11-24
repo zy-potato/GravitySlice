@@ -227,7 +227,7 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
     <div className="flex min-h-dvh flex-col">
       <RoomHeader>
         {room ? (
-          <VisitorAvatar seed={room.peer.avatarSeed} size={32} />
+          <VisitorAvatar seed={room.peer.avatarSeed} avatarUrl={room.peer.avatarUrl} size={32} />
         ) : state.status === 'loading' ? (
           <span className="size-8 shrink-0 animate-pulse rounded-full bg-subtle" />
         ) : null}
@@ -504,6 +504,7 @@ function roomSafetyTarget(room: MeetRoomView): SafetyTarget {
     visitorId: room.peer.id,
     name: room.peer.name,
     avatarSeed: room.peer.avatarSeed,
+    avatarUrl: room.peer.avatarUrl,
     isDemo: room.isDemo,
   }
 }
@@ -515,6 +516,7 @@ function sameRoom(a: MeetRoomView, b: MeetRoomView): boolean {
     a.signalStatus === b.signalStatus &&
     a.peer.name === b.peer.name &&
     a.peer.avatarSeed === b.peer.avatarSeed &&
+    a.peer.avatarUrl === b.peer.avatarUrl &&
     a.placeLabel === b.placeLabel &&
     a.met === b.met &&
     a.myWish === b.myWish &&
@@ -531,6 +533,7 @@ function useBuddyToast(room: MeetRoomView | null, visitorId: string) {
   const isBuddy = room?.isBuddy ?? null
   const peerName = room?.peer.name
   const seed = room?.peer.avatarSeed
+  const avatarUrl = room?.peer.avatarUrl
   const id = room?.id
   useEffect(() => {
     if (isBuddy === null) return
@@ -544,9 +547,9 @@ function useBuddyToast(room: MeetRoomView | null, visitorId: string) {
     if (!window.matchMedia('(min-width: 768px)').matches) return
     toast(`你和${peerName}成了搭子`, {
       id: `buddy-${id}`,
-      icon: <VisitorAvatar seed={seed} size={20} />,
+      icon: <VisitorAvatar seed={seed} avatarUrl={avatarUrl} size={20} />,
     })
-  }, [isBuddy, peerName, seed, id, visitorId])
+  }, [isBuddy, peerName, seed, avatarUrl, id, visitorId])
 }
 
 function sameMessages(a: readonly MeetMessage[], b: readonly MeetMessage[]): boolean {

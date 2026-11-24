@@ -1,11 +1,16 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight, CloudOff, Heart, Radar, Star, type LucideIcon } from 'lucide-react'
+import { AlertCircle, ChevronRight, CloudOff, Copy, Heart, Radar, Star, type LucideIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
-import { DataError, MAX_ACTIVE_SIGNALS, data, type PostMarkKind, type SignalView } from '@/data'
+import { DataError, MAX_ACTIVE_SIGNALS, data, type AccountView, type PostMarkKind, type SignalView } from '@/data'
+import { AccountSecuritySection } from '@/app/me/AccountSecuritySection'
+import { AdminSliceIdSheet } from '@/app/me/AdminSliceIdSheet'
+import { AuthDrawer, type AuthDrawerTarget } from '@/app/me/AuthDrawer'
 import { BuddySections } from '@/app/me/BuddySections'
+import { DeleteAccountSheet } from '@/app/me/DeleteAccountSheet'
 import type { MarkedRouteState } from '@/app/me/MarkedPostsPage'
+import { ProfileEditSheet } from '@/app/me/ProfileEditSheet'
 import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { demoPostCityOf, syncDemoPosts } from '@/app/plaza/plazaSession'
 import { storage } from '@/app/storage'
@@ -24,23 +29,344 @@ import { sliceMeta } from '@/components/slices'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
-const NAME_MAX = 20 // DATA §5
+function formatScheduledDeletion(iso: string | null): string {
+  if (!iso) return '7 天后'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '7 天后'
+  const month = date.getMonth() + 1
+  const day = date.getDate()
+  const hh = String(date.getHours()).padStart(2, '0')
+  const mm = String(date.getMinutes()).padStart(2, '0')
+  return `${month}月${day}日 ${hh}:${mm}`
+}
+
+async function copyText(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // 回退到选区复制
+    }
+  }
+  try {
+    const el = document.createElement('textarea')
+    el.value = text
+    el.setAttribute('readonly', '')
+    el.style.position = 'fixed'
+    el.style.opacity = '0'
+    document.body.appendChild(el)
+    el.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(el)
+    return ok
+  } catch {
+    return false
+  }
+}
 
 /**
- * 我的（`/me`）：身份卡（代号 + 头像 + 改代号）→ 广场里的「我的同感」「我的收藏」（DATA §25.3）
- * → 我发起的信号（进行中可结束、历史只读，createdAt 降序）→ 搭子 → 碰面记录（DATA §18.8）。
+ * 我的（`/me`）：注销冷静期横幅（若有）→ 个人名片卡（头像、昵称、不可改引力号、简介、升级引导、编辑资料）
+ * → 广场同感/收藏 → 我发起的信号 → 搭子 → 碰面记录 → 账号与安全。
  */
 export function MePage() {
+  const {
+    visitorId,
+    me,
+    account,
+    refreshAccount,
+    applyAccount,
+    switchAccountSession,
+    logoutAccount,
+    refreshMySignals,
+  } = useShell()
+
+  const [profileOpen, setProfileOpen] = useState(false)
+  const [authTarget, setAuthTarget] = useState<AuthDrawerTarget | null>(null)
+  const [authOpen, setAuthOpen] = useState(false)
+  const [adminSliceOpen, setAdminSliceOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [pendingReservedSliceId, setPendingReservedSliceId] = useState<string | null>(null)
+
+  // 每次进入「我的」页顺手同步一次账号视图（含冷静期到期检查与改名额度刷新）
+  useEffect(() => {
+    void refreshAccount().catch(() => undefined)
+  }, [refreshAccount])
+
+  function openAuth(target: AuthDrawerTarget) {
+    setAuthTarget(target)
+    setAuthOpen(true)
+  }
+
   return (
     <div>
       <PageHeader title="我的" />
       <div className="px-4 pt-4">
-        <IdentityCard />
+        {account?.status === 'pending_deletion' ? (
+          <DeletionCoolingBanner
+            account={account}
+            visitorId={visitorId}
+            onCancelled={applyAccount}
+          />
+        ) : null}
+
+        <IdentityCard
+          account={account}
+          pendingReservedSliceId={pendingReservedSliceId}
+          onEditProfile={() => setProfileOpen(true)}
+          onUpgrade={() => openAuth({ mode: 'upgrade' })}
+          onLogin={() => openAuth({ mode: 'login', context: 'guest' })}
+        />
+
         <PlazaMarksSection />
         <MySignalsSection />
         <BuddySections />
+
+        <AccountSecuritySection
+          account={account}
+          pendingReservedSliceId={pendingReservedSliceId}
+          onOpenAuth={openAuth}
+          onOpenAdminSliceId={() => setAdminSliceOpen(true)}
+          onLogout={logoutAccount}
+          onOpenDeleteAccount={() => setDeleteOpen(true)}
+        />
+      </div>
+
+      <ProfileEditSheet
+        open={profileOpen}
+        onOpenChange={setProfileOpen}
+        visitorId={visitorId}
+        me={me}
+        account={account}
+        onSaved={applyAccount}
+      />
+
+      <AuthDrawer
+        open={authOpen}
+        onOpenChange={setAuthOpen}
+        target={authTarget}
+        visitorId={visitorId}
+        currentName={me.name}
+        reservedSliceId={pendingReservedSliceId}
+        onClearReservedSliceId={() => setPendingReservedSliceId(null)}
+        onAccountUpdated={applyAccount}
+        onAuthenticated={switchAccountSession}
+      />
+
+      <AdminSliceIdSheet
+        open={adminSliceOpen}
+        onOpenChange={setAdminSliceOpen}
+        visitorId={visitorId}
+        account={account}
+        pendingReservedSliceId={pendingReservedSliceId}
+        onAssigned={applyAccount}
+        onUseForUpgrade={(sliceId) => {
+          setPendingReservedSliceId(sliceId)
+          setAdminSliceOpen(false)
+          requestAnimationFrame(() => openAuth({ mode: 'upgrade' }))
+        }}
+      />
+
+      <DeleteAccountSheet
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        visitorId={visitorId}
+        account={account}
+        onRequested={(updated) => {
+          applyAccount(updated)
+          void refreshMySignals()
+        }}
+      />
+    </div>
+  )
+}
+
+function DeletionCoolingBanner({
+  account,
+  visitorId,
+  onCancelled,
+}: {
+  account: AccountView
+  visitorId: string
+  onCancelled: (account: AccountView) => void
+}) {
+  const [cancelling, setCancelling] = useState(false)
+
+  async function handleCancel() {
+    if (cancelling) return
+    setCancelling(true)
+    try {
+      const updated = await data.cancelAccountDeletion(visitorId)
+      onCancelled(updated)
+      toast.success('已撤销注销申请，账号恢复正常', { id: 'deletion-cancelled' })
+    } catch (err) {
+      toast.error(err instanceof DataError ? err.reason : '撤销未成功，请稍后重试', {
+        id: 'deletion-cancelled',
+      })
+    } finally {
+      setCancelling(false)
+    }
+  }
+
+  return (
+    <div
+      data-testid="me-deletion-banner"
+      role="status"
+      className="mb-3 rounded-card border border-line-strong bg-surface px-4 py-3"
+    >
+      <div className="flex items-start gap-2.5">
+        <AlertCircle size={18} strokeWidth={1.5} className="mt-0.5 shrink-0 text-text" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium">账号处于注销冷静期</p>
+          <p className="mt-0.5 text-xs text-text-secondary text-pretty tnum">
+            预计于 {formatScheduledDeletion(account.deletionScheduledAt)} 永久注销并作废引力号。在此之前可随时撤销。
+          </p>
+          <div className="mt-2.5">
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid="me-cancel-deletion"
+              disabled={cancelling}
+              onClick={() => void handleCancel()}
+              className="px-4"
+            >
+              {cancelling ? '正在撤销…' : '撤销注销申请'}
+            </Button>
+          </div>
+        </div>
       </div>
     </div>
+  )
+}
+
+function IdentityCard({
+  account,
+  pendingReservedSliceId,
+  onEditProfile,
+  onUpgrade,
+  onLogin,
+}: {
+  account: AccountView | null
+  pendingReservedSliceId: string | null
+  onEditProfile: () => void
+  onUpgrade: () => void
+  onLogin: () => void
+}) {
+  const { me } = useShell()
+  const isRegistered = Boolean(account?.isRegistered && account.sliceId)
+  const bio = account?.bio ?? ''
+
+  async function handleCopySliceId() {
+    if (!account?.sliceId) return
+    const ok = await copyText(account.sliceId)
+    if (ok) {
+      toast.success('已复制引力号', { id: 'copy-slice-id' })
+    } else {
+      toast(`引力号：${account.sliceId}`, { id: 'copy-slice-id' })
+    }
+  }
+
+  return (
+    <section aria-label="我的代号" className="overflow-hidden rounded-card bg-surface">
+      <div className="flex items-start gap-4 px-4 py-4">
+        <button
+          type="button"
+          data-testid="me-avatar-button"
+          aria-label="更换头像与编辑资料"
+          onClick={onEditProfile}
+          className="focus-ring relative flex size-14 shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform duration-press ease-soft active:scale-[0.97]"
+        >
+          <VisitorAvatar seed={me.avatarSeed} avatarUrl={me.avatarUrl} size={56} />
+        </button>
+
+        <div className="min-w-0 flex-1">
+          {/* 保持 section 内首个 <p> 为昵称，兼容既有身份 E2E 断言 */}
+          <p data-testid="me-nickname" className="text-lg font-semibold break-words">
+            {me.name}
+          </p>
+
+          {isRegistered && account?.sliceId ? (
+            <>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <span data-testid="me-slice-id" className="text-xs text-text-secondary tnum">
+                  引力号：{account.sliceId}
+                </span>
+                <button
+                  type="button"
+                  data-testid="me-copy-slice-id"
+                  aria-label={`复制引力号 ${account.sliceId}`}
+                  onClick={() => void handleCopySliceId()}
+                  className="focus-ring -my-2 inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-card px-2 text-xs text-text-secondary transition-[color,transform] duration-press ease-soft hover:text-text active:scale-[0.97]"
+                >
+                  <Copy size={14} strokeWidth={1.5} aria-hidden />
+                  复制
+                </button>
+              </div>
+              <p
+                data-testid="me-bio"
+                className={cx(
+                  'mt-1.5 [overflow-wrap:anywhere]',
+                  bio ? 'text-sm text-text' : 'text-xs text-text-secondary',
+                )}
+              >
+                {bio || '还没有写简介，点下方编辑资料简单介绍一下自己'}
+              </p>
+            </>
+          ) : (
+            <p
+              data-testid={bio ? 'me-bio' : undefined}
+              className={cx(
+                'mt-0.5 text-pretty [overflow-wrap:anywhere]',
+                bio ? 'text-sm text-text' : 'text-xs text-text-secondary',
+              )}
+            >
+              {bio || '进入时随机分配的代号和头像，不用真名'}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {!isRegistered ? (
+        <div className="border-t border-line px-4 py-3.5">
+          <p className="text-sm font-medium">升级正式账号，领取专属引力号</p>
+          <p className="mt-0.5 text-xs text-text-secondary text-pretty">
+            当前为本机游客身份。绑定手机号或邮箱后，信号、搭子与广场内容全部无损保留。
+            {pendingReservedSliceId ? `（已选预留靓号：${pendingReservedSliceId}）` : ''}
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid="me-upgrade-trigger"
+              onClick={onUpgrade}
+            >
+              升级正式账号
+            </Button>
+            <Button
+              type="button"
+              variant="text"
+              data-testid="me-login-trigger"
+              onClick={onLogin}
+            >
+              登录已有账号
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="border-t border-line">
+        <button
+          type="button"
+          data-testid="me-edit-profile"
+          onClick={onEditProfile}
+          className="focus-ring-inset flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.99]"
+        >
+          <span className="flex-1">编辑资料</span>
+          <span className="shrink-0 text-xs text-text-secondary">头像、昵称、简介</span>
+          <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+        </button>
+      </div>
+    </section>
   )
 }
 
@@ -49,10 +375,6 @@ const MARK_ENTRIES: readonly { kind: PostMarkKind; to: string; label: string; ic
   { kind: 'favorited', to: '/me/favorites', label: '我的收藏', icon: Star, testId: 'me-favorites-entry' },
 ]
 
-/**
- * 广场里自己点过的：两行入口，右侧是篇数（取到之前不显示，取不到也不显示，点进去再说）。
- * 整行是去列表页的链接，与「改代号」行同一套分组列表样式。
- */
 function PlazaMarksSection() {
   const { visitorId, location } = useShell()
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
@@ -62,7 +384,6 @@ function PlazaMarksSection() {
     let alive = true
     restoreLocalPostsOnce(visitorId)
       .then(() => {
-        // 与广场/详情页同一口径：按原点推算的演示帖城市在场时，收着的演示帖才算数
         syncDemoPosts(demoCityId, storage.getDemoHidden())
         return Promise.all([data.listMarkedPosts(visitorId, 'liked'), data.listMarkedPosts(visitorId, 'favorited')])
       })
@@ -111,129 +432,6 @@ function PlazaMarksSection() {
   )
 }
 
-function IdentityCard() {
-  const { me } = useShell()
-  const [editing, setEditing] = useState(false)
-  const editRef = useRef<HTMLButtonElement>(null)
-
-  function closeEditor() {
-    setEditing(false)
-    // 表单卸载后把焦点还给「改代号」，键盘用户不会掉回页面顶部
-    requestAnimationFrame(() => editRef.current?.focus())
-  }
-
-  return (
-    <section aria-label="我的代号" className="overflow-hidden rounded-card bg-surface">
-      <div className="flex items-center gap-4 px-4 py-4">
-        <VisitorAvatar seed={me.avatarSeed} size={56} />
-        <div className="min-w-0 flex-1">
-          <p className="text-lg font-semibold break-words">{me.name}</p>
-          <p className="text-xs text-text-secondary text-pretty">进入时随机分配的代号和头像，不用真名</p>
-        </div>
-      </div>
-      <div className="border-t border-line">
-        {editing ? (
-          <RenameForm current={me.name} onDone={closeEditor} />
-        ) : (
-          <button
-            ref={editRef}
-            type="button"
-            onClick={() => setEditing(true)}
-            className="focus-ring-inset flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm transition-[transform] duration-press ease-soft active:scale-[0.99]"
-          >
-            <span className="flex-1">改代号</span>
-            <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
-          </button>
-        )}
-      </div>
-    </section>
-  )
-}
-
-/** 改代号（DATA §11.2 第 6 步）：数据层校验 1–20 字与敏感词，错误内联显示并留在输入框；Esc 取消 */
-function RenameForm({ current, onDone }: { current: string; onDone: () => void }) {
-  const { renameMe } = useShell()
-  const inputId = useId()
-  const errorId = useId()
-  const inputRef = useRef<HTMLInputElement>(null)
-  const [value, setValue] = useState(current)
-  const [error, setError] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-  const length = [...value.trim()].length
-
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault()
-    if (saving) return
-    const next = value.trim()
-    if (next === current) {
-      onDone()
-      return
-    }
-    setSaving(true)
-    try {
-      await renameMe(next)
-      toast.success(`代号已改成「${next}」`, { id: 'renamed' })
-      onDone()
-    } catch (err) {
-      setError(err instanceof DataError ? err.reason : '没改成功，请稍后重试')
-      setSaving(false)
-      inputRef.current?.focus()
-    }
-  }
-
-  return (
-    <form onSubmit={(event) => void handleSubmit(event)} className="px-4 pt-3 pb-4">
-      <div className="mb-2 flex items-baseline justify-between px-1">
-        <label htmlFor={inputId} className="text-xs text-text-secondary">
-          新代号（{NAME_MAX} 字内，不用真名）
-        </label>
-        <span aria-hidden className={cx('text-xs tnum', length > NAME_MAX ? 'text-danger' : 'text-text-secondary')}>
-          {length}/{NAME_MAX}
-        </span>
-      </div>
-      <input
-        ref={inputRef}
-        id={inputId}
-        // 打开即聚焦：用户刚点了「改代号」，就是要输入
-        autoFocus
-        value={value}
-        onChange={(event) => {
-          setValue(event.target.value)
-          if (error) setError(null)
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.preventDefault()
-            onDone()
-          }
-        }}
-        enterKeyHint="done"
-        autoComplete="off"
-        spellCheck={false}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
-        className={cx(
-          'focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base outline-none transition-[box-shadow] duration-micro',
-          error && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
-        )}
-      />
-      {error ? (
-        <p id={errorId} role="alert" className="mt-2 px-1 text-xs text-danger text-pretty">
-          {error}
-        </p>
-      ) : null}
-      <div className="mt-3 flex justify-end gap-2">
-        <Button variant="text" onClick={onDone} disabled={saving}>
-          取消
-        </Button>
-        <Button type="submit" className="px-6" disabled={saving}>
-          {saving ? '正在保存…' : '保存'}
-        </Button>
-      </div>
-    </form>
-  )
-}
-
 const ENDED_LABEL: Record<SignalView['status'], string> = {
   active: '已到期',
   collapsed: '已结束',
@@ -241,18 +439,16 @@ const ENDED_LABEL: Record<SignalView['status'], string> = {
   removed: '已被隐藏',
 }
 
-/** 我发起的信号：进行中的用可结束的卡片，历史只读；加载、出错、空都有对应状态 */
 function MySignalsSection() {
   const { mySignals, refreshMySignals, endSignal, openCompose, responses } = useShell()
   const now = useNow()
   const signals = signalsOf(mySignals)
   const liveCount = signals.filter((signal) => isLive(signal, now)).length
   const headingRef = useRef<HTMLHeadingElement>(null)
-  // 站点模式下重试要等一次请求：进行中显示骨架或「正在重试…」，并挡住重复点击
   const [retrying, setRetrying] = useState(false)
+
   async function retry() {
     if (retrying) return
-    // 空列表时按钮会被骨架替换：先把焦点交给「我发起的」，不让它掉到 body
     if (signals.length === 0) headingRef.current?.focus({ preventScroll: true })
     setRetrying(true)
     try {
@@ -314,7 +510,6 @@ function MySignalsSection() {
                 signalId={signal.id}
                 onEnd={async () => {
                   const ok = await endSignal(signal.id)
-                  // 卡片换成只读行后，焦点交给分组标题，键盘用户不会掉回页面顶部
                   if (ok) requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }))
                   return ok
                 }}
@@ -362,7 +557,6 @@ function MySignalsSection() {
   )
 }
 
-/** 历史信号（已结束 / 已到期 / 已被隐藏）：只读，不放任何按钮。时间是结束时刻（没落库的到期信号取到期时刻） */
 function PastSignalRow({ signal }: { signal: SignalView }) {
   const meta = sliceMeta(signal.slice)
   return (

@@ -269,6 +269,19 @@ export function withDemoPartner(
     deleteComment: (...a) => api.deleteComment(...a),
     listComments: (...a) => api.listComments(...a),
     listReplies: (...a) => api.listReplies(...a),
+    getAccount: (...a) => api.getAccount(...a),
+    sendAuthCode: (...a) => api.sendAuthCode(...a),
+    authenticateWithCode: (...a) => api.authenticateWithCode(...a),
+    upgradeGuestAccount: (...a) => api.upgradeGuestAccount(...a),
+    bindIdentity: (...a) => api.bindIdentity(...a),
+    verifyOldIdentityForRebind: (...a) => api.verifyOldIdentityForRebind(...a),
+    rebindIdentity: (...a) => api.rebindIdentity(...a),
+    unbindIdentity: (...a) => api.unbindIdentity(...a),
+    updateProfile: (...a) => api.updateProfile(...a),
+    checkSliceIdAvailability: (...a) => api.checkSliceIdAvailability(...a),
+    adminAssignSliceId: (...a) => api.adminAssignSliceId(...a),
+    requestAccountDeletion: (...a) => api.requestAccountDeletion(...a),
+    cancelAccountDeletion: (...a) => api.cancelAccountDeletion(...a),
     disposeDemoPartner() {
       if (disposed) return
       cancelAll()

@@ -3,6 +3,7 @@ import {
   SLICES,
   type RadiusMeters,
   type SliceKey,
+  type StoredAccountRecord,
   type StoredComments,
   type StoredLocalSession,
   type StoredPostConversion,
@@ -32,11 +33,14 @@ export interface StoredProfile {
 const NAME_MAX = 20
 /** 原点 label 上限与地点搜索结果的名称一致（DATA §19.1 PLACE_NAME_MAX） */
 const ORIGIN_LABEL_MAX = 40
+/** 本机账号注册表上限（DATA §32.5） */
+const ACCOUNTS_MAX = 20
 
 const KEYS = {
   visitorId: 'gs.visitorId',
   visitorKey: 'gs.visitorKey',
   profile: 'gs.profile',
+  accounts: 'gs.accounts',
   origin: 'gs.origin',
   radius: 'gs.radius',
   recentPlaces: 'gs.recentPlaces',
@@ -285,5 +289,32 @@ export const storage = {
   /** 存不下时静默失败：只是刷新后不保留 */
   setLocalSession(visitorId: string, session: StoredLocalSession) {
     write(KEYS.localSessionPrefix + visitorId, session)
+  },
+
+  /**
+   * 本机账号注册表（DATA §32.5）：仅含脱敏展示串与单向摘要，绝不存明文手机号、邮箱、验证码或坐标。
+   * 逐字段校验交由 restoreLocalAccounts 处理；外层非数组时返回空数组。
+   */
+  getAccounts(): StoredAccountRecord[] {
+    const value = read(KEYS.accounts)
+    if (!Array.isArray(value)) return []
+    return value
+      .filter((item): item is StoredAccountRecord => typeof item === 'object' && item !== null && !Array.isArray(item))
+      .slice(0, ACCOUNTS_MAX)
+  },
+  setAccounts(records: readonly StoredAccountRecord[]) {
+    if (records.length === 0) {
+      remove(KEYS.accounts)
+      return
+    }
+    write(KEYS.accounts, records.slice(0, ACCOUNTS_MAX))
+  },
+
+  /** 清理单个访客在本机的附表缓存（游客合并登录或账号彻底注销后调用，DATA §32.5） */
+  clearVisitorArtifacts(visitorId: string) {
+    remove(KEYS.postMarksPrefix + visitorId)
+    remove(KEYS.commentsPrefix + visitorId)
+    remove(KEYS.postConversionsPrefix + visitorId)
+    remove(KEYS.localSessionPrefix + visitorId)
   },
 }

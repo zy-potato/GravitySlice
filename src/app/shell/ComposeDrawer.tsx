@@ -17,13 +17,12 @@ import { useNow } from '@/components/useNow'
 
 const GRID_METERS = 200
 
-/** 数据层拒绝 → 抽屉里回到哪一步、聚焦哪个字段：按 DataError.field（DATA §13.1），不匹配文案；无 field 归到第 ③ 步底部 */
+const EMIT_FIELDS: ReadonlySet<EmitField> = new Set(['slice', 'note', 'placeLabel', 'place', 'need', 'ttl', 'form'])
+
+/** 数据层拒绝 → 抽屉里回到哪一步、聚焦哪个字段：按 DataError.field（DATA §13.1），不匹配文案；非发信号字段一律归到第 ③ 步底部 */
 function fieldOf(error: DataError): EmitField {
-  // 帖子的 title/text/images、评论的 comment 不会出现在发信号里，万一出现也归到底部
   const { field } = error
-  return field === undefined || field === 'title' || field === 'text' || field === 'images' || field === 'comment'
-    ? 'form'
-    : field
+  return field !== undefined && EMIT_FIELDS.has(field as EmitField) ? (field as EmitField) : 'form'
 }
 
 /**

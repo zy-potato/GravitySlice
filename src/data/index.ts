@@ -18,6 +18,7 @@ import {
   type PostView,
   type ResponseStatus,
   type SliceKey,
+  type StoredAccountRecord,
   type StoredComment,
   type StoredComments,
   type StoredLocalResponse,
@@ -83,6 +84,19 @@ export const data: DataApi = {
   deleteComment: (...a) => current.deleteComment(...a),
   listComments: (...a) => current.listComments(...a),
   listReplies: (...a) => current.listReplies(...a),
+  getAccount: (...a) => current.getAccount(...a),
+  sendAuthCode: (...a) => current.sendAuthCode(...a),
+  authenticateWithCode: (...a) => current.authenticateWithCode(...a),
+  upgradeGuestAccount: (...a) => current.upgradeGuestAccount(...a),
+  bindIdentity: (...a) => current.bindIdentity(...a),
+  verifyOldIdentityForRebind: (...a) => current.verifyOldIdentityForRebind(...a),
+  rebindIdentity: (...a) => current.rebindIdentity(...a),
+  unbindIdentity: (...a) => current.unbindIdentity(...a),
+  updateProfile: (...a) => current.updateProfile(...a),
+  checkSliceIdAvailability: (...a) => current.checkSliceIdAvailability(...a),
+  adminAssignSliceId: (...a) => current.adminAssignSliceId(...a),
+  requestAccountDeletion: (...a) => current.requestAccountDeletion(...a),
+  cancelAccountDeletion: (...a) => current.cancelAccountDeletion(...a),
 }
 
 /**
@@ -440,4 +454,18 @@ export function restoreLocalSession(visitorId: string, raw: unknown): boolean {
     wishedIds: restorableIdList(input.wishedIds, SESSION_WISHED_MAX, visitorId),
   })
   return true
+}
+
+/** 导出本机账号注册表（DATA §32.5）：最多保留 STORED_ACCOUNTS_MAX 条，不含坐标或明文手机号/邮箱/验证码 */
+export function exportLocalAccounts(): StoredAccountRecord[] {
+  return store.exportAccounts()
+}
+
+/**
+ * 刷新后把本机保留的账号注册表恢复进本机 store（DATA §32.5），同步补建或更新对应 Visitor 记录。
+ * 逐条严格校验格式、ISO 时间、64 位哈希、引力号与凭证唯一性，脏条目单条丢弃不影响其余，返回实际导入条数。
+ */
+export function restoreLocalAccounts(raw: unknown): number {
+  if (!Array.isArray(raw)) return 0
+  return store.importAccounts(raw as StoredAccountRecord[])
 }

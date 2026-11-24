@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { RadiusMeters, SignalView, SliceKey } from '@/data'
+import type { AccountView, AuthenticateResult, RadiusMeters, SignalView, SliceKey } from '@/data'
 import type { useOrigin } from '@/app/nearby/useOrigin'
 import type { Me } from '@/app/shell/identity'
 import type { WatchedSignal } from '@/app/shell/useJoinWatch'
@@ -17,6 +17,16 @@ export interface ShellValue {
   visitorId: string
   /** 本人的代号与头像种子（「我的」身份卡、电脑左栏身份条、导航「我的」图标） */
   me: Me
+  /** 当前账号视图（guest / active / pending_deletion，DATA §32.3） */
+  account: AccountView | null
+  /** 重新拉取当前账号视图 */
+  refreshAccount: () => Promise<void>
+  /** 就地应用最新账号视图并同步落盘 gs.accounts 与 gs.profile */
+  applyAccount: (account: AccountView) => void
+  /** 登录/注册切换账号会话（含游客数据合并落盘迁移） */
+  switchAccountSession: (result: AuthenticateResult) => Promise<void>
+  /** 退出当前正式账号（清除当前会话 id/key/profile，保留 gs.accounts，回到首屏） */
+  logoutAccount: () => void
   location: ReturnType<typeof useOrigin>
   radius: RadiusMeters
   setRadius: (radius: RadiusMeters) => void

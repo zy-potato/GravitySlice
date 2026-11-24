@@ -33,6 +33,7 @@ export interface SafetySubject {
   /** 对方（信号的发起人 / 房间里的对方 / 帖子的作者） */
   name: string
   avatarSeed: string
+  avatarUrl?: string | null
   isDemo: boolean
   /** kind = signal 时的切片名，写在菜单第二行 */
   sliceName?: string
@@ -157,7 +158,7 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
               <Drawer.Description className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-text-secondary">
                 {view === 'menu' && subject ? (
                   <>
-                    <VisitorAvatar seed={subject.avatarSeed} size={20} />
+                    <VisitorAvatar seed={subject.avatarSeed} avatarUrl={subject.avatarUrl} size={20} />
                     <span className="min-w-0 truncate">
                       {isSignal ? `发起人 ${name}` : isPost ? `作者 ${name}` : isComment ? `评论的人 ${name}` : '接头的对方'}
                     </span>

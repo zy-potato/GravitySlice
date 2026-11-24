@@ -611,6 +611,7 @@ function signalSafetyTarget(signal: NearbySignal): SafetyTarget {
     visitorId: signal.initiator.id,
     name: signal.initiator.name,
     avatarSeed: signal.initiator.avatarSeed,
+    avatarUrl: signal.initiator.avatarUrl,
     isDemo: signal.isDemo,
     sliceName: sliceMeta(signal.slice).name,
     message: signal.note || signal.placeLabel,
@@ -648,7 +649,7 @@ function useBuddySignalAlerts(state: FeedState): ReadonlySet<string> {
         : `${arrived.length} 个搭子发了「${sliceName}」信号`,
       {
         id: `buddy-signal-${first.id}`,
-        icon: <VisitorAvatar seed={first.initiator.avatarSeed} size={20} />,
+        icon: <VisitorAvatar seed={first.initiator.avatarSeed} avatarUrl={first.initiator.avatarUrl} size={20} />,
         // 带代号可能折成两行：用卡片圆角，不用胶囊（同「xx想加入你的…」）
         style: { borderRadius: 'var(--radius-card)' },
       },

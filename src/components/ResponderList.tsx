@@ -117,7 +117,7 @@ function ResponderRow({ item, onAct, meetHref, full, fresh, replay }: ResponderR
   const linkRef = useRef<HTMLAnchorElement>(null)
   /** 键盘点了按钮、按钮被状态替换后，焦点交给「去接头」，没有入口时交给状态文字（读屏念出「已同意」/「已婉拒」） */
   const focusStatus = useRef(false)
-  const { name, avatarSeed, isDemo } = item.responder
+  const { name, avatarSeed, avatarUrl, isDemo } = item.responder
   const declined = item.status === 'declined'
   const raised = `${formatRaisedAgo(item.createdAt, now)}举手`
   // 两个时刻：有人想加入（刚举手的行挂上）、同意（待处理变成已同意）
@@ -159,7 +159,12 @@ function ResponderRow({ item, onAct, meetHref, full, fresh, replay }: ResponderR
         lit ? 'bg-subtle duration-enter' : 'duration-exit',
       )}
     >
-      <VisitorAvatar seed={avatarSeed} size={32} className={cx('transition-opacity duration-micro', declined && 'opacity-50')} />
+      <VisitorAvatar
+        seed={avatarSeed}
+        avatarUrl={avatarUrl}
+        size={32}
+        className={cx('transition-opacity duration-micro', declined && 'opacity-50')}
+      />
       <div className="min-w-0 flex-1">
         <p className={cx('truncate text-sm', declined ? 'text-text-secondary' : 'font-medium')}>{name}</p>
         {meetHref ? (

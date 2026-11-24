@@ -43,5 +43,18 @@ export function createLocalApi(store: DataStore): DataApi {
     deleteComment: async (...a) => store.deleteComment(...a),
     listComments: async (...a) => store.listComments(...a),
     listReplies: async (...a) => store.listReplies(...a),
+    getAccount: async (...a) => store.getAccount(...a),
+    sendAuthCode: async (...a) => store.sendAuthCode(...a),
+    authenticateWithCode: async (...a) => store.authenticateWithCode(...a),
+    upgradeGuestAccount: async (...a) => store.upgradeGuestAccount(...a),
+    bindIdentity: async (...a) => store.bindIdentity(...a),
+    verifyOldIdentityForRebind: async (...a) => store.verifyOldIdentityForRebind(...a),
+    rebindIdentity: async (...a) => store.rebindIdentity(...a),
+    unbindIdentity: async (...a) => store.unbindIdentity(...a),
+    updateProfile: async (...a) => store.updateProfile(...a),
+    checkSliceIdAvailability: async (...a) => store.checkSliceIdAvailability(...a),
+    adminAssignSliceId: async (...a) => store.adminAssignSliceId(...a),
+    requestAccountDeletion: async (...a) => store.requestAccountDeletion(...a),
+    cancelAccountDeletion: async (...a) => store.cancelAccountDeletion(...a),
   }
 }

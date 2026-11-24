@@ -42,7 +42,7 @@ export interface SignalCardProps {
   /** 对方已同意且找得到接头房间时的房间地址：回应区换成「去接头」（DATA §15.3）；找不到不传，不显示入口 */
   meetHref?: string | null
   /** 发起人是我的搭子（DATA §18.8 initiatorIsBuddy）：一句话上方多一行 20px 头像 + 代号 +「搭子」徽章；不是传 null */
-  buddy?: Pick<VisitorPublic, 'name' | 'avatarSeed'> | null
+  buddy?: Pick<VisitorPublic, 'name' | 'avatarSeed' | 'avatarUrl'> | null
   /** 信号引用的原帖地址（DATA §27.5 sourcePostId 非空时）：一句话上方多一行「来自一篇帖子」，点了回原帖；null 不显示 */
   sourceHref?: string | null
   /** 首次加载之后新出现的搭子信号：挂上时「时刻高亮」一次（配合轻提示） */
@@ -115,7 +115,7 @@ export function SignalCard({
     >
       {buddy ? (
         <p className="mb-1 flex min-w-0 items-center gap-1.5" data-testid="buddy-mark">
-          <VisitorAvatar seed={buddy.avatarSeed} size={20} />
+          <VisitorAvatar seed={buddy.avatarSeed} avatarUrl={buddy.avatarUrl} size={20} />
           <span className="min-w-0 truncate text-xs text-text-secondary">{buddy.name}</span>
           <span className="sr-only">，</span>
           <BuddyBadge />
