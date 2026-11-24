@@ -1,15 +1,16 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，下次会话先读这里）
 
-> 当前接棒：**待启动赛后 V1.0（比赛版已提交封版）**；比赛版全部里程碑（M0–M4-1 + 线上 500 热修 + 赛前体检收口）已归档至 `docs/archive/STATUS-competition.md`，`docs/STATUS.md` 已重写为赛后正式版（V1.0–V2.0）迭代看板。
+> 当前接棒：**待新开会话启动 `V1.0-2`（账号体系与不可改专属引力号）**；比赛版已封版归档至 `docs/archive/STATUS-competition.md`，赛后 V1.0 四项前置决策已全部拍板（见 `docs/DECISIONS.md` 2026-11-24）。
 > 新会话只需读：本文件 + `docs/COLLABORATION.md` + `docs/STATUS.md` 中当前小里程碑那一节。其他文档按需查，不要整份通读。
 
 ## 当前位置（2026-11-24 更新）
 - **比赛版已封版提交**（最终代码基线 `2a60628`，四道全绿：单测 53 文件 1964 过 28 跳、全量 E2E 606 过 10 跳；线上 Qoder 公开访问与全部接口正常）。
-- **赛后迭代规划与状态看板已就绪**：
-  - 详细规划：[docs/ROADMAP.md](file:///Users/zy/Personal/引力切片GravitySlice/docs/ROADMAP.md)（6 大能力模块 + 关系梯度总表 + 四阶段路线图 + 数据表增量草案）。
-  - 里程碑看板：[docs/STATUS.md](file:///Users/zy/Personal/引力切片GravitySlice/docs/STATUS.md)（已切分为 `V1.0-1~4`、`V1.1-1~3`、`V1.2-1~3`、`V2.0-1~3` 共 13 个单会话可闭环小里程碑）。
-  - 比赛版历史归档：[docs/archive/STATUS-competition.md](file:///Users/zy/Personal/引力切片GravitySlice/docs/archive/STATUS-competition.md)（原 455 行 M0–M4 完整记录）。
-- **下一步**：待用户确认 `docs/STATUS.md` 文末 4 项 V1.0 前置决策并指定首个启动小里程碑后，由 Antigravity 或 Claude Code 开工执行。
+- **赛后迭代规划、看板与前置决策已全部拍板**：
+  - 详细规划：[docs/ROADMAP.md](file:///Users/zy/Personal/引力切片GravitySlice/docs/ROADMAP.md)
+  - 里程碑看板：[docs/STATUS.md](file:///Users/zy/Personal/引力切片GravitySlice/docs/STATUS.md)（执行顺序按路线 1：`V1.0-2` → `V1.1-1` → `V1.1-2` → `V1.0-1` → `V1.0-3` → `V1.1-3` → `V1.0-4` → V1.2 → V2.0）
+  - 比赛版历史归档：[docs/archive/STATUS-competition.md](file:///Users/zy/Personal/引力切片GravitySlice/docs/archive/STATUS-competition.md)
+  - 已拍板规则：前期本机 Docker / 香港节点免备案内测（正式推广前办备案迁回国内）；登录首批「手机号 + 邮箱」并预留微信/公众号凭证位；引力号 `slice_id` 为 `(XL|GS)` 随机 + 8 位随机数字（判重、永久不可改、留靓号预留池并支持管理员后台指定）。
+- **下一步**：建议用户**重开一个干净的新 Antigravity 会话**，按 `AGENTS.md` 注册五角色团队后直接启动 **`V1.0-2`（账号体系与不可改专属引力号）**（契约 `DATA.md` + 内存实现 + 前端完整 UI + 契约单测与 E2E）。
 - **Qoder 线上 500 紧急修复 + 地点搜索城市偏置 + 轻提示时长收紧已本地完成并提交（`ed7853e`）**：
   - 根因定位与修复（同根因：Qoder 单次查库最多 1000 行）：
     1. Bug 1（`POST /api/posts/list` 500）与 Bug 2（`GET /api/me/marks/*` 500）：`sites/functions/routes.mjs` `store.marksOfVisitor` 由 `.limit(2000)` 改为按 `DB_MAX_ROWS = 1000` 分页 `.range()`（<1000 条标记仅 1 次查询）。
