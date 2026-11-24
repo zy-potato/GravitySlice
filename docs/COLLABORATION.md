@@ -12,6 +12,7 @@
 - 切换工具（包括因额度暂停而交接）必须遵守**交接锁**：
   1. 交棒方把当前进度写入 `docs/HANDOFF.md` 并执行 `git commit`（未结项则提交为 `<里程碑> 进行中：<停在哪>`）。
   2. 若一方因额度耗尽未及 commit，接棒方先用 `git status`、`git log -n 5`、`test-results/.last-run.json` 与 `reviews/`、`reports/` 核查现场，补齐验证与 commit 后再推进。
+  3. 每次任务或里程碑完成向用户汇报时，必须包含：**完成了什么**、**下一步应该做什么**，以及可直接复制的 **Antigravity 新对话提示词** 与 **Claude Code 新对话提示词**（见 `CLAUDE.md` 负责人职责第 5 条）。
 
 ## 2. 职责与角色分工（常态优先 + 额度受限时无缝接力）
 

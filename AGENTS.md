@@ -16,3 +16,4 @@
 - **验收四道必跑**：Antigravity 不会自动触发 `.claude/hooks/quality-gate.mjs`，因此在任何开发/收尾交付前，必须手动跑通 `pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`（跑全量 E2E 前先检查 `uptime` 负载 < 25 且无其他 Playwright 进程）。
 - **严守项目红线**：不暴露坐标、不提交密钥、不读取 `.env`、不在未经用户明确同意时执行 `git push` / 发布站点 / 改站点访问范围 / 开通付费服务。
 - **交接必提交**：每次会话或小里程碑结束前，必须更新 `docs/HANDOFF.md`（写明「当前接棒方」与停在哪）并本地 `git commit`（不 `push`）。
+- **收尾必给续跑提示词**：每次完成任务/里程碑向用户汇报时，严格按 `CLAUDE.md` 负责人职责第 5 条给出：**完成了什么**、**验收结果**、**下一步应该做什么**，以及可直接复制的 **Antigravity 新对话提示词** 与 **Claude Code 新对话提示词**。
