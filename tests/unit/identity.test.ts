@@ -10,7 +10,7 @@ import { isAvatarSeed, isVisitorId, isVisitorKey, newAvatarSeed, newId, newVisit
 describe('createLocalApi', () => {
   const T0 = Date.UTC(2026, 10, 9, 4, 0, 0)
 
-  it('对象上没有 seed / prune，其余 35 个方法都在', () => {
+  it('对象上没有 seed / prune，其余 48 个方法都在', () => {
     const api = createLocalApi(createMemoryStore({ now: () => T0 })) as unknown as Record<string, unknown>
     expect('seed' in api).toBe(false)
     expect('prune' in api).toBe(false)
@@ -23,6 +23,10 @@ describe('createLocalApi', () => {
         'createPost', 'listPosts', 'getPost', 'deletePost',
         'setPostLike', 'setPostFavorite', 'listMarkedPosts',
         'createComment', 'deleteComment', 'listComments', 'listReplies',
+        'getAccount', 'sendAuthCode', 'authenticateWithCode', 'upgradeGuestAccount',
+        'bindIdentity', 'verifyOldIdentityForRebind', 'rebindIdentity', 'unbindIdentity',
+        'updateProfile', 'checkSliceIdAvailability', 'adminAssignSliceId',
+        'requestAccountDeletion', 'cancelAccountDeletion',
       ].sort(),
     )
     for (const fn of Object.values(api)) expect(typeof fn).toBe('function')
@@ -65,9 +69,14 @@ describe('createLocalApi', () => {
       'ensureVisitor', 'getVisitor', 'updateVisitorName', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'getSignal',
       'listMySignals', 'respond', 'listResponses', 'accept', 'decline', 'getMeetRoom', 'getMeetRoomById', 'listMyMeetRooms',
       'listMeetMessages', 'sendMeetMessage', 'report', 'block',
-        'wishBuddy', 'listBuddies', 'removeBuddy', 'searchPlaces',
-        'createPost', 'listPosts', 'getPost', 'deletePost',
-        'setPostLike', 'setPostFavorite', 'listMarkedPosts',
+      'wishBuddy', 'listBuddies', 'removeBuddy', 'searchPlaces',
+      'createPost', 'listPosts', 'getPost', 'deletePost',
+      'setPostLike', 'setPostFavorite', 'listMarkedPosts',
+      'createComment', 'deleteComment', 'listComments', 'listReplies',
+      'getAccount', 'sendAuthCode', 'authenticateWithCode', 'upgradeGuestAccount',
+      'bindIdentity', 'verifyOldIdentityForRebind', 'rebindIdentity', 'unbindIdentity',
+      'updateProfile', 'checkSliceIdAvailability', 'adminAssignSliceId',
+      'requestAccountDeletion', 'cancelAccountDeletion',
     ] as const
     for (const name of names) {
       const spy = vi.spyOn(store, name as 'getVisitor').mockReturnValue(`ret-${name}` as never)

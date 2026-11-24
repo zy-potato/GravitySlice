@@ -200,7 +200,7 @@ function IdentityBindingRow({
             data-testid={unbindTestId}
             aria-label={`解绑${label}`}
             onClick={() => onUnbind(identity)}
-            className="px-2.5 text-xs"
+            className="px-2.5! text-xs"
           >
             解绑
           </Button>

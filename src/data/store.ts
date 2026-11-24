@@ -1741,19 +1741,23 @@ export function createMemoryStore(
 
   function detachAccountIndexes(visitorId: string): void {
     const acc = accounts.get(visitorId)
-    if (!acc) return
-    if (acc.sliceId && sliceIdOwners.get(acc.sliceId) === visitorId) {
-      sliceIdOwners.delete(acc.sliceId)
-    }
-    for (const item of acc.identities) {
-      const k = identityKeyOf(item.provider, item.identifierHash)
-      if (identityOwners.get(k)?.visitorId === visitorId) {
-        identityOwners.delete(k)
+    if (acc) {
+      if (acc.sliceId && sliceIdOwners.get(acc.sliceId) === visitorId) {
+        sliceIdOwners.delete(acc.sliceId)
+      }
+      for (const item of acc.identities) {
+        const k = identityKeyOf(item.provider, item.identifierHash)
+        if (identityOwners.get(k)?.visitorId === visitorId) {
+          identityOwners.delete(k)
+        }
       }
     }
     pendingDeletionIds.delete(visitorId)
     for (const [tKey, ticket] of rebindTickets) {
       if (ticket.visitorId === visitorId) rebindTickets.delete(tKey)
+    }
+    for (const [cKey, challenge] of authChallenges) {
+      if (challenge.visitorId === visitorId) authChallenges.delete(cKey)
     }
   }
 
@@ -2082,8 +2086,16 @@ export function createMemoryStore(
     for (const post of posts.values()) {
       if (post.authorId === guestId) {
         post.authorId = targetId
-        postHides.get(post.id)?.delete(targetId)
-        postReporters.get(post.id)?.delete(targetId)
+        const hiders = postHides.get(post.id)
+        if (hiders) {
+          hiders.delete(targetId)
+          if (hiders.size === 0) postHides.delete(post.id)
+        }
+        const reporters = postReporters.get(post.id)
+        if (reporters) {
+          reporters.delete(targetId)
+          if (reporters.size === 0) postReporters.delete(post.id)
+        }
       }
     }
 
@@ -2111,8 +2123,16 @@ export function createMemoryStore(
     for (const comment of comments.values()) {
       if (comment.authorId === guestId) {
         comment.authorId = targetId
-        commentHides.get(comment.id)?.delete(targetId)
-        commentReports.get(comment.id)?.delete(targetId)
+        const hiders = commentHides.get(comment.id)
+        if (hiders) {
+          hiders.delete(targetId)
+          if (hiders.size === 0) commentHides.delete(comment.id)
+        }
+        const byReporter = commentReports.get(comment.id)
+        if (byReporter) {
+          byReporter.delete(targetId)
+          if (byReporter.size === 0) commentReports.delete(comment.id)
+        }
       }
     }
     for (const [commentId, hiders] of commentHides) {
@@ -2224,25 +2244,42 @@ export function createMemoryStore(
       }
     }
 
-    // 9. 举报记录归并去重
+    // 9. 举报记录归并去重（彻底消除正向与反向自举报，并清理空集合键）
+    const isSelfReportTarget = (rep: Report): boolean =>
+      (rep.targetType === 'visitor' && rep.targetId === targetId) ||
+      (rep.targetType === 'signal' && signals.get(rep.targetId)?.visitorId === targetId) ||
+      (rep.targetType === 'post' && posts.get(rep.targetId)?.authorId === targetId) ||
+      (rep.targetType === 'comment' && comments.get(rep.targetId)?.authorId === targetId)
+
     for (const [repId, rep] of [...reports]) {
       if (rep.targetType === 'visitor' && rep.targetId === guestId) {
-        if (rep.reporterId === targetId) {
+        if (rep.reporterId === targetId || rep.reporterId === guestId) {
           reports.delete(repId)
         } else {
-          rep.targetId = targetId
+          let duplicate = false
+          for (const other of reports.values()) {
+            if (other.id !== repId && other.reporterId === rep.reporterId && other.targetType === 'visitor' && other.targetId === targetId) {
+              duplicate = true
+              break
+            }
+          }
+          if (duplicate) {
+            reports.delete(repId)
+          } else {
+            rep.targetId = targetId
+          }
+        }
+        continue
+      }
+      if (rep.reporterId === targetId) {
+        if (isSelfReportTarget(rep)) {
+          reports.delete(repId)
         }
         continue
       }
       if (rep.reporterId !== guestId) continue
-      const isSelf =
-        (rep.targetType === 'visitor' && rep.targetId === targetId) ||
-        (rep.targetType === 'signal' && signals.get(rep.targetId)?.visitorId === targetId) ||
-        (rep.targetType === 'post' && posts.get(rep.targetId)?.authorId === targetId) ||
-        (rep.targetType === 'comment' && comments.get(rep.targetId)?.authorId === targetId)
-      if (isSelf) {
+      if (isSelfReportTarget(rep)) {
         reports.delete(repId)
-        if (rep.targetType === 'post') postReporters.get(rep.targetId)?.delete(guestId)
         continue
       }
       let duplicate = false
@@ -2252,26 +2289,36 @@ export function createMemoryStore(
           break
         }
       }
-      if (rep.targetType === 'post') {
-        const set = postReporters.get(rep.targetId)
-        if (set?.has(guestId)) {
-          set.delete(guestId)
-          set.add(targetId)
-        }
-      }
       if (duplicate) {
         reports.delete(repId)
       } else {
         rep.reporterId = targetId
       }
     }
-    for (const [, byReporter] of commentReports) {
-      const guestRep = byReporter.get(guestId)
-      if (!guestRep) continue
-      byReporter.delete(guestId)
-      if (!byReporter.has(targetId)) {
-        byReporter.set(targetId, { ...guestRep, reporterId: targetId })
+    for (const [postId, set] of [...postReporters]) {
+      if (posts.get(postId)?.authorId === targetId) {
+        set.delete(guestId)
+        set.delete(targetId)
+      } else if (set.has(guestId)) {
+        set.delete(guestId)
+        set.add(targetId)
       }
+      if (set.size === 0) postReporters.delete(postId)
+    }
+    for (const [commentId, byReporter] of [...commentReports]) {
+      if (comments.get(commentId)?.authorId === targetId) {
+        byReporter.delete(guestId)
+        byReporter.delete(targetId)
+      } else {
+        const guestRep = byReporter.get(guestId)
+        if (guestRep) {
+          byReporter.delete(guestId)
+          if (!byReporter.has(targetId)) {
+            byReporter.set(targetId, { ...guestRep, reporterId: targetId })
+          }
+        }
+      }
+      if (byReporter.size === 0) commentReports.delete(commentId)
     }
 
     // 10. 年龄确认与资料兜底继承，删除游客空壳
@@ -2953,6 +3000,9 @@ export function createMemoryStore(
     updateVisitorName(visitorId: string, name: string): Visitor {
       settleOverdueDeletions()
       const visitor = requireVisitor(visitorId)
+      if (accounts.get(visitor.id)?.status === 'pending_deletion') {
+        throw new DataError('账号正在注销冷静期，撤销注销后才能修改资料', 'forbidden')
+      }
       const nextName = checkVisitorName(name)
       const obfuscatedHit = containsSensitive(sensitiveText(nextName))
       if (obfuscatedHit) throw new DataError(`代号包含敏感词「${obfuscatedHit}」，请修改后重试`)
@@ -2998,7 +3048,11 @@ export function createMemoryStore(
 
     emitSignal(visitorId: string, input: EmitSignalInput): SignalView {
       expireOverdue()
-      requireAdult(requireVisitor(visitorId))
+      const visitor = requireVisitor(visitorId)
+      requireAdult(visitor)
+      if (accounts.get(visitor.id)?.status === 'pending_deletion') {
+        throw new DataError('账号正在注销冷静期，撤销注销后才能发起信号', 'forbidden')
+      }
       // 校验顺序与站点实现一致；每类拒绝带 code 与 field（DATA §13.1）
       const placeLabel = input.placeLabel.trim()
       checkEmitField('placeLabel', placeLabel ? textProblem(placeLabel, 30, '地标') : '请填写一个模糊地标')
@@ -3861,14 +3915,14 @@ export function createMemoryStore(
     },
 
     getAccount(visitorId: string): AccountView | null {
-      expireOverdue()
+      settleOverdueDeletions()
       const visitor = visitors.get(visitorId)
       if (!visitor || visitor.isDemo) return null
       return buildAccountView(visitor)
     },
 
     sendAuthCode(input: SendAuthCodeInput): SendAuthCodeResult {
-      expireOverdue()
+      settleOverdueDeletions()
       if (typeof input !== 'object' || input === null) {
         throw new DataError('请求内容无效', 'invalid_input')
       }
@@ -3926,17 +3980,24 @@ export function createMemoryStore(
         maskedTarget = bound.maskedIdentifier
         resolvedIdentityId = bound.id
       } else {
+        let senderVisitor: Visitor | undefined
+        if (purpose === 'upgrade' || purpose === 'bind' || purpose === 'rebind_bind_new') {
+          const vid = typeof input.visitorId === 'string' && input.visitorId ? input.visitorId : null
+          const found = vid ? visitors.get(vid) : undefined
+          if (!found || found.isDemo) {
+            throw new DataError('请先登录后再操作', 'unauthorized')
+          }
+          senderVisitor = found
+        }
+
         const parsed = normalizeAndMaskTarget(provider, input.identifier)
         identifierHash = parsed.identifierHash
         maskedTarget = parsed.maskedTarget
         const existingOwner = findAccountByIdentity(provider, identifierHash)
 
         if (purpose === 'upgrade') {
-          if (input.visitorId !== undefined) {
-            const visitor = requireRealAccountVisitor(input.visitorId)
-            if (accounts.get(visitor.id)?.isRegistered) {
-              throw new DataError('当前已是正式账号', 'conflict')
-            }
+          if (accounts.get(senderVisitor!.id)?.isRegistered) {
+            throw new DataError('当前已是正式账号', 'conflict')
           }
           if (existingOwner) {
             throw new DataError(
@@ -3948,18 +4009,15 @@ export function createMemoryStore(
             )
           }
         } else if (purpose === 'bind') {
-          if (input.visitorId !== undefined) {
-            const visitor = requireRealAccountVisitor(input.visitorId)
-            const acc = accounts.get(visitor.id)
-            if (!acc || !acc.isRegistered) {
-              throw new DataError('请先升级为正式账号', 'forbidden')
-            }
-            if (acc.status === 'pending_deletion') {
-              throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
-            }
-            if (acc.identities.some((item) => item.provider === provider)) {
-              throw new DataError('已绑定该类型登录方式，请使用换绑', 'conflict')
-            }
+          const acc = accounts.get(senderVisitor!.id)
+          if (!acc || !acc.isRegistered) {
+            throw new DataError('请先升级为正式账号', 'forbidden')
+          }
+          if (acc.status === 'pending_deletion') {
+            throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+          }
+          if (acc.identities.some((item) => item.provider === provider)) {
+            throw new DataError('已绑定该类型登录方式，请使用换绑', 'conflict')
           }
           if (existingOwner) {
             throw new DataError(
@@ -3969,22 +4027,19 @@ export function createMemoryStore(
             )
           }
         } else if (purpose === 'rebind_bind_new') {
-          if (input.visitorId !== undefined) {
-            const visitor = requireRealAccountVisitor(input.visitorId)
-            const acc = accounts.get(visitor.id)
-            if (!acc || !acc.isRegistered) {
-              throw new DataError('请先升级为正式账号', 'forbidden')
-            }
-            if (acc.status === 'pending_deletion') {
-              throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
-            }
-            if (existingOwner && existingOwner.id === visitor.id) {
-              throw new DataError(
-                provider === 'phone' ? '新号码不能与当前绑定相同' : '新邮箱不能与当前绑定相同',
-                'conflict',
-                provider,
-              )
-            }
+          const acc = accounts.get(senderVisitor!.id)
+          if (!acc || !acc.isRegistered) {
+            throw new DataError('请先升级为正式账号', 'forbidden')
+          }
+          if (acc.status === 'pending_deletion') {
+            throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+          }
+          if (existingOwner && existingOwner.id === senderVisitor!.id) {
+            throw new DataError(
+              provider === 'phone' ? '新号码不能与当前绑定相同' : '新邮箱不能与当前绑定相同',
+              'conflict',
+              provider,
+            )
           }
           if (existingOwner) {
             throw new DataError(
@@ -4092,7 +4147,10 @@ export function createMemoryStore(
       const guestId = typeof input.guestVisitorId === 'string' && input.guestVisitorId ? input.guestVisitorId : null
       const guestCandidate = guestId ? visitors.get(guestId) : undefined
       const upgradableGuest =
-        guestCandidate && !guestCandidate.isDemo && !accounts.get(guestCandidate.id)?.isRegistered
+        input.mergeGuestData !== false &&
+        guestCandidate &&
+        !guestCandidate.isDemo &&
+        !accounts.get(guestCandidate.id)?.isRegistered
           ? guestCandidate
           : undefined
 
@@ -4146,7 +4204,7 @@ export function createMemoryStore(
     },
 
     upgradeGuestAccount(visitorId: string, input: UpgradeGuestInput): AccountView {
-      expireOverdue()
+      settleOverdueDeletions()
       const visitor = requireRealAccountVisitor(visitorId)
       const existingAcc = accounts.get(visitorId)
       if (existingAcc?.isRegistered) {
@@ -4203,7 +4261,7 @@ export function createMemoryStore(
     },
 
     bindIdentity(visitorId: string, input: BindIdentityInput): AccountView {
-      expireOverdue()
+      settleOverdueDeletions()
       const visitor = requireRealAccountVisitor(visitorId)
       const acc = accounts.get(visitor.id)
       if (!acc || !acc.isRegistered) {
@@ -4248,7 +4306,7 @@ export function createMemoryStore(
     },
 
     verifyOldIdentityForRebind(visitorId: string, input: VerifyOldIdentityInput): VerifyOldIdentityResult {
-      expireOverdue()
+      settleOverdueDeletions()
       const visitor = requireRealAccountVisitor(visitorId)
       const acc = accounts.get(visitor.id)
       if (!acc || !acc.isRegistered) {
@@ -4299,7 +4357,7 @@ export function createMemoryStore(
     },
 
     rebindIdentity(visitorId: string, input: RebindIdentityInput): AccountView {
-      expireOverdue()
+      settleOverdueDeletions()
       const visitor = requireRealAccountVisitor(visitorId)
       const acc = accounts.get(visitor.id)
       if (!acc || !acc.isRegistered) {
@@ -4375,7 +4433,7 @@ export function createMemoryStore(
     },
 
     unbindIdentity(visitorId: string, input: UnbindIdentityInput): AccountView {
-      expireOverdue()
+      settleOverdueDeletions()
       const visitor = requireRealAccountVisitor(visitorId)
       const acc = accounts.get(visitor.id)
       if (!acc || !acc.isRegistered) {
@@ -4414,12 +4472,15 @@ export function createMemoryStore(
     },
 
     updateProfile(visitorId: string, input: UpdateProfileInput): AccountView {
-      expireOverdue()
+      settleOverdueDeletions()
       const visitor = requireRealAccountVisitor(visitorId)
+      const acc = accounts.get(visitor.id)
+      if (acc?.status === 'pending_deletion') {
+        throw new DataError('账号正在注销冷静期，撤销注销后才能修改资料', 'forbidden')
+      }
       if (typeof input !== 'object' || input === null) {
         throw new DataError('请求内容无效', 'invalid_input')
       }
-      const acc = accounts.get(visitor.id)
       const currentSliceId = acc?.sliceId ?? null
       if ('sliceId' in input) {
         const rawSlice = (input as { sliceId?: unknown }).sliceId
@@ -4482,14 +4543,14 @@ export function createMemoryStore(
     },
 
     checkSliceIdAvailability(sliceId: string): SliceIdCheckResult {
-      expireOverdue()
+      settleOverdueDeletions()
       const info = inspectSliceId(sliceId)
-      const available = info.valid && !info.reserved && !sliceIdOwners.has(info.normalized)
+      const available = info.valid && !sliceIdOwners.has(info.normalized)
       return { ...info, available }
     },
 
     adminAssignSliceId(input: AdminAssignSliceIdInput): AccountView {
-      expireOverdue()
+      settleOverdueDeletions()
       if (typeof input !== 'object' || input === null) {
         throw new DataError('请求内容无效', 'invalid_input')
       }
@@ -4576,7 +4637,7 @@ export function createMemoryStore(
     },
 
     cancelAccountDeletion(visitorId: string): AccountView {
-      expireOverdue()
+      settleOverdueDeletions()
       const visitor = requireRealAccountVisitor(visitorId)
       const acc = accounts.get(visitor.id)
       if (!acc || !acc.isRegistered || acc.status !== 'pending_deletion') {

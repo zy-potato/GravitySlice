@@ -311,7 +311,14 @@ function DesktopRail({ localOnly, inRoom }: { localOnly: boolean; inRoom: boolea
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{me.name}</span>
           <span className={cx('block truncate text-xs text-text-secondary', me.sliceId && 'tnum')}>
-            {me.sliceId ? `引力号 · ${me.sliceId}` : '我的代号'}
+            {me.sliceId ? (
+              <>
+                <span className="hidden xl:inline">引力号 · </span>
+                {me.sliceId}
+              </>
+            ) : (
+              '我的代号'
+            )}
           </span>
         </span>
       </Link>

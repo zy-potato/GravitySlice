@@ -137,7 +137,8 @@ function sameRooms(a: readonly MeetRoomView[], b: readonly MeetRoomView[]): bool
         room.isBuddy === other.isBuddy &&
         room.myWish === other.myWish &&
         room.peer.name === other.peer.name &&
-        room.peer.avatarSeed === other.peer.avatarSeed
+        room.peer.avatarSeed === other.peer.avatarSeed &&
+        room.peer.avatarUrl === other.peer.avatarUrl
       )
     })
   )

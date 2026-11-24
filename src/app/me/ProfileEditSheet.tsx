@@ -5,6 +5,7 @@ import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import { BIO_MAX, DataError, data, type AccountView } from '@/data'
 import { newAvatarSeed } from '@/lib/id'
+import { useDataMode } from '@/app/dataMode'
 import {
   IMAGE_ACCEPT,
   ImagePickError,
@@ -61,9 +62,12 @@ export function ProfileEditSheet({
   const bioInputId = useId()
   const bioErrorId = useId()
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const cropTitleRef = useRef<HTMLHeadingElement>(null)
+  const formTitleRef = useRef<HTMLHeadingElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
   const bioInputRef = useRef<HTMLTextAreaElement>(null)
 
+  const siteMode = useDataMode() === 'site'
   const currentName = account?.name ?? me.name
   const currentSeed = account?.avatarSeed ?? me.avatarSeed
   const currentAvatarUrl = account?.avatarUrl ?? me.avatarUrl ?? null
@@ -162,6 +166,7 @@ export function ProfileEditSheet({
       setCropSession({ prepared, objectUrl })
       setCrop(CROP_DEFAULT)
       setView('crop')
+      requestAnimationFrame(() => cropTitleRef.current?.focus({ preventScroll: true }))
     } catch (err) {
       setAvatarError(err instanceof ImagePickError ? err.reason : '图片打不开，换一张试试')
     } finally {
@@ -183,6 +188,7 @@ export function ProfileEditSheet({
       setAvatarMemoryOnly(!saved.persisted)
       releaseCropSession(cropSession)
       setView('form')
+      requestAnimationFrame(() => formTitleRef.current?.focus({ preventScroll: true }))
     } catch (err) {
       setAvatarError(err instanceof ImagePickError ? err.reason : '头像裁剪未成功，请换一张重试')
     } finally {
@@ -222,6 +228,35 @@ export function ProfileEditSheet({
     setFormError(null)
 
     const trimmedName = name.trim()
+
+    if (siteMode) {
+      if (trimmedName === currentName && trimmedName.length > 0) {
+        onOpenChange(false)
+        return
+      }
+      setSaving(true)
+      try {
+        const updated = await data.updateProfile(visitorId, { name: trimmedName })
+        onSaved(updated)
+        toast.success('资料已保存', { id: 'profile-saved' })
+        onOpenChange(false)
+      } catch (err) {
+        if (err instanceof DataError) {
+          if (err.field === 'name') {
+            setNameError(err.reason)
+            nameInputRef.current?.focus()
+          } else {
+            setFormError(err.reason)
+          }
+        } else {
+          setFormError('保存失败，请稍后重试')
+        }
+      } finally {
+        setSaving(false)
+      }
+      return
+    }
+
     const normalizedBioCheck = bio.replace(/\s+/g, ' ').trim()
     const patch: {
       name?: string
@@ -306,6 +341,7 @@ export function ProfileEditSheet({
                   onClick={() => {
                     releaseCropSession(cropSession)
                     setView('form')
+                    requestAnimationFrame(() => formTitleRef.current?.focus({ preventScroll: true }))
                   }}
                   className="focus-ring -ml-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card transition-transform duration-press ease-soft active:scale-[0.97] disabled:opacity-40"
                 >
@@ -313,7 +349,9 @@ export function ProfileEditSheet({
                 </button>
                 <div className="min-w-0 flex-1 pt-1">
                   <Drawer.Title asChild>
-                    <h2 className="text-base font-semibold outline-none">裁剪头像</h2>
+                    <h2 ref={cropTitleRef} tabIndex={-1} className="text-base font-semibold outline-none">
+                      裁剪头像
+                    </h2>
                   </Drawer.Title>
                   <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty">
                     拖动调整位置，双指或滚轮缩放。输出自动剥离拍摄位置等 EXIF 信息。
@@ -366,6 +404,7 @@ export function ProfileEditSheet({
                   onClick={() => {
                     releaseCropSession(cropSession)
                     setView('form')
+                    requestAnimationFrame(() => formTitleRef.current?.focus({ preventScroll: true }))
                   }}
                 >
                   取消
@@ -386,12 +425,16 @@ export function ProfileEditSheet({
             <>
               <header className="shrink-0 px-4 pt-3 pb-3">
                 <Drawer.Title asChild>
-                  <h2 className="text-base font-semibold outline-none">编辑资料</h2>
+                  <h2 ref={formTitleRef} tabIndex={-1} className="text-base font-semibold outline-none">
+                    编辑资料
+                  </h2>
                 </Drawer.Title>
                 <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty">
-                  {isRegistered
-                    ? '头像、昵称与简介会显示在你的信号、广场帖子与搭子列表中。'
-                    : '先在这台设备上定制头像、昵称与简介，升级正式账号后自动保留。'}
+                  {siteMode
+                    ? '在这台设备上修改你的代号，不用真名。'
+                    : isRegistered
+                      ? '头像、昵称与简介会显示在你的信号、广场帖子与搭子列表中。'
+                      : '先在这台设备上定制头像、昵称与简介，升级正式账号后自动保留。'}
                 </Drawer.Description>
               </header>
 
@@ -401,70 +444,72 @@ export function ProfileEditSheet({
                 noValidate
               >
                 <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-1">
-                  {/* 头像区 */}
-                  <div className="rounded-card bg-surface p-4">
-                    <div className="flex items-center gap-4">
-                      <VisitorAvatar seed={draftSeed} avatarUrl={effectiveAvatarUrl} size={72} />
-                      <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          accept={IMAGE_ACCEPT}
-                          data-testid="profile-avatar-file"
-                          onChange={(event) => void handleFileChange(event)}
-                          className="sr-only"
-                        />
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          data-testid="profile-upload-avatar"
-                          aria-busy={preparing || undefined}
-                          disabled={saving || preparing}
-                          onClick={() => fileInputRef.current?.click()}
-                          className="gap-1.5 px-3"
-                        >
-                          <Camera size={18} strokeWidth={1.5} aria-hidden />
-                          {preparing ? '正在读取…' : '上传头像'}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          data-testid="profile-random-avatar"
-                          disabled={saving || preparing}
-                          onClick={handleRandomDefaultAvatar}
-                          className="gap-1.5 px-3"
-                        >
-                          <RefreshCw size={18} strokeWidth={1.5} aria-hidden />
-                          换一个默认头像
-                        </Button>
+                  {/* 头像区（site 演示模式仅支持改代号，隐藏上传与切换入口） */}
+                  {!siteMode ? (
+                    <div className="rounded-card bg-surface p-4">
+                      <div className="flex items-center gap-4">
+                        <VisitorAvatar seed={draftSeed} avatarUrl={effectiveAvatarUrl} size={72} />
+                        <div className="flex min-w-0 flex-1 flex-wrap gap-2">
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept={IMAGE_ACCEPT}
+                            data-testid="profile-avatar-file"
+                            onChange={(event) => void handleFileChange(event)}
+                            className="sr-only"
+                          />
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            data-testid="profile-upload-avatar"
+                            aria-busy={preparing || undefined}
+                            disabled={saving || preparing}
+                            onClick={() => fileInputRef.current?.click()}
+                            className="gap-1.5 px-3"
+                          >
+                            <Camera size={18} strokeWidth={1.5} aria-hidden />
+                            {preparing ? '正在读取…' : '上传头像'}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            data-testid="profile-random-avatar"
+                            disabled={saving || preparing}
+                            onClick={handleRandomDefaultAvatar}
+                            className="gap-1.5 px-3"
+                          >
+                            <RefreshCw size={18} strokeWidth={1.5} aria-hidden />
+                            换一个默认头像
+                          </Button>
+                        </div>
                       </div>
+                      {effectiveAvatarUrl ? (
+                        <div className="mt-2 flex items-center justify-between">
+                          <span className="text-xs text-text-secondary">已使用自定义裁剪头像</span>
+                          <Button
+                            type="button"
+                            variant="text"
+                            data-testid="profile-reset-avatar"
+                            disabled={saving || preparing}
+                            onClick={handleResetAvatar}
+                            className="-mr-3 px-3! text-xs"
+                          >
+                            恢复默认几何头像
+                          </Button>
+                        </div>
+                      ) : null}
+                      {avatarMemoryOnly ? (
+                        <p role="status" className="mt-2 text-xs text-text-secondary text-pretty">
+                          当前浏览器限制了本机存储，自定义头像仅在本次打开期间保留。
+                        </p>
+                      ) : null}
+                      {avatarError ? (
+                        <p role="alert" className="mt-2 text-xs text-danger text-pretty">
+                          {avatarError}
+                        </p>
+                      ) : null}
                     </div>
-                    {effectiveAvatarUrl ? (
-                      <div className="mt-2 flex items-center justify-between">
-                        <span className="text-xs text-text-secondary">已使用自定义裁剪头像</span>
-                        <Button
-                          type="button"
-                          variant="text"
-                          data-testid="profile-reset-avatar"
-                          disabled={saving || preparing}
-                          onClick={handleResetAvatar}
-                          className="-mr-3 px-3 text-xs"
-                        >
-                          恢复默认几何头像
-                        </Button>
-                      </div>
-                    ) : null}
-                    {avatarMemoryOnly ? (
-                      <p role="status" className="mt-2 text-xs text-text-secondary text-pretty">
-                        当前浏览器限制了本机存储，自定义头像仅在本次打开期间保留。
-                      </p>
-                    ) : null}
-                    {avatarError ? (
-                      <p role="alert" className="mt-2 text-xs text-danger text-pretty">
-                        {avatarError}
-                      </p>
-                    ) : null}
-                  </div>
+                  ) : null}
 
                   {/* 昵称输入 */}
                   <div>
@@ -510,43 +555,52 @@ export function ProfileEditSheet({
                     ) : null}
                   </div>
 
-                  {/* 简介输入 */}
-                  <div>
-                    <div className="mb-1.5 flex items-baseline justify-between px-1">
-                      <label htmlFor={bioInputId} className="text-xs text-text-secondary">
-                        个人简介（选填）
-                      </label>
-                      <span
-                        aria-hidden
-                        className={cx('text-xs tnum', bioLen > BIO_MAX ? 'text-danger' : 'text-text-secondary')}
-                      >
-                        {bioLen}/{BIO_MAX}
-                      </span>
+                  {/* 简介输入（site 演示模式下隐藏并展示能力说明） */}
+                  {siteMode ? (
+                    <p
+                      data-testid="profile-site-mode-note"
+                      className="rounded-card bg-surface px-4 py-3 text-xs text-text-secondary text-pretty"
+                    >
+                      当前站点演示模式仅支持修改代号，自定义头像与简介将在独立后端接入后开放
+                    </p>
+                  ) : (
+                    <div>
+                      <div className="mb-1.5 flex items-baseline justify-between px-1">
+                        <label htmlFor={bioInputId} className="text-xs text-text-secondary">
+                          个人简介（选填）
+                        </label>
+                        <span
+                          aria-hidden
+                          className={cx('text-xs tnum', bioLen > BIO_MAX ? 'text-danger' : 'text-text-secondary')}
+                        >
+                          {bioLen}/{BIO_MAX}
+                        </span>
+                      </div>
+                      <textarea
+                        ref={bioInputRef}
+                        id={bioInputId}
+                        data-testid="profile-bio-input"
+                        rows={3}
+                        placeholder="写一句常约的运动、常去商圈或打招呼方式"
+                        value={bio}
+                        onChange={(event) => {
+                          setBio(event.target.value)
+                          if (bioError) setBioError(null)
+                        }}
+                        aria-invalid={bioError ? true : undefined}
+                        aria-describedby={bioError ? bioErrorId : undefined}
+                        className={cx(
+                          'focus-ring w-full resize-none rounded-card bg-subtle px-3 py-2.5 text-base outline-none transition-[box-shadow] duration-micro',
+                          bioError && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
+                        )}
+                      />
+                      {bioError ? (
+                        <p id={bioErrorId} role="alert" className="mt-1.5 px-1 text-xs text-danger text-pretty">
+                          {bioError}
+                        </p>
+                      ) : null}
                     </div>
-                    <textarea
-                      ref={bioInputRef}
-                      id={bioInputId}
-                      data-testid="profile-bio-input"
-                      rows={3}
-                      placeholder="写一句常约的运动、常去商圈或打招呼方式"
-                      value={bio}
-                      onChange={(event) => {
-                        setBio(event.target.value)
-                        if (bioError) setBioError(null)
-                      }}
-                      aria-invalid={bioError ? true : undefined}
-                      aria-describedby={bioError ? bioErrorId : undefined}
-                      className={cx(
-                        'focus-ring w-full resize-none rounded-card bg-subtle px-3 py-2.5 text-base outline-none transition-[box-shadow] duration-micro',
-                        bioError && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
-                      )}
-                    />
-                    {bioError ? (
-                      <p id={bioErrorId} role="alert" className="mt-1.5 px-1 text-xs text-danger text-pretty">
-                        {bioError}
-                      </p>
-                    ) : null}
-                  </div>
+                  )}
 
                   {/* 引力号只读行（正式账号可见） */}
                   {isRegistered && account?.sliceId ? (

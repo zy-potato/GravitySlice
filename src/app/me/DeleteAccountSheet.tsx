@@ -21,6 +21,8 @@ export interface DeleteAccountSheetProps {
   visitorId: string
   account: AccountView | null
   onRequested: (account: AccountView) => void
+  /** 提交注销成功后抽屉关闭时的焦点目标（如页面顶部冷静期横幅） */
+  focusOnRequested?: () => HTMLElement | null
 }
 
 function identityChannelLabel(identity: AuthIdentityView): string {
@@ -33,19 +35,23 @@ export function DeleteAccountSheet({
   visitorId,
   account,
   onRequested,
+  focusOnRequested,
 }: DeleteAccountSheetProps) {
-  const returnFocus = useReturnFocus(open)
+  const returnFocus = useReturnFocus(open, focusOnRequested)
   const codeId = useId()
   const codeErrorId = useId()
   const reasonId = useId()
   const codeRef = useRef<HTMLInputElement>(null)
+  const requestedRef = useRef(false)
 
   const identities = account?.identities ?? []
   const [selectedIdentityId, setSelectedIdentityId] = useState<string>('')
   const [code, setCode] = useState('')
   const [reason, setReason] = useState('')
   const [demoCode, setDemoCode] = useState<string | null>(null)
+  const [cooldownStartedAt, setCooldownStartedAt] = useState(0)
   const [cooldownUntil, setCooldownUntil] = useState(0)
+  const [cooldownSec, setCooldownSec] = useState(AUTH_CODE_COOLDOWN_SECONDS)
   const [sentOnce, setSentOnce] = useState(false)
   const [sending, setSending] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -60,7 +66,9 @@ export function DeleteAccountSheet({
       setCode('')
       setReason('')
       setDemoCode(null)
+      setCooldownStartedAt(0)
       setCooldownUntil(0)
+      setCooldownSec(AUTH_CODE_COOLDOWN_SECONDS)
       setSentOnce(false)
       setSending(false)
       setSubmitting(false)
@@ -70,11 +78,18 @@ export function DeleteAccountSheet({
   }
 
   useEffect(() => {
-    if (open) toast.dismiss()
+    if (open) {
+      requestedRef.current = false
+      toast.dismiss()
+    }
   }, [open])
 
   const now = useNow(open && cooldownUntil > 0)
-  const secondsLeft = cooldownUntil > now ? Math.ceil((cooldownUntil - now) / 1000) : 0
+  const effectiveNow = Math.max(now, cooldownStartedAt)
+  const secondsLeft =
+    cooldownUntil > 0
+      ? Math.min(cooldownSec, Math.max(0, Math.ceil((cooldownUntil - effectiveNow) / 1000)))
+      : 0
   const selectedIdentity = identities.find((item) => item.id === selectedIdentityId) ?? identities[0] ?? null
 
   async function handleSendCode() {
@@ -89,9 +104,11 @@ export function DeleteAccountSheet({
         identityId: selectedIdentity.id,
         purpose: 'delete_account',
       })
-      const baseNow = Math.max(Date.now(), now)
-      const cooldownSec = res.cooldownSeconds || AUTH_CODE_COOLDOWN_SECONDS
-      setCooldownUntil(baseNow + cooldownSec * 1000)
+      const sentAt = Date.now()
+      const nextCooldownSec = res.cooldownSeconds || AUTH_CODE_COOLDOWN_SECONDS
+      setCooldownSec(nextCooldownSec)
+      setCooldownStartedAt(sentAt)
+      setCooldownUntil(sentAt + nextCooldownSec * 1000)
       setSentOnce(true)
       setDemoCode(res.demoCode ?? null)
       codeRef.current?.focus()
@@ -118,6 +135,7 @@ export function DeleteAccountSheet({
         code,
         reason: reason.trim() || undefined,
       })
+      requestedRef.current = true
       onRequested(updated)
       toast.success('已提交注销申请，7 天冷静期内可随时撤销', { id: 'account-deletion-requested' })
       onOpenChange(false)
@@ -138,7 +156,7 @@ export function DeleteAccountSheet({
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
-          onCloseAutoFocus={returnFocus}
+          onCloseAutoFocus={(event) => returnFocus(event, { preferFallback: requestedRef.current })}
           data-testid="delete-account-sheet"
           className={cx(SHEET_POSITION, SHEET_SURFACE)}
         >
@@ -185,7 +203,9 @@ export function DeleteAccountSheet({
                             setSelectedIdentityId(identity.id)
                             setCode('')
                             setDemoCode(null)
+                            setCooldownStartedAt(0)
                             setCooldownUntil(0)
+                            setCooldownSec(AUTH_CODE_COOLDOWN_SECONDS)
                             setSentOnce(false)
                             setCodeError(null)
                             setFormError(null)

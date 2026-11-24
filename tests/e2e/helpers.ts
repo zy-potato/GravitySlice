@@ -18,6 +18,7 @@ export const ALLOWED_KEYS = [
   'gs.visitorId',
   'gs.visitorKey',
   'gs.profile',
+  'gs.accounts',
   'gs.origin',
   'gs.radius',
   'gs.slice',
@@ -199,6 +200,35 @@ export async function assertPrivacy(page: Page, precise: { latitude: number; lon
       expect(lat, `${key} 信号 lat 命中精确纬度`).not.toBe(precise.latitude)
       expect(lng, `${key} 信号 lng 命中精确经度`).not.toBe(precise.longitude)
       forbidden.push(String(lat), String(lng), lat.toFixed(5), lng.toFixed(5))
+    }
+  }
+  const accountsRaw = ls['gs.accounts']
+  if (accountsRaw !== undefined) {
+    expect(accountsRaw, 'gs.accounts 含坐标字段').not.toMatch(
+      /"(lat|lng|latGrid|lngGrid|latitude|longitude|coordinate|coordinates|origin)":/,
+    )
+    expect(accountsRaw, 'gs.accounts 含明文凭证或验证码字段').not.toMatch(
+      /"(phone|email|identifier|rawIdentifier|code|demoCode|password|secret|token|visitorKey)":/,
+    )
+    const parsedAccounts = JSON.parse(accountsRaw) as unknown
+    expect(Array.isArray(parsedAccounts), 'gs.accounts 须为数组').toBe(true)
+    const sanitizedForScan = accountsRaw.replace(/"identifierHash":"[0-9a-f]{64}"/g, '"identifierHash":"<sha256>"')
+    expect(sanitizedForScan, 'gs.accounts 含明文手机号').not.toMatch(/1[3-9]\d{9}/)
+    // 检查未脱敏邮箱：任何包含 @ 的词段（非 *** 脱敏形式）都不应出现
+    const emailTokens = sanitizedForScan.match(/[A-Za-z0-9._%+*+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) ?? []
+    for (const token of emailTokens) {
+      expect(token, `gs.accounts 含未脱敏邮箱 ${token}`).toMatch(/^[^@\s]\*\*\*[^@\s]?@/)
+    }
+    for (const rec of parsedAccounts as Array<{ identities?: Array<{ provider?: string; identifierHash?: string; maskedIdentifier?: string }> }>) {
+      if (!Array.isArray(rec.identities)) continue
+      for (const ident of rec.identities) {
+        expect(ident.identifierHash, 'identifierHash 须为 64 位小写 SHA-256').toMatch(/^[0-9a-f]{64}$/)
+        if (ident.provider === 'phone') {
+          expect(ident.maskedIdentifier, '手机号须脱敏').toMatch(/^1[3-9]\d\*{4}\d{4}$/)
+        } else if (ident.provider === 'email') {
+          expect(ident.maskedIdentifier, '邮箱须脱敏').toMatch(/^[^@\s]\*\*\*[^@\s]?@[^@\s]+\.[^@\s]+$/)
+        }
+      }
     }
   }
   for (const value of Object.values(ls)) {

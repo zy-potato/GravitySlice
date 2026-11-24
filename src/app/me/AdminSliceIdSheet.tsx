@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { Check, Sparkles } from 'lucide-react'
+import { Check, Hash } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
@@ -92,18 +92,30 @@ export function AdminSliceIdSheet({
     if (applying || !normalized) return
     setError(null)
 
+    const resolved = check ?? (await data.checkSliceIdAvailability(normalized))
+    if (resolved !== check) {
+      setCheckState({ query: normalized, result: resolved })
+    }
+    const resolvedIsCurrentMine = Boolean(currentSliceId && resolved.normalized === currentSliceId)
+
+    if (!resolved.valid) {
+      setError('引力号格式无效，需为 XL 或 GS 加 8 位数字')
+      inputRef.current?.focus()
+      return
+    }
+    if (resolvedIsCurrentMine) {
+      setError('当前账号正在使用此引力号')
+      inputRef.current?.focus()
+      return
+    }
+    if (!resolved.available) {
+      setError('已被其他账号占用，请换一个')
+      inputRef.current?.focus()
+      return
+    }
+
     if (!isRegistered) {
-      if (!check?.valid) {
-        setError('引力号格式无效，需为 XL 或 GS 加 8 位数字')
-        inputRef.current?.focus()
-        return
-      }
-      if (!check.available) {
-        setError('该引力号已被占用，请换一个')
-        inputRef.current?.focus()
-        return
-      }
-      onUseForUpgrade(check.normalized)
+      onUseForUpgrade(resolved.normalized)
       return
     }
 
@@ -111,7 +123,7 @@ export function AdminSliceIdSheet({
     try {
       const updated = await data.adminAssignSliceId({
         targetVisitorId: visitorId,
-        sliceId: normalized,
+        sliceId: resolved.normalized,
       })
       onAssigned(updated)
       toast.success(`已分配专属引力号：${updated.sliceId}`, { id: 'admin-slice-assigned' })
@@ -226,7 +238,7 @@ export function AdminSliceIdSheet({
                           data-testid="admin-slice-id-category"
                           className="inline-flex items-center gap-1 rounded-full border border-line-strong bg-subtle px-2.5 py-0.5 text-xs font-medium text-text"
                         >
-                          <Sparkles size={14} strokeWidth={1.5} aria-hidden />
+                          <Hash size={14} strokeWidth={1.5} aria-hidden />
                           {check.reservedLabel}
                         </span>
                       ) : check.valid ? (
@@ -256,10 +268,12 @@ export function AdminSliceIdSheet({
                         >
                           占用状态：
                           {isCurrentMine
-                            ? '当前账号已持有此引力号'
-                            : check.available
-                              ? '当前可用，未被其他账号占用'
-                              : '已被其他账号占用'}
+                            ? '当前账号正在使用此引力号'
+                            : !check.available
+                              ? '已被其他账号占用'
+                              : check.reserved
+                                ? '预留池可用（管理员可分配）'
+                                : '普通号段可用'}
                         </p>
                       ) : null}
                     </div>

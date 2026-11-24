@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Check, ChevronLeft, Hash, X } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
@@ -54,6 +54,22 @@ function providerLabel(provider: ActiveAuthProvider | AuthIdentityView['provider
   return provider === 'email' ? '邮箱' : '手机号'
 }
 
+/** 将 AuthDrawerTarget 序列化为稳定字符串键，避免父组件重渲染传内联对象时误清空表单 */
+function targetKeyOf(target: AuthDrawerTarget): string {
+  switch (target.mode) {
+    case 'upgrade':
+      return 'upgrade'
+    case 'login':
+      return `login:${target.context}`
+    case 'bind':
+      return `bind:${target.initialProvider ?? ''}`
+    case 'rebind':
+      return `rebind:${target.identity.id}`
+    case 'unbind':
+      return `unbind:${target.identity.id}`
+  }
+}
+
 export function AuthDrawer({
   open,
   onOpenChange,
@@ -67,6 +83,9 @@ export function AuthDrawer({
   onAuthenticated,
 }: AuthDrawerProps) {
   const returnFocus = useReturnFocus(open)
+  const phoneTabId = useId()
+  const emailTabId = useId()
+  const panelId = useId()
   const identifierId = useId()
   const identifierErrorId = useId()
   const codeId = useId()
@@ -76,6 +95,9 @@ export function AuthDrawer({
   const ageCheckboxId = useId()
   const ageHintId = useId()
 
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const phoneTabRef = useRef<HTMLButtonElement>(null)
+  const emailTabRef = useRef<HTMLButtonElement>(null)
   const identifierRef = useRef<HTMLInputElement>(null)
   const codeRef = useRef<HTMLInputElement>(null)
   const nicknameRef = useRef<HTMLInputElement>(null)
@@ -97,7 +119,9 @@ export function AuthDrawer({
 
   const [demoCode, setDemoCode] = useState<string | null>(null)
   const [maskedSentTo, setMaskedSentTo] = useState<string | null>(null)
+  const [cooldownStartedAt, setCooldownStartedAt] = useState(0)
   const [cooldownUntil, setCooldownUntil] = useState(0)
+  const [cooldownSec, setCooldownSec] = useState(AUTH_CODE_COOLDOWN_SECONDS)
   const [sentOnce, setSentOnce] = useState(false)
 
   const [sending, setSending] = useState(false)
@@ -111,11 +135,12 @@ export function AuthDrawer({
   const [conflictCanLogin, setConflictCanLogin] = useState(false)
 
   // 打开或切换模式时初始化表单状态（React 19 渲染期同步派生，不在 effect 内 setState）
+  const targetKey = target ? targetKeyOf(target) : null
   const [wasOpen, setWasOpen] = useState(false)
-  const [prevTarget, setPrevTarget] = useState<AuthDrawerTarget | null>(null)
-  if (open !== wasOpen || (open && target !== prevTarget)) {
+  const [prevTargetKey, setPrevTargetKey] = useState<string | null>(null)
+  if (open !== wasOpen || (open && targetKey !== prevTargetKey)) {
     setWasOpen(open)
-    setPrevTarget(target)
+    setPrevTargetKey(targetKey)
     if (open && target) {
       setOverrideTarget(null)
       const initProvider: ActiveAuthProvider =
@@ -137,7 +162,9 @@ export function AuthDrawer({
       setRebindTicket(null)
       setDemoCode(null)
       setMaskedSentTo(null)
+      setCooldownStartedAt(0)
       setCooldownUntil(0)
+      setCooldownSec(AUTH_CODE_COOLDOWN_SECONDS)
       setSentOnce(false)
       setSending(false)
       setSubmitting(false)
@@ -155,7 +182,11 @@ export function AuthDrawer({
   }, [open])
 
   const now = useNow(open && cooldownUntil > 0)
-  const secondsLeft = cooldownUntil > now ? Math.ceil((cooldownUntil - now) / 1000) : 0
+  const effectiveNow = Math.max(now, cooldownStartedAt)
+  const secondsLeft =
+    cooldownUntil > 0
+      ? Math.min(cooldownSec, Math.max(0, Math.ceil((cooldownUntil - effectiveNow) / 1000)))
+      : 0
 
   const mode = activeTarget?.mode ?? 'login'
   const effectiveProvider: ActiveAuthProvider =
@@ -184,9 +215,27 @@ export function AuthDrawer({
     setCode('')
     setDemoCode(null)
     setMaskedSentTo(null)
+    setCooldownStartedAt(0)
     setCooldownUntil(0)
+    setCooldownSec(AUTH_CODE_COOLDOWN_SECONDS)
     setSentOnce(false)
     clearErrors()
+  }
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (sending || submitting) return
+    let next: ActiveAuthProvider | null = null
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      next = effectiveProvider === 'phone' ? 'email' : 'phone'
+    } else if (event.key === 'Home') {
+      next = 'phone'
+    } else if (event.key === 'End') {
+      next = 'email'
+    }
+    if (!next) return
+    event.preventDefault()
+    if (next !== provider) switchProvider(next)
+    ;(next === 'phone' ? phoneTabRef : emailTabRef).current?.focus()
   }
 
   function routeError(err: unknown, fallback: string) {
@@ -224,7 +273,9 @@ export function AuthDrawer({
       setCode('')
       setDemoCode(null)
       setMaskedSentTo(null)
+      setCooldownStartedAt(0)
       setCooldownUntil(0)
+      setCooldownSec(AUTH_CODE_COOLDOWN_SECONDS)
     }
     setFormError(err.reason)
   }
@@ -254,9 +305,11 @@ export function AuthDrawer({
         identityId,
         purpose,
       })
-      const baseNow = Math.max(Date.now(), now)
-      const cooldownSec = res.cooldownSeconds || AUTH_CODE_COOLDOWN_SECONDS
-      setCooldownUntil(baseNow + cooldownSec * 1000)
+      const sentAt = Date.now()
+      const nextCooldownSec = res.cooldownSeconds || AUTH_CODE_COOLDOWN_SECONDS
+      setCooldownSec(nextCooldownSec)
+      setCooldownStartedAt(sentAt)
+      setCooldownUntil(sentAt + nextCooldownSec * 1000)
       setSentOnce(true)
       setMaskedSentTo(res.maskedTarget)
       setDemoCode(res.demoCode ?? null)
@@ -344,7 +397,9 @@ export function AuthDrawer({
           setCode('')
           setDemoCode(null)
           setMaskedSentTo(null)
+          setCooldownStartedAt(0)
           setCooldownUntil(0)
+          setCooldownSec(AUTH_CODE_COOLDOWN_SECONDS)
           setSentOnce(false)
           requestAnimationFrame(() => identifierRef.current?.focus())
           return
@@ -388,7 +443,9 @@ export function AuthDrawer({
     setCode('')
     setDemoCode(null)
     setMaskedSentTo(null)
+    setCooldownStartedAt(0)
     setCooldownUntil(0)
+    setCooldownSec(AUTH_CODE_COOLDOWN_SECONDS)
     setSentOnce(false)
     clearErrors()
   }
@@ -473,8 +530,11 @@ export function AuthDrawer({
                   setCode('')
                   setDemoCode(null)
                   setMaskedSentTo(null)
+                  setCooldownStartedAt(0)
                   setCooldownUntil(0)
+                  setCooldownSec(AUTH_CODE_COOLDOWN_SECONDS)
                   clearErrors()
+                  requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true }))
                 }}
                 className="focus-ring -ml-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card transition-transform duration-press ease-soft active:scale-[0.97] disabled:opacity-40"
               >
@@ -483,7 +543,9 @@ export function AuthDrawer({
             ) : null}
             <div className="min-w-0 flex-1">
               <Drawer.Title asChild>
-                <h2 className="text-base font-semibold break-words outline-none">{title}</h2>
+                <h2 ref={titleRef} tabIndex={-1} className="text-base font-semibold break-words outline-none">
+                  {title}
+                </h2>
               </Drawer.Title>
               <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty tnum">
                 {description}
@@ -526,16 +588,21 @@ export function AuthDrawer({
                 <div
                   role="tablist"
                   aria-label="验证方式"
-                  className="grid h-11 grid-cols-2 gap-1 rounded-card bg-subtle p-1"
+                  className="grid grid-cols-2 gap-1 rounded-card bg-subtle p-1"
                 >
                   <button
+                    ref={phoneTabRef}
+                    id={phoneTabId}
                     type="button"
                     role="tab"
                     aria-selected={effectiveProvider === 'phone'}
+                    aria-controls={panelId}
+                    tabIndex={effectiveProvider === 'phone' ? 0 : -1}
                     data-testid="auth-tab-phone"
                     onClick={() => switchProvider('phone')}
+                    onKeyDown={handleTabKeyDown}
                     className={cx(
-                      'focus-ring flex h-full cursor-pointer items-center justify-center rounded-[9px] text-sm transition-colors duration-micro',
+                      'focus-ring flex min-h-11 cursor-pointer items-center justify-center rounded-[9px] text-sm transition-colors duration-micro',
                       effectiveProvider === 'phone'
                         ? 'border border-line-strong bg-surface font-medium text-text'
                         : 'text-text-secondary hover:text-text',
@@ -544,13 +611,18 @@ export function AuthDrawer({
                     手机号
                   </button>
                   <button
+                    ref={emailTabRef}
+                    id={emailTabId}
                     type="button"
                     role="tab"
                     aria-selected={effectiveProvider === 'email'}
+                    aria-controls={panelId}
+                    tabIndex={effectiveProvider === 'email' ? 0 : -1}
                     data-testid="auth-tab-email"
                     onClick={() => switchProvider('email')}
+                    onKeyDown={handleTabKeyDown}
                     className={cx(
-                      'focus-ring flex h-full cursor-pointer items-center justify-center rounded-[9px] text-sm transition-colors duration-micro',
+                      'focus-ring flex min-h-11 cursor-pointer items-center justify-center rounded-[9px] text-sm transition-colors duration-micro',
                       effectiveProvider === 'email'
                         ? 'border border-line-strong bg-surface font-medium text-text'
                         : 'text-text-secondary hover:text-text',
@@ -561,6 +633,12 @@ export function AuthDrawer({
                 </div>
               ) : null}
 
+              <div
+                id={panelId}
+                role={showTabs ? 'tabpanel' : undefined}
+                aria-labelledby={showTabs ? (effectiveProvider === 'phone' ? phoneTabId : emailTabId) : undefined}
+                className="space-y-4"
+              >
               {usesExistingIdentity ? (
                 <div className="rounded-card bg-surface px-4 py-3">
                   <p className="text-xs text-text-secondary">当前绑定{labelText}</p>
@@ -621,12 +699,12 @@ export function AuthDrawer({
               )}
 
               <div>
-                <div className="mb-1.5 flex items-baseline justify-between px-1">
-                  <label htmlFor={codeId} className="text-xs text-text-secondary">
+                <div className="mb-1.5 flex items-baseline justify-between gap-2 px-1">
+                  <label htmlFor={codeId} className="shrink-0 text-xs text-text-secondary">
                     6 位数字验证码
                   </label>
                   {maskedSentTo ? (
-                    <span className="text-xs text-text-secondary tnum">已发至 {maskedSentTo}</span>
+                    <span className="min-w-0 truncate text-xs text-text-secondary tnum">已发至 {maskedSentTo}</span>
                   ) : null}
                 </div>
                 <div className="flex items-center gap-2">
@@ -813,6 +891,7 @@ export function AuthDrawer({
                   {formError}
                 </p>
               ) : null}
+              </div>
             </div>
 
             <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">

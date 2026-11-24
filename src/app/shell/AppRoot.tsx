@@ -115,6 +115,7 @@ export function AppRoot() {
         if (cancelled) return
         if (error instanceof DeletedAccountError) {
           retireIdentity()
+          toast.dismiss()
           setPhase({ kind: 'welcome' })
           setWelcomeNotice(DELETED_ACCOUNT_NOTICE)
           return
@@ -143,6 +144,7 @@ export function AppRoot() {
         retireIdentity()
         identityRenewed.current = true
         phaseKind.current = 'welcome'
+        toast.dismiss()
         setComposeOpen(false)
         setPickerOpen(false)
         setPhase({ kind: 'welcome' })
@@ -252,6 +254,7 @@ export function AppRoot() {
     if (!latest) {
       cleanupCompletedAccountDeletion(visitorId)
       retireIdentity()
+      toast.dismiss()
       setComposeOpen(false)
       setPickerOpen(false)
       setPhase({ kind: 'welcome' })
@@ -269,8 +272,11 @@ export function AppRoot() {
       const nextMe = activateAccountSession(result.account)
       setPhase({ kind: 'entered', me: nextMe, account: result.account, fromWelcome: false })
       setBlockTick((tick) => tick + 1)
-      void refreshMySignals()
-      void refreshMeetRooms()
+      // 仅原地升级（visitorId 不变）时主动刷新；跨账号切换由 setPhase 变更 visitorId 触发对应 hook 重新加载，避免旧闭包 visitorId 污染缓存
+      if (result.account.id === visitorId) {
+        void refreshMySignals()
+        void refreshMeetRooms()
+      }
       if (result.restoredFromDeletion) {
         toast.success('欢迎回来，已为你自动撤销注销申请', { id: 'account-authenticated' })
       } else if (result.migratedFromVisitorId && result.migratedFromVisitorId !== result.account.id) {
@@ -279,18 +285,18 @@ export function AppRoot() {
         toast.success(`已登录：${result.account.name}`, { id: 'account-authenticated' })
       }
     },
-    [refreshMySignals, refreshMeetRooms],
+    [visitorId, refreshMySignals, refreshMeetRooms],
   )
 
   const logoutAccount = useCallback(() => {
     logoutCurrentIdentity()
     retireIdentity()
+    toast.dismiss()
     setComposeOpen(false)
     setPickerOpen(false)
-    setWelcomeNotice(null)
+    setWelcomeNotice('已退出当前账号。可以重新进入，或点右上角登录其他账号。')
     navigate('/', { replace: true })
     setPhase({ kind: 'welcome' })
-    toast('已退出当前账号', { id: 'account-logout' })
   }, [navigate])
 
   const renameMe = useCallback(
@@ -492,7 +498,10 @@ export function AppRoot() {
         <RestoreError
           reason={phase.reason}
           onRetry={() => setPhase({ kind: 'restoring' })}
-          onRestart={() => setPhase({ kind: 'welcome' })}
+          onRestart={() => {
+            toast.dismiss()
+            setPhase({ kind: 'welcome' })
+          }}
         />
       ) : (
         <Restoring />

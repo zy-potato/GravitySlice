@@ -12,8 +12,10 @@
  */
 import { createLocalApi, type DataApi } from '@/data/api'
 import { createSiteApi } from '@/data/site'
+import { inspectSliceId } from '@/lib/sliceId'
 import {
   DataError,
+  NICKNAME_CHANGE_LIMIT,
   createMemoryStore,
   type EmitField,
   type EmitSignalInput,
@@ -252,6 +254,27 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     return { room: asRoom(out.room), messages: out.messages }
   }
 
+  const SITE_ACCOUNT_UNAVAILABLE = '当前站点模式暂未开放账号服务，请使用本机模式或等待独立后端接入'
+  const rejectSiteAccountWrite = (): never => {
+    throw new DataError(SITE_ACCOUNT_UNAVAILABLE, 'not_implemented')
+  }
+  const toSiteGuestAccount = (visitor: Visitor) => ({
+    id: visitor.id,
+    isRegistered: false,
+    status: 'guest' as const,
+    sliceId: null,
+    name: visitor.name,
+    avatarSeed: visitor.avatarSeed,
+    avatarUrl: null,
+    bio: '',
+    ageConfirmedAt: visitor.ageConfirmedAt,
+    createdAt: visitor.createdAt,
+    identities: [],
+    nicknameQuota: { limit: NICKNAME_CHANGE_LIMIT, remaining: NICKNAME_CHANGE_LIMIT, nextAvailableAt: null },
+    deletionRequestedAt: null,
+    deletionScheduledAt: null,
+  })
+
   const api: DataApi = {
     async ensureVisitor(input: EnsureVisitorInput = {}) {
       const identity = input.id ? need(input.id) : newIdentity()
@@ -413,6 +436,49 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
       }
       return { replies: out.replies.map(asComment), nextCursor: out.nextCursor }
     },
+
+    // ---- 账号体系与引力号（DATA §32）：与 src/data/site.ts 对齐——getAccount 降级 guest、
+    // updateProfile 仅改代号降级走 updateVisitorName、checkSliceIdAvailability 返回 available: info.valid、
+    // adminAssignSliceId forbidden、其余写接口 not_implemented
+    async getAccount(visitorId) {
+      const visitor = await api.getVisitor(visitorId)
+      if (!visitor || visitor.isDemo) return null
+      return toSiteGuestAccount(visitor)
+    },
+    async sendAuthCode() { return rejectSiteAccountWrite() },
+    async authenticateWithCode() { return rejectSiteAccountWrite() },
+    async upgradeGuestAccount() { return rejectSiteAccountWrite() },
+    async bindIdentity() { return rejectSiteAccountWrite() },
+    async verifyOldIdentityForRebind() { return rejectSiteAccountWrite() },
+    async rebindIdentity() { return rejectSiteAccountWrite() },
+    async unbindIdentity() { return rejectSiteAccountWrite() },
+    async updateProfile(visitorId, input) {
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      if ((input as Record<string, unknown>).sliceId !== undefined) {
+        throw new DataError('引力号一经生成永久不可修改', 'forbidden', 'sliceId')
+      }
+      if (input.bio !== undefined || input.avatarUrl !== undefined || input.avatarSeed !== undefined) {
+        return rejectSiteAccountWrite()
+      }
+      if (input.name !== undefined) {
+        const visitor = await api.updateVisitorName(visitorId, input.name)
+        return toSiteGuestAccount(visitor)
+      }
+      const account = await api.getAccount(visitorId)
+      if (!account) throw new DataError('访客不存在', 'not_found')
+      return account
+    },
+    async checkSliceIdAvailability(sliceId) {
+      const info = inspectSliceId(sliceId)
+      return { ...info, available: info.valid }
+    },
+    async adminAssignSliceId() {
+      throw new DataError('无管理员权限', 'forbidden')
+    },
+    async requestAccountDeletion() { return rejectSiteAccountWrite() },
+    async cancelAccountDeletion() { return rejectSiteAccountWrite() },
   }
 
   return {

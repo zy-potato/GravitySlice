@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertCircle, ChevronRight, CloudOff, Copy, Heart, Radar, Star, type LucideIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
@@ -87,6 +87,7 @@ export function MePage() {
   const [adminSliceOpen, setAdminSliceOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [pendingReservedSliceId, setPendingReservedSliceId] = useState<string | null>(null)
+  const deletionBannerRef = useRef<HTMLDivElement>(null)
 
   // 每次进入「我的」页顺手同步一次账号视图（含冷静期到期检查与改名额度刷新）
   useEffect(() => {
@@ -104,6 +105,7 @@ export function MePage() {
       <div className="px-4 pt-4">
         {account?.status === 'pending_deletion' ? (
           <DeletionCoolingBanner
+            bannerRef={deletionBannerRef}
             account={account}
             visitorId={visitorId}
             onCancelled={applyAccount}
@@ -172,9 +174,12 @@ export function MePage() {
         onOpenChange={setDeleteOpen}
         visitorId={visitorId}
         account={account}
+        focusOnRequested={() => deletionBannerRef.current}
         onRequested={(updated) => {
           applyAccount(updated)
           void refreshMySignals()
+          const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+          window.scrollTo({ top: 0, behavior })
         }}
       />
     </div>
@@ -182,10 +187,12 @@ export function MePage() {
 }
 
 function DeletionCoolingBanner({
+  bannerRef,
   account,
   visitorId,
   onCancelled,
 }: {
+  bannerRef: RefObject<HTMLDivElement | null>
   account: AccountView
   visitorId: string
   onCancelled: (account: AccountView) => void
@@ -210,9 +217,11 @@ function DeletionCoolingBanner({
 
   return (
     <div
+      ref={bannerRef}
+      tabIndex={-1}
       data-testid="me-deletion-banner"
       role="status"
-      className="mb-3 rounded-card border border-line-strong bg-surface px-4 py-3"
+      className="focus-ring mb-3 rounded-card border border-line-strong bg-surface px-4 py-3 outline-none"
     >
       <div className="flex items-start gap-2.5">
         <AlertCircle size={18} strokeWidth={1.5} className="mt-0.5 shrink-0 text-text" aria-hidden />
@@ -331,7 +340,11 @@ function IdentityCard({
           <p className="text-sm font-medium">升级正式账号，领取专属引力号</p>
           <p className="mt-0.5 text-xs text-text-secondary text-pretty">
             当前为本机游客身份。绑定手机号或邮箱后，信号、搭子与广场内容全部无损保留。
-            {pendingReservedSliceId ? `（已选预留靓号：${pendingReservedSliceId}）` : ''}
+            {pendingReservedSliceId ? (
+              <>
+                （已选预留靓号：<span className="tnum">{pendingReservedSliceId}</span>）
+              </>
+            ) : null}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button

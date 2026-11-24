@@ -11,6 +11,7 @@ import {
   compareNearby,
   normalizePostText,
   normalizeSourcePostId,
+  type AccountView,
   type BuddyState,
   type BuddyView,
   type CommentPage,
@@ -439,6 +440,26 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
   const rejectSiteAccountWrite = (): never => {
     throw new DataError(SITE_ACCOUNT_UNAVAILABLE, 'not_implemented')
   }
+  const toSiteGuestAccount = (visitor: Visitor): AccountView => ({
+    id: visitor.id,
+    isRegistered: false,
+    status: 'guest',
+    sliceId: null,
+    name: visitor.name,
+    avatarSeed: visitor.avatarSeed,
+    avatarUrl: null,
+    bio: '',
+    ageConfirmedAt: visitor.ageConfirmedAt,
+    createdAt: visitor.createdAt,
+    identities: [],
+    nicknameQuota: {
+      limit: NICKNAME_CHANGE_LIMIT,
+      remaining: NICKNAME_CHANGE_LIMIT,
+      nextAvailableAt: null,
+    },
+    deletionRequestedAt: null,
+    deletionScheduledAt: null,
+  })
 
   const api: DataApi = {
     async ensureVisitor(input: EnsureVisitorInput = {}) {
@@ -841,30 +862,11 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       return hits
     },
 
-    // ---- 账号体系与引力号（DATA §32）：比赛版站点只读降级兼容，写操作返回 not_implemented
+    // ---- 账号体系与引力号（DATA §32）：比赛版站点只读降级兼容，仅 updateProfile 改代号降级走 updateVisitorName
     async getAccount(visitorId) {
       const visitor = await api.getVisitor(visitorId)
       if (!visitor || visitor.isDemo) return null
-      return {
-        id: visitor.id,
-        isRegistered: false,
-        status: 'guest',
-        sliceId: null,
-        name: visitor.name,
-        avatarSeed: visitor.avatarSeed,
-        avatarUrl: null,
-        bio: '',
-        ageConfirmedAt: visitor.ageConfirmedAt,
-        createdAt: visitor.createdAt,
-        identities: [],
-        nicknameQuota: {
-          limit: NICKNAME_CHANGE_LIMIT,
-          remaining: NICKNAME_CHANGE_LIMIT,
-          nextAvailableAt: null,
-        },
-        deletionRequestedAt: null,
-        deletionScheduledAt: null,
-      }
+      return toSiteGuestAccount(visitor)
     },
 
     async sendAuthCode() {
@@ -895,13 +897,28 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       return rejectSiteAccountWrite()
     },
 
-    async updateProfile() {
-      return rejectSiteAccountWrite()
+    async updateProfile(visitorId, input) {
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      if ((input as Record<string, unknown>).sliceId !== undefined) {
+        throw new DataError('引力号一经生成永久不可修改', 'forbidden', 'sliceId')
+      }
+      if (input.bio !== undefined || input.avatarUrl !== undefined || input.avatarSeed !== undefined) {
+        return rejectSiteAccountWrite()
+      }
+      if (input.name !== undefined) {
+        const visitor = await api.updateVisitorName(visitorId, input.name)
+        return toSiteGuestAccount(visitor)
+      }
+      const account = await api.getAccount(visitorId)
+      if (!account) throw new DataError('访客不存在', 'not_found')
+      return account
     },
 
     async checkSliceIdAvailability(sliceId) {
       const info = inspectSliceId(sliceId)
-      return { ...info, available: info.valid && !info.reserved }
+      return { ...info, available: info.valid }
     },
 
     async adminAssignSliceId() {

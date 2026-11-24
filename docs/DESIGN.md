@@ -119,7 +119,7 @@
 
 ## 5. 图标
 
-lucide-react，`strokeWidth={1.5}`，尺寸只用 18 / 20（切片图标另见 §5.2，多一档 16；头像见 §5.3）。例外：勾选框里的对勾 `Check` 14px、线宽 2.5（22px 实心圆里 1.5 线宽太细）；回应状态「对方已同意」「已同意」前的对勾 `Check` 14px、线宽 2（跟 13px 字配，18px 会比字大一圈）。广场（M3.5-1）：卡片底行同感 `Heart` 与详情元信息里的 `MapPin` 用 16px（与同一行 16px 切片图标同档）；发帖缩略图右上角删除 `X` 14px、线宽 2（24px 深色圆里）。帖子操作条（M3.5-3a）：`Heart`（同感）、`Star`（收藏）、`Share`（分享）、`MoreHorizontal`（更多）20px，点过的 `Heart`/`Star` 用实心填充（`fill=currentColor`）；卡片同感按钮的 `Heart` 16px。评论（M3.5-3b）：操作条「评论」用 `MessageSquare` 20px（方形气泡，刻意不用导航「消息」的圆形 `MessageCircle`）；评论行「更多」`MoreHorizontal` 18px、取消回复 `X` 18px；评论区空状态只在右栏用 `MessageSquare` 20px 放在 40px `--subtle` 圆里（手机上区头下已有入口，空状态只留两行字）。**界面不用 emoji 当图标。**
+lucide-react，`strokeWidth={1.5}`，尺寸只用 18 / 20（切片图标另见 §5.2，多一档 16；头像见 §5.3）。例外：勾选框里的对勾 `Check` 14px、线宽 2.5（22px 实心圆里 1.5 线宽太细）；回应状态「对方已同意」「已同意」前的对勾 `Check` 14px、线宽 2（跟 13px 字配，18px 会比字大一圈）。广场（M3.5-1）：卡片底行同感 `Heart` 与详情元信息里的 `MapPin` 用 16px（与同一行 16px 切片图标同档）；发帖缩略图右上角删除 `X` 14px、线宽 2（24px 深色圆里）。帖子操作条（M3.5-3a）：`Heart`（同感）、`Star`（收藏）、`Share`（分享）、`MoreHorizontal`（更多）20px，点过的 `Heart`/`Star` 用实心填充（`fill=currentColor`）；卡片同感按钮的 `Heart` 16px。评论（M3.5-3b）：操作条「评论」用 `MessageSquare` 20px（方形气泡，刻意不用导航「消息」的圆形 `MessageCircle`）；评论行「更多」`MoreHorizontal` 18px、取消回复 `X` 18px；评论区空状态只在右栏用 `MessageSquare` 20px 放在 40px `--subtle` 圆里（手机上区头下已有入口，空状态只留两行字）。账号与资料（V1.0-2）：配 13px（`text-xs`）徽章与次级辅助行的 `Copy`、`Lock`、`Hash` 用 14px，预留引力号提示条里的 `Hash` 与关闭 `X` 用 16px（均保持 `strokeWidth={1.5}`）。**界面不用 emoji 当图标。**
 
 导航图标：附近 `Radar`、广场 `Images`、消息 `MessageCircle`、我的 = 本人头像（M2-1 起，原 `CircleUser`）、发起 `Plus`、发帖 `ImagePlus`（M3.5-1，刻意和「发起」的 `Plus` 不同）；选中与未选中用同一图标，靠颜色、字重与底色区分。
 
