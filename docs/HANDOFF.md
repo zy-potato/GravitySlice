@@ -32,6 +32,7 @@
 ## 未完成与提醒
 
 - 本地若干提交尚未 `git push`（严守项目红线：未经用户明确同意不 `git push`）。
+- **两项待用户后续拍板的架构/托管备选**已登记在 `docs/ARCHITECTURE.md §6` 与 `docs/STATUS.md` 底部（进入 `V1.0-1` / `V1.1-3` 前再定，不影响当前 `V1.1-1` / `V1.1-2` 推进）：① 实时网关/视频 Worker 是否按需拆分 C++20/Go 微服务；② 是否用宿舍 24h Ubuntu 22.04 笔记本 + Docker + Cloudflare Tunnel/`frp` 承接开发与种子内测。
 - 后续里程碑备忘：`V1.0-1` 独立后端上线时，公开认证接口禁止普通用户自传 `adminReservedSliceId`（仅服务端管理员脚本/管理鉴权开放）；`V2.0-1` 多端抽离 `packages/core` 时注意 `globalThis.crypto.getRandomValues` 在老旧 RN/小程序环境需提供 polyfill 或注入 `randomInt`。
 
 ## 工程与测试长青约定（避免踩坑）

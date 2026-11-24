@@ -59,3 +59,27 @@ reviews/**         审查员：code / design 独立审查报告（开发角色�
 2. **小范围种子内测期**：使用同一套 Docker Compose 部署至香港轻量云服务器 + 海外解析域名 + Caddy 自动 HTTPS，**无需 ICP 备案**即可支持大陆与海外种子用户直连实测。
 3. **正式对外上线期（`V1.0-4`）**：公域推广、接入国内短信签名/微信公众号或上架应用商店/小程序前，完成企业主体、工信部 ICP 备案与公安联网备案，并将同一套 Docker 镜像平滑迁回国内云节点（阿里云/腾讯云）+ 国内对象存储与 CDN，业务代码零改写。
 4. **多端演进（`V2.0`）**：将零 DOM 依赖的 `src/data/`、`src/lib/`、`src/demo/` 与设计令牌抽至 `packages/core`，Web、React Native / Expo 原生 App、微信小程序共用同一份核心逻辑与契约测试。
+
+## 6. 待评估技术选型与宿舍自托管节点备选（2026-11-24 登记，尚未拍板）
+
+> 以下两项由用户在 `V1.0-2` 结束后提出，**暂未最终拍板**；进入 `V1.0-1`（独立后端）与 `V1.1-3` / `V1.2-1` 前再由用户决策。
+
+### 6.1 全栈演进与按需引入 C++ / Go 高性能组件（备选评估）
+
+- **前端保持 React + TypeScript（不重构为 Vue）**：`V2.0-1`/`V2.0-2` 走 Monorepo `packages/core` + React Native / Expo，保持 React/TS 同源生态是跨端复用的基石。
+- **业务主服务保持 TypeScript（Node.js + PostgreSQL 16/PostGIS + Redis）**：账号、帖子、评论、关注、拉黑等 I/O 密集型 CRUD 留在 TS 主服务，避免整套重写拖慢迭代；附近空间查询结合 200m/100m 网格吸附天然适合在 Redis 做 `(slice, gridCell)` 短 TTL 缓存，优先缓解 PostGIS 压力。
+- **性能瓶颈节点按需拆独立微服务（待定：纯 TS 方案 vs 拆分 C++20 / Go）**：
+  - **`V1.1-3` 实时长连接网关（WebSocket/SSE）**：前期可用 Node（如 `uWebSockets.js` / Fastify WS）快速闭环；高并发或兼顾个人技术沉淀时，可将无状态长连接网关拆为 **C++20（如 Drogon / Boost.Asio）** 或 **Go** 独立微服务，仅维护长连接与 Redis Pub/Sub 扇出，业务逻辑仍经 HTTP/gRPC/Redis Stream 与 TS 主服务解耦。
+  - **`V1.2-1` 短视频异步转码与去位置 Worker**：底层依托 FFmpeg（C/汇编）；常规由 TS/Go Worker 调度 `ffmpeg` 进程，或可选以 C++20 封装 `libav*` / 元数据剥离模块作为独立异步消费节点。
+
+### 6.2 宿舍 24h Ubuntu 22.04 笔记本作为开发 / 内测服务器（备选评估）
+
+- **定位边界**：适合作为 `V1.0-1` 起的**远程开发机、联调与小范围种子内测节点**（算力/内存/硬盘成本近零）；面向全网公开推广、接国内短信/微信公众号或上架应用商店前，仍需按 §5 迁回国内已备案云服务器（全量 Docker Compose 容器化可实现零架构返工平滑迁移）。
+- **校园网穿透与公网访问备选**（高校宿舍网通常无公网 IPv4 且封禁 80/443，仅买域名直连不通）：
+  1. **方案 A（零服务器费）**：仅买域名 + **Cloudflare Tunnel（`cloudflared`）**，笔记本主动外连边缘节点自动反代与免费 HTTPS（大陆晚高峰延迟偏高但开发/小范围可用）。
+  2. **方案 B（推荐内测）**：买域名 + 低配香港轻量中转云（约 ¥20–30/月）+ **`frp` / `WireGuard`** 隧道转发回宿舍笔记本，低延迟免备案且算力/数据库全跑在本机。
+  3. **方案 C（私有远程开发）**：**Tailscale / ZeroTier** 组网 + **OpenSSH（公钥登录）** + IDE Remote-SSH 异地直连开发，不对外公开浏览器入口。
+- **落地必备技术栈与 24h 硬件运维项**：
+  - 原生 **Docker Engine (`docker-ce`) + Docker Compose**（编排 PG/PostGIS + Redis + 业务服务）+ **Caddy / Nginx** 自动 HTTPS 反代；
+  - `ufw` 防火墙 + `fail2ban`；
+  - `/etc/systemd/logind.conf` 合盖不休眠、TLP/内核充电阈值 60%–80% 防电池鼓包、`systemd` 校园网掉线自愈脚本、`cron` 每日 `pg_dump` 异地备份。
