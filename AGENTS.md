@@ -12,7 +12,8 @@
 ## Antigravity 执行约束
 
 - **不改 `.claude/`**：不修改或删除 `.claude/` 下任何 Claude Code 专用配置与 hooks。
-- **新对话快速接棒（多智能体团队）**：Antigravity 的子智能体定义为会话级；每次重开新对话开工新小里程碑时，按 `docs/COLLABORATION.md §5` 并行调用 `define_subagent` 重新注册五角色团队（`backend-engineer` / `frontend-engineer` / `qa-engineer` / `code-reviewer` / `design-reviewer`）即可无缝继续接力，不依赖旧对话上下文。
+- **新对话快速接棒（多智能体团队）**：Antigravity 的子智能体定义为会话级；每次重开新对话开工新小里程碑时，按 `docs/COLLABORATION.md §5` 调用 `define_subagent` 只注册本轮需要的角色（从 `backend-engineer` / `frontend-engineer` / `qa-engineer` / `code-reviewer` / `design-reviewer` 中按 `CLAUDE.md`「测试与审查分级」挑选）即可无缝接力，不依赖旧对话上下文。
+- **测试与审查收缩（2026-11-25）**：只有阻塞问题返工且最多一轮；中/低问题记入 `docs/STATUS.md`「遗留小项」；全量 E2E 只在收尾跑一次。
 - **验收四道必跑**：Antigravity 不会自动触发 `.claude/hooks/quality-gate.mjs`，因此在任何开发/收尾交付前，必须手动跑通 `pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`（跑全量 E2E 前先检查 `uptime` 负载 < 25 且无其他 Playwright 进程）。
 - **严守项目红线**：不暴露坐标、不提交密钥、不读取 `.env`、不在未经用户明确同意时执行 `git push` / 发布站点 / 改站点访问范围 / 开通付费服务。
 - **交接必提交**：每次会话或小里程碑结束前，必须更新 `docs/HANDOFF.md`（写明「当前接棒方」与停在哪）并本地 `git commit`（不 `push`）。

@@ -1,7 +1,7 @@
 ---
 name: run-milestone
-description: 负责人推进一个小里程碑（如 M2-1、M3-2）的完整流程：读交接、拆任务、派成员、测试、审查、验收、提交、写交接。
-argument-hint: "[M2-1|M2-2|…|M4-4]"
+description: 负责人推进一个小里程碑（如 V1.1-2、V1.2-1）的完整流程：读交接、拆任务、派成员、测试、按分级审查、验收、提交、写交接。
+argument-hint: "[V1.1-2|V1.1-3|…|V1.3-3]"
 disable-model-invocation: true
 ---
 # 推进小里程碑 $ARGUMENTS
@@ -10,11 +10,11 @@ disable-model-invocation: true
 
 ## 0. 省额度规则（全程遵守）
 - 默认用子智能体方式；只有同时有 2 个以上开发任务能并行时才用团队方式。
-- 只读需要的：先读 docs/HANDOFF.md 和 docs/STATUS.md 里 $ARGUMENTS 那一行与“M2 前置”等相关段落；其他文档按需搜索对应章节，不整份通读，不把长文件内容贴进对话。
+- 只读需要的：先读 docs/HANDOFF.md 和 docs/STATUS.md 里 $ARGUMENTS 那一行与「遗留小项」；其他文档按需搜索对应章节，不整份通读，不把长文件内容贴进对话。
 - 派活提示写短：任务、要读的文档章节号、可写目录、验收命令、交接格式。不复述规范全文，成员会自己读 CLAUDE.md。
 - 成员把细节写进文件（reports/、reviews/），回给你的只要交接格式那五项。
-- 测试与复审只针对本轮改动：qa 只跑受影响的用例再跑一次全量，审查员复审时只看上一轮问题和本轮 git diff。
-- 返工最多两轮；第二轮还不过，停下来向用户说明，不硬磨。
+- 测试与复审只针对本轮改动：qa 只跑本轮新增与受影响的用例，不跑全量（全量 E2E 只在收尾由你跑一次）；复审只核对阻塞项的修复 diff。
+- 只有阻塞问题返工，最多一轮；一轮后还不过，停下来向用户说明，不硬磨。中/低问题写进 STATUS.md「遗留小项」。
 
 ## 1. 对齐
 - 上一个小里程碑在 STATUS.md 里不是“完成”就停下来告诉用户。
@@ -26,14 +26,17 @@ disable-model-invocation: true
 ## 3. 开发
 - 只派表里列的成员。前端在后端交付前用内存实现开发。你等成员交付，不替成员写代码。
 
-## 4. 验证
-- qa-engineer 跑测试、写或追加 reports/test-日期.md。
-- 有界面改动派 design-reviewer，有数据/站点/隐私改动派 code-reviewer，报告写 reviews/。
-- 需修改：按目录退回对应成员，修完只复测、复审相关项。
+## 4. 验证（按 CLAUDE.md「测试与审查分级」）
+- 先判定本轮档位（轻 / 常规 / 高风险），写在 STATUS.md 任务表里。
+- 轻：不派 qa 与审查员，你看 diff 并跑四道。
+- 常规：qa 补契约单测 + 1–2 条主流程 E2E；只改界面派 design-reviewer，只改数据派 code-reviewer，二选一。
+- 高风险（位置、凭证、私信与拉黑、并发事务、部署）：code-reviewer 必审，界面改动大时并行派 design-reviewer。
+- 报告写短：reports/test-<里程碑>.md 一页以内；reviews/ 只列问题与改法。
+- 阻塞问题按目录退回对应成员修一轮，修完只复测、复审相关项。
 
 ## 5. 收尾（每次会话都必须做，额度快用完时优先做这一步）
 - 亲自跑 `pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`。
 - 更新 STATUS.md（任务与小里程碑状态）、DECISIONS.md（本轮决策）。
 - 重写 docs/HANDOFF.md：当前位置、已完成、未完成与卡点、下一步按顺序、未决事项。没做完也要写清楚停在哪。
 - `git add -A && git commit -m "$ARGUMENTS：<一句话>"`（没做完写“$ARGUMENTS 进行中：<停在哪>”）。不 push。
-- 向用户汇报：完成了什么（如何打开本地预览）｜验收结果｜待用户决定｜下一个小里程碑。
+- 向用户汇报：按 CLAUDE.md 负责人职责第 5 条五项（含两个工具的新对话提示词）。
