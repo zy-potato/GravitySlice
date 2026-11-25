@@ -29,8 +29,8 @@
 ## 未完成与提醒
 
 - 本地提交均未 `git push`，**也没有任何远程备份**；是否建私有远程仓库与推送由用户决定（禁止擅自 `git push`）。
-- 本轮已同步应用工作区中的 E2E 三档分级配置（`package.json` / `playwright.config.ts` / `CLAUDE.md` / `AGENTS.md` / `docs/COLLABORATION.md`：`test:e2e:local` / `test:e2e:smoke` / `test:e2e:site` / `test:e2e`），下轮小里程碑常态收尾按三档执行即可大幅缩短 E2E 耗时。
-- 待用户后续决策：实时网关 / 视频 Worker 是否拆 C++/Go（`V1.2-5` 前）、内测托管用香港云服务器还是宿舍 Ubuntu + 中转（`V1.3-1` 前）。
+- 本轮已同步应用工作区中的 E2E 三档分级配置（`package.json` / `playwright.config.ts` / `CLAUDE.md` / `AGENTS.md` / `docs/COLLABORATION.md`：`test:e2e:local` / `test:e2e:smoke` / `test:e2e:site` / `test:e2e`），下轮小里程碑常态收尾按三档执行即可，**完整全量仅在 `V1.1-7`、`V1.2`、`V1.3` 大版本封版或改动 `sites/` 时运行**。
+- 2026-11-25 已拍板架构决策：`V1.2-5` 实时网关与 `V1.2-6` 视频 Worker 采用 **C++20** 独立微服务（禁服务器上编译、视频单并发）；`V1.3-1` 内测采用 **香港 2C2G 云服务器月付过渡**（保障域名可信 HTTPS 直连 + 云对象存储，待备案就绪零改写迁回阿里云大陆；详见 `docs/ARCHITECTURE.md §5 & §6`）。目前无待决阻塞项（付费采购域名/服务器前仍按红线再逐项确认）。
 
 ## 工程与测试长青约定（避免踩坑）
 
