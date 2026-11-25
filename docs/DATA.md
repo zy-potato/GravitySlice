@@ -2791,3 +2791,73 @@ export interface UserSearchPage {
 - **「我的 → 找人」（`FindBySliceId`）**：升级为「按昵称或引力号找人」：匹配 `/^(XL|GS)\d{8}$/i` 仍精确跳 `/u/<大写>`；否则调 `data.searchUsers` 在卡片内展示匹配列表并支持分页加载与直达 `/u/:sliceId`。
 - **个人主页与关注列表隐藏态**：他人开启隐藏时，`UserProfilePage` 保留三项计数数字但不可点击并提示「对方已隐藏关注和粉丝列表」；`FollowListPage` 展示中性空态「对方已隐藏关注和粉丝列表」。
 - **拉黑文案**：`local` 模式下 `SafetySheet` 更新为「后续可在『我的 → 隐私与安全』中解除」；`site` 模式维持「目前不能撤销」。同步收口 `reviews/code-v1.1-3.md` L-1~L-3 与 `reviews/design-v1.1-3.md` M-1 / L-1~L-4。
+
+## 37. V1.1-5 搜索契约：广场帖子搜索、统一搜索页、附近信号档内筛选与本机搜索历史（2026-11-25，负责人）
+
+> 范围：`local` 内存实现新增 `searchPosts`；统一搜索页 `/search`（综合 / 帖子 / 用户，用户栏复用 §36 `searchUsers`）；附近页在**当前已返回列表内**按关键词筛选；本机搜索历史；`V1.1-3` / `V1.1-4` 遗留收口。`site.ts` 只做空结果降级。
+> **不做**：全城或全网信号搜索、新增任何信号查询接口；服务端全文索引与中文分词（`V1.2-4`）；热搜、联想词、搜索推荐；搜评论；自由 `#标签` 字段（补选话题放 `V1.1-6`）；按性别 / 年龄筛人。
+
+### 37.1 常量与类型（`src/data/store.ts` 定义，经 `src/data/index.ts` 导出）
+
+```ts
+export const POST_SEARCH_QUERY_MAX = 20      // 与 USER_SEARCH_QUERY_MAX 一致，按码点计
+export const POST_SEARCH_TERMS_MAX = 5       // 空格分出的关键词最多取前 5 个（去重后），其余忽略
+export const POST_SEARCH_PAGE_SIZE = 20
+export const POST_SEARCH_LIMIT_MAX = 50
+export const POST_SEARCH_MINUTE_LIMIT = 20   // 与用户搜索分开计数
+export const POST_SEARCH_WINDOW_MS = 60_000
+
+export type PostSearchSort = 'relevance' | 'latest'
+
+export interface PostSearchOptions extends PageOptions {
+  /** 只看某个切片（「话题」= 现有切片）；null / 缺省 = 全部 */
+  slice?: SliceKey | null
+  /** 缺省 'relevance' */
+  sort?: PostSearchSort
+}
+
+export interface PostSearchPage {
+  items: PostView[]
+  nextCursor: string | null
+}
+```
+
+- **平台无关的文本工具**（`src/lib/searchText.ts`，零 DOM，`searchPosts` 与附近页筛选共用同一口径）：
+  - `normalizeSearchQuery(raw: string): string`：去掉 `STRIPPED_CHARS`（零宽、方向控制等不可见字符；可从 `store.ts` 移到 `src/lib` 共用，行为不变）→ 连续空白压成一个空格 → 去首尾空白。
+  - `searchTerms(normalized: string): string[]`：按空格切分 → `toLowerCase()` → 去重 → 取前 `POST_SEARCH_TERMS_MAX` 个。
+  - `matchesAllTerms(haystack: string, terms: string[]): boolean`：`haystack` 同样去 `STRIPPED_CHARS` 并 `toLowerCase()` 后，**每个**词都是子串才算命中（AND）；`terms` 为空返回 `true`。
+- **红线编译守卫**：`PostSearchPage`、`PostSearchOptions` 加入 `ViewsContainNoCoordinates` 与 `ViewsContainNoRawCredentials`。
+
+### 37.2 函数契约（同步进 `DataStore` / `DataApi` / `createLocalApi` / `src/data/index.ts` / `withDemoPartner` / `site.ts`，总方法数 77 → 78）
+
+| 函数 | 行为与权限 | 典型错误 |
+| --- | --- | --- |
+| `searchPosts(viewerId, query, options?)` | ① 校验 `requirePostVisitor(viewerId)`。② `query` 非字符串、`normalizeSearchQuery` 后为空或判空（`bareText`）为空 → `invalid_input`（`请输入关键词`）；超过 `POST_SEARCH_QUERY_MAX` → `invalid_input`（`搜索词最多 20 字`）；`options.slice` 不是合法切片也不是 null、`options.sort` 不是两值之一 → `invalid_input`（`无效的搜索条件`）。③ **游标绑定查询**：游标为不透明串，内含规范化查询键（小写化的词序列 + slice + sort）与排序位置；解析失败或与本次查询键不符 → `invalid_input`（`搜索条件已变化，请重新搜索`）。④ **频控**：只有**首页**（`cursor` 缺省或 null）扣次，60 秒滚动窗口每 `viewerId` 最多 `POST_SEARCH_MINUTE_LIMIT` 次，独立的 `postSearchRateEvents` 桶，超限 → `rate_limited`（`搜索太频繁了，稍后再试`）；校验失败不扣次。⑤ **候选集**：全部城市、不分「发现 / 同城 / 关注」；先过 `canSeePost(post, viewerId)`（本人恒可见；任一方向拉黑、本人举报过、达到自动隐藏举报数均不可见），再排除作者账号状态不是 `guest` / `active` 的帖子（注销冷静期、已删；**作者是本人时不排除**）；有 `slice` 时只留同切片。⑥ **匹配**：`haystack = (title ?? '') + '\n' + text`，`matchesAllTerms` 命中才入选。⑦ **排序**：`relevance` 先按档位——0 = 所有词都在标题里命中，1 = 至少一个词在标题里命中，2 = 只在正文命中——同档 `createdAt DESC, id ASC`；`latest` 直接 `createdAt DESC, id ASC`。⑧ 分页默认 `POST_SEARCH_PAGE_SIZE`，上限 `POST_SEARCH_LIMIT_MAX`；返回 `postView(post, viewerId)`（演示帖照常返回，`isDemo: true`）。⑨ 无副作用：不发通知、不改可见性、不记录或打印搜索词 | `unauthorized`、`invalid_input`、`rate_limited` |
+
+- **生命周期**：`mergeGuestIntoAccount` 合并后删除 `guestId` 的 `postSearchRateEvents`；`purgeDeletedAccount` 与 `prune` 同步删除。频控只在内存，不落盘。
+- **`site.ts` 降级**：`searchPosts` 返回 `{ items: [], nextCursor: null }`，绝不读写 `localStorage`。
+- **`withDemoPartner`**：直接透传。
+
+### 37.3 附近信号档内筛选（frontend，不新增数据接口）
+
+- 只对附近页**当前这一次查询已返回**的 `NearbySignal[]` 做前端过滤：用 `normalizeSearchQuery` + `searchTerms` + `matchesAllTerms` 匹配信号的 `note`；**不**改变原点、半径或切片，**不**发起新查询，**不**新增任何数据接口。
+- 现有四档（500m / 2km / 5km / 同城 50km）都可用：只是在已经能看到的结果里再筛，不会多暴露任何信息。
+- 轮询刷新后对新列表重新套用同一筛选词；换切片 / 半径时保留筛选词并对新结果重新过滤；离开页面即丢弃。
+- 筛选词**只存在组件状态里**：不写搜索历史、不写 `localStorage` / IndexedDB / URL。
+- 无匹配时显示中性空态（例如「当前范围内没有匹配的信号」+「清除筛选」）。
+
+### 37.4 统一搜索页与本机搜索历史（frontend）
+
+- **入口与路由**：广场顶栏放大镜（`plaza-search-entry`）→ `/search?q=<词>&tab=all|posts|users`（缺省 `all`）。「我的 → 找人」保持 §36.4 不变，不写搜索历史。
+- **触发时机**：只在提交时搜索（回车或「搜索」按钮），**不随输入逐字发请求**；切换 tab、切片、排序或「加载更多」才发后续请求。
+- **三栏**：
+  - 「综合」：用户前 3 条（有更多时显示「查看全部用户」跳到「用户」栏）+ 帖子首页。一次提交会各扣一次帖子和用户的频控。
+  - 「帖子」：切片胶囊筛选 + 「相关 / 最新」切换 + 加载更多；结果卡片里的演示帖保持「演示」标记。
+  - 「用户」：复用 `searchUsers` 结果样式与分页。
+- **错误态**：`invalid_input` 在输入框下方内联提示；`rate_limited` 显示「搜索太频繁了，稍后再试」且保留已有结果；`site` 模式空结果显示中性空态。
+- **搜索历史**（`src/app/storage.ts`）：
+  - 键 `gs.searchHistory.<visitorId>`，按账号隔离，同机切换账号互相看不到；值为 JSON 数组 `{ q: string; at: string }[]`（`at` 为 ISO 时间），最新在前，最多 10 条。
+  - 只记 `/search` 页**首页成功返回**的规范化搜索词（校验失败、`rate_limited` 不记）；不区分大小写去重并移到最前。
+  - 只存搜索词与时间：**不存坐标、切片 tab 状态、结果或任何凭证**；附近页筛选词与「找人」不写入。
+  - 输入框为空时展示历史：点一条直接重新搜索；支持单条删除与「清空」（不弹二次确认）。
+  - `clearVisitorArtifacts(visitorId)`（含注销）一并清理；游客登录已有账号时**不**合并游客的历史（直接丢弃）；读到损坏数据按空处理并覆盖。
