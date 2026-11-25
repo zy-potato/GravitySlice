@@ -10,7 +10,7 @@ import { isAvatarSeed, isVisitorId, isVisitorKey, newAvatarSeed, newId, newVisit
 describe('createLocalApi', () => {
   const T0 = Date.UTC(2026, 10, 9, 4, 0, 0)
 
-  it('对象上没有 seed / prune，其余 61 个方法都在', () => {
+  it('对象上没有 seed / prune，其余 72 个方法都在', () => {
     const api = createLocalApi(createMemoryStore({ now: () => T0 })) as unknown as Record<string, unknown>
     expect('seed' in api).toBe(false)
     expect('prune' in api).toBe(false)
@@ -29,7 +29,9 @@ describe('createLocalApi', () => {
         'requestAccountDeletion', 'cancelAccountDeletion',
         'getUserProfile', 'listUserPosts', 'followUser', 'unfollowUser',
         'listFollows', 'getSocialCounts', 'getSocialRelations',
-      'listNotifications', 'getNotificationUnread', 'markNotificationsRead', 'getNotificationSettings', 'setNotificationSettings', 'getCommentContext',
+        'listNotifications', 'getNotificationUnread', 'markNotificationsRead', 'getNotificationSettings', 'setNotificationSettings', 'getCommentContext',
+        'getDirectPeerState', 'listDirectConversations', 'getDirectConversation', 'listDirectMessages', 'sendDirectMessage',
+        'markDirectConversationRead', 'ignoreDirectRequest', 'deleteDirectConversation', 'getDmUnread', 'getDmRequestPolicy', 'setDmRequestPolicy',
       ].sort(),
     )
     for (const fn of Object.values(api)) expect(typeof fn).toBe('function')
@@ -83,6 +85,8 @@ describe('createLocalApi', () => {
       'getUserProfile', 'listUserPosts', 'followUser', 'unfollowUser',
       'listFollows', 'getSocialCounts', 'getSocialRelations',
       'listNotifications', 'getNotificationUnread', 'markNotificationsRead', 'getNotificationSettings', 'setNotificationSettings', 'getCommentContext',
+      'getDirectPeerState', 'listDirectConversations', 'getDirectConversation', 'listDirectMessages', 'sendDirectMessage',
+      'markDirectConversationRead', 'ignoreDirectRequest', 'deleteDirectConversation', 'getDmUnread', 'getDmRequestPolicy', 'setDmRequestPolicy',
     ] as const
     for (const name of names) {
       const spy = vi.spyOn(store, name as 'getVisitor').mockReturnValue(`ret-${name}` as never)

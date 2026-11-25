@@ -112,8 +112,9 @@ function CommentRow({
       data-moment={lit || undefined}
       data-target={highlight || undefined}
       className={cx(
-        // 左右各让出 8：键盘焦点的内描边不贴着头像与行尾「更多」，内容位置不变
-        'focus-ring-inset -mx-2 flex rounded-card px-2 outline-none',
+        // 左右各让出 8：键盘焦点的内描边不贴着头像与行尾「更多」，内容位置不变；目标行高亮时不外溢（design L-4）
+        highlight ? 'mx-0 px-2' : '-mx-2 px-2',
+        'focus-ring-inset flex rounded-card outline-none',
         'transition-[background-color] ease-soft',
         lit ? 'bg-subtle duration-enter' : 'duration-exit',
         fresh && 'state-in',

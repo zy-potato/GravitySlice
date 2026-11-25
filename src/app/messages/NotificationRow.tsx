@@ -104,7 +104,7 @@ function AvatarSlot({ item }: { item: NotificationView }) {
             seed={second.avatarSeed}
             avatarUrl={second.avatarUrl}
             size={32}
-            className="absolute top-0 right-0"
+            className="absolute top-0 right-0 opacity-70"
           />
           <span className="absolute bottom-0 left-0 flex rounded-full ring-2 ring-surface">
             <VisitorAvatar seed={first.avatarSeed} avatarUrl={first.avatarUrl} size={32} />
@@ -117,20 +117,29 @@ function AvatarSlot({ item }: { item: NotificationView }) {
   )
 }
 
-/** 右侧帖子缩略图（44×44）：首图 / 视频封面，纯文字帖是纸色方块 + 文字图标（与广场文字封面同一底色） */
+/** 右侧帖子缩略图（44×44）：首图 / 视频封面，纯文字帖展示正文前 4 字替代通用图标（design M-1） */
 function PostThumb({ item }: { item: NotificationView }) {
   const post = item.post
   if (!post) return null
+  const snippet = [...post.excerpt.trim()].slice(0, 4).join('')
   return (
     <span
       aria-hidden
       data-testid="notification-thumb"
       className={cx(
         'flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-card',
-        post.cover ? 'bg-subtle' : 'bg-paper text-text-secondary',
+        post.cover ? 'bg-subtle' : snippet ? 'bg-paper text-text' : 'bg-paper text-text-secondary',
       )}
     >
-      {post.cover ? <PostPicture image={post.cover} alt="" /> : <TextIcon size={18} strokeWidth={1.5} />}
+      {post.cover ? (
+        <PostPicture image={post.cover} alt="" />
+      ) : snippet ? (
+        <span className="px-1 text-center text-xs leading-4 font-medium text-text line-clamp-2 break-all">
+          {snippet}
+        </span>
+      ) : (
+        <TextIcon size={18} strokeWidth={1.5} />
+      )}
     </span>
   )
 }
@@ -413,7 +422,7 @@ function QuickReply({
           className={cx(
             'focus-ring h-11 min-w-0 flex-1 rounded-card bg-subtle px-3 text-base outline-none placeholder:text-text-secondary',
             'transition-[box-shadow] duration-micro',
-            error && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
+            error && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-line-strong!',
           )}
         />
         <Button

@@ -46,6 +46,7 @@ import {
 import { hasResponders, revealResponders } from '@/app/shell/reveal'
 import type { PostSource } from '@/app/shell/postSignal'
 import { ShellContext, type ShellValue } from '@/app/shell/ShellContext'
+import { useDmUnread } from '@/app/shell/useDmUnread'
 import { useJoinWatch } from '@/app/shell/useJoinWatch'
 import { useMeetRooms } from '@/app/shell/useMeetRooms'
 import { useMySignals } from '@/app/shell/useMySignals'
@@ -181,6 +182,12 @@ export function AppRoot() {
     refresh: refreshNotificationUnread,
     apply: applyNotificationUnread,
   } = useNotificationUnread(visitorId, location.origin?.point ?? null)
+  const {
+    unread: dmUnread,
+    ready: dmUnreadReady,
+    refresh: refreshDmUnread,
+    apply: applyDmUnread,
+  } = useDmUnread(visitorId)
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const pathnameRef = useRef(pathname)
@@ -298,6 +305,8 @@ export function AppRoot() {
       if (result.account.id === visitorId) {
         void refreshMySignals()
         void refreshMeetRooms()
+        void refreshNotificationUnread()
+        void refreshDmUnread()
       }
       if (result.restoredFromDeletion) {
         toast.success('欢迎回来，已为你自动撤销注销申请', { id: 'account-authenticated' })
@@ -307,7 +316,7 @@ export function AppRoot() {
         toast.success(`已登录：${result.account.name}`, { id: 'account-authenticated' })
       }
     },
-    [visitorId, refreshMySignals, refreshMeetRooms],
+    [visitorId, refreshMySignals, refreshMeetRooms, refreshNotificationUnread, refreshDmUnread],
   )
 
   const logoutAccount = useCallback(() => {
@@ -375,6 +384,10 @@ export function AppRoot() {
             notificationUnread,
             refreshNotificationUnread,
             applyNotificationUnread,
+            dmUnread,
+            dmUnreadReady,
+            refreshDmUnread,
+            applyDmUnread,
           }
         : null,
     [
@@ -415,6 +428,10 @@ export function AppRoot() {
       notificationUnread,
       refreshNotificationUnread,
       applyNotificationUnread,
+      dmUnread,
+      dmUnreadReady,
+      refreshDmUnread,
+      applyDmUnread,
     ],
   )
 

@@ -6,6 +6,7 @@ import {
   type SliceKey,
   type StoredAccountRecord,
   type StoredComments,
+  type StoredDmState,
   type StoredFollowRecord,
   type StoredLocalSession,
   type StoredNotificationState,
@@ -45,6 +46,8 @@ const KEYS = {
   profile: 'gs.profile',
   accounts: 'gs.accounts',
   follows: 'gs.follows',
+  /** 本机文字私信与请求策略（仅 local / fallback 模式读写，DATA §35.5） */
+  dm: 'gs.dm',
   origin: 'gs.origin',
   radius: 'gs.radius',
   recentPlaces: 'gs.recentPlaces',
@@ -350,6 +353,23 @@ export const storage = {
   /** 存不下时静默失败：只是刷新后通知不保留 */
   setNotifications(recipientId: string, state: StoredNotificationState) {
     write(KEYS.notificationsPrefix + recipientId, state)
+  },
+
+  /**
+   * 本机文字私信与请求策略（DATA §35.5）：全局键 gs.dm，仅 local / fallback 模式读写。
+   * 只看外层是不是对象，逐条校验交给 restoreLocalDirectMessages。
+   */
+  getDm(): StoredDmState | null {
+    const value = read(KEYS.dm)
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+    return value as StoredDmState
+  },
+  setDm(state: StoredDmState) {
+    if (state.conversations.length === 0 && Object.keys(state.policies).length === 0) {
+      remove(KEYS.dm)
+      return
+    }
+    write(KEYS.dm, state)
   },
 
   /** 清理单个访客在本机的附表缓存（游客合并登录或账号彻底注销后调用，DATA §32.5） */

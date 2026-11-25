@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { AccountView, AuthenticateResult, NotificationUnread, RadiusMeters, SignalView, SliceKey } from '@/data'
+import type { AccountView, AuthenticateResult, DmUnread, NotificationUnread, RadiusMeters, SignalView, SliceKey } from '@/data'
 import type { useOrigin } from '@/app/nearby/useOrigin'
 import type { Me } from '@/app/shell/identity'
 import type { WatchedSignal } from '@/app/shell/useJoinWatch'
@@ -86,6 +86,14 @@ export interface ShellValue {
   refreshNotificationUnread: () => Promise<void>
   /** 就地应用 markNotificationsRead 等返回的最新未读数（并去抖落盘本机通知） */
   applyNotificationUnread: (unread: NotificationUnread) => void
+  /** 私信未读数（DATA §35.5）：normal 计入主导航红点，requests 仅在消息请求入口展示 */
+  dmUnread: DmUnread
+  /** 当前 visitorId 的私信未读数是否至少完成过一次读取 */
+  dmUnreadReady: boolean
+  /** 立即重拉私信未读数 */
+  refreshDmUnread: () => Promise<void>
+  /** 就地应用 markDirectConversationRead 等返回的最新私信未读数 */
+  applyDmUnread: (unread: DmUnread) => void
 }
 
 /** 附近页置顶「我发起的」卡片的标题 id：发出成功、抽屉关闭后焦点交给它 */

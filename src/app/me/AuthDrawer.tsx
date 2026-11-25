@@ -42,6 +42,8 @@ export interface AuthDrawerProps {
   /** 管理员在「预留靓号分配」中选定的待用预留引力号 */
   reservedSliceId?: string | null
   onClearReservedSliceId?: () => void
+  /** 可选：附在抽屉说明前的场景提示（如「升级正式账号后才能发私信。」） */
+  descriptionHint?: string
   /** upgrade / bind / rebind / unbind 成功回调 */
   onAccountUpdated?: (account: AccountView) => void
   /** login（welcome 或 guest）成功回调 */
@@ -79,6 +81,7 @@ export function AuthDrawer({
   initialAgeConfirmed = false,
   reservedSliceId = null,
   onClearReservedSliceId,
+  descriptionHint,
   onAccountUpdated,
   onAuthenticated,
 }: AuthDrawerProps) {
@@ -548,7 +551,7 @@ export function AuthDrawer({
                 </h2>
               </Drawer.Title>
               <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty tnum">
-                {description}
+                {descriptionHint ? `${descriptionHint}${description}` : description}
               </Drawer.Description>
             </div>
           </header>

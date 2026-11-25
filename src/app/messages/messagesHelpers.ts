@@ -31,3 +31,13 @@ export function notificationHref(item: NotificationView): string | null {
   }
   return postPath(item.post.id)
 }
+
+/** 私信对话页地址（DATA §35.5） */
+export function dmPath(conversationId: string): string {
+  return `/dm/${encodeURIComponent(conversationId)}`
+}
+
+/** 按对方访客 id 直达私信对话页地址 */
+export function dmPeerPath(targetId: string): string {
+  return `/dm/peer/${encodeURIComponent(targetId)}`
+}

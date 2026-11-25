@@ -8,12 +8,13 @@ import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { useReturnFocus } from '@/components/useReturnFocus'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
-/** 举报理由：固定几项，不做自由输入（DATA §18.10）。举报信号多一项「虚假信号」，帖子与评论多一项「广告或引流」（§25.3、§26.3） */
+/** 举报理由：固定几项，不做自由输入（DATA §18.10）。举报信号多一项「虚假信号」，帖子、评论与私信多一项「广告或引流」（§25.3、§26.3、§35.3） */
 const REASONS: Record<SafetySubject['kind'], readonly string[]> = {
   signal: ['虚假信号', '骚扰或不友善', '不当内容', '其他'],
   visitor: ['骚扰或不友善', '不当内容', '其他'],
   post: ['不当内容', '骚扰或不友善', '广告或引流', '其他'],
   comment: ['骚扰或不友善', '不当内容', '广告或引流', '其他'],
+  dm_message: ['骚扰或不友善', '不当内容', '广告或引流', '其他'],
 }
 
 /** 菜单里「举报」一行的说明 */
@@ -22,15 +23,17 @@ const REPORT_DETAIL: Record<SafetySubject['kind'], string> = {
   visitor: '说话不友善，或者发了不当内容',
   post: '内容不当、骚扰，或者是广告',
   comment: '说话不友善、内容不当，或者是广告',
+  dm_message: '说话不友善、内容不当，或者是广告',
 }
 
 export interface SafetySubject {
   /**
-   * signal：从信号行打开，举报这条信号、拉黑发起人；visitor：从接头房间打开，举报与拉黑对方；
-   * post：从帖子详情打开，举报这篇帖子、拉黑作者（DATA §25.3）；comment：从评论的「更多」打开，举报这条评论、拉黑评论的人（§26.3）
+   * signal：从信号行打开，举报这条信号、拉黑发起人；visitor：从接头房间/个人主页打开，举报与拉黑对方；
+   * post：从帖子详情打开，举报这篇帖子、拉黑作者（DATA §25.3）；comment：从评论的「更多」打开，举报这条评论、拉黑评论的人（§26.3）；
+   * dm_message：从私信对话打开，举报对方消息、拉黑对方（DATA §35.3）
    */
-  kind: 'signal' | 'visitor' | 'post' | 'comment'
-  /** 对方（信号的发起人 / 房间里的对方 / 帖子的作者） */
+  kind: 'signal' | 'visitor' | 'post' | 'comment' | 'dm_message'
+  /** 对方（信号的发起人 / 房间里的对方 / 帖子的作者 / 私信发送人） */
   name: string
   avatarSeed: string
   avatarUrl?: string | null
@@ -39,34 +42,49 @@ export interface SafetySubject {
   sliceName?: string
   /** kind = visitor 时的菜单第二行副标题（缺省「接头的对方」） */
   subtitle?: string
-  /** kind = signal 时信号的那句话、kind = post 时帖子的标题或首行、kind = comment 时评论的前几个字：菜单标题用它，认得出是哪一条 */
+  /** kind = signal 时信号的那句话、kind = post 时帖子的标题或首行、kind = comment / dm_message 时前几个字：菜单标题用它，认得出是哪一条 */
   message?: string
 }
+
+export type SafetyView = 'menu' | 'report' | 'block' | 'delete'
 
 export interface SafetySheetProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   subject: SafetySubject | null
+  /** 打开时默认进入的子视图（缺省为菜单） */
+  initialView?: SafetyView
   /** 提交举报：成功返回 true（抽屉随即关闭），失败已由调用方提示 */
   onReport: (reason: string) => Promise<boolean>
   /** 确定拉黑：同上 */
   onBlock: () => Promise<boolean>
-  /** 关闭时触发按钮已不在页面上（拉黑后那一行被移除）：焦点交给这里给的元素，不掉回 body */
+  /** 可选：删除对话（仅私信对话「更多」使用），提供时在菜单显示「删除会话」及二次确认 */
+  onDeleteConversation?: () => Promise<boolean>
+  /** 关闭时触发按钮已不在页面上（拉黑或删除会话后）：焦点交给这里给的元素，不掉回 body */
   returnFallback?: () => HTMLElement | null
 }
 
-type View = 'menu' | 'report' | 'block'
+type View = SafetyView
 
 /**
  * 举报与拉黑（DATA §18.10，DESIGN §8 `SafetySheet`）：低频的安全功能，只用中性色，危险色只在「拉黑」字样与「确定拉黑」上。
  * 一个底部抽屉三屏：菜单（举报 / 拉黑）→ 举报理由（点一项即提交）→ 拉黑确认（写清后果，含「目前不能撤销」）。
  * 换屏时焦点交给新一屏的标题；每次打开都从菜单开始。
  */
-export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, returnFallback }: SafetySheetProps) {
+export function SafetySheet({
+  open,
+  onOpenChange,
+  subject,
+  initialView = 'menu',
+  onReport,
+  onBlock,
+  onDeleteConversation,
+  returnFallback,
+}: SafetySheetProps) {
   const returnFocus = useReturnFocus(open, returnFallback)
-  // 拉黑成功：触发按钮所在的那一行马上（或稍后，等列表重取）就没了，关闭时焦点直接交给兜底目标
-  const blocked = useRef(false)
-  const [view, setView] = useState<View>('menu')
+  // 拉黑或删除会话成功：触发按钮所在的那一行或页面已不在，关闭时焦点直接交给兜底目标
+  const goneAfterClose = useRef(false)
+  const [view, setView] = useState<View>(initialView)
   const [busy, setBusy] = useState<string | null>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const moved = useRef(false)
@@ -74,12 +92,12 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
   if (open !== wasOpen) {
     setWasOpen(open)
     if (open) {
-      setView('menu')
+      setView(initialView)
       setBusy(null)
     }
   }
   useEffect(() => {
-    if (open) blocked.current = false
+    if (open) goneAfterClose.current = false
   }, [open])
 
   useEffect(() => {
@@ -99,7 +117,7 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
     const ok = await action()
     setBusy(null)
     if (!ok) return
-    if (key === 'block') blocked.current = true
+    if (key === 'block' || key === 'delete') goneAfterClose.current = true
     onOpenChange(false)
   }
 
@@ -108,6 +126,7 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
   const isSignal = kind === 'signal'
   const isPost = kind === 'post'
   const isComment = kind === 'comment'
+  const isDmMessage = kind === 'dm_message'
   const quoted = subject?.message ? `「${subject.message}」` : null
   const title =
     view === 'menu'
@@ -117,7 +136,9 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
           ? (quoted ?? `${name}的帖子`)
           : isComment
             ? (quoted ?? `${name}的评论`)
-            : name
+            : isDmMessage
+              ? (quoted ?? `${name}的私信`)
+              : name
       : view === 'report'
         ? isSignal
           ? '举报这条信号'
@@ -125,33 +146,45 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
             ? '举报这篇帖子'
             : isComment
               ? '举报这条评论'
-              : `举报${name}`
-        : `拉黑${name}？`
+              : isDmMessage
+                ? '举报这条私信'
+                : `举报${name}`
+        : view === 'delete'
+          ? `删除与${name}的私信？`
+          : `拉黑${name}？`
+
+  const backFromSubView = () => {
+    if (initialView !== 'menu' && view === initialView) {
+      onOpenChange(false)
+      return
+    }
+    go('menu')
+  }
 
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
-          onCloseAutoFocus={(event) => returnFocus(event, { preferFallback: blocked.current })}
+          onCloseAutoFocus={(event) => returnFocus(event, { preferFallback: goneAfterClose.current })}
           data-testid="safety-sheet"
           data-view={view}
           className={cx(SHEET_POSITION, SHEET_SURFACE)}
         >
           <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
           <header className="flex shrink-0 items-start gap-2 px-4 pt-3 pb-3">
-            {view === 'menu' ? null : (
+            {view === 'menu' || (initialView !== 'menu' && view === initialView) ? null : (
               <button
                 type="button"
                 aria-label="返回"
                 disabled={busy !== null}
-                onClick={() => go('menu')}
+                onClick={backFromSubView}
                 className="focus-ring -ml-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card transition-[transform] duration-press ease-soft active:scale-[0.97] disabled:opacity-40"
               >
                 <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
               </button>
             )}
-            <div className={cx('min-w-0 flex-1', view !== 'menu' && 'pt-2.5')}>
+            <div className={cx('min-w-0 flex-1', view !== 'menu' && initialView === 'menu' && 'pt-2.5')}>
               <Drawer.Title asChild>
                 <h2 ref={titleRef} tabIndex={-1} className="text-base font-semibold break-words outline-none">
                   {title}
@@ -168,7 +201,9 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
                           ? `作者 ${name}`
                           : isComment
                             ? `评论的人 ${name}`
-                            : (subject.subtitle ?? '接头的对方')}
+                            : isDmMessage
+                              ? `发送人 ${name}`
+                              : (subject.subtitle ?? '接头的对方')}
                     </span>
                     {isSignal && subject.sliceName ? (
                       <span className="shrink-0">
@@ -180,6 +215,8 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
                   </>
                 ) : view === 'report' ? (
                   <span className="text-pretty">选一个原因，点一下就提交。对方不会知道是谁举报的。</span>
+                ) : view === 'delete' ? (
+                  <span className="text-pretty">只清空你这边的私信记录，对方那边不变。若对方再发消息，对话会重新出现。</span>
                 ) : (
                   <span className="text-pretty">拉黑之后：</span>
                 )}
@@ -199,10 +236,20 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
                       onClick={() => go('report')}
                     />
                   </li>
+                  {onDeleteConversation ? (
+                    <li>
+                      <MenuRow
+                        testId="safety-delete-conversation"
+                        label="删除会话"
+                        detail="清空你这边的历史记录，对方不会收到通知"
+                        onClick={() => go('delete')}
+                      />
+                    </li>
+                  ) : null}
                   <li>
                     <MenuRow
                       testId="safety-block"
-                      label={isPost ? '拉黑作者' : isComment ? `拉黑${name}` : '拉黑'}
+                      label={isPost ? '拉黑作者' : isComment || isDmMessage ? `拉黑${name}` : '拉黑'}
                       danger
                       detail="互相看不到对方，目前不能撤销"
                       onClick={() => go('block')}
@@ -214,31 +261,54 @@ export function SafetySheet({ open, onOpenChange, subject, onReport, onBlock, re
                 </Button>
               </>
             ) : view === 'report' ? (
-              <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface" aria-label="举报原因">
-                {REASONS[kind].map((reason) => (
-                  <li key={reason}>
-                    <button
-                      type="button"
-                      data-testid="safety-reason"
-                      aria-disabled={busy !== null || undefined}
-                      onClick={() => void run(reason, () => onReport(reason))}
-                      className="focus-ring-inset flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm transition-[transform] duration-press ease-soft active:scale-[0.99] aria-disabled:cursor-default aria-disabled:active:scale-100"
-                    >
-                      <span className={cx('flex-1', busy !== null && busy !== reason && 'text-text-secondary')}>{reason}</span>
-                      {busy === reason ? <span className="shrink-0 text-xs text-text-secondary">正在提交…</span> : null}
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface" aria-label="举报原因">
+                  {REASONS[kind].map((reason) => (
+                    <li key={reason}>
+                      <button
+                        type="button"
+                        data-testid="safety-reason"
+                        aria-disabled={busy !== null || undefined}
+                        onClick={() => void run(reason, () => onReport(reason))}
+                        className="focus-ring-inset flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm transition-[transform] duration-press ease-soft active:scale-[0.99] aria-disabled:cursor-default aria-disabled:active:scale-100"
+                      >
+                        <span className={cx('flex-1', busy !== null && busy !== reason && 'text-text-secondary')}>{reason}</span>
+                        {busy === reason ? <span className="shrink-0 text-xs text-text-secondary">正在提交…</span> : null}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {initialView !== 'menu' ? (
+                  <Button variant="secondary" className="mt-3 w-full" disabled={busy !== null} onClick={() => onOpenChange(false)}>
+                    取消
+                  </Button>
+                ) : null}
+              </>
+            ) : view === 'delete' && onDeleteConversation ? (
+              <div className="flex justify-end gap-2 pt-1">
+                <Button variant="text" disabled={busy !== null} onClick={backFromSubView}>
+                  先不
+                </Button>
+                <Button
+                  variant="danger"
+                  className="px-6"
+                  disabled={busy !== null}
+                  data-testid="safety-delete-confirm"
+                  onClick={() => void run('delete', onDeleteConversation)}
+                >
+                  {busy === 'delete' ? '正在删除…' : '确定删除'}
+                </Button>
+              </div>
             ) : (
               <>
                 <ul className="flex flex-col gap-2 rounded-card bg-surface px-4 py-3 text-sm" data-testid="safety-block-effects">
                   <li>你们互相看不到对方的信号、帖子和接头房间</li>
                   <li>如果你们是搭子，会自动解除</li>
+                  {isDmMessage || onDeleteConversation ? <li>你们之间的私信记录会立即清除</li> : null}
                   <li className="font-medium">目前不能撤销</li>
                 </ul>
                 <div className="mt-3 flex justify-end gap-2">
-                  <Button variant="text" disabled={busy !== null} onClick={() => go('menu')}>
+                  <Button variant="text" disabled={busy !== null} onClick={backFromSubView}>
                     先不
                   </Button>
                   <Button

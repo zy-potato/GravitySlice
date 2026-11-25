@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { BellOff } from 'lucide-react'
+import { Bell, BellOff } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { clsx as cx } from 'clsx'
-import { data, type NotificationFilter, type NotificationSettings } from '@/data'
+import { data, type DmBox, type NotificationFilter, type NotificationSettings } from '@/data'
+import { DmListPanel } from '@/app/messages/DmListPanel'
 import { isNotificationFilter, isRoomReadOnly, mutedCount } from '@/app/messages/messagesHelpers'
 import { NotificationSettingsSheet } from '@/app/messages/NotificationSettingsSheet'
 import { NotificationsPanel, NotificationsSkeleton } from '@/app/messages/NotificationsPanel'
@@ -17,9 +18,10 @@ import { UnreadBadge } from '@/components/UnreadBadge'
 import { formatUnread } from '@/components/unread'
 import { useNow } from '@/components/useNow'
 
-type MessagesTab = 'notifications' | 'rooms'
+type MessagesTab = 'dm' | 'notifications' | 'rooms'
 
 const TABS: readonly { value: MessagesTab; label: string }[] = [
+  { value: 'dm', label: '私信' },
   { value: 'notifications', label: '互动通知' },
   { value: 'rooms', label: '接头房间' },
 ]
@@ -28,28 +30,39 @@ const tabId = (tab: MessagesTab) => `messages-tab-${tab}`
 const panelId = (tab: MessagesTab) => `messages-panel-${tab}`
 
 function tabOf(value: string | null): MessagesTab | null {
-  return value === 'notifications' || value === 'rooms' ? value : null
+  return value === 'dm' || value === 'notifications' || value === 'rooms' ? value : null
+}
+
+function boxOf(value: string | null): DmBox {
+  return value === 'requests' ? 'requests' : 'inbox'
 }
 
 /**
- * 「消息」`/messages`（DATA §34.7）：顶部分段「互动通知 | 接头房间」（`?tab=notifications|rooms`），
- * 互动通知下再分四个筛选（`&filter=comments|reactions|follows`，缺省全部）。
- * 没带 tab 时：有进行中（未只读）的接头房间就进「接头房间」，否则进「互动通知」；房间还没取到时先给骨架，
- * 定下来之后这次访问不再自己跳。切换用 replace，不在历史里留一串分段。
- * 标题行右侧「免打扰」只在互动通知下出现，打开四个开关的抽屉。
+ * 「消息」`/messages`（DATA §34.7、§35.5）：顶部分段「私信 | 互动通知 | 接头房间」（`?tab=dm|notifications|rooms`），
+ * 互动通知下分四个筛选（`&filter=comments|reactions|follows`），私信下支持收件箱与消息请求（`&box=requests`）。
+ * 无 `?tab` 时：有进行中（未只读）接头房间 → `rooms`；否则若 `dmUnread.normal > 0` → `dm`；否则 → `notifications`；
+ * 等待房间与私信未读首次定下之后本次访问不再自动跳。切换用 replace。
+ * 标题行右侧「免打扰」只在互动通知下出现，无开启项用 Bell、有开启项用 BellOff（design L-1）。
  */
 export function MessagesPage() {
-  const { visitorId, meetRooms, refreshMeetRooms, refreshNotificationUnread } = useShell()
+  const { visitorId, meetRooms, dmUnread, dmUnreadReady, refreshMeetRooms, refreshNotificationUnread } = useShell()
   const now = useNow()
   const [params, setParams] = useSearchParams()
   const paramTab = tabOf(params.get('tab'))
   const rawFilter = params.get('filter')
   const filter: NotificationFilter = isNotificationFilter(rawFilter) ? rawFilter : 'all'
+  const box: DmBox = boxOf(params.get('box'))
 
-  // 缺省分段只定一次（DATA §34.7）
+  // 缺省分段只定一次（DATA §35.5）
   const [autoTab, setAutoTab] = useState<MessagesTab | null>(null)
-  if (paramTab === null && autoTab === null && meetRooms.status !== 'loading') {
-    setAutoTab(roomsOf(meetRooms).some((room) => !isRoomReadOnly(room, now)) ? 'rooms' : 'notifications')
+  if (paramTab === null && autoTab === null && meetRooms.status !== 'loading' && dmUnreadReady) {
+    if (roomsOf(meetRooms).some((room) => !isRoomReadOnly(room, now))) {
+      setAutoTab('rooms')
+    } else if (dmUnread.normal > 0) {
+      setAutoTab('dm')
+    } else {
+      setAutoTab('notifications')
+    }
   }
   const tab = paramTab ?? autoTab
 
@@ -77,11 +90,19 @@ export function MessagesPage() {
   }, [visitorId, settingsOpen])
 
   function selectTab(next: MessagesTab) {
-    setParams(next === 'notifications' && filter !== 'all' ? { tab: next, filter } : { tab: next }, { replace: true })
+    if (next === 'notifications' && filter !== 'all') {
+      setParams({ tab: next, filter }, { replace: true })
+    } else {
+      setParams({ tab: next }, { replace: true })
+    }
   }
 
   function selectFilter(next: NotificationFilter) {
     setParams(next === 'all' ? { tab: 'notifications' } : { tab: 'notifications', filter: next }, { replace: true })
+  }
+
+  function selectBox(next: DmBox) {
+    setParams(next === 'requests' ? { tab: 'dm', box: 'requests' } : { tab: 'dm' }, { replace: true })
   }
 
   const muted = mutedCount(settings)
@@ -97,7 +118,7 @@ export function MessagesPage() {
             aria-haspopup="dialog"
             onClick={() => setSettingsOpen(true)}
           >
-            <BellOff size={18} strokeWidth={1.5} aria-hidden />
+            {muted > 0 ? <BellOff size={18} strokeWidth={1.5} aria-hidden /> : <Bell size={18} strokeWidth={1.5} aria-hidden />}
             {muted > 0 ? (
               <>
                 免打扰
@@ -118,7 +139,9 @@ export function MessagesPage() {
             <NotificationsSkeleton />
           ) : (
             <div id={panelId(tab)} role="tabpanel" aria-labelledby={tabId(tab)} data-testid={panelId(tab)}>
-              {tab === 'notifications' ? (
+              {tab === 'dm' ? (
+                <DmListPanel box={box} onBoxChange={selectBox} />
+              ) : tab === 'notifications' ? (
                 <NotificationsPanel filter={filter} onFilterChange={selectFilter} />
               ) : (
                 <RoomsPanel now={now} />
@@ -141,11 +164,11 @@ export function MessagesPage() {
 
 /**
  * 顶部分段（WAI-ARIA tablist）：中性滑块胶囊，与广场三流切换同一外观（subtle 底 + surface 滑块 + 1px line-strong），
- * 不占强调色。「互动通知」后跟未读徽标（停在互动通知时它会被标记已读，自然消失）。←/→/Home/End 切换并聚焦。
- * value 为 null（缺省分段还没定）时不画滑块。
+ * 不占强调色。「私信」显示 dmUnread.normal（不含消息请求）；「互动通知」未激活时显示 notificationUnread.total。
+ * 在 375px 宽度下三项加徽标均不裁切；←/→/Home/End 切换并聚焦。
  */
 function SegmentTabs({ value, onChange }: { value: MessagesTab | null; onChange: (tab: MessagesTab) => void }) {
-  const { notificationUnread } = useShell()
+  const { notificationUnread, dmUnread } = useShell()
   const reduceMotion = useReducedMotion()
   const refs = useRef(new Map<MessagesTab, HTMLButtonElement>())
   const index = value === null ? -1 : TABS.findIndex((tab) => tab.value === value)
@@ -184,7 +207,12 @@ function SegmentTabs({ value, onChange }: { value: MessagesTab | null; onChange:
       ) : null}
       {TABS.map((tab, i) => {
         const active = tab.value === value
-        const count = tab.value === 'notifications' && !active ? notificationUnread.total : 0
+        const count =
+          tab.value === 'dm'
+            ? dmUnread.normal
+            : tab.value === 'notifications' && !active
+              ? notificationUnread.total
+              : 0
         return (
           <button
             key={tab.value}
@@ -197,18 +225,21 @@ function SegmentTabs({ value, onChange }: { value: MessagesTab | null; onChange:
             role="tab"
             aria-selected={active}
             aria-controls={active ? panelId(tab.value) : undefined}
-            // 还没定缺省分段时让第一项可 Tab 到
             tabIndex={active || (value === null && i === 0) ? 0 : -1}
             data-testid={tabId(tab.value)}
             onClick={() => onChange(tab.value)}
             className={cx(
-              'focus-ring relative flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] text-sm',
+              'focus-ring relative flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-[10px] px-1.5 text-sm whitespace-nowrap',
               'transition-colors duration-micro',
               active ? 'font-medium text-text' : 'text-text-secondary hover:text-text',
             )}
           >
             <span className="relative">{tab.label}</span>
-            <UnreadBadge count={count} className="relative" testId="messages-tab-unread" />
+            <UnreadBadge
+              count={count}
+              className="relative"
+              testId={tab.value === 'dm' ? 'messages-tab-dm-unread' : 'messages-tab-unread'}
+            />
             {count > 0 ? <span className="sr-only">，{formatUnread(count)} 条未读</span> : null}
           </button>
         )

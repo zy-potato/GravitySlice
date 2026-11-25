@@ -2,12 +2,15 @@ import { createLocalApi, type DataApi } from './api'
 import {
   COMMENT_TEXT_MAX,
   createMemoryStore,
+  DM_REQUEST_TEXT_MAX,
+  DM_TEXT_MAX,
   isPostAspect,
   NOTIFICATION_ACTORS_MAX,
   NOTIFICATION_GROUPS,
   NOTIFICATION_KINDS,
   NOTIFICATION_RETENTION_DAYS,
   normalizeCommentText,
+  normalizeDmText,
   normalizePostText,
   POST_TITLE_MAX,
   SESSION_BLOCKED_MAX,
@@ -17,9 +20,12 @@ import {
   SESSION_WISHED_MAX,
   SIGNAL_NOTE_MAX,
   SLICES,
+  STORED_DM_CONVERSATIONS_MAX,
+  STORED_DM_MESSAGES_PER_CONV_MAX,
   STORED_FOLLOWS_MAX,
   STORED_NOTIFICATIONS_MAX,
   TTL_MINUTES,
+  type DmRequestPolicy,
   type PostVideo,
   type PostView,
   type ResponseStatus,
@@ -27,6 +33,9 @@ import {
   type StoredAccountRecord,
   type StoredComment,
   type StoredComments,
+  type StoredDirectConversation,
+  type StoredDirectMessage,
+  type StoredDmState,
   type StoredFollowRecord,
   type StoredLocalResponse,
   type StoredLocalSession,
@@ -121,6 +130,17 @@ export const data: DataApi = {
   getNotificationSettings: (...a) => current.getNotificationSettings(...a),
   setNotificationSettings: (...a) => current.setNotificationSettings(...a),
   getCommentContext: (...a) => current.getCommentContext(...a),
+  getDirectPeerState: (...a) => current.getDirectPeerState(...a),
+  listDirectConversations: (...a) => current.listDirectConversations(...a),
+  getDirectConversation: (...a) => current.getDirectConversation(...a),
+  listDirectMessages: (...a) => current.listDirectMessages(...a),
+  sendDirectMessage: (...a) => current.sendDirectMessage(...a),
+  markDirectConversationRead: (...a) => current.markDirectConversationRead(...a),
+  ignoreDirectRequest: (...a) => current.ignoreDirectRequest(...a),
+  deleteDirectConversation: (...a) => current.deleteDirectConversation(...a),
+  getDmUnread: (...a) => current.getDmUnread(...a),
+  getDmRequestPolicy: (...a) => current.getDmRequestPolicy(...a),
+  setDmRequestPolicy: (...a) => current.setDmRequestPolicy(...a),
 }
 
 /**
@@ -619,4 +639,129 @@ export function restoreLocalNotifications(recipientId: string, raw: unknown): bo
   }
   store.importNotifications(recipientId, { items, settings })
   return true
+}
+
+function isRestorableDmId(id: unknown): id is string {
+  return isNotificationId(id) && !id.startsWith('demo-')
+}
+
+function isRestorableDmPolicy(policy: unknown): policy is DmRequestPolicy {
+  return policy === 'everyone' || policy === 'following' || policy === 'none'
+}
+
+function isRestorableNullableTime(val: unknown): val is string | null {
+  return val === null || isRestorableCreatedAt(val)
+}
+
+/** 导出本机全部文字私信会话与消息请求隐私策略（DATA §35.4），不含坐标、凭证 */
+export function exportLocalDirectMessages(): StoredDmState {
+  return store.exportDirectMessages()
+}
+
+/**
+ * 刷新后把本机保留的私信会话与请求策略恢复进本机 store（DATA §35.4），在 accounts 与 follows 恢复之后调。
+ * 校验 policy 枚举、ID 格式、严格 ISO 时间（不晚于未来 24h）、消息长度上限、去重 aId < bId 配对、
+ * 跳过已拉黑/不存在账号或自己与自己、裁剪至 STORED_DM_CONVERSATIONS_MAX / STORED_DM_MESSAGES_PER_CONV_MAX；
+ * 非法条目逐条丢弃，不整体失败，返回实际导入会话条数。
+ */
+export function restoreLocalDirectMessages(raw: unknown): number {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return 0
+  const input = raw as { conversations?: unknown; policies?: unknown }
+
+  const policies: Record<string, DmRequestPolicy> = {}
+  if (typeof input.policies === 'object' && input.policies !== null && !Array.isArray(input.policies)) {
+    for (const [visitorId, policy] of Object.entries(input.policies).slice(0, RESTORED_RAW_MAX)) {
+      if (!isRestorableDmId(visitorId) || !isRestorableDmPolicy(policy)) continue
+      policies[visitorId] = policy
+    }
+  }
+
+  const conversations: StoredDirectConversation[] = []
+  if (Array.isArray(input.conversations)) {
+    const seenConvIds = new Set<string>()
+    const seenPairs = new Set<string>()
+    const seenMsgIds = new Set<string>()
+    for (const entry of (input.conversations as unknown[]).slice(0, RESTORED_RAW_MAX)) {
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue
+      const rec = entry as Record<string, unknown>
+      const { id, aId, bId, status, requestInitiatorId, ignoredByRecipientAt, deletedBeforeA, deletedBeforeB, readAtA, readAtB, createdAt, updatedAt, messages } =
+        rec
+      if (!isRestorableDmId(id) || !isRestorableDmId(aId) || !isRestorableDmId(bId)) continue
+      if (aId >= bId) continue
+      const pair = `${aId}|${bId}`
+      if (seenConvIds.has(id) || seenPairs.has(pair)) continue
+      if (status !== 'request' && status !== 'normal') continue
+      if (status === 'request') {
+        if (requestInitiatorId !== aId && requestInitiatorId !== bId) continue
+      } else if (requestInitiatorId !== null && requestInitiatorId !== aId && requestInitiatorId !== bId) {
+        continue
+      }
+      if (!isRestorableCreatedAt(createdAt) || !isRestorableCreatedAt(updatedAt)) continue
+      if (Date.parse(updatedAt) < Date.parse(createdAt)) continue
+      if (
+        !isRestorableNullableTime(ignoredByRecipientAt) ||
+        !isRestorableNullableTime(deletedBeforeA) ||
+        !isRestorableNullableTime(deletedBeforeB) ||
+        !isRestorableNullableTime(readAtA) ||
+        !isRestorableNullableTime(readAtB)
+      ) {
+        continue
+      }
+      if (!Array.isArray(messages) || messages.length === 0) continue
+
+      const validMessages: StoredDirectMessage[] = []
+      const convMsgIds = new Set<string>()
+      for (const rawMsg of (messages as unknown[]).slice(0, RESTORED_RAW_MAX)) {
+        if (typeof rawMsg !== 'object' || rawMsg === null || Array.isArray(rawMsg)) continue
+        const m = rawMsg as Record<string, unknown>
+        if (!isRestorableDmId(m.id) || convMsgIds.has(m.id) || seenMsgIds.has(m.id)) continue
+        if (m.senderId !== aId && m.senderId !== bId) continue
+        if (!isRestorableCreatedAt(m.createdAt) || typeof m.isRequest !== 'boolean') continue
+        if (status === 'request' && m.senderId !== requestInitiatorId) continue
+        if (typeof m.text !== 'string') continue
+        const normalized = normalizeDmText(m.text)
+        const maxLen = m.isRequest ? DM_REQUEST_TEXT_MAX : DM_TEXT_MAX
+        if (normalized.length < 1 || normalized.length > maxLen) continue
+        convMsgIds.add(m.id)
+        validMessages.push({
+          id: m.id,
+          senderId: m.senderId,
+          text: normalized.text,
+          createdAt: m.createdAt,
+          isRequest: m.isRequest,
+        })
+      }
+      if (validMessages.length === 0) continue
+      validMessages.sort((x, y) => Date.parse(x.createdAt) - Date.parse(y.createdAt) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
+      const trimmedMessages =
+        status === 'request' ? validMessages.slice(-1) : validMessages.slice(-STORED_DM_MESSAGES_PER_CONV_MAX)
+      for (const m of trimmedMessages) seenMsgIds.add(m.id)
+      const latestAt = trimmedMessages[trimmedMessages.length - 1]!.createdAt
+      const finalUpdatedAt = Date.parse(updatedAt) >= Date.parse(latestAt) ? updatedAt : latestAt
+
+      seenConvIds.add(id)
+      seenPairs.add(pair)
+      conversations.push({
+        id,
+        aId,
+        bId,
+        status,
+        requestInitiatorId: requestInitiatorId as string | null,
+        ignoredByRecipientAt: status === 'normal' ? null : ignoredByRecipientAt,
+        deletedBeforeA,
+        deletedBeforeB,
+        readAtA,
+        readAtB,
+        createdAt,
+        updatedAt: finalUpdatedAt,
+        messages: trimmedMessages,
+      })
+    }
+    conversations.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
+  }
+
+  return store.importDirectMessages({
+    conversations: conversations.slice(0, STORED_DM_CONVERSATIONS_MAX),
+    policies,
+  })
 }

@@ -2502,3 +2502,200 @@ export interface StoredNotificationState {
 - 通知页右上「免打扰」入口 → 抽屉内四个开关（评论与回复 / 同感与收藏 / 新增关注 / 转成信号），文案说明「仍会收到，只是不提醒」。
 - **收藏按钮文案调整**：帖子收藏后的轻提示补一句「作者会在通知里看到」，与 §34 前言 ⑤ 一致。
 - **引力号精确跳转**：「我的」页加「输入引力号找人」入口，只接受 `/^(XL|GS)\d{8}$/i`（大小写不敏感、去首尾空白），格式不对就地提示；合法则 `navigate('/u/<大写>')`，找不到由主页既有中性空态承接。不做昵称搜索（`V1.1-5`）。
+
+---
+
+## 35. V1.1-3 文字私信与消息请求梯度契约（2026-11-25，负责人）
+
+> 范围：`local` 内存实现 + 本机持久化 + 轮询刷新；`/messages` 新增「私信」（含「消息请求」分组）、聊天详情页 `/dm/:conversationId` 与 `/dm/peer/:targetId`、`/u/:sliceId`「私信」入口；同步修收 `reviews/code-v1.1-2.md` M-1 / L-5 / L-6 / L-7 与 `reviews/design-v1.1-2.md` M-1 / M-2 / M-3 / L-1~L-6。
+> **不做**：WebSocket / SSE 实时推送（`V1.2-5`，本轮本机即时 + 15 秒未读轮询 + 5 秒对话页轮询）、图片 / 视频私信（`V1.2-6`）、群聊 / 群发、已读回执 / 正在输入提示、隐私中心设置界面（`V1.1-4`，本轮只预留字段与读写接口）、演示账号自动回私信。
+
+### 35.1 常量与类型（`src/data/store.ts` 定义，经 `src/data/index.ts` 导出）
+
+```ts
+export const DM_REQUEST_TEXT_MAX = 200
+export const DM_TEXT_MAX = 500
+/** 24 小时滚动窗口内最多向多少个不同陌生人发送消息请求 */
+export const DM_REQUEST_DAILY_PEERS_MAX = 20
+export const DM_REQUEST_WINDOW_MS = 24 * 60 * 60 * 1000
+/** 正常私信 60 秒滚动窗口上限 */
+export const DM_NORMAL_RATE_MAX = 20
+export const DM_NORMAL_RATE_WINDOW_MS = 60_000
+export const DM_CONVERSATIONS_PAGE_SIZE = 30
+export const DM_CONVERSATIONS_LIMIT_MAX = 100
+export const DM_MESSAGES_PAGE_SIZE = 50
+export const DM_MESSAGES_LIMIT_MAX = 100
+export const STORED_DM_CONVERSATIONS_MAX = 200
+export const STORED_DM_MESSAGES_PER_CONV_MAX = 200
+
+export type DmConversationStatus = 'request' | 'normal'
+/** inbox = 正常会话 + 我发出的待回复请求；requests = 别人发给我且未忽略的待回复请求 */
+export type DmBox = 'inbox' | 'requests'
+export type DmRequestPolicy = 'everyone' | 'following' | 'none'
+export type DmSendMode =
+  | 'normal'
+  | 'request'
+  | 'pending_sent'
+  | 'blocked_by_policy'
+  | 'guest_self'
+  | 'guest_peer'
+  | 'unavailable'
+
+export interface DirectMessageView {
+  id: string
+  conversationId: string
+  senderId: string
+  text: string
+  createdAt: string
+  isRequest: boolean
+}
+
+export interface DirectConversationLastMessage {
+  id: string
+  senderId: string
+  text: string
+  createdAt: string
+}
+
+export interface DirectConversationView {
+  id: string
+  peer: VisitorPublic
+  status: DmConversationStatus
+  requestInitiatorId: string | null
+  lastMessage: DirectConversationLastMessage | null
+  unreadCount: number
+  updatedAt: string
+  createdAt: string
+}
+
+export interface DirectConversationPage {
+  items: DirectConversationView[]
+  nextCursor: string | null
+}
+
+/** 消息视图按时间升序返回，便于对话窗口直接渲染；nextCursor 指向更早一页 */
+export interface DirectMessagePage {
+  items: DirectMessageView[]
+  nextCursor: string | null
+}
+
+/** normal 计入底栏/侧栏红点；requests 只在私信「消息请求」入口中性展示，不进主导航红点 */
+export interface DmUnread {
+  normal: number
+  requests: number
+}
+
+export interface DirectPeerState {
+  peer: VisitorPublic | null
+  conversation: DirectConversationView | null
+  mode: DmSendMode
+  /** 当前模式允许的最大字数（request 为 200，normal 为 500，不可发时为 0） */
+  maxLength: number
+  /** 不可发 / 策略限制 / 等待回复时的中性说明；可发时为 null */
+  reason: string | null
+}
+
+export interface StoredDirectMessage {
+  id: string
+  senderId: string
+  text: string
+  createdAt: string
+  isRequest: boolean
+}
+
+export interface StoredDirectConversation {
+  id: string
+  aId: string
+  bId: string
+  status: DmConversationStatus
+  requestInitiatorId: string | null
+  ignoredByRecipientAt: string | null
+  deletedBeforeA: string | null
+  deletedBeforeB: string | null
+  readAtA: string | null
+  readAtB: string | null
+  createdAt: string
+  updatedAt: string
+  messages: StoredDirectMessage[]
+}
+
+export interface StoredDmState {
+  conversations: StoredDirectConversation[]
+  policies: Record<string, DmRequestPolicy>
+}
+```
+
+- **红线编译守卫**：`DirectMessageView`、`DirectConversationLastMessage`、`DirectConversationView`、`DirectConversationPage`、`DirectMessagePage`、`DmUnread`、`DirectPeerState`、`StoredDirectMessage`、`StoredDirectConversation`、`StoredDmState` 全部加入 `ViewsContainNoCoordinates` 与 `ViewsContainNoRawCredentials`。
+- **举报目标扩展**：`ReportTargetType` 扩为 `'signal' | 'visitor' | 'post' | 'comment' | 'dm_message'`（并同步进 `report` 的白名单校验）。
+
+### 35.2 消息请求梯度、内容校验、频控与隐私策略
+
+1. **正式账号准入（`getDirectPeerState` & `sendDirectMessage`）**：
+   - 发件人与收件人均须非演示访客且在账号系统中处于 `status === 'active'`（已分配 `sliceId`、未进入注销冷静期）。
+   - 发件人非正式账号 → `forbidden`（`升级正式账号后才能发私信`）；`mode = 'guest_self'`。
+   - 目标访客不存在、处于注销或删除态、是演示访客、或双方存在任一方向拉黑 → `sendDirectMessage` 抛 `not_found`（`找不到这位用户`）；`getDirectPeerState` 返回 `peer: null, mode: 'unavailable'`。
+   - 不能给自己发私信 → `forbidden`（`不能给自己发私信`）；`getDirectPeerState` 返回 `mode: 'unavailable'`。
+   - 收件人是游客或未完成正式账号升级 → `forbidden`（`对方还不是正式账号，暂不支持私信`）；`mode = 'guest_peer'`。
+2. **会话升档与 1 条请求限制**：
+   - 若双方当前互关（双向关注）或互为搭子（`areBuddies`）：直接建/保持 `'normal'` 会话（即使先前处于 `'request'` 也立即升为 `'normal'`），不受 1 条上限及 `dmRequestPolicy` 限制。
+   - 若已有 `'normal'` 会话：保持 `'normal'`（之后取关或解除搭子**不回退**），按正常私信规则发送。
+   - 若已有 `'request'` 会话：
+     - 发件人 === `requestInitiatorId`：拒绝发送，抛 `conflict`（`对方回复后才能继续发送`）；`mode = 'pending_sent'`。
+     - 发件人 === 对方（收件人）：回复视为同意建立沟通，立即将 `status` 永久升为 `'normal'`、清空 `ignoredByRecipientAt`，本条消息按正常私信规则（≤ 500 字）写入。
+   - 若尚无会话且非互关/非搭子（新建消息请求）：
+     - 先查收件人 `dmRequestPolicy`：`'none'` → `forbidden`（`对方已关闭消息请求`）；`'following'` 且收件人未关注发件人 → `forbidden`（`对方仅接收关注的人发来的消息请求`）。
+     - 再查发件人最近 `DM_REQUEST_WINDOW_MS`（24h）内发送的消息请求对应的去重目标用户数：若目标不在近 24h 目标集合中且已达 `DM_REQUEST_DAILY_PEERS_MAX`（20）→ `rate_limited`（`今日向陌生人发送的消息请求已达上限，请明天再试`）。
+     - 文本规整（同 `normalizePostText` 的去 `STRIPPED_CHARS` + 去首尾空白 + 非空判定，但保留换行空白规整或复用纯文本规整 helper `normalizeDmText`）：为空 → `invalid_input`（`私信内容不能为空`）；超过 `DM_REQUEST_TEXT_MAX`（200）→ `invalid_input`（`消息请求最多 200 字`）。
+     - 敏感词检查（`containsSensitive(sensitiveText(text))`）→ `invalid_input`（`内容包含不合适词句，请修改后再试`）。
+     - 链接与联系方式拦截（`src/lib/dmFilter.ts` `containsLinkOrContact(text)`，零 React/DOM/window 依赖）：拦截 `http://`、`https://`、`www.`、常见域名前后缀（`.com`/`.cn`/`.net`/`.org`/`.io`/`.me`/`.cc`/`.top`/`.xyz`/`t.me`/`u.wechat.com` 等）、邮箱、连续 ≥ 7 位手机号/QQ 号（允许空格/横线/圆点隔开数字变体，但不误杀普通时间/距离数字如「下午3点」「200米」）、以及微信/vx/wx/QQ/企鹅/电报/tg/telegram/小红书/抖音/微博等附带账号串的引流模式 → 命中抛 `invalid_input`（`消息请求不能包含链接或联系方式`）。
+3. **正常私信校验与频控**：
+   - 规整后非空、长度 ≤ `DM_TEXT_MAX`（500 字，超出抛 `invalid_input` `私信最多 500 字`）、敏感词检查；不拦截链接与联系方式。
+   - 最近 `DM_NORMAL_RATE_WINDOW_MS`（60s）内该发件人发出的正常私信达到 `DM_NORMAL_RATE_MAX`（20）条 → 抛 `rate_limited`（`发送太频繁，请稍后再试`）。
+   - 发送正常私信或新请求成功后，刷新本方读游标 `readAt = createdAt`（自己发的不计入自己的未读），更新 `updatedAt = createdAt`。
+
+### 35.3 忽略、删除、举报、拉黑与账号清理
+
+- **`ignoreDirectRequest(viewerId, conversationId)`**：仅对 `status === 'request'` 且 `viewerId` 为收件人（`viewerId !== requestInitiatorId`）生效，设置 `ignoredByRecipientAt = iso()`，同时使该会话对收件人未读归 0。对发件人完全静默：发件人侧 `status` 仍为 `'request'`，仍被限制无法继续发送第 2 条；若收件人之后仍进入该会话回复 1 条，则清掉 `ignoredByRecipientAt` 并升为 `'normal'`。非收件人或非 `'request'` 调用：`not_found` 或 `conflict`（未发现该请求则 `not_found`）。
+- **`deleteDirectConversation(viewerId, conversationId)`**：
+  - 置本方 `deletedBefore = iso()`，并将本方 `readAt = deletedBefore`（清零未读）。
+  - 若 `status === 'request'`：发件人删除**只隐藏自己视角、不清空 `requestInitiatorId` 1 条限制**（`deletedBefore` 之后仍不可再发第 2 条，刷新/重进 `/dm/peer/:id` 仍为 `pending_sent`）；收件人删除时同时设置 `ignoredByRecipientAt = deletedBefore`，防止对方继续骚扰。
+  - 若 `status === 'normal'`：单向清空本方历史与会话列表；对方列表保留；当对方再发新消息时本方列表重新出现该会话，仅展示 `createdAt > deletedBefore` 的消息。
+- **举报私信消息（`report(viewerId, { targetType: 'dm_message', targetId, reason })`）**：
+  - 校验消息存在、所在会话参与者包含 `viewerId`、双方未拉黑、且不能举报自己发送的消息（`forbidden` `不能举报自己`）；其他沿用既有 `report` 幂等与长度规则。
+- **`block(A, B)` 拉黑联动**：双向立即彻底删除 A 与 B 之间的私信会话及消息（内存中删除 + 通知清理之外新增私信清理）。
+- **`purgeDeletedAccount(targetId)` 注销永久清理**：彻底删除所有 `aId === targetId || bId === targetId` 的私信会话、频控时间戳及 `policies.delete(targetId)`。
+- **`mergeGuestIntoAccount`**：游客本不可能有合法私信，安全起见不迁移游客私信，若意外残留一并清零。
+
+### 35.4 函数契约（同步进 `DataStore` / `DataApi` / `createLocalApi` / `src/data/index.ts` / `withDemoPartner` / `site.ts`）
+
+| 函数 | 行为 | 典型错误 |
+| --- | --- | --- |
+| `getDirectPeerState(viewerId, targetVisitorId)` | 返回与目标用户的可私信状态、已有会话（若有且对查看者未因删除而隐藏；注意 `pending_sent` 即使发件人删过列表也要让 `mode='pending_sent'` 防绕过）、允许字数与原因 | `unauthorized`、`invalid_input` |
+| `listDirectConversations(viewerId, box, options?)` | 校验 `viewerId`（`unauthorized`）与 `box`（`'inbox' \| 'requests'`）；游客返回空页；`inbox` 含正常会话（有在 `deletedBefore` 之后的消息）+ 我发出的未被我删除的待回复请求；`requests` 含发给我、未忽略且未被我删除的待回复请求；按 `updatedAt DESC, id ASC` 游标分页 | `unauthorized`、`invalid_input` |
+| `getDirectConversation(viewerId, conversationId)` | 不存在、非双方、已被对方或本人拉黑/注销 → 返回 `null` | `unauthorized` |
+| `listDirectMessages(viewerId, conversationId, options?)` | 不存在/非双方/拉黑 → `not_found`；只返回 `createdAt > 本方 deletedBefore` 的消息；按时间升序返回最近一页，`nextCursor` 向前翻更早消息 | `unauthorized`、`invalid_input`、`not_found` |
+| `sendDirectMessage(viewerId, targetVisitorId, text)` | 按 §35.2 校验梯度、策略、敏感词、链接/联系方式与频控；返回更新后的 `conversation` 与新建的 `message` | `unauthorized`、`forbidden`、`not_found`、`conflict`、`invalid_input`、`rate_limited` |
+| `markDirectConversationRead(viewerId, conversationId)` | 将本方 `readAt` 更新到不早于会话最新消息时间，返回最新 `DmUnread`；不存在/不可见抛 `not_found` | `unauthorized`、`not_found` |
+| `ignoreDirectRequest(viewerId, conversationId)` | 按 §35.3 静默忽略收到的消息请求（幂等） | `unauthorized`、`not_found`、`conflict` |
+| `deleteDirectConversation(viewerId, conversationId)` | 按 §35.3 单向清空本方历史与视图（幂等） | `unauthorized`、`not_found` |
+| `getDmUnread(viewerId)` | 返回 `{ normal, requests }`；只统计当前双方仍为活跃正式账号、无拉黑、各自箱内未忽略/未过删除线的未读消息总数 | `unauthorized` |
+| `getDmRequestPolicy(viewerId)` / `setDmRequestPolicy(viewerId, policy)` | 读写收件人「谁能给我发消息请求」策略（默认值 `'everyone'`） | `unauthorized`、`forbidden`、`invalid_input` |
+
+- **内存实现专属能力**：`MemoryStoreDirectMessages` → `exportDirectMessages(): StoredDmState`、`importDirectMessages(state: StoredDmState): number`；`src/data/index.ts` 导出 `exportLocalDirectMessages()` 与 `restoreLocalDirectMessages(raw: unknown)`：校验 `policy` 枚举、ID 格式、严格 ISO 时间（不晚于未来 24h）、消息长度上限、去重 `aId < bId` 配对、跳过已拉黑/不存在账号或自己与自己、裁剪至 `STORED_DM_CONVERSATIONS_MAX` / `STORED_DM_MESSAGES_PER_CONV_MAX`；非法条目逐条丢弃，不整体失败。
+- **`site.ts` 降级空实现**：所有读函数返回空页 / `null` / `{ normal: 0, requests: 0 }` / `'everyone'`；写函数（`sendDirectMessage`、`ignoreDirectRequest`、`deleteDirectConversation`、`setDmRequestPolicy`）均 reject `DataError('当前站点模式暂不支持私信', 'not_implemented')`（`markDirectConversationRead` 返回全 0），绝不读写 `localStorage`。
+
+### 35.5 本机持久化、轮询与界面约定（frontend）
+
+- **`src/app/storage.ts`**：新增全局键 `gs.dm`（仅 `local` / `fallback` 模式读写，恢复顺序列在 `accounts` 与 `follows` 之后）。在发送私信、标已读、忽略、删除、拉黑、修改隐私策略与轮询结果落地时去抖保存。
+- **未读轮询与主导航红点**：外壳轮询 `getDmUnread(visitorId)`（15s + 重新可见 + `localWrites` 立即刷新）；底部「消息」标签与侧栏徽标展示 `notificationUnread.total + dmUnread.normal`（陌生人消息请求 `dmUnread.requests` **绝不**计入主导航红点）。
+- **`/messages` 三分段**：顶部分段更新为 `私信 | 互动通知 | 接头房间`（`?tab=dm|notifications|rooms`）；无 `?tab` 参数时的缺省落地规则：有进行中（未只读）接头房间 → `rooms`；否则若 `dmUnread.normal > 0` → `dm`；否则 → `notifications`（与已有通知/房间 E2E 兼容）。「私信」分段按钮带 `dmUnread.normal` 未读徽标。
+- **「私信」列表面板（`?tab=dm` 与 `?tab=dm&box=requests`）**：
+  - 顶部放置「消息请求」入口行：有待处理请求时显示中性数字提醒（如 `N 条请求`），无请求时亦或轻量占位/隐去视设计而定，点击切换请求列表（可返回正常私信）；
+  - 每行展示对方头像、昵称、关系徽章（互关/搭子）、最后一条消息摘要、时间、本会话未读数；发出的待回复请求带轻量「待回复」状态标注；支持忽略（请求列表）与删除；
+  - 游客态显示「升级正式账号即可收发私信」内联引导卡（不跳走，可直接打开认证抽屉）。
+- **对话详情页 `/dm/:conversationId` 与 `/dm/peer/:targetId`**：
+  - `AppShell` 将 `/dm/*` 视为与 `/meet/*` 同类的对话页：手机端隐藏底部标签栏与悬浮发起钮，输入区贴底留安全区；侧栏「消息」保持当前高亮。
+  - 每 5 秒轮询最新消息（隐藏时暂停、回前台补拉），打开即调 `markDirectConversationRead`。
+  - 对方为陌生人未回复时：收件人视角顶部提示「消息请求 · 回复后即可开始正常私信」并提供「忽略 / 删除 / 举报 / 拉黑」操作；发件人已发 1 条待回复时，输入框锁定并明确展示「等待对方回复后才能继续发送」；首条请求输入态提示「陌生人可先发 1 条消息请求（≤200 字，暂不支持链接或联系方式）」。
+  - 顶部右上「更多」菜单支持删除会话、举报最后一条消息（或进入消息级举报）与拉黑（拉黑确认后立即回 `/messages?tab=dm` 並刷新全站状态）。
+- **`/u/:sliceId` 个人主页入口**：非本人、非演示、存在可用账号时展示「私信」按钮；正式账号用户点击后若已有会话优先跳 `/dm/:conversationId`，否则跳 `/dm/peer/:visitorId`；游客点击拉起认证引导或打开登录抽屉提示升级。

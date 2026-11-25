@@ -11,6 +11,7 @@ const mine = (page: Page) => page.locator('[data-testid="meet-message"][data-min
 const theirs = (page: Page) => page.locator('[data-testid="meet-message"][data-mine="false"]')
 
 test('两个站点访客：发信号 → 想加入 → 同意 → 双方进房间 → 互发消息', async ({ page, browser }, testInfo) => {
+  test.setTimeout(90_000)
   const note = uniqueNote(testInfo, '接头')
   await page.context().grantPermissions([])
   const ctxB = await newVisitorContext(browser, testInfo)

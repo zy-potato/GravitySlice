@@ -192,6 +192,7 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
   })
 
   test('2. 双正式账号闭环：A 设简介发帖 → B 小写引力号直达关注 → A 回关成立互关 1/1/1', async ({ page, context }, testInfo) => {
+    test.setTimeout(60_000)
     await context.grantPermissions([])
     await enter(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()

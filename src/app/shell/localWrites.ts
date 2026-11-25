@@ -5,9 +5,15 @@
  * 只是一个通知，不带数据；没有订阅者时什么都不做。
  */
 const listeners = new Set<() => void>()
+let scheduled = false
 
 export function emitLocalWrite(): void {
-  for (const listener of [...listeners]) listener()
+  if (scheduled) return
+  scheduled = true
+  queueMicrotask(() => {
+    scheduled = false
+    for (const listener of [...listeners]) listener()
+  })
 }
 
 export function onLocalWrite(listener: () => void): () => void {

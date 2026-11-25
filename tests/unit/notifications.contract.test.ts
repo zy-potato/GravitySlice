@@ -550,6 +550,87 @@ describe('4. 写时清理', () => {
     expect(store.getNotificationUnread(author.id).conversions).toBe(1)
     expect(JSON.stringify(list)).not.toContain(conv.id)
   })
+
+  it('游客合并 M-1 回归：conversion 通知替换 guestId 并丢弃合并后变成自转的条目', () => {
+    const { store, mk, post, all, advance } = makeEnv()
+    const phone = '13800138113'
+    const guest0 = mk()
+    const s0 = store.sendAuthCode({ visitorId: guest0.id, provider: 'phone', identifier: phone, purpose: 'upgrade' })
+    const existing = store.upgradeGuestAccount(guest0.id, { provider: 'phone', identifier: phone, code: s0.demoCode! })
+    const third = mk()
+    const guest = mk()
+
+    const gp = post(guest.id, '游客发的咖啡帖', { slice: 'coffee' })
+    const tp = post(existing.id, '账号发的咖啡帖', { slice: 'coffee' })
+    const pp = post(third.id, '第三方发的放风帖', { slice: 'fresh-air' })
+
+    // 账号转游客帖（游客收件箱）、游客转账号帖（账号收件箱）、游客转第三方帖（第三方收件箱）
+    store.emitSignal(existing.id, {
+      slice: 'coffee', lat: ORIGIN.lat, lng: ORIGIN.lng, placeLabel: '楼下', note: '一杯', need: 1, ttlMinutes: 30, sourcePostId: gp.id,
+    })
+    store.emitSignal(guest.id, {
+      slice: 'coffee', lat: ORIGIN.lat, lng: ORIGIN.lng, placeLabel: '楼下', note: '一杯', need: 1, ttlMinutes: 30, sourcePostId: tp.id,
+    })
+    advance(1000)
+    store.emitSignal(guest.id, {
+      slice: 'fresh-air', lat: ORIGIN.lat, lng: ORIGIN.lng, placeLabel: '公园', note: '走走', need: 1, ttlMinutes: 30, sourcePostId: pp.id,
+    })
+
+    const login = store.sendAuthCode({ provider: 'phone', identifier: phone, purpose: 'login_or_register' })
+    store.authenticateWithCode({ guestVisitorId: guest.id, mergeGuestData: true, provider: 'phone', identifier: phone, code: login.demoCode! })
+
+    // 两条合并后形成自转的 conversion 通知均被丢弃，导出与列表一致
+    expect(all(existing.id).filter((x) => x.kind === 'conversion')).toHaveLength(0)
+    expect(store.exportNotifications(existing.id).items.filter((x) => x.kind === 'conversion')).toHaveLength(0)
+
+    // 第三方收件箱中的 conversion 保留，且内部 actorIds 中的 guestId 已替换为 targetId
+    expect(all(third.id).filter((x) => x.kind === 'conversion')).toHaveLength(1)
+    const exportedThird = store.exportNotifications(third.id).items.filter((x) => x.kind === 'conversion')
+    expect(exportedThird).toHaveLength(1)
+    expect(exportedThird[0]!.actorIds).toEqual([existing.id])
+  })
+
+  it('游客合并 L-5 回归：他人收件箱同帖同 like / favorite 去重合并，actor 仅保留在最新条', () => {
+    const { store, mk, post, all, advance } = makeEnv()
+    const phone = '13800138114'
+    const guest0 = mk()
+    const s0 = store.sendAuthCode({ visitorId: guest0.id, provider: 'phone', identifier: phone, purpose: 'upgrade' })
+    const existing = store.upgradeGuestAccount(guest0.id, { provider: 'phone', identifier: phone, code: s0.demoCode! })
+    const author = mk(), other = mk(), guest = mk()
+    const p = post(author.id, '同帖去重测试')
+
+    // existing 与 other 先在旧条目中点同感、existing 点收藏，随后作者标已读
+    store.setPostLike(existing.id, p.id, true)
+    store.setPostLike(other.id, p.id, true)
+    store.setPostFavorite(existing.id, p.id, true)
+    store.markNotificationsRead(author.id, 'all')
+
+    // 之后 guest 对同一帖子点同感与收藏，产生新的未读条目
+    advance(10_000)
+    store.setPostLike(guest.id, p.id, true)
+    store.setPostFavorite(guest.id, p.id, true)
+
+    const login = store.sendAuthCode({ provider: 'phone', identifier: phone, purpose: 'login_or_register' })
+    store.authenticateWithCode({ guestVisitorId: guest.id, mergeGuestData: true, provider: 'phone', identifier: phone, code: login.demoCode! })
+
+    // favorite：旧条只含 existing，去重后移空被删，仅保留最新未读条 [existing]
+    const favs = all(author.id).filter((x) => x.kind === 'favorite')
+    expect(favs).toHaveLength(1)
+    expect(favs[0]!.read).toBe(false)
+    expect(favs[0]!.actorCount).toBe(1)
+    expect(favs[0]!.actors.map((x) => x.id)).toEqual([existing.id])
+
+    // like：最新未读条保留 [existing]，旧已读条移除 existing 后仅留 [other]
+    const likes = all(author.id).filter((x) => x.kind === 'like')
+    expect(likes).toHaveLength(2)
+    const freshLike = likes.find((x) => !x.read)!
+    const oldLike = likes.find((x) => x.read)!
+    expect(freshLike.actors.map((x) => x.id)).toEqual([existing.id])
+    expect(freshLike.actorCount).toBe(1)
+    expect(oldLike.actors.map((x) => x.id)).toEqual([other.id])
+    expect(oldLike.actorCount).toBe(1)
+    expect(store.getNotificationUnread(author.id).reactions).toBe(2)
+  })
 })
 
 describe('5. 保留期与上限裁剪', () => {

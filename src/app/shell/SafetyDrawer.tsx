@@ -1,10 +1,10 @@
 import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { DataError, REPORT_REASON_MAX, data } from '@/data'
-import { persistComments, persistLocalSession, persistPostMarks } from '@/app/plaza/localPosts'
+import { persistComments, persistDirectMessages, persistLocalSession, persistPostMarks } from '@/app/plaza/localPosts'
 import { persistLocalFollows } from '@/app/shell/identity'
 import { useShell } from '@/app/shell/ShellContext'
-import { SafetySheet, type SafetySubject } from '@/components/SafetySheet'
+import { SafetySheet, type SafetySubject, type SafetyView } from '@/components/SafetySheet'
 
 /** 举报与拉黑的对象：界面展示用的 subject + 接口要的 id */
 export interface SafetyTarget extends SafetySubject {
@@ -16,16 +16,21 @@ export interface SafetyTarget extends SafetySubject {
   postId?: string
   /** kind = comment 时举报的评论 id（DATA §26.1） */
   commentId?: string
+  /** kind = dm_message 时举报的私信消息 id（DATA §35.3） */
+  dmMessageId?: string
 }
 
 export interface SafetyDrawerProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   target: SafetyTarget | null
+  initialView?: SafetyView
   /** 拉黑成功之后（外壳已通知各处刷新）：房间页据此退回「消息」 */
   onBlocked?: () => void
   /** 举报成功之后：帖子详情据此退回广场（举报的人立刻看不到那篇，DATA §25.3） */
   onReported?: () => void
+  /** 可选：删除对话操作（仅私信对话使用） */
+  onDeleteConversation?: () => Promise<boolean>
   /** 拉黑后触发按钮所在的行会被移除：关闭时焦点的兜底目标（见 SafetySheet） */
   returnFallback?: () => HTMLElement | null
 }
@@ -38,7 +43,16 @@ function reasonOf(error: unknown, fallback: string): string {
  * 举报与拉黑的数据接线（DATA §18.10）：界面见 SafetySheet。
  * 举报成功一律「已收到举报」（重复举报同样，不暴露是否举报过）；拉黑成功轻提示后通知外壳刷新房间、我的信号、附近与搭子。
  */
-export function SafetyDrawer({ open, onOpenChange, target, onBlocked, onReported, returnFallback }: SafetyDrawerProps) {
+export function SafetyDrawer({
+  open,
+  onOpenChange,
+  target,
+  initialView,
+  onBlocked,
+  onReported,
+  onDeleteConversation,
+  returnFallback,
+}: SafetyDrawerProps) {
   const { visitorId, notifyBlocked } = useShell()
 
   // 打开时收起还挂着的轻提示：手机上它浮在底部，会盖住抽屉里的选项（同「发起」抽屉）
@@ -51,10 +65,11 @@ export function SafetyDrawer({ open, onOpenChange, target, onBlocked, onReported
     const signalId = target.kind === 'signal' ? target.signalId : undefined
     const postId = target.kind === 'post' ? target.postId : undefined
     const commentId = target.kind === 'comment' ? target.commentId : undefined
+    const dmMessageId = target.kind === 'dm_message' ? target.dmMessageId : undefined
     try {
       await data.report(visitorId, {
-        targetType: commentId ? 'comment' : postId ? 'post' : signalId ? 'signal' : 'visitor',
-        targetId: commentId ?? postId ?? signalId ?? target.visitorId,
+        targetType: dmMessageId ? 'dm_message' : commentId ? 'comment' : postId ? 'post' : signalId ? 'signal' : 'visitor',
+        targetId: dmMessageId ?? commentId ?? postId ?? signalId ?? target.visitorId,
         reason: reason.slice(0, REPORT_REASON_MAX),
       })
       // 举报帖子 / 评论：本人的举报隐藏存进本机，刷新后仍然看不到（DATA §25.2、§26.2）
@@ -76,6 +91,7 @@ export function SafetyDrawer({ open, onOpenChange, target, onBlocked, onReported
       await data.block(visitorId, target.visitorId)
       void persistLocalSession(visitorId)
       persistLocalFollows()
+      void persistDirectMessages(visitorId)
       toast.success(`已拉黑${target.name}`, { id: 'safety-block' })
       notifyBlocked()
       onBlocked?.()
@@ -91,8 +107,10 @@ export function SafetyDrawer({ open, onOpenChange, target, onBlocked, onReported
       open={open}
       onOpenChange={onOpenChange}
       subject={target}
+      initialView={initialView}
       onReport={report}
       onBlock={block}
+      onDeleteConversation={onDeleteConversation}
       returnFallback={returnFallback}
     />
   )

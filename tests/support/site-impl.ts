@@ -523,6 +523,29 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     async getNotificationSettings() { return { comments: false, reactions: false, follows: false, conversions: false } },
     async setNotificationSettings() { return { comments: false, reactions: false, follows: false, conversions: false } },
     async getCommentContext() { return null },
+
+    // ---- 文字私信与消息请求梯度（DATA §35.4）：与 src/data/site.ts 对齐的降级空实现
+    async getDirectPeerState() {
+      return { peer: null, conversation: null, mode: 'unavailable', maxLength: 0, reason: '当前站点模式暂不支持私信' }
+    },
+    async listDirectConversations() { return { items: [], nextCursor: null } },
+    async getDirectConversation() { return null },
+    async listDirectMessages() { return { items: [], nextCursor: null } },
+    async sendDirectMessage() {
+      throw new DataError('当前站点模式暂不支持私信', 'not_implemented')
+    },
+    async markDirectConversationRead() { return { normal: 0, requests: 0 } },
+    async ignoreDirectRequest() {
+      throw new DataError('当前站点模式暂不支持私信', 'not_implemented')
+    },
+    async deleteDirectConversation() {
+      throw new DataError('当前站点模式暂不支持私信', 'not_implemented')
+    },
+    async getDmUnread() { return { normal: 0, requests: 0 } },
+    async getDmRequestPolicy() { return 'everyone' },
+    async setDmRequestPolicy() {
+      throw new DataError('当前站点模式暂不支持私信', 'not_implemented')
+    },
   }
 
   return {

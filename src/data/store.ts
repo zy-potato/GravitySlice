@@ -9,6 +9,7 @@ import {
   type AuthProvider,
 } from '@/lib/auth'
 import { bandOrder, boundingBox, distanceBand, inBoundingBox, type DistanceBand } from '@/lib/distance'
+import { containsLinkOrContact } from '@/lib/dmFilter'
 import { snapToGrid } from '@/lib/grid'
 import { sha256Hex } from '@/lib/hash'
 import { haversineMeters } from '@/lib/haversine'
@@ -52,7 +53,7 @@ export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000, CITY_RA
 
 export type SignalStatus = 'active' | 'collapsed' | 'expired' | 'removed'
 export type ResponseStatus = 'pending' | 'accepted' | 'declined'
-export type ReportTargetType = 'signal' | 'visitor' | 'post' | 'comment'
+export type ReportTargetType = 'signal' | 'visitor' | 'post' | 'comment' | 'dm_message'
 
 export interface Visitor {
   id: string
@@ -851,6 +852,124 @@ export interface StoredNotificationState {
   settings: NotificationSettings
 }
 
+// ---- V1.1-3 文字私信与消息请求梯度（DATA §35.1）
+
+export const DM_REQUEST_TEXT_MAX = 200
+export const DM_TEXT_MAX = 500
+/** 24 小时滚动窗口内最多向多少个不同陌生人发送消息请求 */
+export const DM_REQUEST_DAILY_PEERS_MAX = 20
+export const DM_REQUEST_WINDOW_MS = 24 * 60 * 60 * 1000
+/** 正常私信 60 秒滚动窗口上限 */
+export const DM_NORMAL_RATE_MAX = 20
+export const DM_NORMAL_RATE_WINDOW_MS = 60_000
+export const DM_CONVERSATIONS_PAGE_SIZE = 30
+export const DM_CONVERSATIONS_LIMIT_MAX = 100
+export const DM_MESSAGES_PAGE_SIZE = 50
+export const DM_MESSAGES_LIMIT_MAX = 100
+export const STORED_DM_CONVERSATIONS_MAX = 200
+export const STORED_DM_MESSAGES_PER_CONV_MAX = 200
+
+export type DmConversationStatus = 'request' | 'normal'
+/** inbox = 正常会话 + 我发出的待回复请求；requests = 别人发给我且未忽略的待回复请求 */
+export type DmBox = 'inbox' | 'requests'
+export type DmRequestPolicy = 'everyone' | 'following' | 'none'
+export type DmSendMode =
+  | 'normal'
+  | 'request'
+  | 'pending_sent'
+  | 'blocked_by_policy'
+  | 'guest_self'
+  | 'guest_peer'
+  | 'unavailable'
+
+export interface DirectMessageView {
+  id: string
+  conversationId: string
+  senderId: string
+  text: string
+  createdAt: string
+  isRequest: boolean
+}
+
+export interface DirectConversationLastMessage {
+  id: string
+  senderId: string
+  text: string
+  createdAt: string
+}
+
+export interface DirectConversationView {
+  id: string
+  peer: VisitorPublic
+  status: DmConversationStatus
+  requestInitiatorId: string | null
+  lastMessage: DirectConversationLastMessage | null
+  unreadCount: number
+  updatedAt: string
+  createdAt: string
+}
+
+export interface DirectConversationPage {
+  items: DirectConversationView[]
+  nextCursor: string | null
+}
+
+/** 消息视图按时间升序返回，便于对话窗口直接渲染；nextCursor 指向更早一页 */
+export interface DirectMessagePage {
+  items: DirectMessageView[]
+  nextCursor: string | null
+}
+
+/** normal 计入底栏/侧栏红点；requests 只在私信「消息请求」入口中性展示，不进主导航红点 */
+export interface DmUnread {
+  normal: number
+  requests: number
+}
+
+export interface DirectPeerState {
+  peer: VisitorPublic | null
+  conversation: DirectConversationView | null
+  mode: DmSendMode
+  /** 当前模式允许的最大字数（request 为 200，normal 为 500，不可发时为 0） */
+  maxLength: number
+  /** 不可发 / 策略限制 / 等待回复时的中性说明；可发时为 null */
+  reason: string | null
+}
+
+export interface SendDirectMessageResult {
+  conversation: DirectConversationView
+  message: DirectMessageView
+}
+
+export interface StoredDirectMessage {
+  id: string
+  senderId: string
+  text: string
+  createdAt: string
+  isRequest: boolean
+}
+
+export interface StoredDirectConversation {
+  id: string
+  aId: string
+  bId: string
+  status: DmConversationStatus
+  requestInitiatorId: string | null
+  ignoredByRecipientAt: string | null
+  deletedBeforeA: string | null
+  deletedBeforeB: string | null
+  readAtA: string | null
+  readAtB: string | null
+  createdAt: string
+  updatedAt: string
+  messages: StoredDirectMessage[]
+}
+
+export interface StoredDmState {
+  conversations: StoredDirectConversation[]
+  policies: Record<string, DmRequestPolicy>
+}
+
 type CoordinateField =
   | 'lat'
   | 'lng'
@@ -912,7 +1031,18 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof NotificationUnread
     | keyof CommentContext
     | keyof StoredNotification
-    | keyof StoredNotificationState,
+    | keyof StoredNotificationState
+    | keyof DirectMessageView
+    | keyof DirectConversationLastMessage
+    | keyof DirectConversationView
+    | keyof DirectConversationPage
+    | keyof DirectMessagePage
+    | keyof DmUnread
+    | keyof DirectPeerState
+    | keyof SendDirectMessageResult
+    | keyof StoredDirectMessage
+    | keyof StoredDirectConversation
+    | keyof StoredDmState,
     CoordinateField
   > extends never
     ? true
@@ -953,7 +1083,18 @@ export type ViewsContainNoRawCredentials = AssertTrue<
     | keyof NotificationUnread
     | keyof CommentContext
     | keyof StoredNotification
-    | keyof StoredNotificationState,
+    | keyof StoredNotificationState
+    | keyof DirectMessageView
+    | keyof DirectConversationLastMessage
+    | keyof DirectConversationView
+    | keyof DirectConversationPage
+    | keyof DirectMessagePage
+    | keyof DmUnread
+    | keyof DirectPeerState
+    | keyof SendDirectMessageResult
+    | keyof StoredDirectMessage
+    | keyof StoredDirectConversation
+    | keyof StoredDmState,
     RawCredentialField
   > extends never
     ? true
@@ -1248,6 +1389,19 @@ export interface DataStore {
   setNotificationSettings(viewerId: string, patch: Partial<NotificationSettings>): NotificationSettings
   getCommentContext(viewerId: string, commentId: string): CommentContext | null
 
+  /** 文字私信与消息请求梯度（DATA §35.4） */
+  getDirectPeerState(viewerId: string, targetVisitorId: string): DirectPeerState
+  listDirectConversations(viewerId: string, box: DmBox, options?: PageOptions): DirectConversationPage
+  getDirectConversation(viewerId: string, conversationId: string): DirectConversationView | null
+  listDirectMessages(viewerId: string, conversationId: string, options?: PageOptions): DirectMessagePage
+  sendDirectMessage(viewerId: string, targetVisitorId: string, text: string): SendDirectMessageResult
+  markDirectConversationRead(viewerId: string, conversationId: string): DmUnread
+  ignoreDirectRequest(viewerId: string, conversationId: string): void
+  deleteDirectConversation(viewerId: string, conversationId: string): void
+  getDmUnread(viewerId: string): DmUnread
+  getDmRequestPolicy(viewerId: string): DmRequestPolicy
+  setDmRequestPolicy(viewerId: string, policy: DmRequestPolicy): DmRequestPolicy
+
   /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
   seed(input: SeedInput): SeedResult
 }
@@ -1305,6 +1459,48 @@ export interface MemoryStoreNotifications {
   exportNotifications(recipientId: string): StoredNotificationState
   /** 同 id 已存在的跳过（幂等）；访客不存在或是演示访客时什么都不做；返回实际导入条数 */
   importNotifications(recipientId: string, state: StoredNotificationState): number
+}
+
+/** 内存实现专属能力：本机私信与请求策略的导出与导入（DATA §35.4） */
+export interface MemoryStoreDirectMessages {
+  exportDirectMessages(): StoredDmState
+  importDirectMessages(state: StoredDmState): number
+}
+
+interface DirectMessageRecord {
+  id: string
+  senderId: string
+  text: string
+  createdAt: string
+  createdAtMs: number
+  isRequest: boolean
+  /** 内存递增序号：保证同毫秒发送/删除/已读顺序确定，不修改对外 createdAt */
+  seq: number
+}
+
+interface DirectConversationRecord {
+  id: string
+  aId: string
+  bId: string
+  status: DmConversationStatus
+  requestInitiatorId: string | null
+  ignoredByRecipientAt: string | null
+  deletedBeforeA: string | null
+  deletedBeforeAMs: number | null
+  deletedBeforeASeq: number
+  deletedBeforeB: string | null
+  deletedBeforeBMs: number | null
+  deletedBeforeBSeq: number
+  readAtA: string | null
+  readAtAMs: number | null
+  readAtASeq: number
+  readAtB: string | null
+  readAtBMs: number | null
+  readAtBSeq: number
+  createdAt: string
+  updatedAt: string
+  updatedAtMs: number
+  messages: DirectMessageRecord[]
 }
 
 /** 存储层的通知（DATA §34.1）：只存引用 id，不存文本快照；视图在读取时按收件人可见性现算 */
@@ -1491,6 +1687,22 @@ export function normalizeCommentText(text: unknown): NormalizedCommentText {
   const collapsed = raw.replace(/\s+/g, ' ').trim()
   const value = bareText(collapsed).trim() === '' ? '' : collapsed
   return { text: value, length: [...value].length }
+}
+
+export interface NormalizedDmText {
+  /** 规整后存下来的文本；'' = 空 */
+  text: string
+  /** 按存下来的文本的码点数，界面计数直接用 */
+  length: number
+}
+
+/**
+ * 私信文本规整（DATA §35.2）：同 normalizePostText 的去 STRIPPED_CHARS + 去首尾空白 + 非空判定，
+ * 保留换行；去掉 EMOJI_GLUE 后为空的按空处理；不是字符串的按空处理。
+ */
+export function normalizeDmText(text: unknown): NormalizedDmText {
+  const { text: value, textLength } = normalizePostText({ text })
+  return { text: value, length: textLength }
 }
 
 /** 「转成信号」的预填（DATA §27.1） */
@@ -1987,7 +2199,8 @@ export function createMemoryStore(
   MemoryStoreSession &
   MemoryStoreAccounts &
   MemoryStoreFollows &
-  MemoryStoreNotifications {
+  MemoryStoreNotifications &
+  MemoryStoreDirectMessages {
   const now = options.now ?? ((): number => Date.now())
   const iso = (): string => new Date(now()).toISOString()
 
@@ -2033,6 +2246,14 @@ export function createMemoryStore(
   /** 互动通知（DATA §34）：收件人 id → 通知 id → 记录；免打扰设置按收件人记，缺省全 false */
   const notifications = new Map<string, Map<string, NotificationRecord>>()
   const notificationSettings = new Map<string, NotificationSettings>()
+  /** 文字私信与消息请求梯度（DATA §35） */
+  const dmConversations = new Map<string, DirectConversationRecord>()
+  const dmConversationsByPair = new Map<string, string>()
+  const dmMessageIndex = new Map<string, string>()
+  const dmPolicies = new Map<string, DmRequestPolicy>()
+  const dmRequestEvents = new Map<string, { targetId: string; atMs: number }[]>()
+  const dmNormalRateEvents = new Map<string, number[]>()
+  let dmSeq = 0
 
   /** 账号与凭证索引（DATA §32）：只存单向哈希与脱敏串，绝不存明文手机号/邮箱/验证码 */
   const accounts = new Map<string, AccountState>()
@@ -2170,6 +2391,7 @@ export function createMemoryStore(
     for (const [key, blk] of blocks) {
       if (blk.blockerId === targetId || blk.blockedId === targetId) blocks.delete(key)
     }
+    const removedDmMessageIds = dropDmsForVisitor(targetId)
     for (const [repId, rep] of reports) {
       if (rep.reporterId === targetId || (rep.targetType === 'visitor' && rep.targetId === targetId)) {
         reports.delete(repId)
@@ -2179,6 +2401,8 @@ export function createMemoryStore(
           if (set?.size === 0) postReporters.delete(rep.targetId)
         }
       } else if (rep.targetType === 'signal' && removedSignalIds.has(rep.targetId)) {
+        reports.delete(repId)
+      } else if (rep.targetType === 'dm_message' && removedDmMessageIds.has(rep.targetId)) {
         reports.delete(repId)
       }
     }
@@ -2362,6 +2586,7 @@ export function createMemoryStore(
           }
           dropBuddyPair(targetId, blk.blockedId)
           dropFollowPair(targetId, blk.blockedId)
+          dropDmBetween(targetId, blk.blockedId)
         }
       } else if (blk.blockedId === guestId) {
         blocks.delete(key)
@@ -2372,6 +2597,7 @@ export function createMemoryStore(
           }
           dropBuddyPair(blk.blockerId, targetId)
           dropFollowPair(blk.blockerId, targetId)
+          dropDmBetween(blk.blockerId, targetId)
         }
       }
     }
@@ -2670,6 +2896,14 @@ export function createMemoryStore(
 
     // 9.5 互动通知迁移（DATA §34.3）：拉黑已在第 1 步合并，读时可见性会再挡一次
     mergeGuestNotifications(guestId, targetId)
+
+    // 9.6 私信防残留清理（DATA §35.3）：游客本不可能有合法私信，安全起见不迁移，若意外残留一并清零
+    const cleanedGuestDmIds = dropDmsForVisitor(guestId)
+    if (cleanedGuestDmIds.size > 0) {
+      for (const [repId, rep] of reports) {
+        if (rep.targetType === 'dm_message' && cleanedGuestDmIds.has(rep.targetId)) reports.delete(repId)
+      }
+    }
 
     // 10. 年龄确认与资料兜底继承，删除游客空壳
     if (!targetVisitor.ageConfirmedAt && guestVisitor.ageConfirmedAt) {
@@ -3457,8 +3691,15 @@ export function createMemoryStore(
       const followByActor = new Map<string, NotificationRecord>()
       const ordered = [...box.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
       for (const record of ordered) {
-        // conversion 不参与按 actor 的合并清理（DATA §34.3）
-        if (record.kind === 'conversion') continue
+        if (record.kind === 'conversion') {
+          if (record.actorIds.includes(guestId)) {
+            record.actorIds = [...new Set(record.actorIds.map((id) => (id === guestId ? targetId : id)))]
+          }
+          if (record.actorIds.length === 0 || record.actorIds.includes(recipientId)) {
+            box.delete(record.id)
+          }
+          continue
+        }
         if (record.actorIds.includes(guestId)) {
           record.actorIds = [...new Set(record.actorIds.map((id) => (id === guestId ? targetId : id)))]
         }
@@ -3478,12 +3719,31 @@ export function createMemoryStore(
           }
         }
       }
+      const seenReactionActor = new Map<string, Set<string>>()
+      for (const record of [...box.values()].sort(compareNotificationRecord)) {
+        if (record.kind !== 'like' && record.kind !== 'favorite') continue
+        const reactionKey = `${record.kind}|${record.postId ?? ''}`
+        let seen = seenReactionActor.get(reactionKey)
+        if (!seen) {
+          seen = new Set<string>()
+          seenReactionActor.set(reactionKey, seen)
+        }
+        record.actorIds = record.actorIds.filter((id) => !seen.has(id))
+        if (record.actorIds.length === 0) {
+          box.delete(record.id)
+          continue
+        }
+        for (const id of record.actorIds) seen.add(id)
+      }
       if (box.size === 0) notifications.delete(recipientId)
     }
     if (guestBox && visitors.get(targetId)?.isDemo !== true) {
       let targetBox = notifications.get(targetId)
       for (const record of guestBox.values()) {
-        if (record.kind !== 'conversion') {
+        if (record.kind === 'conversion') {
+          record.actorIds = [...new Set(record.actorIds.map((id) => (id === guestId ? targetId : id)))]
+          if (record.actorIds.length === 0 || record.actorIds.includes(targetId)) continue
+        } else {
           record.actorIds = [...new Set(record.actorIds.map((id) => (id === guestId ? targetId : id)))].filter(
             (id) => id !== targetId,
           )
@@ -3512,6 +3772,310 @@ export function createMemoryStore(
     const guestSettings = notificationSettings.get(guestId)
     notificationSettings.delete(guestId)
     if (guestSettings && !notificationSettings.has(targetId)) notificationSettings.set(targetId, guestSettings)
+  }
+
+  // ---- 文字私信与消息请求梯度（DATA §35）
+
+  function isActiveFormalAccount(visitorId: string): boolean {
+    const visitor = visitors.get(visitorId)
+    if (!visitor || visitor.isDemo) return false
+    const acc = accounts.get(visitorId)
+    return Boolean(acc && acc.isRegistered && acc.status === 'active' && typeof acc.sliceId === 'string' && acc.sliceId !== '')
+  }
+
+  function isKnownNonDemoAccount(visitorId: string): boolean {
+    const visitor = visitors.get(visitorId)
+    if (!visitor || visitor.isDemo) return false
+    const acc = accounts.get(visitorId)
+    return Boolean(acc && acc.isRegistered && typeof acc.sliceId === 'string' && acc.sliceId !== '')
+  }
+
+  function isDirectTrusted(a: string, b: string): boolean {
+    if (a === b || isBlocked(a, b)) return false
+    if (areBuddies(a, b)) return true
+    return follows.has(`${a}:${b}`) && follows.has(`${b}:${a}`)
+  }
+
+  function promoteTrustedDmBetween(a: string, b: string): void {
+    if (!isDirectTrusted(a, b)) return
+    const convId = dmConversationsByPair.get(pairKey(a, b))
+    const conv = convId ? dmConversations.get(convId) : undefined
+    if (!conv || conv.status !== 'request') return
+    conv.status = 'normal'
+    conv.ignoredByRecipientAt = null
+  }
+
+  function dropDmBetween(a: string, b: string): void {
+    const pKey = pairKey(a, b)
+    const convId = dmConversationsByPair.get(pKey)
+    if (!convId) return
+    dmConversationsByPair.delete(pKey)
+    const conv = dmConversations.get(convId)
+    if (!conv) return
+    for (const msg of conv.messages) {
+      dmMessageIndex.delete(msg.id)
+    }
+    dmConversations.delete(convId)
+  }
+
+  function dropDmsForVisitor(targetId: string): Set<string> {
+    const removedMessageIds = new Set<string>()
+    for (const conv of [...dmConversations.values()]) {
+      if (conv.aId !== targetId && conv.bId !== targetId) continue
+      dmConversationsByPair.delete(pairKey(conv.aId, conv.bId))
+      dmConversations.delete(conv.id)
+      for (const msg of conv.messages) {
+        dmMessageIndex.delete(msg.id)
+        removedMessageIds.add(msg.id)
+      }
+    }
+    dmPolicies.delete(targetId)
+    dmRequestEvents.delete(targetId)
+    dmNormalRateEvents.delete(targetId)
+    return removedMessageIds
+  }
+
+  function isMessageAfterMarker(msg: DirectMessageRecord, markerMs: number | null, markerSeq: number): boolean {
+    if (markerMs === null) return true
+    if (msg.createdAtMs > markerMs) return true
+    if (msg.createdAtMs < markerMs) return false
+    return msg.seq > markerSeq
+  }
+
+  function visibleMessagesFor(conv: DirectConversationRecord, viewerId: string): DirectMessageRecord[] {
+    const isA = conv.aId === viewerId
+    const deletedMs = isA ? conv.deletedBeforeAMs : conv.deletedBeforeBMs
+    const deletedSeq = isA ? conv.deletedBeforeASeq : conv.deletedBeforeBSeq
+    return conv.messages.filter((msg) => isMessageAfterMarker(msg, deletedMs, deletedSeq))
+  }
+
+  function isMessageVisibleTo(msg: DirectMessageRecord, conv: DirectConversationRecord, viewerId: string): boolean {
+    const isA = conv.aId === viewerId
+    const deletedMs = isA ? conv.deletedBeforeAMs : conv.deletedBeforeBMs
+    const deletedSeq = isA ? conv.deletedBeforeASeq : conv.deletedBeforeBSeq
+    return isMessageAfterMarker(msg, deletedMs, deletedSeq)
+  }
+
+  function unreadCountFor(conv: DirectConversationRecord, viewerId: string, visible: DirectMessageRecord[]): number {
+    const isA = conv.aId === viewerId
+    const readMs = isA ? conv.readAtAMs : conv.readAtBMs
+    const readSeq = isA ? conv.readAtASeq : conv.readAtBSeq
+    let count = 0
+    for (const msg of visible) {
+      if (msg.senderId === viewerId) continue
+      if (isMessageAfterMarker(msg, readMs, readSeq)) count += 1
+    }
+    return count
+  }
+
+  function setReadCursorFor(conv: DirectConversationRecord, viewerId: string, atIso: string, atMs: number, seq: number): void {
+    if (conv.aId === viewerId) {
+      if (conv.readAtAMs === null || atMs > conv.readAtAMs) {
+        conv.readAtA = atIso
+        conv.readAtAMs = atMs
+        conv.readAtASeq = seq
+      } else if (atMs === conv.readAtAMs) {
+        conv.readAtASeq = Math.max(conv.readAtASeq, seq)
+      }
+    } else {
+      if (conv.readAtBMs === null || atMs > conv.readAtBMs) {
+        conv.readAtB = atIso
+        conv.readAtBMs = atMs
+        conv.readAtBSeq = seq
+      } else if (atMs === conv.readAtBMs) {
+        conv.readAtBSeq = Math.max(conv.readAtBSeq, seq)
+      }
+    }
+  }
+
+  function setDeletedCursorFor(conv: DirectConversationRecord, viewerId: string, atIso: string, atMs: number, seq: number): void {
+    if (conv.aId === viewerId) {
+      if (conv.deletedBeforeAMs === null || atMs > conv.deletedBeforeAMs) {
+        conv.deletedBeforeA = atIso
+        conv.deletedBeforeAMs = atMs
+        conv.deletedBeforeASeq = seq
+      } else if (atMs === conv.deletedBeforeAMs) {
+        conv.deletedBeforeASeq = Math.max(conv.deletedBeforeASeq, seq)
+      }
+    } else {
+      if (conv.deletedBeforeBMs === null || atMs > conv.deletedBeforeBMs) {
+        conv.deletedBeforeB = atIso
+        conv.deletedBeforeBMs = atMs
+        conv.deletedBeforeBSeq = seq
+      } else if (atMs === conv.deletedBeforeBMs) {
+        conv.deletedBeforeBSeq = Math.max(conv.deletedBeforeBSeq, seq)
+      }
+    }
+  }
+
+  function conversationVisibleParts(
+    conv: DirectConversationRecord,
+    viewerId: string,
+  ): { box: DmBox; visible: DirectMessageRecord[] } | null {
+    if (conv.aId !== viewerId && conv.bId !== viewerId) return null
+    if (!isActiveFormalAccount(conv.aId) || !isActiveFormalAccount(conv.bId)) return null
+    if (isBlocked(conv.aId, conv.bId)) return null
+    const visible = visibleMessagesFor(conv, viewerId)
+    if (visible.length === 0) return null
+    if (conv.status === 'normal') return { box: 'inbox', visible }
+    if (conv.requestInitiatorId === viewerId) return { box: 'inbox', visible }
+    if (conv.ignoredByRecipientAt !== null) return null
+    return { box: 'requests', visible }
+  }
+
+  function toDmMessageView(conversationId: string, msg: DirectMessageRecord): DirectMessageView {
+    return {
+      id: msg.id,
+      conversationId,
+      senderId: msg.senderId,
+      text: msg.text,
+      createdAt: msg.createdAt,
+      isRequest: msg.isRequest,
+    }
+  }
+
+  function toDmConversationView(
+    conv: DirectConversationRecord,
+    viewerId: string,
+    visible = visibleMessagesFor(conv, viewerId),
+  ): DirectConversationView {
+    const peerId = conv.aId === viewerId ? conv.bId : conv.aId
+    const peer = visitors.get(peerId)
+    const last = visible[visible.length - 1] ?? null
+    return {
+      id: conv.id,
+      peer: peer ? publicOf(peer) : fallbackPublic(peerId),
+      status: conv.status,
+      requestInitiatorId: conv.requestInitiatorId,
+      lastMessage: last
+        ? {
+            id: last.id,
+            senderId: last.senderId,
+            text: last.text,
+            createdAt: last.createdAt,
+          }
+        : null,
+      unreadCount: unreadCountFor(conv, viewerId, visible),
+      updatedAt: conv.updatedAt,
+      createdAt: conv.createdAt,
+    }
+  }
+
+  function computeDmUnread(viewerId: string): DmUnread {
+    if (!isActiveFormalAccount(viewerId)) return { normal: 0, requests: 0 }
+    let normal = 0
+    let requests = 0
+    for (const conv of dmConversations.values()) {
+      const parts = conversationVisibleParts(conv, viewerId)
+      if (!parts) continue
+      const count = unreadCountFor(conv, viewerId, parts.visible)
+      if (parts.box === 'inbox') normal += count
+      else requests += count
+    }
+    return { normal, requests }
+  }
+
+  function dmPageLimit(limit: unknown, fallback: number, max: number): number {
+    if (limit === undefined || limit === null) return fallback
+    if (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 1) {
+      throw new DataError(COMMENT_PAGE_INVALID, 'invalid_input')
+    }
+    return Math.min(max, Math.floor(limit))
+  }
+
+  function requireDmConversation(viewerId: string, conversationId: unknown, notFoundMessage: string): DirectConversationRecord {
+    const conv = typeof conversationId === 'string' ? dmConversations.get(conversationId) : undefined
+    if (!conv || (conv.aId !== viewerId && conv.bId !== viewerId)) {
+      throw new DataError(notFoundMessage, 'not_found')
+    }
+    if (isBlocked(conv.aId, conv.bId) || !isActiveFormalAccount(conv.aId) || !isActiveFormalAccount(conv.bId)) {
+      throw new DataError(notFoundMessage, 'not_found')
+    }
+    return conv
+  }
+
+  function reportDmMessage(visitorId: string, input: ReportInput): Report {
+    const convId = typeof input.targetId === 'string' ? dmMessageIndex.get(input.targetId) : undefined
+    const conv = convId ? dmConversations.get(convId) : undefined
+    const msg = conv?.messages.find((item) => item.id === input.targetId)
+    if (
+      !conv ||
+      !msg ||
+      (conv.aId !== visitorId && conv.bId !== visitorId) ||
+      isBlocked(conv.aId, conv.bId) ||
+      !isActiveFormalAccount(conv.aId) ||
+      !isActiveFormalAccount(conv.bId) ||
+      !isMessageVisibleTo(msg, conv, visitorId)
+    ) {
+      throw new DataError('举报目标不存在', 'not_found')
+    }
+    if (msg.senderId === visitorId) {
+      throw new DataError('不能举报自己', 'forbidden')
+    }
+    for (const existing of reports.values()) {
+      if (existing.reporterId === visitorId && existing.targetType === 'dm_message' && existing.targetId === msg.id) {
+        return { ...existing }
+      }
+    }
+    const report: Report = {
+      id: newId(),
+      reporterId: visitorId,
+      targetType: 'dm_message',
+      targetId: msg.id,
+      reason: input.reason,
+      createdAt: iso(),
+    }
+    reports.set(report.id, report)
+    return { ...report }
+  }
+
+  function resolveDirectPeerCheck(
+    viewerId: string,
+    targetVisitorId: unknown,
+  ):
+    | { ok: true; peer: Visitor; conv: DirectConversationRecord | undefined }
+    | { ok: false; peer: Visitor | null; mode: DmSendMode; code: 'forbidden' | 'not_found'; reason: string } {
+    if (typeof targetVisitorId !== 'string' || targetVisitorId.trim() === '') {
+      throw new DataError('目标用户无效', 'invalid_input')
+    }
+    if (targetVisitorId === viewerId) {
+      return { ok: false, peer: null, mode: 'unavailable', code: 'forbidden', reason: '不能给自己发私信' }
+    }
+    const target = visitors.get(targetVisitorId)
+    const targetAcc = target ? accounts.get(target.id) : undefined
+    if (!target || target.isDemo || targetAcc?.status === 'pending_deletion' || isBlocked(viewerId, targetVisitorId)) {
+      return { ok: false, peer: null, mode: 'unavailable', code: 'not_found', reason: '找不到这位用户' }
+    }
+    const viewer = visitors.get(viewerId)
+    const viewerAcc = viewer ? accounts.get(viewerId) : undefined
+    if (!viewer || viewer.isDemo || !viewerAcc?.isRegistered) {
+      return { ok: false, peer: target, mode: 'guest_self', code: 'forbidden', reason: '升级正式账号后才能发私信' }
+    }
+    if (viewerAcc.status !== 'active' || !viewerAcc.sliceId) {
+      return {
+        ok: false,
+        peer: target,
+        mode: 'unavailable',
+        code: 'forbidden',
+        reason: '账号正在注销冷静期，撤销注销后才能发私信',
+      }
+    }
+    if (!targetAcc?.isRegistered || targetAcc.status !== 'active' || !targetAcc.sliceId) {
+      return {
+        ok: false,
+        peer: target,
+        mode: 'guest_peer',
+        code: 'forbidden',
+        reason: '对方还不是正式账号，暂不支持私信',
+      }
+    }
+    const convId = dmConversationsByPair.get(pairKey(viewerId, targetVisitorId))
+    const conv = convId ? dmConversations.get(convId) : undefined
+    return { ok: true, peer: target, conv }
+  }
+
+  function isValidDmRecordId(id: unknown): id is string {
+    return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) && !id.startsWith('demo-')
   }
 
   function responseCountOf(signalId: string, initiatorId?: string): number {
@@ -4116,7 +4680,8 @@ export function createMemoryStore(
         input.targetType !== 'signal' &&
         input.targetType !== 'visitor' &&
         input.targetType !== 'post' &&
-        input.targetType !== 'comment'
+        input.targetType !== 'comment' &&
+        input.targetType !== 'dm_message'
       ) {
         throw new DataError('未知的举报目标类型', 'invalid_input')
       }
@@ -4124,6 +4689,7 @@ export function createMemoryStore(
       if (reasonProblem) throw new DataError(reasonProblem, 'invalid_input')
       if (input.targetType === 'post') return reportPost(visitorId, input)
       if (input.targetType === 'comment') return reportComment(visitorId, input)
+      if (input.targetType === 'dm_message') return reportDmMessage(visitorId, input)
       if (input.targetType === 'signal' ? !signals.has(input.targetId) : !visitors.has(input.targetId)) {
         throw new DataError('举报目标不存在', 'not_found')
       }
@@ -4179,13 +4745,15 @@ export function createMemoryStore(
       if (existing) {
         dropBuddyPair(visitorId, targetVisitorId)
         dropFollowPair(visitorId, targetVisitorId)
+        dropDmBetween(visitorId, targetVisitorId)
         return { ...existing }
       }
       const record: Block = { blockerId: visitorId, blockedId: targetVisitorId, createdAt: iso() }
       blocks.set(key, record)
-      // 有拉黑关系的两个人之间不存在搭子与关注关系，双向全清除（DATA §18.2、§33.1）
+      // 有拉黑关系的两个人之间不存在搭子与关注关系，双向全清除（DATA §18.2、§33.1、§35.3）
       dropBuddyPair(visitorId, targetVisitorId)
       dropFollowPair(visitorId, targetVisitorId)
+      dropDmBetween(visitorId, targetVisitorId)
       return { ...record }
     },
 
@@ -4203,6 +4771,7 @@ export function createMemoryStore(
       if (!wishes.has(`${peerId}:${visitorId}`)) return { wished: true, isBuddy: false }
       const [aId, bId] = orderedPair(visitorId, peerId)
       buddies.set(pairKey(aId, bId), { aId, bId, roomId, createdAt: iso() })
+      promoteTrustedDmBetween(visitorId, peerId)
       return { wished: true, isBuddy: true }
     },
 
@@ -4674,6 +5243,7 @@ export function createMemoryStore(
         if (!blocks.has(key)) blocks.set(key, { blockerId: visitorId, blockedId, createdAt: nowIso })
         dropBuddyPair(visitorId, blockedId)
         dropFollowPair(visitorId, blockedId)
+        dropDmBetween(visitorId, blockedId)
       }
 
       // 搭子意愿（逆序插入）
@@ -4695,6 +5265,7 @@ export function createMemoryStore(
         if (!wishes.has(mine)) wishes.set(mine, { wisherId: visitorId, targetId: peerId, roomId: '', createdAt: nowIso })
         const theirs = `${peerId}:${visitorId}`
         if (!wishes.has(theirs)) wishes.set(theirs, { wisherId: peerId, targetId: visitorId, roomId: '', createdAt: nowIso })
+        promoteTrustedDmBetween(visitorId, peerId)
       }
 
       // 本人信号：幂等、跳过 demo-、200m 网格吸附兜底；遵守 DATA §1.2 活跃信号唯一性（每切片 ≤1、总数 ≤MAX_ACTIVE_SIGNALS，C-1）
@@ -5582,6 +6153,7 @@ export function createMemoryStore(
         // 新建关注边才通知；同一人对同一收件人终生一次（DATA §34.2）
         addNotification(targetVisitorId, 'follow', viewerId)
       }
+      promoteTrustedDmBetween(viewerId, targetVisitorId)
       return {
         targetVisitorId,
         relation: computeSocialRelation(viewerId, targetVisitorId),
@@ -5747,6 +6319,379 @@ export function createMemoryStore(
           replyCount: replies.length,
         },
       }
+    },
+
+    getDirectPeerState(viewerId: string, targetVisitorId: string): DirectPeerState {
+      requirePostVisitor(viewerId)
+      const check = resolveDirectPeerCheck(viewerId, targetVisitorId)
+      if (!check.ok) {
+        return {
+          peer: check.peer ? publicOf(check.peer) : null,
+          conversation: null,
+          mode: check.mode,
+          maxLength: 0,
+          reason: check.reason,
+        }
+      }
+      const { peer, conv } = check
+      const peerView = publicOf(peer)
+      const visible = conv ? visibleMessagesFor(conv, viewerId) : []
+      const conversation = conv && visible.length > 0 ? toDmConversationView(conv, viewerId, visible) : null
+      if (isDirectTrusted(viewerId, peer.id) || conv?.status === 'normal') {
+        return { peer: peerView, conversation, mode: 'normal', maxLength: DM_TEXT_MAX, reason: null }
+      }
+      if (conv && conv.status === 'request') {
+        if (conv.requestInitiatorId === viewerId) {
+          return {
+            peer: peerView,
+            conversation,
+            mode: 'pending_sent',
+            maxLength: 0,
+            reason: '对方回复后才能继续发送',
+          }
+        }
+        return { peer: peerView, conversation, mode: 'normal', maxLength: DM_TEXT_MAX, reason: null }
+      }
+      const policy = dmPolicies.get(peer.id) ?? 'everyone'
+      if (policy === 'none') {
+        return {
+          peer: peerView,
+          conversation: null,
+          mode: 'blocked_by_policy',
+          maxLength: 0,
+          reason: '对方已关闭消息请求',
+        }
+      }
+      if (policy === 'following' && !follows.has(`${peer.id}:${viewerId}`)) {
+        return {
+          peer: peerView,
+          conversation: null,
+          mode: 'blocked_by_policy',
+          maxLength: 0,
+          reason: '对方仅接收关注的人发来的消息请求',
+        }
+      }
+      return { peer: peerView, conversation: null, mode: 'request', maxLength: DM_REQUEST_TEXT_MAX, reason: null }
+    },
+
+    listDirectConversations(viewerId: string, box: DmBox, options: PageOptions = {}): DirectConversationPage {
+      requirePostVisitor(viewerId)
+      if (box !== 'inbox' && box !== 'requests') {
+        throw new DataError('无效的私信列表类型', 'invalid_input')
+      }
+      const opts: PageOptions = typeof options === 'object' && options !== null ? options : {}
+      const cursor = decodeCursor(opts.cursor)
+      const limit = dmPageLimit(opts.limit, DM_CONVERSATIONS_PAGE_SIZE, DM_CONVERSATIONS_LIMIT_MAX)
+      if (!isActiveFormalAccount(viewerId)) {
+        return { items: [], nextCursor: null }
+      }
+      const entries: {
+        conv: DirectConversationRecord
+        visible: DirectMessageRecord[]
+        createdAtMs: number
+        id: string
+      }[] = []
+      for (const conv of dmConversations.values()) {
+        const parts = conversationVisibleParts(conv, viewerId)
+        if (!parts || parts.box !== box) continue
+        entries.push({ conv, visible: parts.visible, createdAtMs: conv.updatedAtMs, id: conv.id })
+      }
+      entries.sort(compareTopLevel)
+      const page = pageAfter(entries, cursor, limit, compareTopLevel)
+      return {
+        items: page.items.map((entry) => toDmConversationView(entry.conv, viewerId, entry.visible)),
+        nextCursor: page.nextCursor,
+      }
+    },
+
+    getDirectConversation(viewerId: string, conversationId: string): DirectConversationView | null {
+      requirePostVisitor(viewerId)
+      const conv = typeof conversationId === 'string' ? dmConversations.get(conversationId) : undefined
+      if (!conv || (conv.aId !== viewerId && conv.bId !== viewerId)) return null
+      if (isBlocked(conv.aId, conv.bId) || !isActiveFormalAccount(conv.aId) || !isActiveFormalAccount(conv.bId)) {
+        return null
+      }
+      const visible = visibleMessagesFor(conv, viewerId)
+      if (visible.length === 0) return null
+      return toDmConversationView(conv, viewerId, visible)
+    },
+
+    listDirectMessages(viewerId: string, conversationId: string, options: PageOptions = {}): DirectMessagePage {
+      requirePostVisitor(viewerId)
+      const conv = requireDmConversation(viewerId, conversationId, '私信会话不存在')
+      const opts: PageOptions = typeof options === 'object' && options !== null ? options : {}
+      const cursor = decodeCursor(opts.cursor)
+      const limit = dmPageLimit(opts.limit, DM_MESSAGES_PAGE_SIZE, DM_MESSAGES_LIMIT_MAX)
+      const visible = visibleMessagesFor(conv, viewerId)
+      if (visible.length === 0) return { items: [], nextCursor: null }
+      let pool = visible
+      if (cursor) {
+        const idx = visible.findIndex((msg) => msg.id === cursor.id && msg.createdAtMs === cursor.ms)
+        if (idx !== -1) {
+          pool = visible.slice(0, idx)
+        } else {
+          pool = visible.filter(
+            (msg) => msg.createdAtMs < cursor.ms || (msg.createdAtMs === cursor.ms && msg.id < cursor.id),
+          )
+        }
+      }
+      if (pool.length === 0) return { items: [], nextCursor: null }
+      const start = Math.max(0, pool.length - limit)
+      const slice = pool.slice(start)
+      const first = slice[0]
+      return {
+        items: slice.map((msg) => toDmMessageView(conv.id, msg)),
+        nextCursor: start > 0 && first ? encodeCursor({ createdAtMs: first.createdAtMs, id: first.id }) : null,
+      }
+    },
+
+    sendDirectMessage(viewerId: string, targetVisitorId: string, text: string): SendDirectMessageResult {
+      requirePostVisitor(viewerId)
+      const check = resolveDirectPeerCheck(viewerId, targetVisitorId)
+      if (!check.ok) {
+        throw new DataError(check.reason, check.code)
+      }
+      const { peer } = check
+      let conv = check.conv
+      const trusted = isDirectTrusted(viewerId, peer.id)
+      const isNewRequest = !trusted && (!conv || conv.status === 'request')
+
+      if (conv && conv.status === 'request' && !trusted && conv.requestInitiatorId === viewerId) {
+        throw new DataError('对方回复后才能继续发送', 'conflict')
+      }
+
+      const isRequestSend = isNewRequest && !conv
+      const nowMs = now()
+      const nowIso = new Date(nowMs).toISOString()
+
+      if (isRequestSend) {
+        const policy = dmPolicies.get(peer.id) ?? 'everyone'
+        if (policy === 'none') {
+          throw new DataError('对方已关闭消息请求', 'forbidden')
+        }
+        if (policy === 'following' && !follows.has(`${peer.id}:${viewerId}`)) {
+          throw new DataError('对方仅接收关注的人发来的消息请求', 'forbidden')
+        }
+        const recentReqs = (dmRequestEvents.get(viewerId) ?? []).filter(
+          (entry) => entry.atMs > nowMs - DM_REQUEST_WINDOW_MS && entry.atMs <= nowMs,
+        )
+        const distinctTargets = new Set(recentReqs.map((entry) => entry.targetId))
+        if (!distinctTargets.has(peer.id) && distinctTargets.size >= DM_REQUEST_DAILY_PEERS_MAX) {
+          throw new DataError('今日向陌生人发送的消息请求已达上限，请明天再试', 'rate_limited')
+        }
+        const normalized = normalizeDmText(text)
+        if (normalized.length === 0) {
+          throw new DataError('私信内容不能为空', 'invalid_input')
+        }
+        if (normalized.length > DM_REQUEST_TEXT_MAX) {
+          throw new DataError(`消息请求最多 ${DM_REQUEST_TEXT_MAX} 字`, 'invalid_input')
+        }
+        if (containsSensitive(sensitiveText(normalized.text))) {
+          throw new DataError('内容包含不合适词句，请修改后再试', 'invalid_input')
+        }
+        if (containsLinkOrContact(normalized.text)) {
+          throw new DataError('消息请求不能包含链接或联系方式', 'invalid_input')
+        }
+        const [aId, bId] = orderedPair(viewerId, peer.id)
+        const msg: DirectMessageRecord = {
+          id: newId(),
+          senderId: viewerId,
+          text: normalized.text,
+          createdAt: nowIso,
+          createdAtMs: nowMs,
+          isRequest: true,
+          seq: ++dmSeq,
+        }
+        conv = {
+          id: newId(),
+          aId,
+          bId,
+          status: 'request',
+          requestInitiatorId: viewerId,
+          ignoredByRecipientAt: null,
+          deletedBeforeA: null,
+          deletedBeforeAMs: null,
+          deletedBeforeASeq: 0,
+          deletedBeforeB: null,
+          deletedBeforeBMs: null,
+          deletedBeforeBSeq: 0,
+          readAtA: aId === viewerId ? nowIso : null,
+          readAtAMs: aId === viewerId ? nowMs : null,
+          readAtASeq: aId === viewerId ? msg.seq : 0,
+          readAtB: bId === viewerId ? nowIso : null,
+          readAtBMs: bId === viewerId ? nowMs : null,
+          readAtBSeq: bId === viewerId ? msg.seq : 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          updatedAtMs: nowMs,
+          messages: [msg],
+        }
+        dmConversations.set(conv.id, conv)
+        dmConversationsByPair.set(pairKey(aId, bId), conv.id)
+        dmMessageIndex.set(msg.id, conv.id)
+        recentReqs.push({ targetId: peer.id, atMs: nowMs })
+        dmRequestEvents.set(viewerId, recentReqs)
+        return {
+          conversation: toDmConversationView(conv, viewerId),
+          message: toDmMessageView(conv.id, msg),
+        }
+      }
+
+      const normalized = normalizeDmText(text)
+      if (normalized.length === 0) {
+        throw new DataError('私信内容不能为空', 'invalid_input')
+      }
+      if (normalized.length > DM_TEXT_MAX) {
+        throw new DataError(`私信最多 ${DM_TEXT_MAX} 字`, 'invalid_input')
+      }
+      if (containsSensitive(sensitiveText(normalized.text))) {
+        throw new DataError('内容包含不合适词句，请修改后再试', 'invalid_input')
+      }
+      const recentNormal = (dmNormalRateEvents.get(viewerId) ?? []).filter(
+        (ts) => ts > nowMs - DM_NORMAL_RATE_WINDOW_MS && ts <= nowMs,
+      )
+      if (recentNormal.length >= DM_NORMAL_RATE_MAX) {
+        throw new DataError('发送太频繁，请稍后再试', 'rate_limited')
+      }
+
+      const msg: DirectMessageRecord = {
+        id: newId(),
+        senderId: viewerId,
+        text: normalized.text,
+        createdAt: nowIso,
+        createdAtMs: nowMs,
+        isRequest: false,
+        seq: ++dmSeq,
+      }
+      if (!conv) {
+        const [aId, bId] = orderedPair(viewerId, peer.id)
+        conv = {
+          id: newId(),
+          aId,
+          bId,
+          status: 'normal',
+          requestInitiatorId: null,
+          ignoredByRecipientAt: null,
+          deletedBeforeA: null,
+          deletedBeforeAMs: null,
+          deletedBeforeASeq: 0,
+          deletedBeforeB: null,
+          deletedBeforeBMs: null,
+          deletedBeforeBSeq: 0,
+          readAtA: aId === viewerId ? nowIso : null,
+          readAtAMs: aId === viewerId ? nowMs : null,
+          readAtASeq: aId === viewerId ? msg.seq : 0,
+          readAtB: bId === viewerId ? nowIso : null,
+          readAtBMs: bId === viewerId ? nowMs : null,
+          readAtBSeq: bId === viewerId ? msg.seq : 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          updatedAtMs: nowMs,
+          messages: [msg],
+        }
+        dmConversations.set(conv.id, conv)
+        dmConversationsByPair.set(pairKey(aId, bId), conv.id)
+      } else {
+        if (conv.status === 'request') {
+          conv.status = 'normal'
+          conv.ignoredByRecipientAt = null
+        }
+        conv.messages.push(msg)
+        if (nowMs >= conv.updatedAtMs) {
+          conv.updatedAt = nowIso
+          conv.updatedAtMs = nowMs
+        }
+        setReadCursorFor(conv, viewerId, nowIso, nowMs, msg.seq)
+      }
+      dmMessageIndex.set(msg.id, conv.id)
+      recentNormal.push(nowMs)
+      dmNormalRateEvents.set(viewerId, recentNormal)
+
+      return {
+        conversation: toDmConversationView(conv, viewerId),
+        message: toDmMessageView(conv.id, msg),
+      }
+    },
+
+    markDirectConversationRead(viewerId: string, conversationId: string): DmUnread {
+      requirePostVisitor(viewerId)
+      const conv = requireDmConversation(viewerId, conversationId, '私信会话不存在')
+      const visible = visibleMessagesFor(conv, viewerId)
+      if (visible.length === 0) {
+        throw new DataError('私信会话不存在', 'not_found')
+      }
+      const nowMs = now()
+      const latestMsg = visible[visible.length - 1]!
+      const targetMs = Math.max(nowMs, latestMsg.createdAtMs)
+      const targetIso = targetMs === nowMs ? new Date(nowMs).toISOString() : latestMsg.createdAt
+      const targetSeq = Math.max(dmSeq, latestMsg.seq)
+      setReadCursorFor(conv, viewerId, targetIso, targetMs, targetSeq)
+      return computeDmUnread(viewerId)
+    },
+
+    ignoreDirectRequest(viewerId: string, conversationId: string): void {
+      requirePostVisitor(viewerId)
+      const conv = requireDmConversation(viewerId, conversationId, '消息请求不存在')
+      const visible = visibleMessagesFor(conv, viewerId)
+      if (visible.length === 0) {
+        throw new DataError('消息请求不存在', 'not_found')
+      }
+      if (conv.status !== 'request' || conv.requestInitiatorId === viewerId) {
+        throw new DataError('当前会话不能忽略', 'conflict')
+      }
+      const nowMs = now()
+      const latestMsg = visible[visible.length - 1]!
+      const targetMs = Math.max(nowMs, latestMsg.createdAtMs)
+      const targetIso = targetMs === nowMs ? new Date(nowMs).toISOString() : latestMsg.createdAt
+      const targetSeq = Math.max(dmSeq, latestMsg.seq)
+      if (conv.ignoredByRecipientAt === null) {
+        conv.ignoredByRecipientAt = new Date(nowMs).toISOString()
+      }
+      setReadCursorFor(conv, viewerId, targetIso, targetMs, targetSeq)
+    },
+
+    deleteDirectConversation(viewerId: string, conversationId: string): void {
+      requirePostVisitor(viewerId)
+      const conv = requireDmConversation(viewerId, conversationId, '私信会话不存在')
+      const visible = visibleMessagesFor(conv, viewerId)
+      if (visible.length === 0) return
+      const nowMs = now()
+      const latestMsg = visible[visible.length - 1]!
+      const targetMs = Math.max(nowMs, latestMsg.createdAtMs)
+      const targetIso = targetMs === nowMs ? new Date(nowMs).toISOString() : latestMsg.createdAt
+      const targetSeq = Math.max(dmSeq, latestMsg.seq)
+      setDeletedCursorFor(conv, viewerId, targetIso, targetMs, targetSeq)
+      setReadCursorFor(conv, viewerId, targetIso, targetMs, targetSeq)
+      if (conv.status === 'request' && conv.requestInitiatorId !== viewerId) {
+        conv.ignoredByRecipientAt = targetIso
+      }
+    },
+
+    getDmUnread(viewerId: string): DmUnread {
+      requirePostVisitor(viewerId)
+      return computeDmUnread(viewerId)
+    },
+
+    getDmRequestPolicy(viewerId: string): DmRequestPolicy {
+      requirePostVisitor(viewerId)
+      return dmPolicies.get(viewerId) ?? 'everyone'
+    },
+
+    setDmRequestPolicy(viewerId: string, policy: DmRequestPolicy): DmRequestPolicy {
+      requirePostVisitor(viewerId)
+      const viewer = visitors.get(viewerId)
+      const acc = accounts.get(viewerId)
+      if (!viewer || viewer.isDemo || !acc?.isRegistered) {
+        throw new DataError('升级正式账号后才能设置私信权限', 'forbidden')
+      }
+      if (acc.status !== 'active' || !acc.sliceId) {
+        throw new DataError('账号正在注销冷静期，撤销注销后才能修改设置', 'forbidden')
+      }
+      if (policy !== 'everyone' && policy !== 'following' && policy !== 'none') {
+        throw new DataError('无效的私信请求策略', 'invalid_input')
+      }
+      dmPolicies.set(viewerId, policy)
+      return policy
     },
 
     exportAccounts(): StoredAccountRecord[] {
@@ -6038,6 +6983,7 @@ export function createMemoryStore(
         const key = `${followerId}:${followeeId}`
         if (follows.has(key)) continue
         follows.set(key, { followerId, followeeId, createdAt })
+        promoteTrustedDmBetween(followerId, followeeId)
         imported += 1
       }
       return imported
@@ -6119,6 +7065,208 @@ export function createMemoryStore(
         imported += 1
       }
       trimNotifications(recipientId)
+      return imported
+    },
+
+    exportDirectMessages(): StoredDmState {
+      settleOverdueDeletions()
+      const conversations: StoredDirectConversation[] = []
+      for (const conv of dmConversations.values()) {
+        if (conv.aId === conv.bId || isBlocked(conv.aId, conv.bId)) continue
+        if (!isKnownNonDemoAccount(conv.aId) || !isKnownNonDemoAccount(conv.bId)) continue
+        if (conv.messages.length === 0) continue
+        const [aId, bId] = orderedPair(conv.aId, conv.bId)
+        const swapped = aId !== conv.aId
+        const recentMessages = conv.messages.slice(-STORED_DM_MESSAGES_PER_CONV_MAX).map(
+          (msg): StoredDirectMessage => ({
+            id: msg.id,
+            senderId: msg.senderId,
+            text: msg.text,
+            createdAt: msg.createdAt,
+            isRequest: msg.isRequest,
+          }),
+        )
+        conversations.push({
+          id: conv.id,
+          aId,
+          bId,
+          status: conv.status,
+          requestInitiatorId: conv.requestInitiatorId,
+          ignoredByRecipientAt: conv.ignoredByRecipientAt,
+          deletedBeforeA: swapped ? conv.deletedBeforeB : conv.deletedBeforeA,
+          deletedBeforeB: swapped ? conv.deletedBeforeA : conv.deletedBeforeB,
+          readAtA: swapped ? conv.readAtB : conv.readAtA,
+          readAtB: swapped ? conv.readAtA : conv.readAtB,
+          createdAt: conv.createdAt,
+          updatedAt: conv.updatedAt,
+          messages: recentMessages,
+        })
+      }
+      conversations.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
+      const policies: Record<string, DmRequestPolicy> = {}
+      for (const [visitorId, policy] of dmPolicies) {
+        if (!isKnownNonDemoAccount(visitorId)) continue
+        if (policy !== 'everyone' && policy !== 'following' && policy !== 'none') continue
+        policies[visitorId] = policy
+      }
+      return {
+        conversations: conversations.slice(0, STORED_DM_CONVERSATIONS_MAX),
+        policies,
+      }
+    },
+
+    importDirectMessages(state: StoredDmState): number {
+      settleOverdueDeletions()
+      if (typeof state !== 'object' || state === null || Array.isArray(state)) return 0
+      const nowMs = now()
+      const maxFutureMs = nowMs + 24 * 60 * 60 * 1000
+      const isRestorableTime = (val: unknown): val is string => isStrictIsoString(val) && Date.parse(val) <= maxFutureMs
+
+      if (typeof state.policies === 'object' && state.policies !== null && !Array.isArray(state.policies)) {
+        for (const [visitorId, policy] of Object.entries(state.policies).slice(0, ACCOUNT_RAW_SCAN_MAX)) {
+          if (!isValidDmRecordId(visitorId) || !isKnownNonDemoAccount(visitorId)) continue
+          if (policy !== 'everyone' && policy !== 'following' && policy !== 'none') continue
+          if (!dmPolicies.has(visitorId)) dmPolicies.set(visitorId, policy)
+        }
+      }
+
+      if (!Array.isArray(state.conversations)) return 0
+      const candidates: DirectConversationRecord[] = []
+      const seenConvIds = new Set<string>()
+      const seenPairs = new Set<string>()
+      const seenMsgIds = new Set<string>()
+
+      for (const raw of (state.conversations as unknown[]).slice(0, ACCOUNT_RAW_SCAN_MAX)) {
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue
+        const rec = raw as Record<string, unknown>
+        const id = rec.id
+        const aId = rec.aId
+        const bId = rec.bId
+        if (!isValidDmRecordId(id) || !isValidDmRecordId(aId) || !isValidDmRecordId(bId)) continue
+        if (aId >= bId) continue
+        if (!isKnownNonDemoAccount(aId) || !isKnownNonDemoAccount(bId)) continue
+        if (isBlocked(aId, bId)) continue
+        const pKey = pairKey(aId, bId)
+        if (seenConvIds.has(id) || dmConversations.has(id)) continue
+        if (seenPairs.has(pKey) || dmConversationsByPair.has(pKey)) continue
+
+        const status = rec.status
+        if (status !== 'request' && status !== 'normal') continue
+        const requestInitiatorId = rec.requestInitiatorId
+        if (status === 'request') {
+          if (requestInitiatorId !== aId && requestInitiatorId !== bId) continue
+        } else if (requestInitiatorId !== null && requestInitiatorId !== aId && requestInitiatorId !== bId) {
+          continue
+        }
+
+        if (!isRestorableTime(rec.createdAt) || !isRestorableTime(rec.updatedAt)) continue
+        const createdMs = Date.parse(rec.createdAt)
+        const updatedMs = Date.parse(rec.updatedAt)
+        if (updatedMs < createdMs) continue
+
+        const parseNullableIso = (val: unknown): { ok: true; iso: string | null; ms: number | null } | { ok: false } => {
+          if (val === null) return { ok: true, iso: null, ms: null }
+          if (isRestorableTime(val)) return { ok: true, iso: val, ms: Date.parse(val) }
+          return { ok: false }
+        }
+        const ignored = parseNullableIso(rec.ignoredByRecipientAt)
+        const delA = parseNullableIso(rec.deletedBeforeA)
+        const delB = parseNullableIso(rec.deletedBeforeB)
+        const readA = parseNullableIso(rec.readAtA)
+        const readB = parseNullableIso(rec.readAtB)
+        if (!ignored.ok || !delA.ok || !delB.ok || !readA.ok || !readB.ok) continue
+
+        if (!Array.isArray(rec.messages) || rec.messages.length === 0) continue
+        const validMessages: DirectMessageRecord[] = []
+        const convMsgIds = new Set<string>()
+        for (const rawMsg of (rec.messages as unknown[]).slice(0, ACCOUNT_RAW_SCAN_MAX)) {
+          if (typeof rawMsg !== 'object' || rawMsg === null || Array.isArray(rawMsg)) continue
+          const m = rawMsg as Record<string, unknown>
+          if (!isValidDmRecordId(m.id) || convMsgIds.has(m.id) || seenMsgIds.has(m.id) || dmMessageIndex.has(m.id)) {
+            continue
+          }
+          if (m.senderId !== aId && m.senderId !== bId) continue
+          if (!isRestorableTime(m.createdAt)) continue
+          if (typeof m.isRequest !== 'boolean') continue
+          if (status === 'request' && m.senderId !== requestInitiatorId) continue
+          if (typeof m.text !== 'string') continue
+          const normalized = normalizeDmText(m.text)
+          const maxLen = m.isRequest ? DM_REQUEST_TEXT_MAX : DM_TEXT_MAX
+          if (normalized.length < 1 || normalized.length > maxLen) continue
+          convMsgIds.add(m.id)
+          validMessages.push({
+            id: m.id,
+            senderId: m.senderId,
+            text: normalized.text,
+            createdAt: m.createdAt,
+            createdAtMs: Date.parse(m.createdAt),
+            isRequest: m.isRequest,
+            seq: 0,
+          })
+        }
+        if (validMessages.length === 0) continue
+        validMessages.sort((x, y) => x.createdAtMs - y.createdAtMs || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
+        const trimmedMessages =
+          status === 'request' ? validMessages.slice(-1) : validMessages.slice(-STORED_DM_MESSAGES_PER_CONV_MAX)
+        for (const msg of trimmedMessages) seenMsgIds.add(msg.id)
+
+        const latestMsg = trimmedMessages[trimmedMessages.length - 1]!
+        const finalUpdatedMs = Math.max(updatedMs, latestMsg.createdAtMs)
+        const finalUpdatedAt = finalUpdatedMs === updatedMs ? rec.updatedAt : latestMsg.createdAt
+
+        seenConvIds.add(id)
+        seenPairs.add(pKey)
+        candidates.push({
+          id,
+          aId,
+          bId,
+          status,
+          requestInitiatorId: requestInitiatorId as string | null,
+          ignoredByRecipientAt: status === 'normal' ? null : ignored.iso,
+          deletedBeforeA: delA.iso,
+          deletedBeforeAMs: delA.ms,
+          deletedBeforeASeq: 0,
+          deletedBeforeB: delB.iso,
+          deletedBeforeBMs: delB.ms,
+          deletedBeforeBSeq: 0,
+          readAtA: readA.iso,
+          readAtAMs: readA.ms,
+          readAtASeq: 0,
+          readAtB: readB.iso,
+          readAtBMs: readB.ms,
+          readAtBSeq: 0,
+          createdAt: rec.createdAt,
+          updatedAt: finalUpdatedAt,
+          updatedAtMs: finalUpdatedMs,
+          messages: trimmedMessages,
+        })
+      }
+
+      candidates.sort((a, b) => b.updatedAtMs - a.updatedAtMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      const availableSlots = Math.max(0, STORED_DM_CONVERSATIONS_MAX - dmConversations.size)
+      let imported = 0
+      for (const conv of candidates.slice(0, availableSlots)) {
+        if (conv.status === 'request' && isDirectTrusted(conv.aId, conv.bId)) {
+          conv.status = 'normal'
+          conv.ignoredByRecipientAt = null
+        }
+        dmConversations.set(conv.id, conv)
+        dmConversationsByPair.set(pairKey(conv.aId, conv.bId), conv.id)
+        for (const msg of conv.messages) {
+          dmMessageIndex.set(msg.id, conv.id)
+          if (msg.isRequest && msg.createdAtMs > nowMs - DM_REQUEST_WINDOW_MS && msg.createdAtMs <= nowMs) {
+            const targetId = msg.senderId === conv.aId ? conv.bId : conv.aId
+            const events = dmRequestEvents.get(msg.senderId) ?? []
+            events.push({ targetId, atMs: msg.createdAtMs })
+            dmRequestEvents.set(msg.senderId, events)
+          } else if (!msg.isRequest && msg.createdAtMs > nowMs - DM_NORMAL_RATE_WINDOW_MS && msg.createdAtMs <= nowMs) {
+            const events = dmNormalRateEvents.get(msg.senderId) ?? []
+            events.push(msg.createdAtMs)
+            dmNormalRateEvents.set(msg.senderId, events)
+          }
+        }
+        imported += 1
+      }
       return imported
     },
 
@@ -6222,7 +7370,9 @@ export function createMemoryStore(
           (record.replyTargetId !== null && removedComments.has(record.replyTargetId)) ||
           (record.signalId !== null && signalIds.has(record.signalId)),
       )
+      const removedDmMessageIds = new Set<string>()
       for (const id of visitorIds) {
+        for (const msgId of dropDmsForVisitor(id)) removedDmMessageIds.add(msgId)
         purgeAccountRecordOnly(id)
         visitors.delete(id)
       }
@@ -6249,6 +7399,8 @@ export function createMemoryStore(
             set?.delete(report.reporterId)
             if (set?.size === 0) postReporters.delete(report.targetId)
           }
+        } else if (report.targetType === 'dm_message') {
+          if (removedDmMessageIds.has(report.targetId)) reports.delete(id)
         } else if ((report.targetType === 'signal' ? signalIds : visitorIds).has(report.targetId)) reports.delete(id)
       }
     },
@@ -6357,6 +7509,7 @@ export function createMemoryStore(
         const at = createdAt ?? iso()
         if (Number.isNaN(Date.parse(at))) throw new DataError('createdAt 时间无效', 'invalid_input')
         follows.set(key, { followerId, followeeId, createdAt: at })
+        promoteTrustedDmBetween(followerId, followeeId)
       }
       return { visitors: createdVisitors, signals: createdSignals, posts: createdPosts, comments: createdComments }
     },

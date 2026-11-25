@@ -4,7 +4,7 @@
  * - 拉黑：房间页拉黑后对方的房间与信号不可见；附近信号行拉黑发起人后那一行消失
  * site-mobile / site-desktop 各跑一遍。页面里无定时器可等的地方用 visibilitychange 让轮询立即补一次。
  */
-import type { BrowserContext, Page } from '@playwright/test'
+import type { BrowserContext, Page, Response } from '@playwright/test'
 import { assertPrivacy, emit, enterAndWait, expect, nav, nearbyRow, newVisitorContext, pinned, recordApi, shot, test, toasts, uniqueNote } from './site-helpers'
 
 const poke = (page: Page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
@@ -99,7 +99,7 @@ test('两个站点访客互点：单方点击对方界面无变化 → 另一方
   }
 })
 
-test('房间页拉黑：A 退回消息页；B 的房间与 A 的信号都不可见', async ({ page, browser }, testInfo) => {
+test('房间页拉黑：A 退回消息页；B 的房间与 A 的信号都不可见', async ({ page, browser, consoleErrors }, testInfo) => {
   test.setTimeout(90_000)
   const note = uniqueNote(testInfo, '拉黑')
   await page.context().grantPermissions([])
@@ -109,10 +109,36 @@ test('房间页拉黑：A 退回消息页；B 的房间与 A 的信号都不可�
     const { b, roomPath } = await metRoom(page, ctxB, note)
     await page.getByTestId('room-more').click()
     await page.getByTestId('safety-block').click()
-    await page.getByTestId('safety-block-confirm').click()
-    await expect(page).toHaveURL(/\/messages\?tab=rooms$/, { timeout: 10_000 })
-    await expect(toasts(page).filter({ hasText: /^已拉黑.+/ })).toBeVisible()
-    await expect(page.getByTestId('meet-rooms-empty')).toBeVisible()
+    // 仅放行拉黑离开房间页瞬间（POST /api/blocks 后、MeetRoomPage 卸载前）旧 5s 轮询 GET /api/rooms/:id 触发的 404 console 噪音
+    expect(consoleErrors, '拉黑前不应有 console 错误').toEqual([])
+    let staleRoom404Count = 0
+    const onRoom404 = (res: Response) => {
+      if (
+        res.request().method() === 'GET' &&
+        /\/api\/rooms\/[^/]+$/.test(new URL(res.url()).pathname) &&
+        res.status() === 404
+      ) {
+        staleRoom404Count += 1
+      }
+    }
+    page.on('response', onRoom404)
+    try {
+      await page.getByTestId('safety-block-confirm').click()
+      await expect(page).toHaveURL(/\/messages\?tab=rooms$/, { timeout: 10_000 })
+      await expect(toasts(page).filter({ hasText: /^已拉黑.+/ })).toBeVisible()
+      await expect(page.getByTestId('meet-rooms-empty')).toBeVisible()
+    } finally {
+      page.off('response', onRoom404)
+    }
+    if (staleRoom404Count > 0) {
+      let remaining = staleRoom404Count
+      for (let i = consoleErrors.length - 1; i >= 0 && remaining > 0; i -= 1) {
+        if (/^\[console\] Failed to load resource.*404/.test(consoleErrors[i]!)) {
+          consoleErrors.splice(i, 1)
+          remaining -= 1
+        }
+      }
+    }
     await shot(page, testInfo, 'site-block-a-messages')
 
     // B：房间页轮询后变为「不存在」，消息页没有这间，附近看不到 A 的信号

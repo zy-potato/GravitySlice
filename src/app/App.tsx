@@ -4,6 +4,7 @@ import { NearbyPage } from '@/app/nearby/NearbyPage'
 import { MarkedPostsPage } from '@/app/me/MarkedPostsPage'
 import { MePage } from '@/app/me/MePage'
 import { MeetRoomRoute } from '@/app/meet/MeetRoomPage'
+import { DmRoomRoute } from '@/app/messages/DmRoomPage'
 import { MessagesPage } from '@/app/messages/MessagesPage'
 import { PlazaPage } from '@/app/plaza/PlazaPage'
 import { PostDetailPage } from '@/app/plaza/PostDetailPage'
@@ -45,6 +46,8 @@ export function App() {
             <Route path="plaza" element={<PlazaPage />} />
             <Route path="plaza/:postId" element={<PostDetailPage />} />
             <Route path="messages" element={<MessagesPage />} />
+            <Route path="dm/peer/:targetId" element={<DmRoomRoute />} />
+            <Route path="dm/:conversationId" element={<DmRoomRoute />} />
             <Route path="meet/:roomId" element={<MeetRoomRoute />} />
             <Route path="me" element={<MePage />} />
             <Route path="me/liked" element={<MarkedPostsPage key="liked" kind="liked" />} />

@@ -5,6 +5,7 @@ import {
   CloudOff,
   Copy,
   Images,
+  MessageCircle,
   MoreHorizontal,
   Share,
   UserCheck,
@@ -21,6 +22,8 @@ import {
   type SocialRelation,
   type UserProfileView,
 } from '@/data'
+import { AuthDrawer } from '@/app/me/AuthDrawer'
+import { dmPath, dmPeerPath } from '@/app/messages/messagesHelpers'
 import { PostFeed, PostFeedSkeleton } from '@/app/plaza/PostCard'
 import { demoPostCityOf, invalidateFollowingCache, plazaSession } from '@/app/plaza/plazaSession'
 import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
@@ -66,7 +69,8 @@ function relationNoteOf(relation: SocialRelation): string | null {
  */
 export function UserProfilePage() {
   const { sliceId: rawHandle = '' } = useParams()
-  const { visitorId, location, blockTick, notifySocialChanged } = useShell()
+  const { visitorId, me, account, location, blockTick, notifySocialChanged, applyAccount, switchAccountSession } =
+    useShell()
   const navigate = useNavigate()
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
   const originPoint = location.origin?.point ?? null
@@ -74,6 +78,8 @@ export function UserProfilePage() {
   const [state, setState] = useState<ProfileState>({ status: 'loading' })
   const [reloadTick, setReloadTick] = useState(0)
   const [followBusy, setFollowBusy] = useState(false)
+  const [dmBusy, setDmBusy] = useState(false)
+  const [authOpen, setAuthOpen] = useState(false)
   const [safetyOpen, setSafetyOpen] = useState(false)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const canonicalSkipRef = useRef<{
@@ -227,6 +233,34 @@ export function UserProfilePage() {
     }
   }
 
+  async function handleOpenDm() {
+    if (state.status !== 'ready' || dmBusy) return
+    const target = state.profile
+    if (target.isMe || target.isDemo || !target.sliceId) return
+    if (!account?.isRegistered || !account.sliceId) {
+      toast.dismiss()
+      setAuthOpen(true)
+      return
+    }
+    if (account.status !== 'active') {
+      toast.error('账号处于注销冷静期，撤销注销后才能发私信', { id: 'profile-dm' })
+      return
+    }
+    setDmBusy(true)
+    try {
+      const peerState = await data.getDirectPeerState(visitorId, target.visitor.id)
+      if (peerState.conversation) {
+        navigate(dmPath(peerState.conversation.id))
+      } else {
+        navigate(dmPeerPath(target.visitor.id))
+      }
+    } catch (error) {
+      toast.error(errorReason(error, '暂时打不开私信，请稍后重试'), { id: 'profile-dm' })
+    } finally {
+      setDmBusy(false)
+    }
+  }
+
   async function handleLoadMorePosts() {
     if (state.status !== 'ready' || !state.postsNextCursor || state.loadingMore) return
     const cursor = state.postsNextCursor
@@ -258,6 +292,7 @@ export function UserProfilePage() {
   const relationNote = profile && !profile.isMe ? relationNoteOf(profile.relation) : null
   const followsHandle = profile ? (profile.sliceId ?? profile.visitor.id) : ''
   const isSelfGuest = Boolean(profile && profile.isMe && !profile.sliceId)
+  const canShowDm = Boolean(profile && !profile.isMe && !profile.isDemo && profile.sliceId)
 
   return (
     <div data-testid="user-profile" aria-busy={state.status === 'loading'}>
@@ -446,28 +481,44 @@ export function UserProfilePage() {
                 </div>
               ) : (
                 <div>
-                  <Button
-                    type="button"
-                    variant={state.profile.relation.isFollowing ? 'secondary' : 'primary'}
-                    data-testid="profile-follow-btn"
-                    aria-pressed={state.profile.relation.isFollowing}
-                    aria-disabled={followBusy || undefined}
-                    aria-busy={followBusy || undefined}
-                    onClick={() => void handleFollowToggle()}
-                    className="w-full scroll-mt-16 gap-1.5"
-                  >
-                    {state.profile.relation.isFollowing ? (
-                      <>
-                        <UserCheck size={18} strokeWidth={1.5} aria-hidden />
-                        {state.profile.relation.isMutual ? '互相关注' : '已关注'}
-                      </>
-                    ) : (
-                      <>
-                        <UserPlus size={18} strokeWidth={1.5} aria-hidden />
-                        {state.profile.relation.isFollower ? '回关' : '关注'}
-                      </>
-                    )}
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant={state.profile.relation.isFollowing ? 'secondary' : 'primary'}
+                      data-testid="profile-follow-btn"
+                      aria-pressed={state.profile.relation.isFollowing}
+                      aria-disabled={followBusy || undefined}
+                      aria-busy={followBusy || undefined}
+                      onClick={() => void handleFollowToggle()}
+                      className="flex-1 scroll-mt-16 gap-1.5"
+                    >
+                      {state.profile.relation.isFollowing ? (
+                        <>
+                          <UserCheck size={18} strokeWidth={1.5} aria-hidden />
+                          {state.profile.relation.isMutual ? '互相关注' : '已关注'}
+                        </>
+                      ) : (
+                        <>
+                          <UserPlus size={18} strokeWidth={1.5} aria-hidden />
+                          {state.profile.relation.isFollower ? '回关' : '关注'}
+                        </>
+                      )}
+                    </Button>
+                    {canShowDm ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        data-testid="profile-dm-btn"
+                        aria-disabled={dmBusy || undefined}
+                        aria-busy={dmBusy || undefined}
+                        onClick={() => void handleOpenDm()}
+                        className="flex-1 scroll-mt-16 gap-1.5"
+                      >
+                        <MessageCircle size={18} strokeWidth={1.5} aria-hidden />
+                        私信
+                      </Button>
+                    ) : null}
+                  </div>
                   {relationNote ? (
                     <p
                       data-testid="profile-relation-note"
@@ -567,6 +618,17 @@ export function UserProfilePage() {
           }
           setState({ status: 'missing' })
         }}
+      />
+
+      <AuthDrawer
+        open={authOpen}
+        onOpenChange={setAuthOpen}
+        target={{ mode: 'upgrade' }}
+        visitorId={visitorId}
+        currentName={me.name}
+        descriptionHint="升级正式账号后才能发私信。"
+        onAccountUpdated={applyAccount}
+        onAuthenticated={switchAccountSession}
       />
     </div>
   )

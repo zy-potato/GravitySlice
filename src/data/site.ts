@@ -20,6 +20,12 @@ import {
   type CommentView,
   type CreatePostInput,
   type DataErrorField,
+  type DirectConversationPage,
+  type DirectConversationView,
+  type DirectMessagePage,
+  type DirectPeerState,
+  type DmRequestPolicy,
+  type DmUnread,
   type EnsureVisitorInput,
   type MeetMessage,
   type MeetRoom,
@@ -650,6 +656,9 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       if (typeof (input as { targetId?: unknown } | null)?.targetId !== 'string') {
         throw new DataError('请求内容无效', 'invalid_input')
       }
+      if ((input as { targetType?: unknown } | null)?.targetType === 'dm_message') {
+        throw new DataError('当前站点模式暂不支持私信', 'not_implemented')
+      }
       // 演示帖与演示帖上的评论只在本机（DATA §26.1、§29.2、§30）：举报它们走本机，id 不发到站点；站点帖与站点评论走站点
       if (
         (input.targetType === 'post' && looksDemo(input.targetId)) ||
@@ -1012,6 +1021,51 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
 
     async getCommentContext(): Promise<CommentContext | null> {
       return null
+    },
+
+    // ---- 文字私信与消息请求梯度（DATA §35.4）：站点模式降级空实现，绝不读写 localStorage
+    async getDirectPeerState(): Promise<DirectPeerState> {
+      return { peer: null, conversation: null, mode: 'unavailable', maxLength: 0, reason: '当前站点模式暂不支持私信' }
+    },
+
+    async listDirectConversations(): Promise<DirectConversationPage> {
+      return { items: [], nextCursor: null }
+    },
+
+    async getDirectConversation(): Promise<DirectConversationView | null> {
+      return null
+    },
+
+    async listDirectMessages(): Promise<DirectMessagePage> {
+      return { items: [], nextCursor: null }
+    },
+
+    async sendDirectMessage() {
+      throw new DataError('当前站点模式暂不支持私信', 'not_implemented')
+    },
+
+    async markDirectConversationRead(): Promise<DmUnread> {
+      return { normal: 0, requests: 0 }
+    },
+
+    async ignoreDirectRequest() {
+      throw new DataError('当前站点模式暂不支持私信', 'not_implemented')
+    },
+
+    async deleteDirectConversation() {
+      throw new DataError('当前站点模式暂不支持私信', 'not_implemented')
+    },
+
+    async getDmUnread(): Promise<DmUnread> {
+      return { normal: 0, requests: 0 }
+    },
+
+    async getDmRequestPolicy(): Promise<DmRequestPolicy> {
+      return 'everyone'
+    },
+
+    async setDmRequestPolicy() {
+      throw new DataError('当前站点模式暂不支持私信', 'not_implemented')
     },
   }
   return api

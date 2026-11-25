@@ -402,7 +402,7 @@ function FilterTabs({ value, onChange }: { value: NotificationFilter; onChange: 
       aria-label="通知类型"
       data-testid="notification-filters"
       onKeyDown={onKeyDown}
-      className="-mx-4 flex overflow-x-auto border-b border-line px-2 [-ms-overflow-style:none] [scrollbar-width:none] md:mx-0 md:px-0 [&::-webkit-scrollbar]:hidden"
+      className="-mx-4 flex overflow-x-auto border-b border-line px-1 [-ms-overflow-style:none] [scrollbar-width:none] md:mx-0 md:px-0 [&::-webkit-scrollbar]:hidden"
     >
       {NOTIFICATION_FILTERS.map((filter) => {
         const active = filter === value
@@ -424,7 +424,7 @@ function FilterTabs({ value, onChange }: { value: NotificationFilter; onChange: 
             data-testid={`notification-filter-${filter}`}
             onClick={() => onChange(filter)}
             className={cx(
-              'focus-ring relative flex h-11 flex-auto shrink-0 cursor-pointer items-center justify-center gap-1 rounded-card px-2 text-sm whitespace-nowrap',
+              'focus-ring-inset relative flex h-11 flex-auto shrink-0 cursor-pointer items-center justify-center gap-1 rounded-card px-1.5 text-sm whitespace-nowrap',
               'transition-colors duration-micro',
               active ? 'font-medium text-text' : 'text-text-secondary hover:text-text',
             )}
@@ -432,7 +432,7 @@ function FilterTabs({ value, onChange }: { value: NotificationFilter; onChange: 
             {FILTER_LABEL[filter]}
             <UnreadBadge count={count} testId={`notification-filter-${filter}-unread`} />
             {count > 0 ? <span className="sr-only">，{formatUnread(count)} 条未读</span> : null}
-            {active ? <span aria-hidden className="absolute right-2 bottom-0 left-2 h-0.5 rounded-full bg-text" /> : null}
+            {active ? <span aria-hidden className="absolute right-1.5 bottom-0 left-1.5 h-0.5 rounded-full bg-text" /> : null}
           </button>
         )
       })}

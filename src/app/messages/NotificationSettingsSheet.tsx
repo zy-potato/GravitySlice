@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
@@ -43,25 +43,41 @@ export function NotificationSettingsSheet({
   onSaved: () => void
 }) {
   const returnFocus = useReturnFocus(open)
-  const [saving, setSaving] = useState<NotificationGroup | null>(null)
+  const [savingGroups, setSavingGroups] = useState<ReadonlySet<NotificationGroup>>(() => new Set())
+  const savingRef = useRef<Set<NotificationGroup>>(new Set())
+  const settingsRef = useRef(settings)
+  useLayoutEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
 
   useEffect(() => {
     if (open) toast.dismiss()
   }, [open])
 
   async function toggle(group: NotificationGroup, next: boolean) {
-    if (!settings || saving) return
-    const before = settings
-    onSettings({ ...settings, [group]: next })
-    setSaving(group)
+    if (!settingsRef.current || savingRef.current.has(group)) return
+    const prevValue = settingsRef.current[group]
+    const optimistic = { ...settingsRef.current, [group]: next }
+    settingsRef.current = optimistic
+    onSettings(optimistic)
+    savingRef.current.add(group)
+    setSavingGroups(new Set(savingRef.current))
     try {
-      onSettings(await data.setNotificationSettings(visitorId, { [group]: next }))
+      const saved = await data.setNotificationSettings(visitorId, { [group]: next })
+      const merged = { ...(settingsRef.current ?? saved), [group]: saved[group] }
+      settingsRef.current = merged
+      onSettings(merged)
       onSaved()
     } catch (error) {
-      onSettings(before)
+      if (settingsRef.current) {
+        const rolledBack = { ...settingsRef.current, [group]: prevValue }
+        settingsRef.current = rolledBack
+        onSettings(rolledBack)
+      }
       toast.error(error instanceof DataError ? error.reason : '没保存上，请稍后重试', { id: 'notification-settings' })
     } finally {
-      setSaving(null)
+      savingRef.current.delete(group)
+      setSavingGroups(new Set(savingRef.current))
     }
   }
 
@@ -90,7 +106,9 @@ export function NotificationSettingsSheet({
                   <SwitchRow
                     key={group}
                     label={GROUP_LABEL[group]}
+                    hint="开了不提醒、不算红点"
                     checked={settings[group]}
+                    disabled={savingGroups.has(group)}
                     onChange={(next) => void toggle(group, next)}
                     testId={`notification-mute-${group}`}
                   />

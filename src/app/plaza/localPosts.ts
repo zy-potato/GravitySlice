@@ -2,11 +2,13 @@ import {
   ensureLocalViewer,
   exportLocalAccounts,
   exportLocalComments,
+  exportLocalDirectMessages,
   exportLocalNotifications,
   exportLocalPostConversions,
   exportLocalPostMarks,
   exportLocalSession,
   restoreLocalComments,
+  restoreLocalDirectMessages,
   restoreLocalNotifications,
   restoreLocalPostConversions,
   restoreLocalPostMarks,
@@ -237,6 +239,20 @@ const notificationsReady = new Set<string>()
 /** 上一次写进本机的内容：没变就不再写（轮询每 15 秒一次，不必每次都写 localStorage） */
 const notificationsWritten = new Map<string, string>()
 
+/** 本机私信（DATA §35.5）：全局键 gs.dm，在 accounts 与 follows 恢复之后只恢复一次；未恢复完不写入 */
+let dmRestored = false
+let dmReady = false
+let dmWritten: string | null = null
+let dmTimer: ReturnType<typeof setTimeout> | null = null
+
+function restoreDmOnce(): void {
+  if (dmRestored || getDataMode() === 'site') return
+  dmRestored = true
+  const raw = storage.getDm()
+  if (raw !== null) restoreLocalDirectMessages(raw)
+  dmReady = true
+}
+
 /**
  * 把本机保留的通知放回本机 store（DATA §34.4、§34.6）：在标记、评论、本机会话之后，关注在外壳引入时已恢复。
  * 收件人此刻不在本机 store 里（还没建好）就先不算尝试过，下次落盘前再试。
@@ -327,6 +343,8 @@ async function restore(visitorId: string): Promise<void> {
   if (!isSite) {
     restoreNotificationsFor(visitorId)
     for (const acc of storage.getAccounts()) restoreNotificationsFor(acc.id)
+    // 文字私信在 accounts / follows / session 之后恢复（DATA §35.5）
+    restoreDmOnce()
   }
   // 清孤儿图片与恢复结果无关，不等它（code 审查 S-3）：IndexedDB 打开卡住时恢复不必多等一次 3 秒超时。
   // 发帖写图片与帖子在同一个读写事务里，和这次清理按事务排队，不会误删新帖的图片
@@ -412,6 +430,43 @@ export function scheduleNotificationsPersist(visitorId: string): void {
   }, 800)
 }
 
+/**
+ * 私信会话与请求策略落盘（DATA §35.5）：仅 local / fallback 模式。
+ * 内容未变化时跳过写入；写操作后立即调用，轮询时通过 scheduleDirectMessagesPersist 去抖。
+ */
+export async function persistDirectMessages(visitorId?: string): Promise<void> {
+  if (getDataMode() === 'site') return
+  if (dmTimer) {
+    clearTimeout(dmTimer)
+    dmTimer = null
+  }
+  if (visitorId) await restoreLocalPostsOnce(visitorId)
+  else bootstrapLocalAccounts()
+  restoreDmOnce()
+  if (!dmReady) return
+  const state = exportLocalDirectMessages()
+  const serialized = JSON.stringify(state)
+  if (dmWritten === serialized) return
+  dmWritten = serialized
+  storage.setDm(state)
+}
+
+/** 去抖落盘私信（≤ 1s，DATA §35.5） */
+export function scheduleDirectMessagesPersist(visitorId?: string): void {
+  if (getDataMode() === 'site') return
+  if (dmTimer) clearTimeout(dmTimer)
+  dmTimer = setTimeout(() => {
+    dmTimer = null
+    void persistDirectMessages(visitorId).catch(() => undefined)
+  }, 800)
+}
+
+/** 私信写操作成功后调用：通知外壳立即刷新未读数并落盘 gs.dm */
+export function commitDmWrite(visitorId: string): void {
+  emitLocalWrite()
+  void persistDirectMessages(visitorId)
+}
+
 const restoring = new Map<string, Promise<void>>()
 
 /**
@@ -487,6 +542,7 @@ export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId
   sessionReady.delete(fromVisitorId)
   restoring.delete(fromVisitorId)
   persistLocalFollows()
+  if (!isSite) void persistDirectMessages(toVisitorId)
 }
 
 /**
@@ -531,4 +587,5 @@ export async function purgeDeletedVisitorLocalData(visitorId: string): Promise<v
     }
   }
   persistLocalFollows()
+  if (getDataMode() !== 'site') void persistDirectMessages()
 }

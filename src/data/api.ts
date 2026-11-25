@@ -69,5 +69,16 @@ export function createLocalApi(store: DataStore): DataApi {
     getNotificationSettings: async (...a) => store.getNotificationSettings(...a),
     setNotificationSettings: async (...a) => store.setNotificationSettings(...a),
     getCommentContext: async (...a) => store.getCommentContext(...a),
+    getDirectPeerState: async (...a) => store.getDirectPeerState(...a),
+    listDirectConversations: async (...a) => store.listDirectConversations(...a),
+    getDirectConversation: async (...a) => store.getDirectConversation(...a),
+    listDirectMessages: async (...a) => store.listDirectMessages(...a),
+    sendDirectMessage: async (...a) => store.sendDirectMessage(...a),
+    markDirectConversationRead: async (...a) => store.markDirectConversationRead(...a),
+    ignoreDirectRequest: async (...a) => store.ignoreDirectRequest(...a),
+    deleteDirectConversation: async (...a) => store.deleteDirectConversation(...a),
+    getDmUnread: async (...a) => store.getDmUnread(...a),
+    getDmRequestPolicy: async (...a) => store.getDmRequestPolicy(...a),
+    setDmRequestPolicy: async (...a) => store.setDmRequestPolicy(...a),
   }
 }

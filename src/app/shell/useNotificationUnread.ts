@@ -63,6 +63,8 @@ export function useNotificationUnread(visitorId: string | null, originPoint: Gri
   })
   const seq = useRef(0)
   const originRef = useRef(originPoint)
+  const appliedRef = useRef<{ owner: string; unread: NotificationUnread } | null>(null)
+  const hasLocalWriteRef = useRef(false)
   useEffect(() => {
     originRef.current = originPoint
   }, [originPoint])
@@ -72,10 +74,19 @@ export function useNotificationUnread(visitorId: string | null, originPoint: Gri
       if (!visitorId) return
       if (ticket !== undefined && ticket !== seq.current) return
       if (ticket === undefined) seq.current += 1
+      const changed =
+        appliedRef.current === null ||
+        appliedRef.current.owner !== visitorId ||
+        !sameUnread(appliedRef.current.unread, unread)
+      const shouldPersist = ticket === undefined || changed || hasLocalWriteRef.current
+      appliedRef.current = { owner: visitorId, unread }
+      if (shouldPersist) {
+        hasLocalWriteRef.current = false
+        scheduleNotificationsPersist(visitorId)
+      }
       setState((prev) =>
         prev.owner === visitorId && sameUnread(prev.unread, unread) ? prev : { owner: visitorId, unread },
       )
-      scheduleNotificationsPersist(visitorId)
     },
     [visitorId],
   )
@@ -120,6 +131,7 @@ export function useNotificationUnread(visitorId: string | null, originPoint: Gri
       burst = null
     }
     const unsubscribe = onLocalWrite(() => {
+      hasLocalWriteRef.current = true
       void refresh()
       if (getDataMode() === 'site') return
       until = Date.now() + BURST_MAX_MS

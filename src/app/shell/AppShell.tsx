@@ -30,10 +30,10 @@ const NAV: readonly NavItem[] = [
   { to: '/me', label: '我的', icon: null, end: false },
 ]
 
-/** 「消息」的未读数（DATA §34.6）：其余导航项为 0 */
+/** 「消息」的未读数（DATA §34.6、§35.5）：互动通知 + 正常私信（requests 绝不计入主导航红点）；其余导航项为 0 */
 function useNavUnread(unread: boolean | undefined): number {
-  const { notificationUnread } = useShell()
-  return unread ? notificationUnread.total : 0
+  const { notificationUnread, dmUnread } = useShell()
+  return unread ? notificationUnread.total + dmUnread.normal : 0
 }
 
 /** 读屏：链接名后接「，n 条未读」（徽标本身对读屏隐藏） */
@@ -107,11 +107,13 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
   const { pathname } = useLocation()
   const localOnly = useDataMode() === 'fallback'
   const prevPath = useRef<string | null>(null)
-  // 接头房间：手机上收起底部标签栏与「发起」，输入区贴底（DESIGN §8.1）；页面自己留安全区
+  // 接头房间与文字私信对话：手机上收起底部标签栏与「发起」，输入区贴底（DESIGN §8.1、DATA §35.5）；页面自己留安全区
   const inRoom = pathname.startsWith('/meet/')
+  const inDm = pathname.startsWith('/dm/')
+  const inConversation = inRoom || inDm
   // 帖子详情同样收起（DESIGN §4）：手机上贴底的是帖子操作条，不和标签栏叠成两层
   const inPost = /^\/plaza\/[^/]+/.test(pathname)
-  const bare = inRoom || inPost
+  const bare = inConversation || inPost
 
   // 换页：回到顶部，焦点交给新页面的 h1（读屏会念出页面名）；刚从首屏进入时同样接住焦点。
   // 按「上一次路径」判断而不是「挂载过没有」：StrictMode 下 effect 重跑时路径没变，直接跳过，不会刷新就抢焦点。
@@ -132,8 +134,8 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
       >
         跳到页面内容
       </a>
-      <TabletRail inRoom={inRoom} />
-      <DesktopRail localOnly={localOnly} inRoom={inRoom} />
+      <TabletRail inRoom={inConversation} />
+      <DesktopRail localOnly={localOnly} inRoom={inConversation} />
       <main
         id="main-content"
         tabIndex={-1}
@@ -141,7 +143,7 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
           'min-w-0 outline-none md:pl-20 lg:pl-0',
           !bare && 'pb-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+var(--site-badge-reserve)+80px)]',
           // 帖子详情只在手机上收起，平板、电脑照常留底
-          !inRoom && 'md:pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+80px)]',
+          !inConversation && 'md:pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+80px)]',
         )}
       >
         <div className="mx-auto w-full max-w-[600px]">

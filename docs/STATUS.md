@@ -1,6 +1,6 @@
 # STATUS.md — 赛后正式版里程碑与任务状态
 
-> 由负责人维护。成员说「完成」不算完成：负责人亲自跑验收命令（`pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`）全绿，并按 `CLAUDE.md`「测试与审查分级」拿到需要的审查结论后才算。
+> 由负责人维护。成员说「完成」不算完成：负责人亲自跑通对应档位验收（`pnpm typecheck && pnpm lint && pnpm test` + 按 `CLAUDE.md` 三档分级的 `pnpm test:e2e*`）全绿，并按 `CLAUDE.md`「测试与审查分级」拿到需要的审查结论后才算。
 > 更新日期：2026-11-25（**里程碑按「依赖由轻到重」重排**：先做不需要 Docker 的本机功能，再做本机 Docker 后端，最后买服务器和域名上线。旧编号对照见 `docs/DECISIONS.md` 2026-11-25 条目；详细产品设计见 `docs/ROADMAP.md`）
 
 ## 历史基线（比赛版封版摘要）
@@ -11,13 +11,13 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.1-3`（文字私信：消息请求梯度）**——推荐新开会话执行。
+> **下一个开工小里程碑：`V1.1-4`（隐私与安全中心）**——推荐新开会话执行。
 
 ---
 
 ## 小里程碑切分（执行顺序即表格顺序）
 
-> 原则：每个小里程碑 1 次会话内闭环；按 `CLAUDE.md`「测试与审查分级」决定拉哪些人；结束即四道全绿 + 更新 `docs/HANDOFF.md` + 本地 commit。位置隐私红线与私信梯度全程不变。
+> 原则：每个小里程碑 1 次会话内闭环；按 `CLAUDE.md`「测试与审查分级」决定审查阵容与 E2E 档位（常态跑全量单测 + 定向/冒烟 E2E；改全局底座跑 `test:e2e:local`；大版本封版/改站点跑全量 `test:e2e`）；结束即更新 `docs/HANDOFF.md` + 本地 commit。位置隐私红线与私信梯度全程不变。
 > 「需要什么」一列：**本机** = 只需 `pnpm dev`；**Docker** = 本机 Docker Desktop；**服务器** = 需租服务器 / 买域名 / 开云服务（涉及付费，开工前先问用户）。
 
 ### 第一段 · V1.0–V1.1 本机产品闭环（不需要 Docker，`local` 模式）
@@ -27,7 +27,7 @@
 | **V1.0-2 账号体系与不可改引力号** | 手机号 + 邮箱注册登录与换绑、`slice_id`（`XL`/`GS` + 8 位）、靓号预留池、头像/昵称/简介、游客无损升级、7 天注销冷静期 | 本机 | code + design | **已完成**（`f3a22f6`） |
 | **V1.1-1 个人主页与关注 / 粉丝 / 互关** | `/u/:sliceId`、三项计数与列表、广场「发现 / 同城 / 关注」、互关与搭子双层标识、拉黑全关系清零 | 本机 | code + design | **已完成**（`9bdcbad`） |
 | **V1.1-2 互动通知与楼层直达回复** | `/messages` 新增「互动通知」（全部 / 评论与回复 / 赞与收藏 / 新增关注 筛选 + 未读红点）；新增关注就地回关、同感/收藏按帖聚合、评论、回复、帖子被转成信号；点通知直达 `/plaza/:postId?comment=:commentId` 并高亮楼层，行内快捷回复；单项免打扰；拉黑/删帖/删评联动清理通知；顺带：主页支持输入引力号精确跳转 | 本机 | code + design | **已完成**（2026-11-25） |
-| **V1.1-3 文字私信（消息请求梯度）** | `/messages` 新增「私信」：陌生人只能发一条纯文字消息请求（进对方「消息请求」分组），对方回复即转为正常会话；互关与搭子直接无限制私信；忽略 / 删除 / 举报 / 拉黑；敏感词与频控；本机轮询刷新（实时推送在 `V1.2-5`，图片视频在 `V1.2-6`） | 本机 | code + design | 未开始 |
+| **V1.1-3 文字私信（消息请求梯度）** | `/messages` 新增「私信」：陌生人只能发一条纯文字消息请求（进对方「消息请求」分组），对方回复即转为正常会话；互关与搭子直接无限制私信；忽略 / 删除 / 举报 / 拉黑；敏感词与频控；本机轮询刷新（实时推送在 `V1.2-5`，图片视频在 `V1.2-6`） | 本机 | code + design | **已完成**（2026-11-25） |
 | **V1.1-4 隐私与安全中心** | 「我的 → 隐私与安全」：黑名单查看与解除拉黑（解除后可见性恢复、关系不自动恢复）；「谁能给我发消息请求」（所有人 / 仅我关注的人 / 关闭）；隐藏我的关注与粉丝列表；不允许通过昵称搜到我 | 本机 | code | 未开始 |
 | **V1.1-5 搜索** | 广场搜索：帖子标题 / 正文 / 话题；用户：引力号精确 + 昵称（尊重「不允许被搜到」开关、限频）；附近信号只在现有距离档内按关键词 / 切片筛选，**不做全城或全网信号搜索**；搜索历史仅存本机 | 本机 | code + design | 未开始 |
 | **V1.1-6 草稿箱、限时编辑与创作者足迹** | 多篇草稿本机保存；已发帖 24 小时内可改文字 / 话题并标「已编辑」；帖子浏览数与「促成 N 次线下局」；「我的」组局足迹与轻量成就（无排行、无连签） | 本机 | design | 未开始 |
@@ -75,6 +75,17 @@
 | R1 | code-reviewer | `reviews/code-v1.1-2.md` | 隐私（无坐标、拉黑清零）、契约一致、未读与列表同口径 | — | 通过（无高） |
 | R2 | design-reviewer | `reviews/design-v1.1-2.md` | 通知页观感、直达高亮动效、无障碍 | — | 通过（无高） |
 
+#### V1.1-3 任务表（2026-11-25 开工；契约 `docs/DATA.md §35`；档位：**高风险**——文字私信梯度、防绕过、拉黑清空、主界面重构 → `code-reviewer` + `design-reviewer` 并行双审）
+
+| 编号 | 负责人 | 可写目录 | 产出 | 验收命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T1 | backend-engineer | `src/data/**`、`src/lib/**`、`src/demo/**` | `src/lib/dmFilter.ts`；§35.1–§35.4 私信梯度/频控/策略/忽略删除举报拉黑清理/持久化导出导入/`site.ts` 降级/`withDemoPartner` 透传；顺修 `code-v1.1-2` M-1 & L-5 | `pnpm typecheck && pnpm lint && pnpm test` | 已交付 |
+| T2 | qa-engineer | `tests/unit/**`、`tests/support/**` | 补齐 `site-impl.ts` & `identity.test.ts`（72 方法）；`dmFilter.test.ts`（11 条）、`dm.contract.test.ts`（22 条）、`notifications.contract.test.ts` M-1/L-5 回归 | `pnpm test` | 已完成（60 组 2087 过 28 跳） |
+| T3 | frontend-engineer | `src/app/**`、`src/components/**`、`src/styles/**` | §35.5 `/messages` 三分段、「私信」与「消息请求」、`/dm/:id` 与 `/dm/peer/:id`、`/u/:sliceId` 私信入口、`gs.dm` 持久化与轮询徽标；顺修 `code-v1.1-2` L-6/L-7 与 `design-v1.1-2` M-1~M-3、L-1~L-6 | `pnpm typecheck && pnpm lint && pnpm test` | 已交付（前三道全绿） |
+| T4 | qa-engineer | `tests/e2e/**`、`reports/**` | `tests/e2e/dm.spec.ts`（4×2 端）、`helpers.ts` `gs.dm` 隐私守卫；`social-graph:194`（60s）/ `site-plaza:269`（90s）/ `site-meet:13`（90s）/ `site-buddy:102` 竞态收敛；`reports/test-v1.1-3.md` | 新增与受影响 spec | 已完成（定向 local 93 过 1 跳 + 改动 site 6 过） |
+| R1 | code-reviewer | `reviews/code-v1.1-3.md` | 私信防绕过、过滤拦截、拉黑清理、未读同口径、M-1/L-5~L-7 复核 | — | 通过（无高；2 中 4 低） |
+| R2 | design-reviewer | `reviews/design-v1.1-3.md` | 三分段 375/768/1280 观感、私信与请求交互、聊天页安全区与触控、设计遗留与 768 徽标实测复核 | — | 通过（无高；1 中 5 低） |
+
 ---
 
 ## 遗留小项（审查中 / 低问题，攒到合适里程碑顺手修）
@@ -84,16 +95,15 @@
 | `reviews/code-v1.0-2.md` P2-3 | 公开认证接口禁止普通用户自传 `adminReservedSliceId` | `V1.2-1` |
 | `reviews/code-v1.1-1.md` P2-2 | `followUser` 对「不存在」与「拉黑」返回不同错误码，统一为同一防探测口径 | `V1.2-4` |
 | `reviews/code-v1.1-1.md` P2-4 | `site.ts` 的 `getUserProfile` 对 `'me'` 与非法 `viewerId` 口径与 `local` 略异 | 站点模式退役时一并删除 |
-| `reviews/code-v1.1-2.md` M-1 | 游客合并后 conversion 通知未把 `guestId` 换成账号 id 并丢弃「发起人 = 收件人」条目（`store.ts` `mergeGuestNotifications`），刷新前后不一致 | `V1.1-3` |
 | `reviews/code-v1.1-2.md` L-1/L-3/L-4/L-8 | 「终生一次」改独立去重表；转换人 id 不得经 API 下发；标已读按「截至」时间戳；分页游标对聚合前移的稳定性 | `V1.2-4` 契约 |
 | `reviews/code-v1.1-2.md` L-2 | `importNotifications` 不过滤已拉黑 actor，解除拉黑后旧通知会重现 | `V1.1-4` |
-| `reviews/code-v1.1-2.md` L-5/L-6/L-7 | 合并后他人收件箱同人重复同感；site 模式 `?comment=` 误提示「看不到了」应静默；轮询中多次 persist emit 可合并 | `V1.1-3` 顺手 |
-| `reviews/design-v1.1-2.md` M-1 | 评论/回复通知看不出是哪篇帖子，纯文字帖缩略图同一图标 → 显示正文前几个字 | `V1.1-3` |
-| `reviews/design-v1.1-2.md` M-2/M-3 | 375 宽筛选条有徽标后超宽 15px 最右项被裁；筛选焦点环被滚动容器裁掉 → `focus-ring-inset` | `V1.1-3`（会改消息页） |
-| `reviews/design-v1.1-2.md` L-1~L-7 | 免打扰图标状态、开关读屏语义、保存期间连拨被吞、高亮外溢 8px、找人报错双红圈、聚合头像叠放碎片、768 徽标未实测 | `V1.1-3` 顺手 |
 | V1.1-2 负责人 | 演示互动不持久化：刷新后演示评论/回复通知消失、演示关注通知按钮显示「关注」（DATA §34.5 已注明） | 接受，不修 |
-| V1.1-2 收尾验收 | `social-graph.spec.ts:194`、`site/site-plaza.spec.ts:269`、`site/site-meet.spec.ts:13` 双上下文长流程未设 `test.setTimeout(60_000)`，全量高负载下易触 30s 默认超时（低负载/单 worker 复跑全过） | `V1.1-3` 顺手 |
-| V1.1-2 收尾验收 | `site/site-buddy.spec.ts:102` 全量高负载下房间拉黑瞬间偶发 1 次 404 console 报错（低负载双端复跑通过），疑似房间页轮询与拉黑跳转竞态 | 站点模式退役时一并删除（或 `V1.1-3` 核查） |
+| `reviews/code-v1.1-3.md` M-1 | `dmFilter` 中 `PLATFORM_RE` 预消费 `"号"` 导致 `"wx号 a b c 1 2 3"` / `"微信号 abc"` 未触发 `hasExplicitConnector` 而漏判（`src/lib/dmFilter.ts`） | `V1.1-4` 顺手 |
+| `reviews/code-v1.1-3.md` M-2 | `dmFilter` 中 `STRUCTURED_ASCII_HANDLE_RE` 匹配 4 位及以上纯数字导致 `"小红书 10000粉丝"` / `"抖音 50000赞"` 等数量词误杀（`src/lib/dmFilter.ts`） | `V1.1-4` 顺手 |
+| `reviews/code-v1.1-3.md` L-1~L-3 | `DmRoomPage` 游客原地升级后未立即 `reload(false)` 需等 5s 轮询；`DmListPanel` 单页时 `mergeFirstPage` 残留已移出行；`useDmUnread` 首失败 `dmUnreadReady` 滞留 `false` | `V1.1-4` 顺手 |
+| `reviews/code-v1.1-3.md` L-4 | `importDirectMessages` 对 `request` 状态消息未强校验 `isRequest`；导入后同毫秒 `seq` 归零；`mergeGuestIntoAccount` 未顺手 `promoteTrustedDmBetween`；过期注销清理时序 | `V1.1-4` / `V1.2-4` |
+| `reviews/design-v1.1-3.md` M-1 | `DmRoomPage` 头部 `<h1 className="flex-1">` 宽屏下把关系徽章推到最右，且 loading/ready 切换渲染双 `<h1>` 节点 | `V1.1-4` 顺手 |
+| `reviews/design-v1.1-3.md` L-1~L-5 | 首末行整行 `::after` 焦点环缺圆角；`DmComposer` 空报错行占位 `gap-2`；`DmConversationRow` 极窄多徽章未折行；`SafetySheet` 请求删除文案沿用普通重现提示；375 筛选条 3 项两位数徽标横向滚 / 报错外环 `--line-strong` 对比度偏低 | `V1.1-4` 顺手 |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---
@@ -107,4 +117,4 @@
 
 - [ ] **后端性能节点拆分（`V1.2-5` / `V1.2-6` 前定）**：实时网关、视频 Worker 先纯 TS + FFmpeg，还是拆 C++20 / Go 微服务（详见 `docs/ARCHITECTURE.md §6.1`）。
 - [ ] **内测托管（`V1.3-1` 前定）**：香港 2C2G 云服务器，或宿舍 24h Ubuntu 笔记本 + 香港低配中转机 `frp`（详见 `docs/ARCHITECTURE.md §6.2`）。
-- [ ] **`V1.1-3` 开工对齐时确认**：私信的几项默认值（见 `docs/ROADMAP.md` 模块 3「私信」）。
+- [x] **`V1.1-3` 开工对齐时确认**：私信的几项默认值（已拍板：双方须正式账号、请求 ≤200 字拦截链接联系方式、日限 20 陌生人、正常 ≤500 字每分钟 20 条、回复永久升级、默认 `everyone`、忽略静默、双正式账号本机切换验闭环，见 `docs/DECISIONS.md` 2026-11-25 & `docs/DATA.md §35`）。

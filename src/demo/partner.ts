@@ -418,6 +418,17 @@ export function withDemoPartner(
     getNotificationSettings: (...a) => api.getNotificationSettings(...a),
     setNotificationSettings: (...a) => api.setNotificationSettings(...a),
     getCommentContext: (...a) => api.getCommentContext(...a),
+    getDirectPeerState: (...a) => api.getDirectPeerState(...a),
+    listDirectConversations: (...a) => api.listDirectConversations(...a),
+    getDirectConversation: (...a) => api.getDirectConversation(...a),
+    listDirectMessages: (...a) => api.listDirectMessages(...a),
+    sendDirectMessage: (...a) => api.sendDirectMessage(...a),
+    markDirectConversationRead: (...a) => api.markDirectConversationRead(...a),
+    ignoreDirectRequest: (...a) => api.ignoreDirectRequest(...a),
+    deleteDirectConversation: (...a) => api.deleteDirectConversation(...a),
+    getDmUnread: (...a) => api.getDmUnread(...a),
+    getDmRequestPolicy: (...a) => api.getDmRequestPolicy(...a),
+    setDmRequestPolicy: (...a) => api.setDmRequestPolicy(...a),
     disposeDemoPartner() {
       if (disposed) return
       cancelAll()

@@ -267,6 +267,7 @@ test('发帖地点搜索（假高德）：显示住处提醒、发帖不含坐�
 })
 
 test('双访客评论、两层回复、删除、举报与「回复时目标已被删」（M3.5-4c）', async ({ browser, page, noise }, testInfo) => {
+  test.setTimeout(90_000)
   // 「回复时目标已被删」会触发预期中的 404 响应
   noise.allow.push(...BROWSER_NETWORK_NOISE)
   const postText = uniqueNote(testInfo, '站点评论帖')
