@@ -5,6 +5,7 @@ import {
   CloudOff,
   Copy,
   Images,
+  Lock,
   MessageCircle,
   MoreHorizontal,
   Share,
@@ -424,38 +425,70 @@ export function UserProfilePage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 divide-x divide-line border-t border-line">
-              <Link
-                to={userFollowsPath(followsHandle, 'following', isSelfGuest)}
-                data-testid="profile-count-following"
-                className="focus-ring-inset flex min-h-11 scroll-mt-16 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
-              >
-                <span className="text-base font-semibold text-text tnum">
-                  {state.profile.counts.followingCount}
-                </span>
-                <span className="text-xs text-text-secondary">关注</span>
-              </Link>
-              <Link
-                to={userFollowsPath(followsHandle, 'followers', isSelfGuest)}
-                data-testid="profile-count-followers"
-                className="focus-ring-inset flex min-h-11 scroll-mt-16 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
-              >
-                <span className="text-base font-semibold text-text tnum">
-                  {state.profile.counts.followerCount}
-                </span>
-                <span className="text-xs text-text-secondary">粉丝</span>
-              </Link>
-              <Link
-                to={userFollowsPath(followsHandle, 'mutual', isSelfGuest)}
-                data-testid="profile-count-mutual"
-                className="focus-ring-inset flex min-h-11 scroll-mt-16 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
-              >
-                <span className="text-base font-semibold text-text tnum">
-                  {state.profile.counts.mutualCount}
-                </span>
-                <span className="text-xs text-text-secondary">互关</span>
-              </Link>
-            </div>
+            {state.profile.followListsHidden && !state.profile.isMe ? (
+              <>
+                <div className="grid grid-cols-3 divide-x divide-line border-t border-line">
+                  {(
+                    [
+                      { testId: 'profile-count-following', label: '关注', count: state.profile.counts.followingCount },
+                      { testId: 'profile-count-followers', label: '粉丝', count: state.profile.counts.followerCount },
+                      { testId: 'profile-count-mutual', label: '互关', count: state.profile.counts.mutualCount },
+                    ] as const
+                  ).map((item) => (
+                    <div
+                      key={item.testId}
+                      data-testid={item.testId}
+                      className="flex min-h-11 flex-col items-center justify-center gap-0.5 px-2 py-2.5"
+                    >
+                      <span className="text-base font-semibold text-text tnum">{item.count}</span>
+                      <span className="text-xs text-text-secondary">{item.label}</span>
+                    </div>
+                  ))}
+                </div>
+                <p
+                  data-testid="profile-follows-hidden"
+                  className="flex items-center justify-center gap-1.5 border-t border-line px-4 py-2 text-xs text-text-secondary"
+                >
+                  <Lock size={14} strokeWidth={1.5} className="shrink-0" aria-hidden />
+                  <span>对方已隐藏关注和粉丝列表</span>
+                </p>
+              </>
+            ) : (
+              <div className="grid grid-cols-3 divide-x divide-line border-t border-line">
+                {(
+                  [
+                    {
+                      tab: 'following' as const,
+                      testId: 'profile-count-following',
+                      label: '关注',
+                      count: state.profile.counts.followingCount,
+                    },
+                    {
+                      tab: 'followers' as const,
+                      testId: 'profile-count-followers',
+                      label: '粉丝',
+                      count: state.profile.counts.followerCount,
+                    },
+                    {
+                      tab: 'mutual' as const,
+                      testId: 'profile-count-mutual',
+                      label: '互关',
+                      count: state.profile.counts.mutualCount,
+                    },
+                  ] as const
+                ).map((item) => (
+                  <Link
+                    key={item.testId}
+                    to={userFollowsPath(followsHandle, item.tab, isSelfGuest)}
+                    data-testid={item.testId}
+                    className="focus-ring-inset flex min-h-11 scroll-mt-16 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
+                  >
+                    <span className="text-base font-semibold text-text tnum">{item.count}</span>
+                    <span className="text-xs text-text-secondary">{item.label}</span>
+                  </Link>
+                ))}
+              </div>
+            )}
 
             <div className="border-t border-line px-4 py-3.5">
               {state.profile.isMe ? (

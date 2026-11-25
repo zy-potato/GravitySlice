@@ -429,6 +429,11 @@ export function withDemoPartner(
     getDmUnread: (...a) => api.getDmUnread(...a),
     getDmRequestPolicy: (...a) => api.getDmRequestPolicy(...a),
     setDmRequestPolicy: (...a) => api.setDmRequestPolicy(...a),
+    unblock: (...a) => api.unblock(...a),
+    listBlockedUsers: (...a) => api.listBlockedUsers(...a),
+    getPrivacySettings: (...a) => api.getPrivacySettings(...a),
+    setPrivacySettings: (...a) => api.setPrivacySettings(...a),
+    searchUsers: (...a) => api.searchUsers(...a),
     disposeDemoPartner() {
       if (disposed) return
       cancelAll()

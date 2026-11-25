@@ -2,6 +2,7 @@ import {
   RADIUS_OPTIONS,
   SLICES,
   STORED_FOLLOWS_MAX,
+  type PrivacySettings,
   type RadiusMeters,
   type SliceKey,
   type StoredAccountRecord,
@@ -64,6 +65,8 @@ const KEYS = {
   localSessionPrefix: 'gs.localSession.',
   /** 后接收件人 id：本机互动通知与免打扰（只存引用 id 与时刻，不含文本快照、坐标与凭证，DATA §34.6） */
   notificationsPrefix: 'gs.notifications.',
+  /** 后接访客 id：local / fallback 模式的隐私开关（仅含两个布尔字段，绝不含坐标或凭证，DATA §36.4） */
+  privacyPrefix: 'gs.privacy.',
 } as const
 
 function readRaw(key: string): string | null {
@@ -372,6 +375,27 @@ export const storage = {
     write(KEYS.dm, state)
   },
 
+  /**
+   * 本机隐私开关（DATA §36.4）：按访客 id 分开存，仅 local / fallback 模式读写。
+   * 严格只含 hideFollowLists 与 hideFromNicknameSearch 两个布尔字段，绝不存坐标或凭证。
+   */
+  getPrivacySettings(visitorId: string): PrivacySettings | null {
+    const value = read(KEYS.privacyPrefix + visitorId)
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+    const v = value as Record<string, unknown>
+    if (typeof v.hideFollowLists !== 'boolean' && typeof v.hideFromNicknameSearch !== 'boolean') return null
+    return {
+      hideFollowLists: v.hideFollowLists === true,
+      hideFromNicknameSearch: v.hideFromNicknameSearch === true,
+    }
+  },
+  setPrivacySettings(visitorId: string, settings: PrivacySettings) {
+    write(KEYS.privacyPrefix + visitorId, {
+      hideFollowLists: settings.hideFollowLists === true,
+      hideFromNicknameSearch: settings.hideFromNicknameSearch === true,
+    } satisfies PrivacySettings)
+  },
+
   /** 清理单个访客在本机的附表缓存（游客合并登录或账号彻底注销后调用，DATA §32.5） */
   clearVisitorArtifacts(visitorId: string) {
     remove(KEYS.notificationsPrefix + visitorId)
@@ -379,5 +403,6 @@ export const storage = {
     remove(KEYS.commentsPrefix + visitorId)
     remove(KEYS.postConversionsPrefix + visitorId)
     remove(KEYS.localSessionPrefix + visitorId)
+    remove(KEYS.privacyPrefix + visitorId)
   },
 }

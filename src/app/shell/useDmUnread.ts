@@ -56,7 +56,9 @@ export function useDmUnread(visitorId: string | null) {
       await restoreLocalPostsOnce(visitorId).catch(() => undefined)
       apply(await data.getDmUnread(visitorId), ticket)
     } catch {
-      // 红点失败不打扰：下一次轮询再来
+      // 首次拉取异常时就地按 0 置位 ready，避免无 ?tab 时停留骨架屏（code-v1.1-3 L-3），不写存储
+      if (ticket !== seq.current) return
+      setState((prev) => (prev.owner === visitorId ? prev : { owner: visitorId, unread: EMPTY_DM_UNREAD }))
     }
   }, [visitorId, apply])
 

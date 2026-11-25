@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { DataError, REPORT_REASON_MAX, data } from '@/data'
+import { useDataMode } from '@/app/dataMode'
 import { persistComments, persistDirectMessages, persistLocalSession, persistPostMarks } from '@/app/plaza/localPosts'
 import { persistLocalFollows } from '@/app/shell/identity'
 import { useShell } from '@/app/shell/ShellContext'
@@ -31,6 +32,8 @@ export interface SafetyDrawerProps {
   onReported?: () => void
   /** 可选：删除对话操作（仅私信对话使用） */
   onDeleteConversation?: () => Promise<boolean>
+  /** 是否处于陌生人消息请求态（用于删除提示文案） */
+  isRequest?: boolean
   /** 拉黑后触发按钮所在的行会被移除：关闭时焦点的兜底目标（见 SafetySheet） */
   returnFallback?: () => HTMLElement | null
 }
@@ -51,9 +54,11 @@ export function SafetyDrawer({
   onBlocked,
   onReported,
   onDeleteConversation,
+  isRequest = false,
   returnFallback,
 }: SafetyDrawerProps) {
   const { visitorId, notifyBlocked } = useShell()
+  const canUnblock = useDataMode() !== 'site'
 
   // 打开时收起还挂着的轻提示：手机上它浮在底部，会盖住抽屉里的选项（同「发起」抽屉）
   useEffect(() => {
@@ -111,6 +116,8 @@ export function SafetyDrawer({
       onReport={report}
       onBlock={block}
       onDeleteConversation={onDeleteConversation}
+      canUnblock={canUnblock}
+      isRequest={isRequest}
       returnFallback={returnFallback}
     />
   )

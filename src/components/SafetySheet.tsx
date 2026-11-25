@@ -60,6 +60,10 @@ export interface SafetySheetProps {
   onBlock: () => Promise<boolean>
   /** 可选：删除对话（仅私信对话「更多」使用），提供时在菜单显示「删除会话」及二次确认 */
   onDeleteConversation?: () => Promise<boolean>
+  /** 是否支持解除拉黑（local/fallback 为 true，site 模式为 false） */
+  canUnblock?: boolean
+  /** 删除视图时当前会话是否为陌生人消息请求（影响删除说明文案，design-v1.1-3 L-4） */
+  isRequest?: boolean
   /** 关闭时触发按钮已不在页面上（拉黑或删除会话后）：焦点交给这里给的元素，不掉回 body */
   returnFallback?: () => HTMLElement | null
 }
@@ -68,7 +72,7 @@ type View = SafetyView
 
 /**
  * 举报与拉黑（DATA §18.10，DESIGN §8 `SafetySheet`）：低频的安全功能，只用中性色，危险色只在「拉黑」字样与「确定拉黑」上。
- * 一个底部抽屉三屏：菜单（举报 / 拉黑）→ 举报理由（点一项即提交）→ 拉黑确认（写清后果，含「目前不能撤销」）。
+ * 一个底部抽屉三屏：菜单（举报 / 拉黑）→ 举报理由（点一项即提交）→ 拉黑确认（写清后果）。
  * 换屏时焦点交给新一屏的标题；每次打开都从菜单开始。
  */
 export function SafetySheet({
@@ -79,6 +83,8 @@ export function SafetySheet({
   onReport,
   onBlock,
   onDeleteConversation,
+  canUnblock = true,
+  isRequest = false,
   returnFallback,
 }: SafetySheetProps) {
   const returnFocus = useReturnFocus(open, returnFallback)
@@ -216,7 +222,11 @@ export function SafetySheet({
                 ) : view === 'report' ? (
                   <span className="text-pretty">选一个原因，点一下就提交。对方不会知道是谁举报的。</span>
                 ) : view === 'delete' ? (
-                  <span className="text-pretty">只清空你这边的私信记录，对方那边不变。若对方再发消息，对话会重新出现。</span>
+                  <span className="text-pretty">
+                    {isRequest
+                      ? '只清空你这边的记录，对方不会收到通知，且仍无法继续发送第二条消息请求。'
+                      : '只清空你这边的私信记录，对方那边不变。若对方再发消息，对话会重新出现。'}
+                  </span>
                 ) : (
                   <span className="text-pretty">拉黑之后：</span>
                 )}
@@ -251,7 +261,7 @@ export function SafetySheet({
                       testId="safety-block"
                       label={isPost ? '拉黑作者' : isComment || isDmMessage ? `拉黑${name}` : '拉黑'}
                       danger
-                      detail="互相看不到对方，目前不能撤销"
+                      detail={canUnblock ? '互相看不到对方，后续可在隐私与安全中解除' : '互相看不到对方，目前不能撤销'}
                       onClick={() => go('block')}
                     />
                   </li>
@@ -305,7 +315,11 @@ export function SafetySheet({
                   <li>你们互相看不到对方的信号、帖子和接头房间</li>
                   <li>如果你们是搭子，会自动解除</li>
                   {isDmMessage || onDeleteConversation ? <li>你们之间的私信记录会立即清除</li> : null}
-                  <li className="font-medium">目前不能撤销</li>
+                  <li className="font-medium">
+                    {canUnblock
+                      ? '后续可在「我的 → 隐私与安全」中解除；已清空的关注、搭子和私信不会恢复'
+                      : '目前不能撤销'}
+                  </li>
                 </ul>
                 <div className="mt-3 flex justify-end gap-2">
                   <Button variant="text" disabled={busy !== null} onClick={backFromSubView}>

@@ -691,6 +691,7 @@ export interface UserProfileView {
   isRegistered: boolean
   isMe: boolean
   isDemo: boolean
+  followListsHidden: boolean
   counts: SocialCounts
   relation: SocialRelation
   postCount: number
@@ -709,6 +710,7 @@ export interface FollowPage {
   items: FollowItemView[]
   nextCursor: string | null
   total: number
+  hidden?: boolean
 }
 
 export interface FollowMutationResult {
@@ -970,6 +972,49 @@ export interface StoredDmState {
   policies: Record<string, DmRequestPolicy>
 }
 
+// ---- V1.1-4 隐私与安全中心与用户昵称搜索（DATA §36.1）
+
+export const BLOCKED_USERS_PAGE_SIZE = 30
+export const BLOCKED_USERS_LIMIT_MAX = 100
+export const USER_SEARCH_QUERY_MAX = 20
+export const USER_SEARCH_PAGE_SIZE = 20
+export const USER_SEARCH_LIMIT_MAX = 50
+export const USER_SEARCH_MINUTE_LIMIT = 20
+export const USER_SEARCH_WINDOW_MS = 60_000
+
+/** 用户隐私开关（默认值全 false；仅含两个布尔字段，不含任何坐标或凭证） */
+export interface PrivacySettings {
+  hideFollowLists: boolean
+  hideFromNicknameSearch: boolean
+}
+
+export type PrivacySettingsPatch = Partial<PrivacySettings>
+
+export interface BlockedUserView {
+  user: VisitorPublic
+  bio: string
+  isRegistered: boolean
+  blockedAt: string
+}
+
+export interface BlockedUserPage {
+  items: BlockedUserView[]
+  nextCursor: string | null
+  total: number
+}
+
+export interface UserSearchHit {
+  user: VisitorPublic
+  bio: string
+  isRegistered: boolean
+  relation: SocialRelation
+}
+
+export interface UserSearchPage {
+  items: UserSearchHit[]
+  nextCursor: string | null
+}
+
 type CoordinateField =
   | 'lat'
   | 'lng'
@@ -1042,7 +1087,12 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof SendDirectMessageResult
     | keyof StoredDirectMessage
     | keyof StoredDirectConversation
-    | keyof StoredDmState,
+    | keyof StoredDmState
+    | keyof PrivacySettings
+    | keyof BlockedUserView
+    | keyof BlockedUserPage
+    | keyof UserSearchHit
+    | keyof UserSearchPage,
     CoordinateField
   > extends never
     ? true
@@ -1094,7 +1144,12 @@ export type ViewsContainNoRawCredentials = AssertTrue<
     | keyof SendDirectMessageResult
     | keyof StoredDirectMessage
     | keyof StoredDirectConversation
-    | keyof StoredDmState,
+    | keyof StoredDmState
+    | keyof PrivacySettings
+    | keyof BlockedUserView
+    | keyof BlockedUserPage
+    | keyof UserSearchHit
+    | keyof UserSearchPage,
     RawCredentialField
   > extends never
     ? true
@@ -1402,6 +1457,13 @@ export interface DataStore {
   getDmRequestPolicy(viewerId: string): DmRequestPolicy
   setDmRequestPolicy(viewerId: string, policy: DmRequestPolicy): DmRequestPolicy
 
+  /** 隐私与安全中心与用户昵称搜索（DATA §36.2） */
+  unblock(visitorId: string, targetVisitorId: string): void
+  listBlockedUsers(viewerId: string, options?: PageOptions): BlockedUserPage
+  getPrivacySettings(viewerId: string): PrivacySettings
+  setPrivacySettings(viewerId: string, patch: PrivacySettingsPatch): PrivacySettings
+  searchUsers(viewerId: string, query: string, options?: PageOptions): UserSearchPage
+
   /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
   seed(input: SeedInput): SeedResult
 }
@@ -1465,6 +1527,12 @@ export interface MemoryStoreNotifications {
 export interface MemoryStoreDirectMessages {
   exportDirectMessages(): StoredDmState
   importDirectMessages(state: StoredDmState): number
+}
+
+/** 内存实现专属能力：本机隐私开关的导出与导入（DATA §36.3） */
+export interface MemoryStorePrivacy {
+  exportPrivacySettings(visitorId: string): PrivacySettings
+  importPrivacySettings(visitorId: string, raw: unknown): boolean
 }
 
 interface DirectMessageRecord {
@@ -2200,7 +2268,8 @@ export function createMemoryStore(
   MemoryStoreAccounts &
   MemoryStoreFollows &
   MemoryStoreNotifications &
-  MemoryStoreDirectMessages {
+  MemoryStoreDirectMessages &
+  MemoryStorePrivacy {
   const now = options.now ?? ((): number => Date.now())
   const iso = (): string => new Date(now()).toISOString()
 
@@ -2254,6 +2323,64 @@ export function createMemoryStore(
   const dmRequestEvents = new Map<string, { targetId: string; atMs: number }[]>()
   const dmNormalRateEvents = new Map<string, number[]>()
   let dmSeq = 0
+
+  /** 隐私开关与用户搜索频控（DATA §36） */
+  const privacySettings = new Map<string, PrivacySettings>()
+  const userSearchRateEvents = new Map<string, number[]>()
+  const PRIVACY_SETTING_KEYS: readonly (keyof PrivacySettings)[] = ['hideFollowLists', 'hideFromNicknameSearch']
+  const SLICE_ID_SEARCH_RE = /^(XL|GS)\d{8}$/i
+
+  const defaultPrivacySettings = (): PrivacySettings => ({
+    hideFollowLists: false,
+    hideFromNicknameSearch: false,
+  })
+
+  const privacySettingsOf = (visitorId: string): PrivacySettings => {
+    const saved = privacySettings.get(visitorId)
+    return saved ? { ...saved } : defaultPrivacySettings()
+  }
+
+  interface UserSearchCandidate {
+    visitor: Visitor
+    acc: AccountState | undefined
+    rank: 0 | 1 | 2
+    demoRank: 0 | 1
+    regRank: 0 | 1
+    createdAtMs: number
+    id: string
+  }
+
+  interface UserSearchCursor {
+    rank: number
+    demoRank: number
+    regRank: number
+    createdAtMs: number
+    id: string
+  }
+
+  const compareUserSearch = (a: UserSearchCursor, b: UserSearchCursor): number =>
+    a.rank - b.rank ||
+    a.demoRank - b.demoRank ||
+    a.regRank - b.regRank ||
+    b.createdAtMs - a.createdAtMs ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
+  const encodeUserSearchCursor = (entry: UserSearchCursor): string =>
+    `${entry.rank}.${entry.demoRank}.${entry.regRank}.${entry.createdAtMs}.${entry.id}`
+
+  const decodeUserSearchCursor = (cursor: unknown): UserSearchCursor | null => {
+    if (cursor === undefined || cursor === null) return null
+    if (typeof cursor !== 'string' || cursor.length > 160) throw new DataError(COMMENT_PAGE_INVALID, 'invalid_input')
+    const match = /^([0-2])\.([01])\.([01])\.(\d{1,15})\.([\s\S]{1,100})$/.exec(cursor)
+    if (!match) throw new DataError(COMMENT_PAGE_INVALID, 'invalid_input')
+    return {
+      rank: Number(match[1]),
+      demoRank: Number(match[2]),
+      regRank: Number(match[3]),
+      createdAtMs: Number(match[4]),
+      id: match[5]!,
+    }
+  }
 
   /** 账号与凭证索引（DATA §32）：只存单向哈希与脱敏串，绝不存明文手机号/邮箱/验证码 */
   const accounts = new Map<string, AccountState>()
@@ -2382,6 +2509,8 @@ export function createMemoryStore(
       if (record.followerId === targetId || record.followeeId === targetId) follows.delete(key)
     }
     followRateEvents.delete(targetId)
+    privacySettings.delete(targetId)
+    userSearchRateEvents.delete(targetId)
     // 互动通知（DATA §34.3）：删除其作为收件人的全部通知与设置，并从他人通知的 actorIds 中移除
     notifications.delete(targetId)
     notificationSettings.delete(targetId)
@@ -2817,6 +2946,20 @@ export function createMemoryStore(
     }
     followRateEvents.delete(guestId)
 
+    // 8.6 合并后若形成新的互关或搭子，升级已有私信消息请求（code-v1.1-3 L-4）
+    const mergedPeers = new Set<string>()
+    for (const pair of buddies.values()) {
+      if (pair.aId === targetId) mergedPeers.add(pair.bId)
+      else if (pair.bId === targetId) mergedPeers.add(pair.aId)
+    }
+    for (const rec of follows.values()) {
+      if (rec.followerId === targetId) mergedPeers.add(rec.followeeId)
+      else if (rec.followeeId === targetId) mergedPeers.add(rec.followerId)
+    }
+    for (const peerId of mergedPeers) {
+      promoteTrustedDmBetween(targetId, peerId)
+    }
+
     // 9. 举报记录归并去重（彻底消除正向与反向自举报，并清理空集合键）
     const isSelfReportTarget = (rep: Report): boolean =>
       (rep.targetType === 'visitor' && rep.targetId === targetId) ||
@@ -2904,6 +3047,19 @@ export function createMemoryStore(
         if (rep.targetType === 'dm_message' && cleanedGuestDmIds.has(rep.targetId)) reports.delete(repId)
       }
     }
+
+    // 9.7 隐私开关按逻辑或继承，随后清理游客隐私设置与搜索频控（DATA §36.3）
+    const guestPrivacy = privacySettings.get(guestId)
+    const targetPrivacy = privacySettings.get(targetId)
+    if (guestPrivacy || targetPrivacy) {
+      privacySettings.set(targetId, {
+        hideFollowLists: (targetPrivacy?.hideFollowLists ?? false) || (guestPrivacy?.hideFollowLists ?? false),
+        hideFromNicknameSearch:
+          (targetPrivacy?.hideFromNicknameSearch ?? false) || (guestPrivacy?.hideFromNicknameSearch ?? false),
+      })
+    }
+    privacySettings.delete(guestId)
+    userSearchRateEvents.delete(guestId)
 
     // 10. 年龄确认与资料兜底继承，删除游客空壳
     if (!targetVisitor.ageConfirmedAt && guestVisitor.ageConfirmedAt) {
@@ -6082,6 +6238,8 @@ export function createMemoryStore(
       if (!target || isBlocked(viewerId, target.id)) return null
       const acc = accounts.get(target.id)
       const isRegistered = acc?.isRegistered === true
+      const isMe = target.id === viewerId
+      const followListsHidden = !isMe && (privacySettings.get(target.id)?.hideFollowLists === true)
       let postCount = 0
       for (const post of posts.values()) {
         if (post.authorId === target.id && canSeePost(post, viewerId)) postCount += 1
@@ -6091,8 +6249,9 @@ export function createMemoryStore(
         sliceId: isRegistered ? (acc?.sliceId ?? null) : null,
         bio: acc?.bio ?? '',
         isRegistered,
-        isMe: target.id === viewerId,
+        isMe,
         isDemo: target.isDemo,
+        followListsHidden,
         counts: computeSocialCounts(viewerId, target.id),
         relation: computeSocialRelation(viewerId, target.id),
         postCount,
@@ -6186,6 +6345,9 @@ export function createMemoryStore(
       }
       if (typeof targetVisitorId !== 'string' || !visitors.has(targetVisitorId) || isBlocked(viewerId, targetVisitorId)) {
         return { items: [], nextCursor: null, total: 0 }
+      }
+      if (targetVisitorId !== viewerId && privacySettings.get(targetVisitorId)?.hideFollowLists === true) {
+        return { items: [], nextCursor: null, total: 0, hidden: true }
       }
       const opts: PageOptions = typeof options === 'object' && options !== null ? options : {}
       const cursor = decodeCursor(opts.cursor)
@@ -6694,6 +6856,161 @@ export function createMemoryStore(
       return policy
     },
 
+    unblock(visitorId: string, targetVisitorId: string): void {
+      requirePostVisitor(visitorId)
+      if (typeof targetVisitorId !== 'string' || targetVisitorId.trim() === '') {
+        throw new DataError('用户标识有误', 'invalid_input')
+      }
+      blocks.delete(`${visitorId}:${targetVisitorId}`)
+    },
+
+    listBlockedUsers(viewerId: string, options: PageOptions = {}): BlockedUserPage {
+      requirePostVisitor(viewerId)
+      const opts: PageOptions = typeof options === 'object' && options !== null ? options : {}
+      const cursor = decodeCursor(opts.cursor)
+      const limit = pageLimit(opts.limit, BLOCKED_USERS_PAGE_SIZE, BLOCKED_USERS_LIMIT_MAX)
+      const entries: { record: Block; createdAtMs: number; id: string }[] = []
+      for (const record of blocks.values()) {
+        if (record.blockerId !== viewerId) continue
+        const ms = Date.parse(record.createdAt)
+        entries.push({ record, createdAtMs: Number.isNaN(ms) ? 0 : ms, id: record.blockedId })
+      }
+      entries.sort(compareTopLevel)
+      const page = pageAfter(entries, cursor, limit, compareTopLevel)
+      return {
+        items: page.items.map(({ record }) => {
+          const peer = visitors.get(record.blockedId)
+          const acc = peer ? accounts.get(peer.id) : undefined
+          return {
+            user: peer ? publicOf(peer) : fallbackPublic(record.blockedId),
+            bio: acc?.bio ?? '',
+            isRegistered: acc?.isRegistered === true,
+            blockedAt: record.createdAt,
+          }
+        }),
+        nextCursor: page.nextCursor,
+        total: entries.length,
+      }
+    },
+
+    getPrivacySettings(viewerId: string): PrivacySettings {
+      requirePostVisitor(viewerId)
+      return privacySettingsOf(viewerId)
+    },
+
+    setPrivacySettings(viewerId: string, patch: PrivacySettingsPatch): PrivacySettings {
+      requirePostVisitor(viewerId)
+      const viewer = visitors.get(viewerId)
+      if (!viewer || viewer.isDemo) {
+        throw new DataError('演示账号不能修改隐私设置', 'forbidden')
+      }
+      if (accounts.get(viewerId)?.status === 'pending_deletion') {
+        throw new DataError('账号正在注销冷静期，撤销注销后才能修改设置', 'forbidden')
+      }
+      if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
+        throw new DataError('无效的隐私设置', 'invalid_input')
+      }
+      const entries = Object.entries(patch as Record<string, unknown>)
+      for (const [key, value] of entries) {
+        if (!(PRIVACY_SETTING_KEYS as readonly string[]).includes(key) || typeof value !== 'boolean') {
+          throw new DataError('无效的隐私设置', 'invalid_input')
+        }
+      }
+      const next = privacySettingsOf(viewerId)
+      for (const [key, value] of entries) {
+        next[key as keyof PrivacySettings] = value as boolean
+      }
+      privacySettings.set(viewerId, next)
+      return { ...next }
+    },
+
+    searchUsers(viewerId: string, query: string, options: PageOptions = {}): UserSearchPage {
+      requirePostVisitor(viewerId)
+      if (typeof query !== 'string') {
+        throw new DataError('请输入昵称或引力号', 'invalid_input')
+      }
+      const cleaned = query.replace(STRIPPED_CHARS, '').replace(/\s+/g, ' ').trim()
+      if (cleaned === '' || bareText(cleaned).trim() === '') {
+        throw new DataError('请输入昵称或引力号', 'invalid_input')
+      }
+      if ([...cleaned].length > USER_SEARCH_QUERY_MAX) {
+        throw new DataError(`搜索词最多 ${USER_SEARCH_QUERY_MAX} 字`, 'invalid_input')
+      }
+      const opts: PageOptions = typeof options === 'object' && options !== null ? options : {}
+      const cursor = decodeUserSearchCursor(opts.cursor)
+      const limit = pageLimit(opts.limit, USER_SEARCH_PAGE_SIZE, USER_SEARCH_LIMIT_MAX)
+
+      const nowMs = now()
+      const recent = (userSearchRateEvents.get(viewerId) ?? []).filter(
+        (ts) => ts > nowMs - USER_SEARCH_WINDOW_MS && ts <= nowMs,
+      )
+      if (recent.length >= USER_SEARCH_MINUTE_LIMIT) {
+        throw new DataError('搜索太频繁了，稍后再试', 'rate_limited')
+      }
+      recent.push(nowMs)
+      userSearchRateEvents.set(viewerId, recent)
+
+      const candidates: UserSearchCandidate[] = []
+      if (SLICE_ID_SEARCH_RE.test(cleaned)) {
+        const upper = normalizeSliceId(cleaned)
+        const ownerId = sliceIdOwners.get(upper)
+        if (ownerId && ownerId !== viewerId && !isBlocked(viewerId, ownerId)) {
+          const visitor = visitors.get(ownerId)
+          const acc = accounts.get(ownerId)
+          if (visitor && !visitor.isDemo && acc?.isRegistered && acc.status === 'active' && acc.sliceId === upper) {
+            const parsedMs = Date.parse(visitor.createdAt)
+            candidates.push({
+              visitor,
+              acc,
+              rank: 0,
+              demoRank: 0,
+              regRank: 0,
+              createdAtMs: Number.isNaN(parsedMs) ? 0 : parsedMs,
+              id: visitor.id,
+            })
+          }
+        }
+      } else {
+        const needle = cleaned.toLowerCase()
+        for (const visitor of visitors.values()) {
+          if (visitor.id === viewerId || isBlocked(viewerId, visitor.id)) continue
+          const acc = accounts.get(visitor.id)
+          if (acc && acc.status !== 'guest' && acc.status !== 'active') continue
+          if (privacySettings.get(visitor.id)?.hideFromNicknameSearch === true) continue
+          const lowerName = visitor.name.toLowerCase()
+          let rank: 0 | 1 | 2
+          if (lowerName === needle) rank = 0
+          else if (lowerName.startsWith(needle)) rank = 1
+          else if (lowerName.includes(needle)) rank = 2
+          else continue
+          const parsedMs = Date.parse(visitor.createdAt)
+          candidates.push({
+            visitor,
+            acc,
+            rank,
+            demoRank: visitor.isDemo ? 1 : 0,
+            regRank: acc?.isRegistered === true ? 0 : 1,
+            createdAtMs: Number.isNaN(parsedMs) ? 0 : parsedMs,
+            id: visitor.id,
+          })
+        }
+        candidates.sort(compareUserSearch)
+      }
+
+      const rest = cursor ? candidates.filter((entry) => compareUserSearch(entry, cursor) > 0) : candidates
+      const pageItems = rest.slice(0, limit)
+      const last = pageItems[pageItems.length - 1]
+      return {
+        items: pageItems.map((entry) => ({
+          user: publicOf(entry.visitor),
+          bio: entry.acc?.bio ?? '',
+          isRegistered: entry.acc?.isRegistered === true,
+          relation: computeSocialRelation(viewerId, entry.visitor.id),
+        })),
+        nextCursor: rest.length > limit && last ? encodeUserSearchCursor(last) : null,
+      }
+    },
+
     exportAccounts(): StoredAccountRecord[] {
       settleOverdueDeletions()
       const exported: StoredAccountRecord[] = []
@@ -7036,7 +7353,9 @@ export function createMemoryStore(
         if (typeof raw !== 'object' || raw === null) continue
         if (box?.has(raw.id)) continue
         if (!(NOTIFICATION_KINDS as readonly string[]).includes(raw.kind) || !Array.isArray(raw.actorIds)) continue
-        const actorIds = [...new Set(raw.actorIds)].filter((id) => typeof id === 'string' && id !== recipientId)
+        const actorIds = [...new Set(raw.actorIds)].filter(
+          (id) => typeof id === 'string' && id !== recipientId && (raw.kind === 'conversion' || !isBlocked(recipientId, id)),
+        )
         if (actorIds.length === 0) continue
         const updatedAtMs = Date.parse(raw.updatedAt)
         if (Number.isNaN(updatedAtMs) || Number.isNaN(Date.parse(raw.createdAt))) continue
@@ -7188,7 +7507,7 @@ export function createMemoryStore(
           if (m.senderId !== aId && m.senderId !== bId) continue
           if (!isRestorableTime(m.createdAt)) continue
           if (typeof m.isRequest !== 'boolean') continue
-          if (status === 'request' && m.senderId !== requestInitiatorId) continue
+          if (status === 'request' && (m.senderId !== requestInitiatorId || m.isRequest !== true)) continue
           if (typeof m.text !== 'string') continue
           const normalized = normalizeDmText(m.text)
           const maxLen = m.isRequest ? DM_REQUEST_TEXT_MAX : DM_TEXT_MAX
@@ -7268,6 +7587,34 @@ export function createMemoryStore(
         imported += 1
       }
       return imported
+    },
+
+    exportPrivacySettings(visitorId: string): PrivacySettings {
+      settleOverdueDeletions()
+      if (typeof visitorId !== 'string') return defaultPrivacySettings()
+      const visitor = visitors.get(visitorId)
+      if (!visitor || visitor.isDemo) return defaultPrivacySettings()
+      return privacySettingsOf(visitorId)
+    },
+
+    importPrivacySettings(visitorId: string, raw: unknown): boolean {
+      settleOverdueDeletions()
+      const visitor = typeof visitorId === 'string' ? visitors.get(visitorId) : undefined
+      if (!visitor || visitor.isDemo) return false
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false
+      const input = raw as Record<string, unknown>
+      const next = privacySettingsOf(visitorId)
+      let updated = false
+      for (const key of PRIVACY_SETTING_KEYS) {
+        if (typeof input[key] === 'boolean') {
+          next[key] = input[key] as boolean
+          updated = true
+        }
+      }
+      if (updated) {
+        privacySettings.set(visitorId, next)
+      }
+      return true
     },
 
     prune(input: { signalIds?: string[]; visitorIds?: string[]; postIds?: string[] }): void {
@@ -7373,6 +7720,8 @@ export function createMemoryStore(
       const removedDmMessageIds = new Set<string>()
       for (const id of visitorIds) {
         for (const msgId of dropDmsForVisitor(id)) removedDmMessageIds.add(msgId)
+        privacySettings.delete(id)
+        userSearchRateEvents.delete(id)
         purgeAccountRecordOnly(id)
         visitors.delete(id)
       }

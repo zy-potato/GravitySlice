@@ -88,7 +88,7 @@ test.describe('V1.1-2 互动通知', () => {
     await assertPrivacy(page)
   })
 
-  test('2. 「我的」页输入引力号：非法就地报错，合法小写跳 /u/ 大写', async ({ page, context }) => {
+  test('2. 「我的」页按昵称/引力号找人：空输入就地报错，合法小写引力号跳 /u/ 大写', async ({ page, context }) => {
     await context.grantPermissions([])
     await enter(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
@@ -96,7 +96,7 @@ test.describe('V1.1-2 互动通知', () => {
     await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
 
     const input = page.getByTestId('me-find-slice-id-input')
-    await input.fill('abc123')
+    await input.fill('   ')
     await page.getByTestId('me-find-slice-id-submit').click()
     await expect(page.getByTestId('me-find-slice-id-error')).toBeVisible()
     await expect(page).toHaveURL(/\/me$/)

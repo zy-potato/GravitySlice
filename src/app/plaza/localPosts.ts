@@ -6,6 +6,7 @@ import {
   exportLocalNotifications,
   exportLocalPostConversions,
   exportLocalPostMarks,
+  exportLocalPrivacySettings,
   exportLocalSession,
   restoreLocalComments,
   restoreLocalDirectMessages,
@@ -13,6 +14,7 @@ import {
   restoreLocalPostConversions,
   restoreLocalPostMarks,
   restoreLocalPosts,
+  restoreLocalPrivacySettings,
   restoreLocalSession,
   type PostView,
   type StoredPost,
@@ -233,6 +235,9 @@ const conversionsReady = new Set<string>()
 /** 同上，local / fallback 模式的本机会话（信号、回应、拉黑、搭子，DATA §31）：恢复生效之后才往本机写 */
 const sessionReady = new Set<string>()
 
+/** 同上，local / fallback 模式的隐私开关（DATA §36.4）：恢复生效之后才往本机写 */
+const privacyReady = new Set<string>()
+
 /** 本机互动通知（DATA §34.6）：每个收件人每次页面加载只恢复一次；恢复生效（收件人在本机 store 里）之后才往本机写 */
 const notificationsAttempted = new Set<string>()
 const notificationsReady = new Set<string>()
@@ -251,6 +256,20 @@ function restoreDmOnce(): void {
   const raw = storage.getDm()
   if (raw !== null) restoreLocalDirectMessages(raw)
   dmReady = true
+}
+
+/**
+ * 把本机保留的隐私开关放回本机 store（DATA §36.4）：仅在 local / fallback 模式下对当前访客与本机账号恢复。
+ * 已有存储且访客暂不在 store 里时暂不放行写入，避免后续空写覆盖。
+ */
+function restorePrivacyFor(id: string): void {
+  if (privacyReady.has(id)) return
+  const raw = storage.getPrivacySettings(id)
+  if (raw !== null) {
+    if (restoreLocalPrivacySettings(id, raw)) privacyReady.add(id)
+    return
+  }
+  privacyReady.add(id)
 }
 
 /**
@@ -299,8 +318,16 @@ async function restore(visitorId: string): Promise<void> {
   const comments = storage.getComments(visitorId)
   const conversions = storage.getPostConversions(visitorId)
   const session = isSite ? null : storage.getLocalSession(visitorId)
+  const privacy = isSite ? null : storage.getPrivacySettings(visitorId)
   // 补不上（站点暂时连不上）也往下走：后面的 restoreLocal* 会返回 false，不放行写入
-  if (records.length > 0 || marks !== null || comments !== null || conversions !== null || session !== null) {
+  if (
+    records.length > 0 ||
+    marks !== null ||
+    comments !== null ||
+    conversions !== null ||
+    session !== null ||
+    privacy !== null
+  ) {
     await ensureLocalViewer(visitorId).catch(() => undefined)
   }
   if (!isSite && otherAccountPosts.length > 0) {
@@ -328,7 +355,8 @@ async function restore(visitorId: string): Promise<void> {
   } else {
     conversionsReady.add(visitorId)
   }
-  // 本机会话只在 local / fallback 模式恢复与写入（DATA §31），恢复成功后补排演示伙伴动作
+  // 本机会话只在 local / fallback 模式恢复与写入（DATA §31），恢复成功后补排演示伙伴动作；
+  // 必须严格在 restoreNotificationsFor 之前执行，确保导入通知时能过滤已拉黑发起人（code-v1.1-2 L-2）
   if (!isSite) {
     if (session !== null) {
       if (restoreLocalSession(visitorId, session)) {
@@ -338,8 +366,12 @@ async function restore(visitorId: string): Promise<void> {
     } else {
       sessionReady.add(visitorId)
     }
+    restorePrivacyFor(visitorId)
+    for (const acc of storage.getAccounts()) {
+      if (acc.id !== visitorId) restorePrivacyFor(acc.id)
+    }
   }
-  // 互动通知最后恢复（DATA §34.6：在 follows / comments 之后）：当前访客与本机其他账号各一份，同机切换账号时互相产生的通知不丢
+  // 互动通知最后恢复（DATA §34.6：在 follows / comments / session 之后）：当前访客与本机其他账号各一份，同机切换账号时互相产生的通知不丢
   if (!isSite) {
     restoreNotificationsFor(visitorId)
     for (const acc of storage.getAccounts()) restoreNotificationsFor(acc.id)
@@ -395,6 +427,20 @@ export async function persistLocalSession(visitorId: string): Promise<void> {
   await restoreLocalPostsOnce(visitorId)
   if (!sessionReady.has(visitorId)) return
   storage.setLocalSession(visitorId, exportLocalSession(visitorId))
+}
+
+/**
+ * 隐私开关变动后调（DATA §36.4）：仅在 local / fallback 模式持久化（先等恢复完成，避免写空）。
+ */
+export async function persistPrivacySettings(visitorId: string): Promise<void> {
+  emitLocalWrite()
+  if (getDataMode() === 'site') return
+  await restoreLocalPostsOnce(visitorId)
+  if (!privacyReady.has(visitorId)) {
+    restorePrivacyFor(visitorId)
+    if (!privacyReady.has(visitorId)) return
+  }
+  storage.setPrivacySettings(visitorId, exportLocalPrivacySettings(visitorId))
 }
 
 /**
@@ -490,8 +536,18 @@ export function restoreLocalPostsOnce(visitorId: string): Promise<void> {
  */
 export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId: string): Promise<void> {
   if (!fromVisitorId || !toVisitorId || fromVisitorId === toVisitorId) return
-  await restoreLocalPostsOnce(toVisitorId)
   const isSite = getDataMode() === 'site'
+  if (!isSite && !privacyReady.has(toVisitorId)) {
+    const current = exportLocalPrivacySettings(toVisitorId)
+    const stored = storage.getPrivacySettings(toVisitorId)
+    const combined = {
+      hideFollowLists: current.hideFollowLists || stored?.hideFollowLists === true,
+      hideFromNicknameSearch: current.hideFromNicknameSearch || stored?.hideFromNicknameSearch === true,
+    }
+    restoreLocalPrivacySettings(toVisitorId, combined)
+    privacyReady.add(toVisitorId)
+  }
+  await restoreLocalPostsOnce(toVisitorId)
 
   if (!isSite) {
     const db = await openPlazaDb()
@@ -524,6 +580,8 @@ export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId
   if (!isSite) {
     sessionReady.add(toVisitorId)
     storage.setLocalSession(toVisitorId, exportLocalSession(toVisitorId))
+    privacyReady.add(toVisitorId)
+    storage.setPrivacySettings(toVisitorId, exportLocalPrivacySettings(toVisitorId))
     // 游客的通知已由数据层迁到账号名下（DATA §34.3）：账号那份整份落盘，游客的键随附表一起清掉
     notificationsAttempted.add(toVisitorId)
     notificationsReady.add(toVisitorId)
@@ -540,6 +598,7 @@ export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId
   commentsReady.delete(fromVisitorId)
   conversionsReady.delete(fromVisitorId)
   sessionReady.delete(fromVisitorId)
+  privacyReady.delete(fromVisitorId)
   restoring.delete(fromVisitorId)
   persistLocalFollows()
   if (!isSite) void persistDirectMessages(toVisitorId)
@@ -556,6 +615,7 @@ export async function purgeDeletedVisitorLocalData(visitorId: string): Promise<v
   commentsReady.delete(visitorId)
   conversionsReady.delete(visitorId)
   sessionReady.delete(visitorId)
+  privacyReady.delete(visitorId)
   restoring.delete(visitorId)
 
   if (getDataMode() === 'site') return

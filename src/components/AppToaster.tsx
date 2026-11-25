@@ -36,7 +36,7 @@ const WIDE_TOP_BY_PAGE: readonly (readonly [RegExp, number])[] = [
   [/^\/plaza\/?$/, 72],
   [/^\/(?:u\/[^/]+\/follows|me\/follows)/, 112],
   [/^\/(plaza|meet|dm|u)\/[^/]+/, 88],
-  [/^\/me\/(liked|favorites)/, 88],
+  [/^\/me\/(liked|favorites|privacy)/, 88],
 ]
 
 /**

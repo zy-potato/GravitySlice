@@ -157,7 +157,9 @@ test.describe('举报与拉黑：附近信号行', () => {
     await target.getByTestId('signal-more').click()
     await sheet(page).getByTestId('safety-block').click()
     await expect(sheet(page)).toHaveAttribute('data-view', 'block')
-    await expect(sheet(page).getByTestId('safety-block-effects')).toContainText('目前不能撤销')
+    await expect(sheet(page).getByTestId('safety-block-effects')).toContainText(
+      '后续可在「我的 → 隐私与安全」中解除；已清空的关注、搭子和私信不会恢复',
+    )
     await shot(page, testInfo, 'safety-block')
     // 「先不」回到菜单，信号还在
     await sheet(page).getByRole('button', { name: '先不' }).click()

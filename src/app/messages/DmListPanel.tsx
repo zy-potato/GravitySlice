@@ -142,7 +142,9 @@ export function DmListPanel({
     const { page, mode } = result
     setList((prev) =>
       mode === 'merge' && prev.status !== 'loading'
-        ? { status: 'ready', items: mergeFirstPage(page.items, prev.items), nextCursor: prev.nextCursor }
+        ? page.nextCursor
+          ? { status: 'ready', items: mergeFirstPage(page.items, prev.items), nextCursor: prev.nextCursor }
+          : { status: 'ready', items: page.items, nextCursor: null }
         : { status: 'ready', items: page.items, nextCursor: page.nextCursor },
     )
   }, [])
@@ -543,18 +545,19 @@ function DmConversationRow({
       data-testid="dm-conversation-row"
       data-conversation-id={conv.id}
       data-status={conv.status}
-      className="relative px-4 py-3"
+      className="group/row relative px-4 py-3"
     >
       <div className="flex items-start gap-3">
         <VisitorAvatar seed={conv.peer.avatarSeed} avatarUrl={conv.peer.avatarUrl} size={40} />
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
             <Link
               to={dmPath(conv.id)}
               data-testid="dm-conversation-link"
               className={cx(
-                'min-w-0 truncate text-sm font-medium text-text outline-none',
+                'min-w-[3.5em] max-w-full truncate text-sm font-medium text-text outline-none',
                 "after:absolute after:inset-0 after:content-[''] after:transition-[background-color] after:duration-press",
+                'group-first/row:after:rounded-t-card group-last/row:after:rounded-b-card',
                 'active:after:bg-subtle',
                 'focus-visible:after:ring-2 focus-visible:after:ring-focus-ring focus-visible:after:ring-inset',
               )}

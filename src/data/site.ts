@@ -12,6 +12,7 @@ import {
   normalizePostText,
   normalizeSourcePostId,
   type AccountView,
+  type BlockedUserPage,
   type BuddyState,
   type BuddyView,
   type CommentContext,
@@ -39,6 +40,7 @@ import {
   type PlaceHit,
   type PostImage,
   type PostView,
+  type PrivacySettings,
   type ReplyPage,
   type Response as SignalResponse,
   type SearchedPlace,
@@ -46,6 +48,7 @@ import {
   type ResponseView,
   type SignalView,
   type UserProfileView,
+  type UserSearchPage,
   type Visitor,
   type VisitorPublic,
 } from './store'
@@ -967,6 +970,7 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         isRegistered: false,
         isMe: visitor.id === viewerId,
         isDemo: visitor.isDemo,
+        followListsHidden: false,
         counts: { followingCount: 0, followerCount: 0, mutualCount: 0 },
         relation: { isFollowing: false, isFollower: false, isMutual: false, isBuddy: false },
         postCount: 0,
@@ -1066,6 +1070,27 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
 
     async setDmRequestPolicy() {
       throw new DataError('当前站点模式暂不支持私信', 'not_implemented')
+    },
+
+    // ---- 隐私与安全中心与用户昵称搜索（DATA §36.3）：站点模式安全降级，绝不读写 localStorage
+    async unblock() {
+      throw new DataError('当前站点模式暂不支持此隐私设置', 'not_implemented')
+    },
+
+    async listBlockedUsers(): Promise<BlockedUserPage> {
+      return { items: [], nextCursor: null, total: 0 }
+    },
+
+    async getPrivacySettings(): Promise<PrivacySettings> {
+      return { hideFollowLists: false, hideFromNicknameSearch: false }
+    },
+
+    async setPrivacySettings() {
+      throw new DataError('当前站点模式暂不支持此隐私设置', 'not_implemented')
+    },
+
+    async searchUsers(): Promise<UserSearchPage> {
+      return { items: [], nextCursor: null }
     },
   }
   return api

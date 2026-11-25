@@ -17,11 +17,14 @@ import {
   DataError,
   NICKNAME_CHANGE_LIMIT,
   createMemoryStore,
+  type BlockedUserPage,
   type EmitField,
   type EmitSignalInput,
   type EnsureVisitorInput,
   type NearbyQuery,
+  type PrivacySettings,
   type UserProfileView,
+  type UserSearchPage,
   type Visitor,
 } from '@/data/store'
 import type { ContractCtx, ContractImpl } from './contract-suite'
@@ -499,6 +502,7 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
         isRegistered: false,
         isMe: visitor.id === viewerId,
         isDemo: visitor.isDemo,
+        followListsHidden: false,
         counts: { followingCount: 0, followerCount: 0, mutualCount: 0 },
         relation: { isFollowing: false, isFollower: false, isMutual: false, isBuddy: false },
         postCount: 0,
@@ -545,6 +549,23 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     async getDmRequestPolicy() { return 'everyone' },
     async setDmRequestPolicy() {
       throw new DataError('当前站点模式暂不支持私信', 'not_implemented')
+    },
+
+    // ---- 隐私与安全中心与用户昵称搜索（DATA §36.3）：与 src/data/site.ts 对齐的降级空实现
+    async unblock() {
+      throw new DataError('当前站点模式暂不支持此隐私设置', 'not_implemented')
+    },
+    async listBlockedUsers(): Promise<BlockedUserPage> {
+      return { items: [], nextCursor: null, total: 0 }
+    },
+    async getPrivacySettings(): Promise<PrivacySettings> {
+      return { hideFollowLists: false, hideFromNicknameSearch: false }
+    },
+    async setPrivacySettings() {
+      throw new DataError('当前站点模式暂不支持此隐私设置', 'not_implemented')
+    },
+    async searchUsers(): Promise<UserSearchPage> {
+      return { items: [], nextCursor: null }
     },
   }
 

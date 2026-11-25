@@ -208,7 +208,7 @@ export const NotificationRow = memo(function NotificationRow({
       data-notification-id={item.id}
       data-demo={item.isDemo}
       data-fresh={fresh || undefined}
-      className="relative flex gap-3 px-4 py-3"
+      className="group/row relative flex gap-3 px-4 py-3"
     >
       <AvatarSlot item={item} />
       <div className="min-w-0 flex-1">
@@ -222,6 +222,7 @@ export const NotificationRow = memo(function NotificationRow({
                 'outline-none',
                 // 整行可点：::after 铺满整行；按下时铺一层 subtle（半透明，压在字上也看得清）
                 "after:absolute after:inset-0 after:content-[''] after:transition-[background-color] after:duration-press",
+                'group-first/row:after:rounded-t-card group-last/row:after:rounded-b-card',
                 'active:after:bg-subtle',
                 'focus-visible:after:ring-2 focus-visible:after:ring-focus-ring focus-visible:after:ring-inset',
               )}

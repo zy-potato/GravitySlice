@@ -32,6 +32,7 @@ export const ALLOWED_KEYS = [
   'gs.postConversions.',
   'gs.localSession.',
   'gs.notifications.',
+  'gs.privacy.',
   'gs.dm',
 ] as const
 
@@ -267,6 +268,27 @@ export async function assertPrivacy(page: Page, precise: { latitude: number; lon
     const parsedDm = JSON.parse(dmRaw) as Record<string, unknown>
     expect(typeof parsedDm === 'object' && parsedDm !== null && !Array.isArray(parsedDm), 'gs.dm 须为对象').toBe(true)
     expect(Array.isArray(parsedDm.conversations), 'gs.dm.conversations 须为数组').toBe(true)
+  }
+  for (const [key, raw] of Object.entries(ls)) {
+    if (!key.startsWith('gs.privacy.')) continue
+    expect(raw, `${key} 含坐标字段`).not.toMatch(
+      /"(lat|lng|latGrid|lngGrid|latitude|longitude|coordinate|coordinates|origin)":/,
+    )
+    expect(raw, `${key} 含明文凭证或验证码字段`).not.toMatch(
+      /"(phone|email|identifier|identifierHash|rawIdentifier|code|demoCode|password|secret|token|visitorKey)":/,
+    )
+    const parsedPrivacy = JSON.parse(raw) as unknown
+    expect(
+      typeof parsedPrivacy === 'object' && parsedPrivacy !== null && !Array.isArray(parsedPrivacy),
+      `${key} 须为对象`,
+    ).toBe(true)
+    const rec = parsedPrivacy as Record<string, unknown>
+    expect(Object.keys(rec).sort(), `${key} 只允许 hideFollowLists 与 hideFromNicknameSearch 两键`).toEqual([
+      'hideFollowLists',
+      'hideFromNicknameSearch',
+    ])
+    expect(typeof rec.hideFollowLists, `${key}.hideFollowLists 须为布尔值`).toBe('boolean')
+    expect(typeof rec.hideFromNicknameSearch, `${key}.hideFromNicknameSearch 须为布尔值`).toBe('boolean')
   }
   for (const value of Object.values(ls)) {
     expect(value).not.toContain(String(precise.latitude))

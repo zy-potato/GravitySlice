@@ -126,6 +126,20 @@ describe('containsLinkOrContact：正样本拦截', () => {
       expect(containsLinkOrContact(text), text).toBe(true)
     }
   })
+
+  it('code-v1.1-3 M-1 回归：平台名紧接“号”与空格拆分/短字母数字句柄必拦', () => {
+    const cases = [
+      'wx号 a b c 1 2 3',
+      '微信号 a b c 1 2 3',
+      '微信号 abc',
+      'wx号 a12',
+      '微信 123456',
+      'wx: 10000',
+    ]
+    for (const text of cases) {
+      expect(containsLinkOrContact(text), text).toBe(true)
+    }
+  })
 })
 
 describe('containsLinkOrContact：负样本不误杀', () => {
@@ -170,6 +184,23 @@ describe('containsLinkOrContact：负样本不误杀', () => {
       'vx: hello',
       'tg: today',
       '今天在看 wxpython 的文档',
+    ]
+    for (const text of cases) {
+      expect(containsLinkOrContact(text), text).toBe(false)
+    }
+  })
+
+  it('code-v1.1-3 M-1 & M-2 回归：加微信问句、平台+4位以上数量词/年份/金额/距离/独立日期必放', () => {
+    const cases = [
+      '能加个微信号吗？',
+      '加个微信聊',
+      '小红书 10000粉丝',
+      '抖音 50000赞',
+      '微信 2026年',
+      '微信 1000米',
+      '微信 10.5元',
+      '微信 1234',
+      '微信 2026-11-25',
     ]
     for (const text of cases) {
       expect(containsLinkOrContact(text), text).toBe(false)

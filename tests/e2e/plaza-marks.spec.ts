@@ -246,7 +246,7 @@ test('7. 拉黑作者：确认页含「你们互相看不到对方的信号、�
   await expect(sheet(page)).toHaveAttribute('data-view', 'block')
   const effects = sheet(page).getByTestId('safety-block-effects')
   await expect(effects.locator('li').first()).toContainText('你们互相看不到对方的信号、帖子和接头房间')
-  await expect(effects).toContainText('目前不能撤销')
+  await expect(effects).toContainText('后续可在「我的 → 隐私与安全」中解除；已清空的关注、搭子和私信不会恢复')
   await shot(page, testInfo, 'marks-block-sheet')
   await sheet(page).getByTestId('safety-block-confirm').click()
   await expect(toasts(page).filter({ hasText: /^已拉黑/ })).toBeVisible()

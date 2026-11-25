@@ -80,5 +80,10 @@ export function createLocalApi(store: DataStore): DataApi {
     getDmUnread: async (...a) => store.getDmUnread(...a),
     getDmRequestPolicy: async (...a) => store.getDmRequestPolicy(...a),
     setDmRequestPolicy: async (...a) => store.setDmRequestPolicy(...a),
+    unblock: async (...a) => store.unblock(...a),
+    listBlockedUsers: async (...a) => store.listBlockedUsers(...a),
+    getPrivacySettings: async (...a) => store.getPrivacySettings(...a),
+    setPrivacySettings: async (...a) => store.setPrivacySettings(...a),
+    searchUsers: async (...a) => store.searchUsers(...a),
   }
 }

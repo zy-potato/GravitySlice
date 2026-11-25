@@ -504,9 +504,16 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
           <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
         </button>
 
-        {peer ? (
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <h1 ref={titleRef} tabIndex={-1} className="min-w-0 flex-1 outline-none">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {!peer && state.status === 'loading' ? (
+            <span className="size-8 shrink-0 animate-pulse rounded-full bg-subtle" />
+          ) : null}
+          <h1
+            ref={titleRef}
+            tabIndex={-1}
+            className={cx('min-w-0 outline-none', !peer && 'truncate text-base font-semibold')}
+          >
+            {peer ? (
               <Link
                 to={userProfilePath(peer)}
                 data-testid="dm-peer-link"
@@ -516,20 +523,15 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
                 <VisitorAvatar seed={peer.avatarSeed} avatarUrl={peer.avatarUrl} size={32} />
                 <span className="min-w-0 truncate text-base font-semibold text-text">{peer.name}</span>
               </Link>
-            </h1>
-            {peerRelation && (peerRelation.isBuddy || peerRelation.isMutual) ? (
-              <RelationBadges isBuddy={peerRelation.isBuddy} isMutual={peerRelation.isMutual} />
-            ) : null}
-            {peer.isDemo ? <DemoBadge /> : null}
-          </div>
-        ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {state.status === 'loading' ? <span className="size-8 shrink-0 animate-pulse rounded-full bg-subtle" /> : null}
-            <h1 ref={titleRef} tabIndex={-1} className="min-w-0 truncate text-base font-semibold outline-none">
-              私信
-            </h1>
-          </div>
-        )}
+            ) : (
+              '私信'
+            )}
+          </h1>
+          {peer && peerRelation && (peerRelation.isBuddy || peerRelation.isMutual) ? (
+            <RelationBadges isBuddy={peerRelation.isBuddy} isMutual={peerRelation.isMutual} />
+          ) : null}
+          {peer?.isDemo ? <DemoBadge /> : null}
+        </div>
 
         {peer ? (
           <button
@@ -550,6 +552,7 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
         onOpenChange={setSafetyOpen}
         target={safetyTarget}
         initialView={safetyInitialView}
+        isRequest={activeConv?.status === 'request'}
         onDeleteConversation={activeConv ? handleDeleteConversation : undefined}
         onBlocked={() => navigate('/messages?tab=dm', { replace: true })}
       />
@@ -560,7 +563,10 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
         target={{ mode: 'upgrade' }}
         visitorId={visitorId}
         currentName={me.name}
-        onAccountUpdated={applyAccount}
+        onAccountUpdated={(next) => {
+          applyAccount(next)
+          void reload(false)
+        }}
         onAuthenticated={switchAccountSession}
       />
 
@@ -877,7 +883,8 @@ function DmComposer({
   const displayError = error ?? limitError
   const empty = length === 0
   const sendDisabled = sending || empty || overLimit
-  const describedBy = [mode === 'request' ? hintId : null, countId, displayError ? errorId : null]
+  const showFooter = Boolean(displayError) || length > 0
+  const describedBy = [mode === 'request' ? hintId : null, showFooter ? countId : null, displayError ? errorId : null]
     .filter(Boolean)
     .join(' ')
 
@@ -977,32 +984,34 @@ function DmComposer({
         </Button>
       </form>
 
-      <div className="flex items-start justify-between gap-3">
-        <p
-          id={errorId}
-          role="alert"
-          data-testid="dm-composer-error"
-          className="min-w-0 flex-1 text-xs text-danger text-pretty"
-        >
-          {displayError}
-        </p>
-        <span
-          id={countId}
-          data-testid="dm-char-count"
-          className={cx(
-            'shrink-0 text-xs tnum',
-            length === 0 && 'sr-only',
-            overLimit ? 'text-danger font-medium' : length >= Math.floor(maxLength * 0.85) ? 'text-text' : 'text-text-secondary',
-          )}
-        >
-          <span aria-hidden>
-            {length} / {maxLength}
+      {showFooter ? (
+        <div className="flex items-start justify-between gap-3">
+          <p
+            id={errorId}
+            role="alert"
+            data-testid="dm-composer-error"
+            className="min-w-0 flex-1 text-xs text-danger text-pretty"
+          >
+            {displayError}
+          </p>
+          <span
+            id={countId}
+            data-testid="dm-char-count"
+            className={cx(
+              'shrink-0 text-xs tnum',
+              length === 0 && 'sr-only',
+              overLimit ? 'text-danger font-medium' : length >= Math.floor(maxLength * 0.85) ? 'text-text' : 'text-text-secondary',
+            )}
+          >
+            <span aria-hidden>
+              {length} / {maxLength}
+            </span>
+            <span className="sr-only">
+              {overLimit ? `已超出 ${length - maxLength} 字，最多 ${maxLength} 字` : `已输入 ${length} 字，最多 ${maxLength} 字`}
+            </span>
           </span>
-          <span className="sr-only">
-            {overLimit ? `已超出 ${length - maxLength} 字，最多 ${maxLength} 字` : `已输入 ${length} 字，最多 ${maxLength} 字`}
-          </span>
-        </span>
-      </div>
+        </div>
+      ) : null}
     </div>
   )
 }

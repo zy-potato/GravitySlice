@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { NearbyPage } from '@/app/nearby/NearbyPage'
 import { MarkedPostsPage } from '@/app/me/MarkedPostsPage'
 import { MePage } from '@/app/me/MePage'
+import { PrivacySettingsPage } from '@/app/me/PrivacySettingsPage'
 import { MeetRoomRoute } from '@/app/meet/MeetRoomPage'
 import { DmRoomRoute } from '@/app/messages/DmRoomPage'
 import { MessagesPage } from '@/app/messages/MessagesPage'
@@ -53,6 +54,7 @@ export function App() {
             <Route path="me/liked" element={<MarkedPostsPage key="liked" kind="liked" />} />
             <Route path="me/favorites" element={<MarkedPostsPage key="favorited" kind="favorited" />} />
             <Route path="me/follows" element={<FollowListPage selfMode />} />
+            <Route path="me/privacy" element={<PrivacySettingsPage />} />
             <Route path="u/:sliceId" element={<UserProfilePage />} />
             <Route path="u/:sliceId/follows" element={<FollowListPage />} />
           </Route>

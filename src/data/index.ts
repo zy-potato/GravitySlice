@@ -28,6 +28,8 @@ import {
   type DmRequestPolicy,
   type PostVideo,
   type PostView,
+  type PrivacySettings,
+  type PrivacySettingsPatch,
   type ResponseStatus,
   type SliceKey,
   type StoredAccountRecord,
@@ -141,6 +143,11 @@ export const data: DataApi = {
   getDmUnread: (...a) => current.getDmUnread(...a),
   getDmRequestPolicy: (...a) => current.getDmRequestPolicy(...a),
   setDmRequestPolicy: (...a) => current.setDmRequestPolicy(...a),
+  unblock: (...a) => current.unblock(...a),
+  listBlockedUsers: (...a) => current.listBlockedUsers(...a),
+  getPrivacySettings: (...a) => current.getPrivacySettings(...a),
+  setPrivacySettings: (...a) => current.setPrivacySettings(...a),
+  searchUsers: (...a) => current.searchUsers(...a),
 }
 
 /**
@@ -717,7 +724,7 @@ export function restoreLocalDirectMessages(raw: unknown): number {
         if (!isRestorableDmId(m.id) || convMsgIds.has(m.id) || seenMsgIds.has(m.id)) continue
         if (m.senderId !== aId && m.senderId !== bId) continue
         if (!isRestorableCreatedAt(m.createdAt) || typeof m.isRequest !== 'boolean') continue
-        if (status === 'request' && m.senderId !== requestInitiatorId) continue
+        if (status === 'request' && (m.senderId !== requestInitiatorId || m.isRequest !== true)) continue
         if (typeof m.text !== 'string') continue
         const normalized = normalizeDmText(m.text)
         const maxLen = m.isRequest ? DM_REQUEST_TEXT_MAX : DM_TEXT_MAX
@@ -764,4 +771,26 @@ export function restoreLocalDirectMessages(raw: unknown): number {
     conversations: conversations.slice(0, STORED_DM_CONVERSATIONS_MAX),
     policies,
   })
+}
+
+/** 导出本机用户的隐私开关（DATA §36.3）；访客不存在或为演示访客时返回全 false 默认值 */
+export function exportLocalPrivacySettings(visitorId: string): PrivacySettings {
+  if (typeof visitorId !== 'string') return { hideFollowLists: false, hideFromNicknameSearch: false }
+  return store.exportPrivacySettings(visitorId)
+}
+
+/**
+ * 刷新后把本机保留的隐私开关恢复进本机 store（DATA §36.3）。
+ * 校验访客存在且非演示、只读取布尔键、忽略非法键值；访客不存在、为演示访客或输入非普通对象时返回 false，正常恢复返回 true。
+ */
+export function restoreLocalPrivacySettings(visitorId: string, raw: unknown): boolean {
+  if (typeof visitorId !== 'string') return false
+  const visitor = store.getVisitor(visitorId)
+  if (!visitor || visitor.isDemo) return false
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false
+  const input = raw as Record<string, unknown>
+  const patch: PrivacySettingsPatch = {}
+  if (typeof input.hideFollowLists === 'boolean') patch.hideFollowLists = input.hideFollowLists
+  if (typeof input.hideFromNicknameSearch === 'boolean') patch.hideFromNicknameSearch = input.hideFromNicknameSearch
+  return store.importPrivacySettings(visitorId, patch)
 }

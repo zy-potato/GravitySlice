@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.1-4`（隐私与安全中心）**——推荐新开会话执行。
+> **下一个开工小里程碑：`V1.1-5`（搜索：广场帖子/话题搜索 + 用户搜索联动 + 附近信号档内筛选）**——推荐新开会话执行。
 
 ---
 
@@ -28,8 +28,8 @@
 | **V1.1-1 个人主页与关注 / 粉丝 / 互关** | `/u/:sliceId`、三项计数与列表、广场「发现 / 同城 / 关注」、互关与搭子双层标识、拉黑全关系清零 | 本机 | code + design | **已完成**（`9bdcbad`） |
 | **V1.1-2 互动通知与楼层直达回复** | `/messages` 新增「互动通知」（全部 / 评论与回复 / 赞与收藏 / 新增关注 筛选 + 未读红点）；新增关注就地回关、同感/收藏按帖聚合、评论、回复、帖子被转成信号；点通知直达 `/plaza/:postId?comment=:commentId` 并高亮楼层，行内快捷回复；单项免打扰；拉黑/删帖/删评联动清理通知；顺带：主页支持输入引力号精确跳转 | 本机 | code + design | **已完成**（2026-11-25） |
 | **V1.1-3 文字私信（消息请求梯度）** | `/messages` 新增「私信」：陌生人只能发一条纯文字消息请求（进对方「消息请求」分组），对方回复即转为正常会话；互关与搭子直接无限制私信；忽略 / 删除 / 举报 / 拉黑；敏感词与频控；本机轮询刷新（实时推送在 `V1.2-5`，图片视频在 `V1.2-6`） | 本机 | code + design | **已完成**（2026-11-25） |
-| **V1.1-4 隐私与安全中心** | 「我的 → 隐私与安全」：黑名单查看与解除拉黑（解除后可见性恢复、关系不自动恢复）；「谁能给我发消息请求」（所有人 / 仅我关注的人 / 关闭）；隐藏我的关注与粉丝列表；不允许通过昵称搜到我 | 本机 | code | 未开始 |
-| **V1.1-5 搜索** | 广场搜索：帖子标题 / 正文 / 话题；用户：引力号精确 + 昵称（尊重「不允许被搜到」开关、限频）；附近信号只在现有距离档内按关键词 / 切片筛选，**不做全城或全网信号搜索**；搜索历史仅存本机 | 本机 | code + design | 未开始 |
+| **V1.1-4 隐私与安全中心** | 「我的 → 隐私与安全」：黑名单查看与解除拉黑（解除后可见性恢复、关系不自动恢复）；「谁能给我发消息请求」（所有人 / 仅我关注的人 / 关闭）；隐藏我的关注与粉丝列表；不允许通过昵称搜到我；同步前置「通过昵称搜索用户」（「我的 → 找人」升级）并收口 `V1.1-2`/`V1.1-3` 遗留 | 本机 | code + design | **已完成**（2026-11-25） |
+| **V1.1-5 搜索** | 广场搜索：帖子标题 / 正文 / 话题；用户搜索入口联动（已在 `V1.1-4` 交付核心 `searchUsers` 与「我的」用户搜索）；附近信号只在现有距离档内按关键词 / 切片筛选，**不做全城或全网信号搜索**；搜索历史仅存本机 | 本机 | code + design | 未开始 |
 | **V1.1-6 草稿箱、限时编辑与创作者足迹** | 多篇草稿本机保存；已发帖 24 小时内可改文字 / 话题并标「已编辑」；帖子浏览数与「促成 N 次线下局」；「我的」组局足迹与轻量成就（无排行、无连签） | 本机 | design | 未开始 |
 | **V1.1-7 首包瘦身与长列表** | 路由与重组件懒加载（`PostComposer` / `CropEditor` / `VideoEditor` / `PostDetailPage`），Web 首包从 ~284KB 压到 < 150KB gzip；广场 / 通知 / 评论长列表虚拟滚动 | 本机 | code | 未开始 |
 
@@ -86,6 +86,17 @@
 | R1 | code-reviewer | `reviews/code-v1.1-3.md` | 私信防绕过、过滤拦截、拉黑清理、未读同口径、M-1/L-5~L-7 复核 | — | 通过（无高；2 中 4 低） |
 | R2 | design-reviewer | `reviews/design-v1.1-3.md` | 三分段 375/768/1280 观感、私信与请求交互、聊天页安全区与触控、设计遗留与 768 徽标实测复核 | — | 通过（无高；1 中 5 低） |
 
+#### V1.1-4 任务表（2026-11-25 开工；契约 `docs/DATA.md §36`；档位：**高风险**——黑名单解除、隐私可见性边界、私信请求策略、用户昵称搜索、`V1.1-2`/`V1.1-3` 遗留收口 → `code-reviewer` + `design-reviewer` 并行双审）
+
+| 编号 | 负责人 | 可写目录 | 产出 | 验收命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T1 | backend-engineer | `src/lib/**`、`src/data/**`、`src/demo/**` | §36.1–36.3 隐私中心与昵称搜人数据层（5 个新方法、`UserProfileView.followListsHidden`、`FollowPage.hidden`、导出导入、生命周期清理、`site.ts` 降级、`withDemoPartner` 透传）；修 `dmFilter` M-1/M-2、`importNotifications` L-2、`importDirectMessages` / `mergeGuestIntoAccount` L-4 | `src/` 编译与 lint 无错 | 已交付 |
+| T2 | qa-engineer | `tests/unit/**`、`tests/support/**` | `site-impl.ts` & `identity.test.ts`（77 方法）、`dmFilter.test.ts` M-1/M-2 回归、`privacy.contract.test.ts`（18 条含 H-1 回归） | `pnpm typecheck && pnpm lint && pnpm test` | 已完成（61 组 2107 过 28 跳） |
+| T3 | frontend-engineer | `src/app/**`、`src/components/**`、`src/styles/**` | `gs.privacy.*` 持久化与多账号恢复；`/me/privacy` 隐私与安全中心；`FindBySliceId` 升级为昵称/引力号找人；`UserProfilePage`/`FollowListPage` 隐藏态；`SafetySheet` 解除文案；修 `code-v1.1-3` L-1~L-3 与 `design-v1.1-3` M-1/L-1~L-4；返工收口 R1 H-1 | `pnpm typecheck && pnpm lint && pnpm test` | 已交付（含 H-1 返工） |
+| T4 | qa-engineer | `tests/e2e/**`、`reports/**` | `helpers.ts` `gs.privacy.*` 守卫；更新受影响 3 个 local spec；新增 `tests/e2e/privacy.spec.ts`（3×2 端）；定向 E2E + `test:e2e:smoke`；`reports/test-v1.1-4.md` | 定向 `test:e2e:local` + `test:e2e:smoke` | 已完成（定向 66 过 + 冒烟 58 过） |
+| R1 | code-reviewer | `reviews/code-v1.1-4.md` | 黑名单单向解除、隐私可见性防探测、昵称搜人频控与过滤、filter 正则、生命周期与站点降级；复审 H-1 修复 diff | — | 复审通过（无高；0 中 3 低） |
+| R2 | design-reviewer | `reviews/design-v1.1-4.md` | 隐私中心、昵称搜人、隐藏态、解除确认抽屉 375/768/1280 浅深色实测及 `design-v1.1-3` 遗留修复复核 | — | 通过（无高；0 中 4 低） |
+
 ---
 
 ## 遗留小项（审查中 / 低问题，攒到合适里程碑顺手修）
@@ -96,14 +107,13 @@
 | `reviews/code-v1.1-1.md` P2-2 | `followUser` 对「不存在」与「拉黑」返回不同错误码，统一为同一防探测口径 | `V1.2-4` |
 | `reviews/code-v1.1-1.md` P2-4 | `site.ts` 的 `getUserProfile` 对 `'me'` 与非法 `viewerId` 口径与 `local` 略异 | 站点模式退役时一并删除 |
 | `reviews/code-v1.1-2.md` L-1/L-3/L-4/L-8 | 「终生一次」改独立去重表；转换人 id 不得经 API 下发；标已读按「截至」时间戳；分页游标对聚合前移的稳定性 | `V1.2-4` 契约 |
-| `reviews/code-v1.1-2.md` L-2 | `importNotifications` 不过滤已拉黑 actor，解除拉黑后旧通知会重现 | `V1.1-4` |
 | V1.1-2 负责人 | 演示互动不持久化：刷新后演示评论/回复通知消失、演示关注通知按钮显示「关注」（DATA §34.5 已注明） | 接受，不修 |
-| `reviews/code-v1.1-3.md` M-1 | `dmFilter` 中 `PLATFORM_RE` 预消费 `"号"` 导致 `"wx号 a b c 1 2 3"` / `"微信号 abc"` 未触发 `hasExplicitConnector` 而漏判（`src/lib/dmFilter.ts`） | `V1.1-4` 顺手 |
-| `reviews/code-v1.1-3.md` M-2 | `dmFilter` 中 `STRUCTURED_ASCII_HANDLE_RE` 匹配 4 位及以上纯数字导致 `"小红书 10000粉丝"` / `"抖音 50000赞"` 等数量词误杀（`src/lib/dmFilter.ts`） | `V1.1-4` 顺手 |
-| `reviews/code-v1.1-3.md` L-1~L-3 | `DmRoomPage` 游客原地升级后未立即 `reload(false)` 需等 5s 轮询；`DmListPanel` 单页时 `mergeFirstPage` 残留已移出行；`useDmUnread` 首失败 `dmUnreadReady` 滞留 `false` | `V1.1-4` 顺手 |
-| `reviews/code-v1.1-3.md` L-4 | `importDirectMessages` 对 `request` 状态消息未强校验 `isRequest`；导入后同毫秒 `seq` 归零；`mergeGuestIntoAccount` 未顺手 `promoteTrustedDmBetween`；过期注销清理时序 | `V1.1-4` / `V1.2-4` |
-| `reviews/design-v1.1-3.md` M-1 | `DmRoomPage` 头部 `<h1 className="flex-1">` 宽屏下把关系徽章推到最右，且 loading/ready 切换渲染双 `<h1>` 节点 | `V1.1-4` 顺手 |
-| `reviews/design-v1.1-3.md` L-1~L-5 | 首末行整行 `::after` 焦点环缺圆角；`DmComposer` 空报错行占位 `gap-2`；`DmConversationRow` 极窄多徽章未折行；`SafetySheet` 请求删除文案沿用普通重现提示；375 筛选条 3 项两位数徽标横向滚 / 报错外环 `--line-strong` 对比度偏低 | `V1.1-4` 顺手 |
+| `reviews/code-v1.1-3.md` L-4（余项） | 导入后同毫秒 `seq` 归零与启动期过期注销 `persistDirectMessages()` 时序（`isRequest` 强校验与 `promoteTrustedDmBetween` 已在 `V1.1-4` 修妥） | `V1.2-4` |
+| `reviews/design-v1.1-3.md` L-5 | 375 筛选条 3 项两位数徽标横向滚 / 报错外环 `--line-strong` 对比度偏低 | `V1.1-5` 或后续顺手 |
+| `reviews/code-v1.1-4.md` L-1 | `dmFilter` 中 `NUMERIC_ID_RE` 对 6 位数量词（如 `"小红书 100000粉丝"`）回溯误判；`STANDALONE_DATE_RE` 替换残留前导空格跳过 `^` 锚定（`src/lib/dmFilter.ts`） | `V1.1-5` 顺手 |
+| `reviews/code-v1.1-4.md` L-2 | 同机双账号极端 800ms 窗口下 `importSession` 恢复 `blockedIds` 未调双向 `dropNotificationActor`、`SafetyDrawer.block` 未立即落盘通知 | `V1.1-5` / `V1.2-4` |
+| `reviews/code-v1.1-4.md` L-3 | `PrivacySettingsPage` 解除拉黑时 `persistLocalSession(visitorId)` 未 `await`（`src/app/me/PrivacySettingsPage.tsx:306`） | `V1.1-5` 顺手 |
+| `reviews/design-v1.1-4.md` L-1~L-4 | `/me/privacy` 单选组首末行焦点环缺圆角；375 下「找人」占位文案截断；空态重复语与 `SearchX` 24px；单选勾 `Check` 12px | `V1.1-5` 顺手 |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

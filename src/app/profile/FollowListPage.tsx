@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ChevronLeft, CloudOff, UserCheck, UserPlus, UserX, Users } from 'lucide-react'
+import { ChevronLeft, CloudOff, Lock, UserCheck, UserPlus, UserX, Users } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import {
@@ -41,6 +41,7 @@ type ListState =
       counts: SocialCounts
       items: FollowItemView[]
       nextCursor: string | null
+      hidden: boolean
       loadingMore: boolean
       moreError: string | null
     }
@@ -148,6 +149,7 @@ export function FollowListPage({ selfMode = false }: { selfMode?: boolean }) {
             counts: profile.counts,
             items: page.items,
             nextCursor: page.nextCursor,
+            hidden: Boolean(page.hidden) || (!profile.isMe && profile.followListsHidden),
             loadingMore: false,
             moreError: null,
           })
@@ -387,6 +389,25 @@ export function FollowListPage({ selfMode = false }: { selfMode?: boolean }) {
                       }}
                     >
                       重试
+                    </Button>
+                  }
+                />
+              </div>
+            ) : state.hidden ? (
+              <div className="rounded-card bg-surface" data-testid="follows-hidden">
+                <EmptyState
+                  icon={Lock}
+                  title="对方已隐藏关注和粉丝列表"
+                  description="对方设置了隐私保护，暂不公开具体名单。"
+                  action={
+                    <Button
+                      variant="secondary"
+                      className="px-6"
+                      onClick={() =>
+                        navigate(userProfilePath({ id: state.profile.visitor.id, sliceId: state.profile.sliceId }))
+                      }
+                    >
+                      返回主页
                     </Button>
                   }
                 />

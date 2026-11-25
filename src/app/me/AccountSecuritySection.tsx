@@ -1,4 +1,5 @@
-import { ChevronRight, Hash, KeyRound, LogOut, Mail, Smartphone, UserX } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { ChevronRight, Hash, KeyRound, LogOut, Mail, Shield, Smartphone, UserX } from 'lucide-react'
 import type { AccountView, AuthIdentityView } from '@/data'
 import { useDataMode } from '@/app/dataMode'
 import type { AuthDrawerTarget } from '@/app/me/AuthDrawer'
@@ -25,8 +26,6 @@ export function AccountSecuritySection({
   const isLocalMode = useDataMode() !== 'site'
   const isRegistered = Boolean(account?.isRegistered)
 
-  if (!isRegistered && !isLocalMode) return null
-
   const identities = account?.identities ?? []
   const phoneIdentity = identities.find((item) => item.provider === 'phone') ?? null
   const emailIdentity = identities.find((item) => item.provider === 'email') ?? null
@@ -39,6 +38,21 @@ export function AccountSecuritySection({
       </h2>
 
       <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
+        <li>
+          <Link
+            to="/me/privacy"
+            data-testid="me-privacy-entry"
+            className="focus-ring-inset flex min-h-12 w-full items-center gap-3 px-4 py-3 text-left text-sm transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.99]"
+          >
+            <Shield size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block">隐私与安全</span>
+              <span className="block text-xs text-text-secondary">黑名单、私信请求、列表与搜索隐私</span>
+            </span>
+            <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+          </Link>
+        </li>
+
         {isRegistered ? (
           <>
             <IdentityBindingRow

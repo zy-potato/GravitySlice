@@ -2699,3 +2699,95 @@ export interface StoredDmState {
   - 对方为陌生人未回复时：收件人视角顶部提示「消息请求 · 回复后即可开始正常私信」并提供「忽略 / 删除 / 举报 / 拉黑」操作；发件人已发 1 条待回复时，输入框锁定并明确展示「等待对方回复后才能继续发送」；首条请求输入态提示「陌生人可先发 1 条消息请求（≤200 字，暂不支持链接或联系方式）」。
   - 顶部右上「更多」菜单支持删除会话、举报最后一条消息（或进入消息级举报）与拉黑（拉黑确认后立即回 `/messages?tab=dm` 並刷新全站状态）。
 - **`/u/:sliceId` 个人主页入口**：非本人、非演示、存在可用账号时展示「私信」按钮；正式账号用户点击后若已有会话优先跳 `/dm/:conversationId`，否则跳 `/dm/peer/:visitorId`；游客点击拉起认证引导或打开登录抽屉提示升级。
+
+---
+
+## 36. V1.1-4 隐私与安全中心与用户昵称搜索契约（2026-11-25，负责人）
+
+> 范围：`local` 内存实现 + 本机持久化 + 「我的 → 隐私与安全」(`/me/privacy`) + 「我的 → 找人」升级为「按昵称或引力号找人」 + 隐藏关注/粉丝列表表现 + `V1.1-2`/`V1.1-3` 遗留收口；`site.ts` 安全降级（零 `localStorage`）。
+> **不做**：广场帖子/话题搜索与附近信号筛选（`V1.1-5`）、独立后端落库（`V1.2-4`）、解除拉黑后自动恢复已清空关系/私信/旧通知、实名与法律合规页（`V1.3-1`/`V1.3-3`）。
+
+### 36.1 常量与类型（`src/data/store.ts` 定义，经 `src/data/index.ts` 导出）
+
+```ts
+export const BLOCKED_USERS_PAGE_SIZE = 30
+export const BLOCKED_USERS_LIMIT_MAX = 100
+export const USER_SEARCH_QUERY_MAX = 20
+export const USER_SEARCH_PAGE_SIZE = 20
+export const USER_SEARCH_LIMIT_MAX = 50
+export const USER_SEARCH_MINUTE_LIMIT = 20
+export const USER_SEARCH_WINDOW_MS = 60_000
+
+/** 用户隐私开关（默认值全 false；仅含两个布尔字段，不含任何坐标或凭证） */
+export interface PrivacySettings {
+  hideFollowLists: boolean
+  hideFromNicknameSearch: boolean
+}
+
+export type PrivacySettingsPatch = Partial<PrivacySettings>
+
+export interface BlockedUserView {
+  user: VisitorPublic
+  bio: string
+  isRegistered: boolean
+  blockedAt: string
+}
+
+export interface BlockedUserPage {
+  items: BlockedUserView[]
+  nextCursor: string | null
+  total: number
+}
+
+export interface UserSearchHit {
+  user: VisitorPublic
+  bio: string
+  isRegistered: boolean
+  relation: SocialRelation
+}
+
+export interface UserSearchPage {
+  items: UserSearchHit[]
+  nextCursor: string | null
+}
+```
+
+- **既有视图扩展**：
+  - `UserProfileView` 新增 `followListsHidden: boolean`：`isMe === true` 时恒为 `false`；查看他人主页且对方开启 `hideFollowLists` 时为 `true`。
+  - `FollowPage` 新增可选字段 `hidden?: boolean`：**仅**在 `targetVisitorId !== viewerId && !isBlocked(viewerId, targetVisitorId) && target 开启 hideFollowLists` 时返回 `{ items: [], nextCursor: null, total: 0, hidden: true }`；本人、公开列表、不存在或拉黑拦截时均不设置该字段（兼容已有单测并防止通过 `hidden` 差异探测拉黑状态）。
+- **红线编译守卫**：`PrivacySettings`、`BlockedUserView`、`BlockedUserPage`、`UserSearchHit`、`UserSearchPage`、`UserProfileView`、`FollowPage` 全部在 `ViewsContainNoCoordinates` 与 `ViewsContainNoRawCredentials` 中校验。
+
+### 36.2 函数契约（同步进 `DataStore` / `DataApi` / `createLocalApi` / `src/data/index.ts` / `withDemoPartner` / `site.ts`，总方法数 72 → 77）
+
+| 函数 | 行为与权限 | 典型错误 |
+| --- | --- | --- |
+| `unblock(visitorId, targetVisitorId)` | 校验 `requirePostVisitor(visitorId)`（含冷静期结算）与非空字符串 `targetVisitorId`（否则 `invalid_input` `用户标识有误`）；仅删除 `visitorId → targetVisitorId` 单向拉黑记录（幂等）；**绝不**删除对方拉黑我的记录，**绝不**自动恢复此前已清零的关注、粉丝、互关、搭子、私信或历史通知 | `unauthorized`、`invalid_input` |
+| `listBlockedUsers(viewerId, options?)` | 校验 `requirePostVisitor(viewerId)`；只返回 `blockerId === viewerId` 的拉黑记录（绝不暴露「谁拉黑了我」）；按 `blockedAt DESC, id ASC` 游标分页（默认 `BLOCKED_USERS_PAGE_SIZE`，上限 `BLOCKED_USERS_LIMIT_MAX`）；若被拉黑的演示访客已被 `prune`，用 `fallbackPublic(blockedId)` 保留可解除行 | `unauthorized`、`invalid_input` |
+| `getPrivacySettings(viewerId)` | 校验 `requirePostVisitor(viewerId)`；返回完整 `PrivacySettings`（默认 `{ hideFollowLists: false, hideFromNicknameSearch: false }`） | `unauthorized` |
+| `setPrivacySettings(viewerId, patch)` | 校验 `requirePostVisitor(viewerId)`；演示访客或注销冷静期拒绝（`forbidden`）；真实正式账号与非演示游客均可设置；`patch` 只接受 `hideFollowLists` / `hideFromNicknameSearch` 布尔值，多余键、非对象或非布尔值抛 `invalid_input`（`无效的隐私设置`）；返回最新完整设置 | `unauthorized`、`forbidden`、`invalid_input` |
+| `searchUsers(viewerId, query, options?)` | 校验 `requirePostVisitor(viewerId)`；对 `query` 剥离 `STRIPPED_CHARS` 并规整连续空白与首尾空白：空串 → `invalid_input`（`请输入昵称或引力号`）、超过 `USER_SEARCH_QUERY_MAX`（20）字 → `invalid_input`（`搜索词最多 20 字`）；60 秒滚动窗口每 `viewerId` 最多 `USER_SEARCH_MINUTE_LIMIT`（20）次（非 `invalid_input` 校验后扣减，超限抛 `rate_limited` `搜索太频繁了，稍后再试`）；若匹配 `/^(XL\|GS)\d{8}$/i` 则按大写引力号精确匹配活跃正式账号（**不受 `hideFromNicknameSearch` 限制**）；否则按昵称不区分大小写子串匹配，排除本人、任一方向拉黑、注销冷静期/已删账号及开启 `hideFromNicknameSearch` 的用户；排序：精确 > 前缀 > 子串，同档内非演示优先、正式账号优先、`createdAt DESC, id ASC`；不透明游标分页（默认 `USER_SEARCH_PAGE_SIZE`，上限 `USER_SEARCH_LIMIT_MAX`） | `unauthorized`、`invalid_input`、`rate_limited` |
+
+- **隐私策略联动**：
+  - `getUserProfile`：若 `target.id !== viewerId` 且目标开启 `hideFollowLists`，`followListsHidden` 为 `true`，`counts` 仍照常返回三项真实数字（仅隐藏具体名单）；若为本人，`followListsHidden` 恒为 `false`。
+  - `listFollows`：若 `targetVisitorId !== viewerId`、双方未拉黑、目标存在且开启 `hideFollowLists`，返回 `{ items: [], nextCursor: null, total: 0, hidden: true }`。
+  - 陌生人消息请求权限复用 §35.4 `getDmRequestPolicy` / `setDmRequestPolicy`（默认 `'everyone'`，仅正式账号且非冷静期可改）。
+
+### 36.3 持久化、生命周期与遗留修复
+
+- **内存持久化接口**：`MemoryStorePrivacy` → `exportPrivacySettings(visitorId): PrivacySettings`、`importPrivacySettings(visitorId, settings): boolean`；`src/data/index.ts` 导出 `exportLocalPrivacySettings(visitorId)` 与 `restoreLocalPrivacySettings(visitorId, raw)`：校验访客存在且非演示、只读取布尔键、忽略非法输入。
+- **生命周期清理**：
+  - `mergeGuestIntoAccount(guestId, targetId)`：隐私开关按逻辑或继承（`target || guest`），随后清理 `guestId` 隐私设置与搜索频控；同时对合并进来的关注与搭子对端调用 `promoteTrustedDmBetween`（修 `code-v1.1-3` L-4）。
+  - `purgeDeletedAccount(targetId)` 与 `prune`：同步删除 `privacySettings` 与 `userSearchRateEvents`。
+- **遗留数据层修复**：
+  - `importNotifications`（`code-v1.1-2` L-2）：导入非 `conversion` 通知时过滤掉与 `recipientId` 存在任一方向拉黑的 `actorIds`，过滤后为空则丢弃该条通知（`conversion` 按 §34.3 继续豁免）。
+  - `importDirectMessages`（`code-v1.1-3` L-4）：`status === 'request'` 时强校验 `m.isRequest === true`；并保持本机与 `dmFilter.ts` 对 M-1 / M-2 的修正同步。
+- **`site.ts` 降级空实现**：`listBlockedUsers` 返回 `{ items: [], nextCursor: null, total: 0 }`、`getPrivacySettings` 返回全 `false`、`searchUsers` 返回 `{ items: [], nextCursor: null }`；`unblock` 与 `setPrivacySettings` 均 reject `DataError('当前站点模式暂不支持此隐私设置', 'not_implemented')`，绝不读写 `localStorage`。
+
+### 36.4 本机持久化与界面约定（frontend）
+
+- **`src/app/storage.ts`**：新增前缀 `gs.privacy.<visitorId>`（仅 `local` / `fallback` 模式读写，写入 `hideFollowLists` 与 `hideFromNicknameSearch` 两个布尔字段；在 `clearVisitorArtifacts` 中一并清理）。
+- **`src/app/plaza/localPosts.ts`**：保证 `restore(visitorId)` 中 `restoreLocalSession` 在 `restoreNotificationsFor` 之前执行；恢复阶段同时为 `visitorId` 与 `gs.accounts` 全部账号恢复 `gs.privacy.*`（保证同机多账号切换时隐私开关生效）；导出 `persistPrivacySettings(visitorId)` 并在 `migrateLocalVisitorData` 迁移后落盘。
+- **「我的 → 隐私与安全」（`/me/privacy`）**：从「我的」入口（`me-privacy-entry`）进入；依次包含「谁能给我发消息请求」（三档单选 + 游客/冷静期提示）、「主页与搜索隐私」（隐藏关注和粉丝列表、不允许通过昵称搜到我）、「黑名单」（已拉黑用户列表、分页加载与二次确认解除拉黑，明确提示已清空关系与私信不会自动恢复）。
+- **「我的 → 找人」（`FindBySliceId`）**：升级为「按昵称或引力号找人」：匹配 `/^(XL|GS)\d{8}$/i` 仍精确跳 `/u/<大写>`；否则调 `data.searchUsers` 在卡片内展示匹配列表并支持分页加载与直达 `/u/:sliceId`。
+- **个人主页与关注列表隐藏态**：他人开启隐藏时，`UserProfilePage` 保留三项计数数字但不可点击并提示「对方已隐藏关注和粉丝列表」；`FollowListPage` 展示中性空态「对方已隐藏关注和粉丝列表」。
+- **拉黑文案**：`local` 模式下 `SafetySheet` 更新为「后续可在『我的 → 隐私与安全』中解除」；`site` 模式维持「目前不能撤销」。同步收口 `reviews/code-v1.1-3.md` L-1~L-3 与 `reviews/design-v1.1-3.md` M-1 / L-1~L-4。

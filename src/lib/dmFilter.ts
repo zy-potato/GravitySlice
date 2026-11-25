@@ -22,7 +22,7 @@ const STANDALONE_DATE_RE =
 const DIGIT_RUN_RE = /(?:\d[\s\-—–−·•.]*){6,}\d/
 
 const PLATFORM_RE =
-  /(?:微\s*信(?:\s*号)?|(?<![a-z])v\s*信(?:\s*号)?|(?<![a-z])we\s*chat(?![a-z])|(?<![a-z])(?:vx|wx)(?:\s*号)?(?![a-z](?![a-z0-9_.-]*[\d_.-]))|(?<![a-z])qq(?:\s*号)?(?![a-z])|扣\s*扣(?:\s*号)?|企\s*鹅(?:\s*号)?|电\s*报(?:\s*号)?|(?<![a-z])telegram(?![a-z])|(?<![a-z])tg(?![a-z])|小\s*红\s*书(?:\s*号)?|(?<![a-z])xhs(?![a-z])|抖\s*音(?:\s*号)?|(?<![a-z])dy(?![a-z])|微\s*博(?:\s*号)?|(?<![a-z])wb(?![a-z]))/gi
+  /(?:微\s*信|(?<![a-z])v\s*信|(?<![a-z])we\s*chat(?![a-z])|(?<![a-z])(?:vx|wx)(?![a-z](?![a-z0-9_.-]*[\d_.-]))|(?<![a-z])qq(?![a-z])|扣\s*扣|企\s*鹅|电\s*报|(?<![a-z])telegram(?![a-z])|(?<![a-z])tg(?![a-z])|小\s*红\s*书|(?<![a-z])xhs(?![a-z])|抖\s*音|(?<![a-z])dy(?![a-z])|微\s*博|(?<![a-z])wb(?![a-z]))/gi
 
 const HANDLE_CONNECTOR_RE = /^(?:\s*(?:号|id|账号|账户|名|是|为|搜|找|加我?|联系|[吧呀]?\s*[:：=＝]))*\s*/i
 const EXPLICIT_CONNECTOR_RE = /[:：=＝]|(?:号|id|账号|账户|搜)/i
@@ -31,7 +31,7 @@ const NUMERIC_ID_RE =
   /^(?:\d[ \t\-—–−·•.]*){4,}\d(?!\s*(?:粉丝|粉|赞|阅读|播放|收藏|评论|转发|浏览|万|千|百|十|w|k|元|块|毛|分|米|公里|km|m|步|天|年|月|日|小时|分钟|秒|点|次|楼|岁|人|位|条|篇|张|个))/i
 const EXPLICIT_ASCII_HANDLE_RE = /^[a-z0-9][a-z0-9_.-]{2,}/i
 const EXPLICIT_SPACED_HANDLE_RE = /^(?=(?:[a-z0-9_.-][ \t]*){4,}[a-z0-9_.-])(?=[a-z0-9_.\- \t]*[\d_-])(?:[a-z0-9_.-][ \t]*){5,}/i
-const STRUCTURED_ASCII_HANDLE_RE = /^(?=[a-z0-9_.-]*[\d_.-])[a-z0-9][a-z0-9_.-]{3,}/i
+const STRUCTURED_ASCII_HANDLE_RE = /^(?=[a-z0-9_.-]*[a-z])(?=[a-z0-9_.-]*[\d_.-])[a-z0-9][a-z0-9_.-]{3,}/i
 const PLAIN_ASCII_HANDLE_RE = /^[a-z]{5,}/i
 
 const NON_HANDLE_WORDS = new Set([
@@ -88,18 +88,20 @@ function hasPlatformContactPattern(normalized: string): boolean {
     if (!rest) continue
 
     if (AT_HANDLE_RE.test(rest)) return true
-    if (NUMERIC_ID_RE.test(rest)) return true
 
     const hasExplicitConnector = EXPLICIT_CONNECTOR_RE.test(connector)
     if (hasExplicitConnector) {
+      if (NUMERIC_ID_RE.test(rest)) return true
       const explicitMatch = EXPLICIT_ASCII_HANDLE_RE.exec(rest)
       if (explicitMatch && !NON_HANDLE_WORDS.has(explicitMatch[0].toLowerCase())) return true
       if (EXPLICIT_SPACED_HANDLE_RE.test(rest)) return true
       continue
     }
 
-    if (STRUCTURED_ASCII_HANDLE_RE.test(rest)) return true
-    const plainMatch = PLAIN_ASCII_HANDLE_RE.exec(rest)
+    const withoutDates = rest.replace(STANDALONE_DATE_RE, ' ')
+    if (NUMERIC_ID_RE.test(withoutDates)) return true
+    if (STRUCTURED_ASCII_HANDLE_RE.test(withoutDates)) return true
+    const plainMatch = PLAIN_ASCII_HANDLE_RE.exec(withoutDates)
     if (plainMatch && !NON_HANDLE_WORDS.has(plainMatch[0].toLowerCase())) {
       return true
     }
