@@ -67,6 +67,8 @@ const KEYS = {
   notificationsPrefix: 'gs.notifications.',
   /** 后接访客 id：local / fallback 模式的隐私开关（仅含两个布尔字段，绝不含坐标或凭证，DATA §36.4） */
   privacyPrefix: 'gs.privacy.',
+  /** 后接访客 id：/search 页的本机搜索历史（只存规范化搜索词与时间，绝不含坐标、结果或凭证，DATA §37.4） */
+  searchHistoryPrefix: 'gs.searchHistory.',
 } as const
 
 function readRaw(key: string): string | null {
@@ -121,6 +123,34 @@ function parseProfile(value: unknown): StoredProfile | null {
 }
 
 export const RECENT_PLACES_MAX = 5
+
+/** 本机搜索历史（DATA §37.4）：最新在前，最多 10 条 */
+export interface SearchHistoryEntry {
+  q: string
+  at: string
+}
+export const SEARCH_HISTORY_MAX = 10
+/** 与 POST_SEARCH_QUERY_MAX 一致：按码点计 20 字 */
+const SEARCH_HISTORY_QUERY_MAX = 20
+
+function parseSearchHistory(value: unknown): SearchHistoryEntry[] | null {
+  if (!Array.isArray(value)) return null
+  const out: SearchHistoryEntry[] = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) return null
+    const { q, at } = item as Record<string, unknown>
+    if (typeof q !== 'string' || typeof at !== 'string') return null
+    const trimmed = q.trim()
+    if (!trimmed || [...trimmed].length > SEARCH_HISTORY_QUERY_MAX || Number.isNaN(Date.parse(at))) return null
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ q: trimmed, at })
+    if (out.length === SEARCH_HISTORY_MAX) break
+  }
+  return out
+}
 
 export const storage = {
   /** 访客 id：只接受小写 UUID v4（src/lib/id.ts isVisitorId）；演示访客的 demo- 前缀、手改的值一律视为没有 */
@@ -396,6 +426,45 @@ export const storage = {
     } satisfies PrivacySettings)
   },
 
+  /**
+   * 本机搜索历史（DATA §37.4）：按访客 id 分开存，同机切换账号互相看不到。
+   * 读到损坏数据（非数组、任一条形状不对）按空处理并清掉坏数据，下次写入时覆盖。
+   */
+  getSearchHistory(visitorId: string): SearchHistoryEntry[] {
+    const key = KEYS.searchHistoryPrefix + visitorId
+    const raw = readRaw(key)
+    if (raw === null) return []
+    const parsed = parseSearchHistory(read(key))
+    if (parsed === null) {
+      remove(key)
+      return []
+    }
+    return parsed
+  },
+  /** 记一条首页成功返回的规范化搜索词：不区分大小写去重并移到最前，最多 10 条；返回最新列表 */
+  pushSearchHistory(visitorId: string, query: string, at: string = new Date().toISOString()): SearchHistoryEntry[] {
+    const q = query.trim()
+    if (!q || [...q].length > SEARCH_HISTORY_QUERY_MAX) return this.getSearchHistory(visitorId)
+    const lower = q.toLowerCase()
+    const next = [{ q, at }, ...this.getSearchHistory(visitorId).filter((e) => e.q.toLowerCase() !== lower)].slice(
+      0,
+      SEARCH_HISTORY_MAX,
+    )
+    write(KEYS.searchHistoryPrefix + visitorId, next)
+    return next
+  },
+  /** 单条删除（不区分大小写）；删空时移除键 */
+  removeSearchHistory(visitorId: string, query: string): SearchHistoryEntry[] {
+    const lower = query.trim().toLowerCase()
+    const next = this.getSearchHistory(visitorId).filter((e) => e.q.toLowerCase() !== lower)
+    if (next.length === 0) remove(KEYS.searchHistoryPrefix + visitorId)
+    else write(KEYS.searchHistoryPrefix + visitorId, next)
+    return next
+  },
+  clearSearchHistory(visitorId: string) {
+    remove(KEYS.searchHistoryPrefix + visitorId)
+  },
+
   /** 清理单个访客在本机的附表缓存（游客合并登录或账号彻底注销后调用，DATA §32.5） */
   clearVisitorArtifacts(visitorId: string) {
     remove(KEYS.notificationsPrefix + visitorId)
@@ -404,5 +473,6 @@ export const storage = {
     remove(KEYS.postConversionsPrefix + visitorId)
     remove(KEYS.localSessionPrefix + visitorId)
     remove(KEYS.privacyPrefix + visitorId)
+    remove(KEYS.searchHistoryPrefix + visitorId)
   },
 }

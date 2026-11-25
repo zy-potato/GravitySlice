@@ -434,6 +434,7 @@ export function withDemoPartner(
     getPrivacySettings: (...a) => api.getPrivacySettings(...a),
     setPrivacySettings: (...a) => api.setPrivacySettings(...a),
     searchUsers: (...a) => api.searchUsers(...a),
+    searchPosts: (...a) => api.searchPosts(...a),
     disposeDemoPartner() {
       if (disposed) return
       cancelAll()

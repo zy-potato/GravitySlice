@@ -964,7 +964,7 @@ function DmComposer({
             className={cx(
               'focus-ring block min-h-11 max-h-[140px] w-full resize-none rounded-card bg-subtle px-3 py-2.5 text-base leading-[22px] outline-none placeholder:text-text-secondary',
               'transition-[box-shadow] duration-micro',
-              displayError && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-line-strong!',
+              displayError && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-text-secondary!',
             )}
           />
         </div>

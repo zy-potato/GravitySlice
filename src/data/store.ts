@@ -16,6 +16,7 @@ import { haversineMeters } from '@/lib/haversine'
 import { newAvatarSeed, newId } from '@/lib/id'
 import { CITIES, PLACES } from '@/lib/places'
 import { containsSensitive } from '@/lib/sensitive'
+import { matchesAllTerms, normalizeSearchQuery, POST_SEARCH_TERMS_MAX, searchTerms, STRIPPED_CHARS } from '@/lib/searchText'
 import {
   generateRandomSliceId,
   inspectSliceId,
@@ -26,6 +27,7 @@ import {
 
 export * from '@/lib/sliceId'
 export * from '@/lib/auth'
+export { POST_SEARCH_TERMS_MAX }
 
 export type SliceKey = 'fresh-air' | 'coffee' | 'meal' | 'basketball' | 'badminton' | 'gaming'
 
@@ -1015,6 +1017,30 @@ export interface UserSearchPage {
   nextCursor: string | null
 }
 
+// ---- V1.1-5 广场帖子搜索（DATA §37.1）；POST_SEARCH_TERMS_MAX 定义在 src/lib/searchText.ts，经本文件再导出
+
+/** 与 USER_SEARCH_QUERY_MAX 一致，按码点计 */
+export const POST_SEARCH_QUERY_MAX = 20
+export const POST_SEARCH_PAGE_SIZE = 20
+export const POST_SEARCH_LIMIT_MAX = 50
+/** 与用户搜索分开计数 */
+export const POST_SEARCH_MINUTE_LIMIT = 20
+export const POST_SEARCH_WINDOW_MS = 60_000
+
+export type PostSearchSort = 'relevance' | 'latest'
+
+export interface PostSearchOptions extends PageOptions {
+  /** 只看某个切片（「话题」= 现有切片）；null / 缺省 = 全部 */
+  slice?: SliceKey | null
+  /** 缺省 'relevance' */
+  sort?: PostSearchSort
+}
+
+export interface PostSearchPage {
+  items: PostView[]
+  nextCursor: string | null
+}
+
 type CoordinateField =
   | 'lat'
   | 'lng'
@@ -1092,7 +1118,9 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof BlockedUserView
     | keyof BlockedUserPage
     | keyof UserSearchHit
-    | keyof UserSearchPage,
+    | keyof UserSearchPage
+    | keyof PostSearchOptions
+    | keyof PostSearchPage,
     CoordinateField
   > extends never
     ? true
@@ -1149,7 +1177,9 @@ export type ViewsContainNoRawCredentials = AssertTrue<
     | keyof BlockedUserView
     | keyof BlockedUserPage
     | keyof UserSearchHit
-    | keyof UserSearchPage,
+    | keyof UserSearchPage
+    | keyof PostSearchOptions
+    | keyof PostSearchPage,
     RawCredentialField
   > extends never
     ? true
@@ -1464,6 +1494,9 @@ export interface DataStore {
   setPrivacySettings(viewerId: string, patch: PrivacySettingsPatch): PrivacySettings
   searchUsers(viewerId: string, query: string, options?: PageOptions): UserSearchPage
 
+  /** 广场帖子搜索（DATA §37.2） */
+  searchPosts(viewerId: string, query: string, options?: PostSearchOptions): PostSearchPage
+
   /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
   seed(input: SeedInput): SeedResult
 }
@@ -1696,14 +1729,10 @@ function normalizeVideo(raw: unknown): PostVideo {
 }
 
 /**
- * 看不见的字符（DATA §25.1）：能凑字数、拆开敏感词、反转显示顺序。
- * STRIPPED 直接从存下来的文本里去掉：软连字符、组合用字形连接符、阿拉伯字母标记、韩文填充符、蒙古文元音分隔符、
- * 零宽空格与零宽不连字、方向标记与双向控制字符、词连接符与不可见运算符、BOM、语言标签。
+ * 看不见的字符（DATA §25.1）：STRIPPED_CHARS 定义在 src/lib/searchText.ts（与搜索共用，行为不变），直接从存下来的文本里去掉。
  * EMOJI_GLUE 是组成表情的字符（零宽连接符、变体选择符、旗帜用的标签字符），去掉会把组合表情拆散，所以保留在存下来的文本里，
  * 只在判空与敏感词检查时按去掉后的文本算
  */
-const STRIPPED_CHARS =
-  /\u034F|\u17B4|\u17B5|[\u00AD\u061C\u115F\u1160\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u2800\u3164\uFEFF\uFFA0\u{E0000}-\u{E001F}]/gu
 const EMOJI_GLUE = /\u200D|[\uFE00-\uFE0F]|[\u{E0020}-\u{E007F}]/gu
 
 /** 判空用的文本：再去掉 EMOJI_GLUE */
@@ -2327,6 +2356,8 @@ export function createMemoryStore(
   /** 隐私开关与用户搜索频控（DATA §36） */
   const privacySettings = new Map<string, PrivacySettings>()
   const userSearchRateEvents = new Map<string, number[]>()
+  /** 帖子搜索频控（DATA §37.2）：与用户搜索分开的独立桶，只在内存不落盘 */
+  const postSearchRateEvents = new Map<string, number[]>()
   const PRIVACY_SETTING_KEYS: readonly (keyof PrivacySettings)[] = ['hideFollowLists', 'hideFromNicknameSearch']
   const SLICE_ID_SEARCH_RE = /^(XL|GS)\d{8}$/i
 
@@ -2380,6 +2411,45 @@ export function createMemoryStore(
       createdAtMs: Number(match[4]),
       id: match[5]!,
     }
+  }
+
+  /** 帖子搜索（DATA §37.2）：rank 在 latest 下恒 0；排序键 (rank, createdAtMs DESC, id ASC) 是严格全序 */
+  interface PostSearchEntry {
+    post: Post
+    rank: 0 | 1 | 2
+    createdAtMs: number
+    id: string
+  }
+
+  interface PostSearchCursor {
+    rank: number
+    createdAtMs: number
+    id: string
+  }
+
+  const POST_SEARCH_CURSOR_INVALID = '搜索条件已变化，请重新搜索'
+
+  const comparePostSearch = (a: PostSearchCursor, b: PostSearchCursor): number =>
+    a.rank - b.rank || b.createdAtMs - a.createdAtMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
+  /**
+   * 查询键摘要：小写化的词序列 + slice + sort 的哈希前 16 位。
+   * 游标只带摘要不带原词，翻页时搜索词不会出现在游标里（URL、日志都看不到）
+   */
+  const postSearchKeyOf = (terms: string[], slice: SliceKey | null, sort: PostSearchSort): string =>
+    sha256Hex(`gs-post-search-v1\u0000${terms.join('\u0001')}\u0000${slice ?? ''}\u0000${sort}`).slice(0, 16)
+
+  const encodePostSearchCursor = (key: string, entry: PostSearchCursor): string =>
+    `p1.${key}.${entry.rank}.${entry.createdAtMs}.${entry.id}`
+
+  const decodePostSearchCursor = (cursor: unknown, key: string): PostSearchCursor | null => {
+    if (cursor === undefined || cursor === null) return null
+    if (typeof cursor !== 'string' || cursor.length > 160) {
+      throw new DataError(POST_SEARCH_CURSOR_INVALID, 'invalid_input')
+    }
+    const match = /^p1\.([0-9a-f]{16})\.([0-2])\.(\d{1,15})\.([\s\S]{1,100})$/.exec(cursor)
+    if (!match || match[1] !== key) throw new DataError(POST_SEARCH_CURSOR_INVALID, 'invalid_input')
+    return { rank: Number(match[2]), createdAtMs: Number(match[3]), id: match[4]! }
   }
 
   /** 账号与凭证索引（DATA §32）：只存单向哈希与脱敏串，绝不存明文手机号/邮箱/验证码 */
@@ -2511,6 +2581,7 @@ export function createMemoryStore(
     followRateEvents.delete(targetId)
     privacySettings.delete(targetId)
     userSearchRateEvents.delete(targetId)
+    postSearchRateEvents.delete(targetId)
     // 互动通知（DATA §34.3）：删除其作为收件人的全部通知与设置，并从他人通知的 actorIds 中移除
     notifications.delete(targetId)
     notificationSettings.delete(targetId)
@@ -3060,6 +3131,7 @@ export function createMemoryStore(
     }
     privacySettings.delete(guestId)
     userSearchRateEvents.delete(guestId)
+    postSearchRateEvents.delete(guestId)
 
     // 10. 年龄确认与资料兜底继承，删除游客空壳
     if (!targetVisitor.ageConfirmedAt && guestVisitor.ageConfirmedAt) {
@@ -7011,6 +7083,81 @@ export function createMemoryStore(
       }
     },
 
+    searchPosts(viewerId: string, query: string, options: PostSearchOptions = {}): PostSearchPage {
+      // ① 身份（含注销冷静期结算）
+      requirePostVisitor(viewerId)
+      // ② 搜索词与条件
+      if (typeof query !== 'string') throw new DataError('请输入关键词', 'invalid_input')
+      const normalized = normalizeSearchQuery(query)
+      if (normalized === '' || bareText(normalized).trim() === '') {
+        throw new DataError('请输入关键词', 'invalid_input')
+      }
+      if ([...normalized].length > POST_SEARCH_QUERY_MAX) {
+        throw new DataError(`搜索词最多 ${POST_SEARCH_QUERY_MAX} 字`, 'invalid_input')
+      }
+      const opts: PostSearchOptions = typeof options === 'object' && options !== null ? options : {}
+      const rawSlice: unknown = opts.slice
+      if (rawSlice !== undefined && rawSlice !== null && !SLICES.some((item) => item.key === rawSlice)) {
+        throw new DataError('无效的搜索条件', 'invalid_input')
+      }
+      const slice = (rawSlice ?? null) as SliceKey | null
+      const rawSort: unknown = opts.sort
+      if (rawSort !== undefined && rawSort !== 'relevance' && rawSort !== 'latest') {
+        throw new DataError('无效的搜索条件', 'invalid_input')
+      }
+      const sort: PostSearchSort = rawSort === 'latest' ? 'latest' : 'relevance'
+      const terms = searchTerms(normalized)
+      if (terms.length === 0) throw new DataError('请输入关键词', 'invalid_input')
+      // ③ 游标绑定查询键：换词、换切片或换排序后拿旧游标翻页一律拒绝
+      const key = postSearchKeyOf(terms, slice, sort)
+      const cursor = decodePostSearchCursor(opts.cursor, key)
+      const limit = pageLimit(opts.limit, POST_SEARCH_PAGE_SIZE, POST_SEARCH_LIMIT_MAX)
+
+      // ④ 频控：只有首页扣次，独立桶；以上校验失败都不扣
+      if (cursor === null) {
+        const nowMs = now()
+        const recent = (postSearchRateEvents.get(viewerId) ?? []).filter(
+          (ts) => ts > nowMs - POST_SEARCH_WINDOW_MS && ts <= nowMs,
+        )
+        if (recent.length >= POST_SEARCH_MINUTE_LIMIT) {
+          throw new DataError('搜索太频繁了，稍后再试', 'rate_limited')
+        }
+        recent.push(nowMs)
+        postSearchRateEvents.set(viewerId, recent)
+      }
+
+      // ⑤ 候选集 + ⑥ AND 匹配 + ⑦ 排序档位
+      const entries: PostSearchEntry[] = []
+      for (const post of posts.values()) {
+        if (slice !== null && post.slice !== slice) continue
+        if (!canSeePost(post, viewerId)) continue
+        if (post.authorId !== viewerId) {
+          const authorAcc = accounts.get(post.authorId)
+          if (authorAcc && authorAcc.status !== 'guest' && authorAcc.status !== 'active') continue
+        }
+        const title = post.title ?? ''
+        if (!matchesAllTerms(`${title}\n${post.text}`, terms)) continue
+        let rank: 0 | 1 | 2 = 0
+        if (sort === 'relevance') {
+          const lowerTitle = title.replace(STRIPPED_CHARS, '').toLowerCase()
+          const inTitle = terms.filter((term) => lowerTitle.includes(term)).length
+          rank = inTitle === terms.length ? 0 : inTitle > 0 ? 1 : 2
+        }
+        const parsedMs = Date.parse(post.createdAt)
+        entries.push({ post, rank, createdAtMs: Number.isNaN(parsedMs) ? 0 : parsedMs, id: post.id })
+      }
+      entries.sort(comparePostSearch)
+
+      // ⑧ 分页；⑨ 无副作用（不发通知、不改可见性、不记录搜索词）
+      const rest = cursor ? entries.filter((entry) => comparePostSearch(entry, cursor) > 0) : entries
+      const pageItems = rest.slice(0, limit)
+      const last = pageItems[pageItems.length - 1]
+      return {
+        items: pageItems.map((entry) => postView(entry.post, viewerId)),
+        nextCursor: rest.length > limit && last ? encodePostSearchCursor(key, last) : null,
+      }
+    },
+
     exportAccounts(): StoredAccountRecord[] {
       settleOverdueDeletions()
       const exported: StoredAccountRecord[] = []
@@ -7722,6 +7869,7 @@ export function createMemoryStore(
         for (const msgId of dropDmsForVisitor(id)) removedDmMessageIds.add(msgId)
         privacySettings.delete(id)
         userSearchRateEvents.delete(id)
+        postSearchRateEvents.delete(id)
         purgeAccountRecordOnly(id)
         visitors.delete(id)
       }

@@ -25,6 +25,7 @@ import { RECENT_PLACES_MAX, storage } from '@/app/storage'
 import { Welcome } from '@/app/home/Welcome'
 import { migrateLocalVisitorData, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { resetPlazaSession } from '@/app/plaza/plazaSession'
+import { invalidateSearchResults } from '@/app/search/searchSession'
 import { originFromPlace, restoreOrigin, useOrigin } from '@/app/nearby/useOrigin'
 import { AppShell } from '@/app/shell/AppShell'
 import { ComposeDrawer } from '@/app/shell/ComposeDrawer'
@@ -255,11 +256,15 @@ export function AppRoot() {
   const [socialTick, setSocialTick] = useState(0)
   const notifySocialChanged = useCallback(() => {
     setSocialTick((tick) => tick + 1)
+    // 搜索结果里的互关 / 搭子徽标会过期：作废会话缓存（code-v1.1-5 M-2）
+    invalidateSearchResults()
   }, [])
   const notifyBlocked = useCallback(() => {
     setBlockTick((tick) => tick + 1)
     setSocialTick((tick) => tick + 1)
     resetPlazaSession({ keepFilters: true })
+    // 被拉黑作者的帖子与用户行不能从搜索缓存里还原（code-v1.1-5 H-1）
+    invalidateSearchResults()
     persistLocalFollows()
     void refreshMeetRooms()
     void refreshMySignals()

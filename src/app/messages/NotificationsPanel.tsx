@@ -424,15 +424,16 @@ function FilterTabs({ value, onChange }: { value: NotificationFilter; onChange: 
             data-testid={`notification-filter-${filter}`}
             onClick={() => onChange(filter)}
             className={cx(
-              'focus-ring-inset relative flex h-11 flex-auto shrink-0 cursor-pointer items-center justify-center gap-1 rounded-card px-1.5 text-sm whitespace-nowrap',
+              // 375 宽三个未选中项同时带两位数徽标也放得下：左右各 4、字与徽标间 2（design-v1.1-3 L-5①）
+              'focus-ring-inset relative flex h-11 flex-auto shrink-0 cursor-pointer items-center justify-center gap-0.5 rounded-card px-1 text-sm whitespace-nowrap',
               'transition-colors duration-micro',
               active ? 'font-medium text-text' : 'text-text-secondary hover:text-text',
             )}
           >
             {FILTER_LABEL[filter]}
-            <UnreadBadge count={count} testId={`notification-filter-${filter}-unread`} />
+            <UnreadBadge count={count} className="px-1!" testId={`notification-filter-${filter}-unread`} />
             {count > 0 ? <span className="sr-only">，{formatUnread(count)} 条未读</span> : null}
-            {active ? <span aria-hidden className="absolute right-1.5 bottom-0 left-1.5 h-0.5 rounded-full bg-text" /> : null}
+            {active ? <span aria-hidden className="absolute right-1 bottom-0 left-1 h-0.5 rounded-full bg-text" /> : null}
           </button>
         )
       })}

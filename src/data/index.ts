@@ -148,6 +148,7 @@ export const data: DataApi = {
   getPrivacySettings: (...a) => current.getPrivacySettings(...a),
   setPrivacySettings: (...a) => current.setPrivacySettings(...a),
   searchUsers: (...a) => current.searchUsers(...a),
+  searchPosts: (...a) => current.searchPosts(...a),
 }
 
 /**

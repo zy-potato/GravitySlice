@@ -85,5 +85,6 @@ export function createLocalApi(store: DataStore): DataApi {
     getPrivacySettings: async (...a) => store.getPrivacySettings(...a),
     setPrivacySettings: async (...a) => store.setPrivacySettings(...a),
     searchUsers: async (...a) => store.searchUsers(...a),
+    searchPosts: async (...a) => store.searchPosts(...a),
   }
 }

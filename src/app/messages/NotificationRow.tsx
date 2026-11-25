@@ -423,7 +423,7 @@ function QuickReply({
           className={cx(
             'focus-ring h-11 min-w-0 flex-1 rounded-card bg-subtle px-3 text-base outline-none placeholder:text-text-secondary',
             'transition-[box-shadow] duration-micro',
-            error && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-line-strong!',
+            error && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-text-secondary!',
           )}
         />
         <Button

@@ -1,10 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { ChevronDown, CloudOff, MapPin, Radar } from 'lucide-react'
+import { ChevronDown, CloudOff, MapPin, Radar, Search, SearchX, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, data, type NearbySignal, type RadiusMeters, type ResponseStatus, type SliceKey } from '@/data'
 import { DEFAULT_PLACE } from '@/lib/location'
 import { placeDisplayName } from '@/lib/places'
+import { matchesAllTerms, normalizeSearchQuery, searchTerms } from '@/lib/searchText'
+import { clsx as cx } from 'clsx'
 import { useDataMode } from '@/app/dataMode'
 import { storage } from '@/app/storage'
 import { persistLocalSession, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
@@ -88,6 +90,9 @@ export function NearbyPage() {
   const isFallback = useDataMode() === 'fallback'
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
   const [bannerClosed, setBannerClosed] = useState(storage.getDemoBannerClosed)
+  // 档内关键词筛选（DATA §37.3）：只在组件状态里，不落盘、不进搜索历史、不进地址；离开页面即丢弃
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [filterText, setFilterText] = useState('')
 
   // 查询前先等本机帖子记录恢复，再按原点城市顺带建演示帖（DATA §27.3）：引用演示帖的信号读得到原帖。
   // 恢复最多等约 500ms（code 审查 S-3）：IndexedDB 卡住时第一屏信号不被拖住，先照常查询；
@@ -229,6 +234,13 @@ export function NearbyPage() {
         scope={scopeLabelOf(radius, location)}
         demoHidden={demoHidden}
         onRadiusChange={setRadius}
+        filterOpen={filterOpen}
+        filterText={filterText}
+        onFilterOpenChange={(open) => {
+          setFilterOpen(open)
+          if (!open) setFilterText('')
+        }}
+        onFilterTextChange={setFilterText}
         onRetry={feed.retry}
         onShowDemo={() => changeDemoShown(true)}
         marks={marks}
@@ -317,6 +329,11 @@ interface LiveFeedProps {
   scope: string
   demoHidden: boolean
   onRadiusChange: (radius: RadiusMeters) => void
+  /** 档内筛选是否展开、筛选词（原样，匹配前规范化） */
+  filterOpen: boolean
+  filterText: string
+  onFilterOpenChange: (open: boolean) => void
+  onFilterTextChange: (text: string) => void
   onRetry: () => void
   onShowDemo: () => void
   marks: ReadonlyMap<string, JoinMark>
@@ -330,6 +347,8 @@ interface LiveFeedProps {
 /**
  * 计数行 + 列表面板。订阅共享时钟：倒计时归零的信号立即从展示层移除（数据层仍按惰性过期，下次查询落库），
  * 当前切片因此变空就进入空状态。时钟每秒只让本组件重渲染，行组件靠 memo 跳过。
+ * 档内筛选（DATA §37.3）：只在这一次查询已返回的列表里按一句话（note）筛，不改原点 / 半径 / 切片、不发新查询；
+ * 轮询刷新、换切片或半径后对新列表重新套用同一个词。
  */
 function LiveFeed({
   state,
@@ -338,6 +357,10 @@ function LiveFeed({
   scope,
   demoHidden,
   onRadiusChange,
+  filterOpen,
+  filterText,
+  onFilterOpenChange,
+  onFilterTextChange,
   onRetry,
   onShowDemo,
   marks,
@@ -353,18 +376,52 @@ function LiveFeed({
     const signals = state.signals.filter((signal) => Date.parse(signal.expiresAt) > now)
     return signals.length === state.signals.length ? state : { ...state, signals }
   }, [state, now])
+  const terms = useMemo(() => searchTerms(normalizeSearchQuery(filterText)), [filterText])
+  const filtered = useMemo<FeedState>(() => {
+    if (live.status !== 'ready' || terms.length === 0) return live
+    const signals = live.signals.filter((signal) => matchesAllTerms(signal.note, terms))
+    return signals.length === live.signals.length ? live : { ...live, signals }
+  }, [live, terms])
   const count = live.status === 'ready' ? live.signals.length : null
+  const matched = filtered.status === 'ready' ? filtered.signals.length : null
+  const filtering = terms.length > 0
 
   return (
     <>
       {/* 手机：半径切换整行在上、计数作为列表的组标题在下；≥640 两者同一行（计数左、切换右） */}
       <div className="flex flex-col gap-2 px-4 pt-6 pb-2 sm:flex-row-reverse sm:items-center sm:justify-between sm:gap-3">
         <RadiusSwitch value={radius} onChange={onRadiusChange} className="w-full shrink-0 sm:w-[232px]" />
-        <p aria-live="polite" className="min-w-0 pl-4 text-xs text-text-secondary tnum">
-          {scope}
-          {count === null ? '' : ` · ${count} 条`}
-        </p>
+        <div className="flex min-w-0 items-center justify-between gap-2 sm:flex-1">
+          <p aria-live="polite" data-testid="nearby-count" className="min-w-0 pl-4 text-xs text-text-secondary tnum">
+            {scope}
+            {count === null ? '' : filtering && matched !== null ? ` · 匹配 ${matched} 条（共 ${count} 条）` : ` · ${count} 条`}
+          </p>
+          <Button
+            variant="text"
+            aria-expanded={filterOpen}
+            aria-controls={filterOpen ? NEARBY_FILTER_ID : undefined}
+            data-testid="nearby-filter-toggle"
+            onClick={() => onFilterOpenChange(!filterOpen)}
+            className={cx('-mr-1 gap-1 px-3 text-xs', filterOpen && 'text-text')}
+          >
+            {filterOpen ? (
+              '取消'
+            ) : (
+              <>
+                <Search size={18} strokeWidth={1.5} aria-hidden />
+                筛选
+              </>
+            )}
+          </Button>
+        </div>
       </div>
+      {filterOpen ? (
+        <NearbyFilterInput
+          value={filterText}
+          onChange={onFilterTextChange}
+          onCancel={() => onFilterOpenChange(false)}
+        />
+      ) : null}
 
       <section
         id={PANEL_ID}
@@ -383,7 +440,10 @@ function LiveFeed({
           transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
         >
           <FeedBody
-            state={live}
+            state={filtered}
+            totalCount={count ?? 0}
+            filtering={filtering}
+            onClearFilter={() => onFilterTextChange('')}
             slice={slice}
             radius={radius}
             demoHidden={demoHidden}
@@ -402,8 +462,90 @@ function LiveFeed({
   )
 }
 
+const NEARBY_FILTER_ID = 'nearby-filter'
+
+/**
+ * 档内筛选输入框：44 高 subtle 底、17px（iOS 不缩放），左侧 18px 放大镜、右侧有字时清除钮。
+ * 随打随筛（纯前端、不发请求）；Esc 收起并清空，焦点回到「筛选」。
+ */
+function NearbyFilterInput({
+  value,
+  onChange,
+  onCancel,
+}: {
+  value: string
+  onChange: (text: string) => void
+  onCancel: () => void
+}) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const hintId = useId()
+  useEffect(() => {
+    inputRef.current?.focus({ preventScroll: true })
+  }, [])
+
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    onCancel()
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>('[data-testid="nearby-filter-toggle"]')?.focus({ preventScroll: true }),
+    )
+  }
+
+  return (
+    <div id={NEARBY_FILTER_ID} className="fade-in px-4 pb-2">
+      <div className="relative">
+        <Search
+          size={18}
+          strokeWidth={1.5}
+          aria-hidden
+          className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-text-secondary"
+        />
+        <input
+          ref={inputRef}
+          type="search"
+          inputMode="search"
+          enterKeyHint="done"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={20}
+          aria-label="筛选当前列表里的信号"
+          aria-describedby={hintId}
+          placeholder="筛选这里的信号，如 拼单"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={onKeyDown}
+          data-testid="nearby-filter-input"
+          className="focus-ring h-11 w-full rounded-card bg-subtle pr-11 pl-10 text-base outline-none placeholder:text-text-secondary [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
+        />
+        {value ? (
+          <button
+            type="button"
+            aria-label="清除筛选词"
+            data-testid="nearby-filter-clear"
+            onClick={() => {
+              onChange('')
+              inputRef.current?.focus()
+            }}
+            className="focus-ring absolute top-0 right-0 flex size-11 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-colors duration-micro hover:text-text"
+          >
+            <X size={18} strokeWidth={1.5} aria-hidden />
+          </button>
+        ) : null}
+      </div>
+      <p id={hintId} className="sr-only">
+        只在当前范围已经加载出来的信号里，按一句话筛选；不会搜更远的地方。
+      </p>
+    </div>
+  )
+}
+
 interface FeedBodyProps {
   state: FeedState
+  /** 筛选前（已去掉到期）的条数：筛选后为空但这里不为空时，给「没有匹配」的空态 */
+  totalCount: number
+  filtering: boolean
+  onClearFilter: () => void
   slice: SliceKey
   radius: RadiusMeters
   demoHidden: boolean
@@ -419,6 +561,9 @@ interface FeedBodyProps {
 
 function FeedBody({
   state,
+  totalCount,
+  filtering,
+  onClearFilter,
   slice,
   radius,
   demoHidden,
@@ -445,6 +590,29 @@ function FeedBody({
             <Button variant="secondary" className="px-6" onClick={onRetry}>
               重试
             </Button>
+          }
+        />
+      </div>
+    )
+  }
+
+  if (state.signals.length === 0 && filtering && totalCount > 0) {
+    return (
+      <div className="rounded-card bg-surface" data-testid="nearby-filter-empty">
+        <EmptyState
+          icon={SearchX}
+          titleClassName="break-keep"
+          title="当前范围内没有匹配的信号"
+          description="筛选只看已经加载出来的这些信号。换个词，或者清除筛选看看全部。"
+          action={
+            <div className="flex flex-col items-center gap-2">
+              <Button variant="secondary" className="px-6" data-testid="nearby-filter-reset" onClick={onClearFilter}>
+                清除筛选
+              </Button>
+              <Button variant="text" className="px-6" onClick={openCompose}>
+                发起一个
+              </Button>
+            </div>
           }
         />
       </div>

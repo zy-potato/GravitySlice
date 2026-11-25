@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { CloudOff, ImagePlus, Images, Users } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { CloudOff, ImagePlus, Images, Search, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, MAX_ACTIVE_SIGNALS, data, type PostView, type SliceKey } from '@/data'
 import { snapToGrid } from '@/lib/grid'
@@ -288,10 +288,21 @@ export function PlazaPage() {
   return (
     <div>
       <PageHeader title="广场">
-        <Button variant="secondary" className="gap-1.5 px-4" data-testid="plaza-compose" onClick={openComposer}>
-          <ImagePlus size={18} strokeWidth={1.5} aria-hidden />
-          发帖
-        </Button>
+        <div className="flex items-center gap-2">
+          {/* 搜索入口（DATA §37.4）：只有图标的中性按钮，读屏名「搜索帖子和用户」 */}
+          <Link
+            to="/search"
+            aria-label="搜索帖子和用户"
+            data-testid="plaza-search-entry"
+            className="focus-ring flex size-11 shrink-0 items-center justify-center rounded-card text-text transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.97]"
+          >
+            <Search size={20} strokeWidth={1.5} aria-hidden />
+          </Link>
+          <Button variant="secondary" className="gap-1.5 px-4" data-testid="plaza-compose" onClick={openComposer}>
+            <ImagePlus size={18} strokeWidth={1.5} aria-hidden />
+            发帖
+          </Button>
+        </div>
       </PageHeader>
 
       <div className="px-4 pt-2">

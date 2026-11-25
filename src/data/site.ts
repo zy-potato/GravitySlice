@@ -39,6 +39,7 @@ import {
   type PageOptions,
   type PlaceHit,
   type PostImage,
+  type PostSearchPage,
   type PostView,
   type PrivacySettings,
   type ReplyPage,
@@ -1090,6 +1091,11 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     },
 
     async searchUsers(): Promise<UserSearchPage> {
+      return { items: [], nextCursor: null }
+    },
+
+    // 帖子搜索（DATA §37.2）：站点模式只做空结果降级，不发请求、不读写 localStorage
+    async searchPosts(): Promise<PostSearchPage> {
       return { items: [], nextCursor: null }
     },
   }

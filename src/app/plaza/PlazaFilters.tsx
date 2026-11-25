@@ -8,13 +8,13 @@ import type { PlazaFilters as Filters, PostSort } from '@/app/plaza/plazaSession
 import { SliceIcon } from '@/components/SliceIcon'
 import { SLICES } from '@/components/slices'
 
-const FEED_TABS: readonly { value: PlazaFeedTab; label: string; testId: string }[] = [
+const FEED_TABS: readonly SegmentOption<PlazaFeedTab>[] = [
   { value: 'discover', label: '发现', testId: 'plaza-tab-discover' },
   { value: 'local', label: '同城', testId: 'plaza-tab-local' },
   { value: 'following', label: '关注', testId: 'plaza-tab-following' },
 ]
 
-const SORTS: readonly { value: PostSort; label: string }[] = [
+const SORTS: readonly SegmentOption<PostSort>[] = [
   { value: 'latest', label: '最新' },
   { value: 'hot', label: '最热' },
 ]
@@ -56,18 +56,56 @@ function FeedTabBar({
   panelId: string
   onChange: (tab: PlazaFeedTab) => void
 }) {
+  return (
+    <SegmentedTabs
+      options={FEED_TABS}
+      value={value}
+      panelId={panelId}
+      label="广场视图"
+      testId="plaza-feed-tabs"
+      onChange={onChange}
+    />
+  )
+}
+
+export interface SegmentOption<T extends string> {
+  value: T
+  label: string
+  /** 同时作为按钮 id（tablist 的 aria-labelledby 用它）与 data-testid */
+  testId?: string
+}
+
+/**
+ * 分段切换（tablist）：subtle 底 + surface 滑块 + 1px line-strong，弹簧 0.3s 无回弹，减弱动效下瞬移。
+ * ←/→ 循环切换并自动选中，Home/End 跳首尾。广场三流切换与搜索页「综合 / 帖子 / 用户」共用。
+ */
+export function SegmentedTabs<T extends string>({
+  options,
+  value,
+  panelId,
+  label,
+  testId,
+  onChange,
+}: {
+  options: readonly SegmentOption<T>[]
+  value: T
+  panelId: string
+  label: string
+  testId?: string
+  onChange: (value: T) => void
+}) {
   const reduceMotion = useReducedMotion()
-  const refs = useRef(new Map<PlazaFeedTab, HTMLButtonElement>())
-  const index = Math.max(0, FEED_TABS.findIndex((tab) => tab.value === value))
+  const refs = useRef(new Map<T, HTMLButtonElement>())
+  const index = Math.max(0, options.findIndex((option) => option.value === value))
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const last = FEED_TABS.length - 1
+    const last = options.length - 1
     let next = -1
     if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = index === last ? 0 : index + 1
     else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = index === 0 ? last : index - 1
     else if (event.key === 'Home') next = 0
     else if (event.key === 'End') next = last
-    const target = FEED_TABS[next]
+    const target = options[next]
     if (!target) return
     event.preventDefault()
     onChange(target.value)
@@ -77,8 +115,8 @@ function FeedTabBar({
   return (
     <div
       role="tablist"
-      aria-label="广场视图"
-      data-testid="plaza-feed-tabs"
+      aria-label={label}
+      data-testid={testId}
       onKeyDown={handleKeyDown}
       className="relative flex h-11 w-full rounded-card bg-subtle px-0.5"
     >
@@ -87,32 +125,32 @@ function FeedTabBar({
         initial={false}
         animate={{ x: `${index * 100}%` }}
         transition={reduceMotion ? { duration: 0 } : { type: 'spring', duration: 0.3, bounce: 0 }}
-        style={{ width: `calc((100% - 4px) / ${FEED_TABS.length})` }}
+        style={{ width: `calc((100% - 4px) / ${options.length})` }}
         className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface"
       />
-      {FEED_TABS.map((tab) => {
-        const active = tab.value === value
+      {options.map((option) => {
+        const active = option.value === value
         return (
           <button
-            key={tab.value}
+            key={option.value}
             ref={(node) => {
-              if (node) refs.current.set(tab.value, node)
-              else refs.current.delete(tab.value)
+              if (node) refs.current.set(option.value, node)
+              else refs.current.delete(option.value)
             }}
-            id={tab.testId}
+            id={option.testId}
             type="button"
             role="tab"
             aria-selected={active}
             aria-controls={panelId}
             tabIndex={active ? 0 : -1}
-            data-testid={tab.testId}
-            onClick={() => onChange(tab.value)}
+            data-testid={option.testId}
+            onClick={() => onChange(option.value)}
             className={cx(
               'focus-ring relative h-11 min-w-0 flex-1 cursor-pointer rounded-[10px] text-sm transition-colors duration-micro',
               active ? 'font-medium text-text' : 'text-text-secondary hover:text-text',
             )}
           >
-            <span className="relative">{tab.label}</span>
+            <span className="relative">{option.label}</span>
           </button>
         )
       })}
@@ -162,15 +200,35 @@ function CitySelect({ cityId, onChange }: { cityId: string | null; onChange: (ci
 
 /** 最新 / 最热：两段控件，外观与半径切换一致（radiogroup + 方向键，选中为中性胶囊） */
 function SortSwitch({ value, onChange }: { value: PostSort; onChange: (sort: PostSort) => void }) {
+  return <SegmentedRadio options={SORTS} value={value} label="排序" testId="plaza-sort" onChange={onChange} />
+}
+
+/**
+ * 两段单选（radiogroup）：外观同 SegmentedTabs，宽 128（w-32），←/→ 到头停住。
+ * 广场「最新 / 最热」与搜索页帖子栏「相关 / 最新」共用。
+ */
+export function SegmentedRadio<T extends string>({
+  options,
+  value,
+  label,
+  testId,
+  onChange,
+}: {
+  options: readonly SegmentOption<T>[]
+  value: T
+  label: string
+  testId?: string
+  onChange: (value: T) => void
+}) {
   const reduceMotion = useReducedMotion()
-  const refs = useRef(new Map<PostSort, HTMLButtonElement>())
-  const index = Math.max(0, SORTS.findIndex((sort) => sort.value === value))
+  const refs = useRef(new Map<T, HTMLButtonElement>())
+  const index = Math.max(0, options.findIndex((option) => option.value === value))
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     let next = -1
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = Math.min(index + 1, SORTS.length - 1)
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = Math.min(index + 1, options.length - 1)
     else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = Math.max(index - 1, 0)
-    const target = SORTS[next]
+    const target = options[next]
     if (!target) return
     event.preventDefault()
     onChange(target.value)
@@ -180,8 +238,8 @@ function SortSwitch({ value, onChange }: { value: PostSort; onChange: (sort: Pos
   return (
     <div
       role="radiogroup"
-      aria-label="排序"
-      data-testid="plaza-sort"
+      aria-label={label}
+      data-testid={testId}
       onKeyDown={handleKeyDown}
       className="relative flex h-11 w-32 shrink-0 rounded-card bg-subtle px-0.5"
     >
@@ -190,29 +248,30 @@ function SortSwitch({ value, onChange }: { value: PostSort; onChange: (sort: Pos
         initial={false}
         animate={{ x: `${index * 100}%` }}
         transition={reduceMotion ? { duration: 0 } : { type: 'spring', duration: 0.3, bounce: 0 }}
-        style={{ width: `calc((100% - 4px) / ${SORTS.length})` }}
+        style={{ width: `calc((100% - 4px) / ${options.length})` }}
         className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface"
       />
-      {SORTS.map((sort) => {
-        const active = sort.value === value
+      {options.map((option) => {
+        const active = option.value === value
         return (
           <button
-            key={sort.value}
+            key={option.value}
             ref={(node) => {
-              if (node) refs.current.set(sort.value, node)
-              else refs.current.delete(sort.value)
+              if (node) refs.current.set(option.value, node)
+              else refs.current.delete(option.value)
             }}
             type="button"
             role="radio"
             aria-checked={active}
             tabIndex={active ? 0 : -1}
-            onClick={() => onChange(sort.value)}
+            data-testid={option.testId}
+            onClick={() => onChange(option.value)}
             className={cx(
               'focus-ring relative h-11 min-w-0 flex-1 cursor-pointer rounded-[10px] text-sm transition-colors duration-micro',
               active ? 'font-medium text-text' : 'text-text-secondary',
             )}
           >
-            <span className="relative">{sort.label}</span>
+            <span className="relative">{option.label}</span>
           </button>
         )
       })}

@@ -201,6 +201,8 @@ export function PrivacySettingsPage() {
   const currentPrivacy: PrivacySettings = settingsState.status === 'ready' ? settingsState.privacy : DEFAULT_PRIVACY
   const policyDisabled = isSite || !isActiveFormal || settingsState.status !== 'ready' || policySaving
   const privacyDisabled = isSite || isCooling || settingsState.status !== 'ready'
+  /** 私信请求单选组下方是否有说明块（游客 / 冷静期 / 站点模式）：有时末项不是卡片的最后一行 */
+  const hasPolicyFooter = isSite || !isRegistered || isCooling
 
   const selectPolicy = useCallback(
     async (next: DmRequestPolicy) => {
@@ -303,7 +305,7 @@ export function PrivacySettingsPage() {
   async function handleConfirmUnblock(target: BlockedUserView): Promise<boolean> {
     try {
       await data.unblock(visitorId, target.user.id)
-      void persistLocalSession(visitorId)
+      await persistLocalSession(visitorId)
       setBlockedState((curr) => {
         if (curr.status !== 'ready') return curr
         const nextItems = curr.items.filter((item) => item.user.id !== target.user.id)
@@ -393,9 +395,12 @@ export function PrivacySettingsPage() {
                   onKeyDown={handlePolicyKeyDown}
                   className="divide-y divide-line"
                 >
-                  {DM_POLICY_OPTIONS.map((opt) => {
+                  {DM_POLICY_OPTIONS.map((opt, idx) => {
                     const selected = currentPolicy === opt.value
                     const disabled = policyDisabled
+                    // 单选组包在一层 div 里，命不中 index.css 的首末行圆角选择器：首项、无底部说明时的末项自己补圆角（design-v1.1-4 L-1）
+                    const isFirst = idx === 0
+                    const isLast = idx === DM_POLICY_OPTIONS.length - 1 && !hasPolicyFooter
                     return (
                       <button
                         key={opt.value}
@@ -414,6 +419,8 @@ export function PrivacySettingsPage() {
                         }}
                         className={cx(
                           'focus-ring-inset flex min-h-12 w-full items-center gap-3 px-4 py-3 text-left transition-[background-color] duration-micro',
+                          isFirst && 'rounded-t-card',
+                          isLast && 'rounded-b-card',
                           disabled ? 'cursor-default opacity-50' : 'cursor-pointer hover:bg-subtle',
                         )}
                       >
@@ -428,11 +435,11 @@ export function PrivacySettingsPage() {
                         <span
                           aria-hidden
                           className={cx(
-                            'flex size-5 shrink-0 items-center justify-center rounded-full transition-colors duration-micro',
+                            'flex size-[22px] shrink-0 items-center justify-center rounded-full transition-colors duration-micro',
                             selected ? 'bg-text text-bg' : 'border border-line-strong bg-transparent',
                           )}
                         >
-                          {selected ? <Check size={12} strokeWidth={2.5} /> : null}
+                          {selected ? <Check size={14} strokeWidth={2.5} /> : null}
                         </span>
                       </button>
                     )

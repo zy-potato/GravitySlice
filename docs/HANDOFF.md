@@ -1,34 +1,30 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**Claude Code（`V1.1-5` 搜索进行中：契约 DATA §37 已定，开发派发中）**。
-> 新会话只需读：`CLAUDE.md` + `docs/COLLABORATION.md` + 本文件 + `docs/STATUS.md` 中 `V1.1-5` 那一行与「遗留小项」+ `docs/ROADMAP.md` 模块 4 搜索章节 + `docs/DATA.md §36`（已落地 `searchUsers` 契约，可直接复用）。其他文档按需查章节，不要整份通读。
+> 当前接棒：**待新开会话启动 `V1.1-6`（草稿箱、限时编辑与创作者足迹）**。
+> 新会话只需读：`CLAUDE.md` + `docs/COLLABORATION.md` + 本文件 + `docs/STATUS.md` 中 `V1.1-6` 那一行与「遗留小项」+ `docs/ROADMAP.md` 模块 4 第 2、3 点（草稿箱与编辑、创作者反馈与轻量足迹）。其他文档按需查章节，不要整份通读。
 
-## 当前位置（2026-11-25，Antigravity 完成 `V1.1-4` 收尾交付）
+## 当前位置（2026-11-25，Claude Code 完成 `V1.1-5` 收尾交付）
 
-- **已完成**：比赛版（`2a60628`）→ `V1.0-2` 账号与引力号（`f3a22f6`）→ `V1.1-1` 个人主页与关注 / 粉丝 / 互关（`9bdcbad`）→ `V1.1-2` 互动通知与楼层直达回复（`0615c0b`）→ `V1.1-3` 文字私信与消息请求梯度（`82bf729`）→ **`V1.1-4` 隐私与安全中心 + 用户昵称搜索**：
-  - **契约与核心数据层**（`docs/DATA.md §36`、`src/data/{store,api,index,site}.ts`、`src/demo/partner.ts`、`src/lib/dmFilter.ts`）：新增 `unblock`、`listBlockedUsers`、`getPrivacySettings`、`setPrivacySettings`、`searchUsers` 五个接口（`DataApi` 72 → 77 方法）；`UserProfileView.followListsHidden` 与 `FollowPage.hidden`（防拉黑探测口径）；`searchUsers` 支持引力号精确直达（无视昵称隐藏）与昵称子串搜索（尊重 `hideFromNicknameSearch`、排除双向拉黑/冷静期/本人、五元全序游标分页、60s 20 次限频）；`PrivacySettings` 导出/导入、游客合并逻辑或继承、注销与 `prune` 清理；`site.ts` 安全只读降级（零 `localStorage`）。
-  - **前端界面与本机持久化**（`src/app/me/{PrivacySettingsPage,FindBySliceId,AccountSecuritySection}.tsx`、`src/app/profile/{UserProfilePage,FollowListPage}.tsx`、`src/app/{App,storage}.ts(x)`、`src/app/plaza/localPosts.ts`、`src/app/shell/{SafetyDrawer,useDmUnread}.ts(x)`、`src/components/{SafetySheet,AppToaster}.tsx`、`src/app/messages/{DmRoomPage,DmListPanel,NotificationRow}.tsx`）：`/me/privacy` 隐私与安全中心（私信请求策略三档、隐藏关注/粉丝列表、不允许通过昵称搜到我、黑名单查看与二次确认解除拉黑）；`/me`「找人」升级为「按昵称或引力号找人」；他人主页保留计数与隐藏提示、`/follows` 隐藏空态；`gs.privacy.<visitorId>` 持久化与同机多账号恢复；`SafetySheet` `local` 模式更新为可解除文案（`site` 模式维持不可撤销）。
-  - **顺手清理 `V1.1-2` / `V1.1-3` 遗留**：`reviews/code-v1.1-2.md` L-2（`importNotifications` 过滤拉黑 actor 并豁免 `conversion`）；`reviews/code-v1.1-3.md` M-1/M-2（`dmFilter` 边界）、L-1~L-3、L-4（`isRequest` 强校验与合并后 `promoteTrustedDmBetween`）；`reviews/design-v1.1-3.md` M-1 与 L-1~L-4；另于 R1 返工收口 H-1（`localPosts.ts` `restorePrivacyFor` 幂等守卫与 `migrateLocalVisitorData` 逻辑或兜底）并补回归单测。
-- **V1.1-4 验收与审查结论**：
-  - `pnpm typecheck` 0 错、`pnpm lint` 0 错、`pnpm test` 61 组 **2107 过 / 28 跳**（含 `privacy.contract.test.ts` 18/18、`dmFilter.test.ts` 13/13、`identity.test.ts` 23/23、`platform-guard.test.ts` 5/5）。
-  - 负责人收尾三档分级 E2E（主机负载 2.07）：定向 `test:e2e:local`（`privacy` / `notifications` / `buddy` / `plaza-marks` / `social-graph` / `dm`）**66/66 过**，核心冒烟 `pnpm test:e2e:smoke` **58/58 过**（`reports/test-v1.1-4.md`）。
-  - `code-reviewer`（`reviews/code-v1.1-4.md`）首轮检出 1 高（H-1）3 低，单轮定向返工后**复审通过（可合并）**；`design-reviewer`（`reviews/design-v1.1-4.md`）**通过（可合并）**（0 高 0 中 4 低）。本轮新检出 7 项低严重度小项已记入 `docs/STATUS.md`「遗留小项」。
+- **已完成**：比赛版（`2a60628`）→ `V1.0-2` 账号与引力号（`f3a22f6`）→ `V1.1-1` 主页与关注（`9bdcbad`）→ `V1.1-2` 互动通知（`0615c0b`）→ `V1.1-3` 文字私信（`82bf729`）→ `V1.1-4` 隐私与安全中心（`5c606ac`）→ **`V1.1-5` 搜索**（契约 `docs/DATA.md §37`，默认值见 `docs/DECISIONS.md` 2026-11-25 两条）：
+  - **数据层**（`src/lib/searchText.ts` 新、`src/data/{store,api,index,site}.ts`、`src/demo/partner.ts`）：`searchPosts`（`DataApi` 77 → 78 方法）——标题 + 正文多词 AND、相关度三档 / 最新、切片筛选、不限城市；可见性复用 `canSeePost` 并排除冷静期 / 已删作者（本人帖可见）；游标绑定查询键；首页扣次、每分钟 20 次、与用户搜索分桶；生命周期清理；`site.ts` 空结果降级。`STRIPPED_CHARS` 移到 `src/lib/searchText.ts` 共用。
+  - **界面**（`src/app/search/{SearchPage,searchSession,UserHitRow}.tsx/ts` 新，`App.tsx`、`storage.ts`、`nearby/NearbyPage.tsx`、`plaza/{PlazaPage,PlazaFilters,PostDetailPage}.tsx`、`shell/AppRoot.tsx` 等）：广场顶栏入口 → `/search`（综合 / 帖子 / 用户，只在提交时搜，会话缓存与滚动还原）；附近页档内关键词筛选（只过滤当前已返回列表，不发请求、不落盘）；搜索历史 `gs.searchHistory.<visitorId>`（最多 10 条、单删 / 清空、注销清理、按账号隔离）；拉黑 / 关注变化作废搜索缓存（`search-stale`，不自动重搜）。
+  - **顺手收口遗留**：`code-v1.1-4` L-1（`dmFilter`）/ L-3（解除拉黑 `await`）、`design-v1.1-4` L-1~L-4、`design-v1.1-3` L-5；`code-v1.1-4` L-2 推迟到 `V1.2-4`。
+- **V1.1-5 验收与审查结论**：
+  - `pnpm typecheck` 0 错、`pnpm lint` 0 错、`pnpm test` 62 组 **2143 过 / 28 跳**（新增 `search.contract.test.ts` 33 条、`dmFilter` L-1 回归）。
+  - 三档分级 E2E：新增 `tests/e2e/search.spec.ts` **12/12 过**（含 H-1 回归、D-1 极端 emoji 修复后复跑）；受影响 `test:e2e:local`（plaza / plaza-controls / plaza-entry / privacy / notifications / dm / respond / emit-signal）**167 过 / 3 跳**；`pnpm test:e2e:smoke` **58/58 过**（负责人收尾亲跑）。报告 `reports/test-v1.1-5.md`。
+  - `code-reviewer`（`reviews/code-v1.1-5.md`）首轮 1 高（H-1：拉黑后回退 `/search` 从缓存还原被拉黑作者）→ 单轮返工后**复审通过**；`design-reviewer`（`reviews/design-v1.1-5.md`）**通过**（0 高 1 中 2 低）。中 / 低项已记入 `docs/STATUS.md`「遗留小项」。
 
-## 下一步（直接启动 `V1.1-5`）
+## 下一步（直接启动 `V1.1-6`）
 
-1. **`V1.1-5` 搜索**（本机 `local` 模式；风险档位建议 **常规偏高 / 高**——涉及搜索频控、隐私隐藏边界与新搜索界面，建议 `code + design` 双审）：
-   - **目标范围**：
-     - **广场搜索**：按关键词搜帖子标题 / 正文 / 话题标签（尊重双向拉黑、举报隐藏与帖子可见性）；
-     - **用户搜索联动**：直接复用 `V1.1-4` 已交付的 `data.searchUsers`（引力号精确 + 昵称模糊、尊重 `hideFromNicknameSearch` 与 20/min 频控），纳入统一搜索页「综合 / 帖子 / 用户」或分组视图；
-     - **附近信号档内筛选**：仅在现有距离档（当前原点 + 半径）内按关键词 / 切片筛选，**严禁做全城或全网信号搜索**（位置隐私红线，防追踪行踪）；
-     - **搜索历史**：仅存本机（`gs.searchHistory`），支持单条删除与一键清空，绝不存坐标或敏感凭证。
-   - **顺手核查 `docs/STATUS.md`「遗留小项」**中标为 `V1.1-5` 的低严重度微项：`reviews/code-v1.1-4.md` L-1~L-3、`reviews/design-v1.1-4.md` L-1~L-4（以及可选 `design-v1.1-3` L-5）。
-2. 之后按 `docs/STATUS.md` 顺序：`V1.1-6` 草稿箱、限时编辑与创作者足迹 → `V1.1-7` 首包瘦身与长列表（**大版本阶段封版，跑完整全量 `pnpm test:e2e`**）→ V1.2 本机 Docker 独立后端。
+1. **`V1.1-6` 草稿箱、限时编辑与创作者足迹**（本机 `local`；STATUS 预设审查为 `design`，开工对齐时按改动再定档）：多篇草稿本机保存；已发帖 24 小时内可改文字 / 话题并标「已编辑」；帖子浏览数与「促成 N 次线下局」；「我的」组局足迹与轻量成就（无排行、无连签）。开工前需先在 `docs/DATA.md` 定 §38 契约，数据结构变化（草稿、编辑记录、浏览数）先向用户确认默认值。
+   - 顺手核查「遗留小项」中标 `V1.1-6` 的：`code-v1.1-5` L-1/L-2/L-4/L-5、`design-v1.1-5` M-1/L-1/L-2、补 `docs/DESIGN.md` 搜索页与附近筛选规范。
+2. 之后：`V1.1-7` 首包瘦身与长列表（顺带 `/search` 时导航高亮等底座改动；**大版本阶段封版，跑完整全量 `pnpm test:e2e`**）→ V1.2 本机 Docker 独立后端（`V1.2-4` 必修 `code-v1.1-5` M-1 游标签名与全文索引）。
 
 ## 未完成与提醒
 
 - 本地提交均未 `git push`，**也没有任何远程备份**；是否建私有远程仓库与推送由用户决定（禁止擅自 `git push`）。
-- 2026-11-25 已拍板架构决策：`V1.2-5` 实时网关与 `V1.2-6` 视频 Worker 采用 **C++20** 独立微服务（禁服务器上编译、视频单并发）；`V1.3-1` 内测采用 **香港 2C2G 云服务器月付过渡**（待备案就绪零改写迁回阿里云大陆；详见 `docs/ARCHITECTURE.md §5 & §6`）。目前无待决阻塞项（付费采购域名/服务器前仍按红线再逐项确认）。
+- 设计审查时发现 5173 上有一个并非本轮成员启动的 `pnpm dev`（当时 PID 99980），本轮未关闭；跑 E2E 不冲突（E2E 用 5199）。
+- 目前无待决阻塞项（付费采购域名 / 服务器前仍按红线逐项确认）。
 
 ## 工程与测试长青约定（避免踩坑）
 

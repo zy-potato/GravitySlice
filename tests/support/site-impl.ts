@@ -24,6 +24,7 @@ import {
   type NearbyQuery,
   type PrivacySettings,
   type UserProfileView,
+  type PostSearchPage,
   type UserSearchPage,
   type Visitor,
 } from '@/data/store'
@@ -565,6 +566,9 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
       throw new DataError('当前站点模式暂不支持此隐私设置', 'not_implemented')
     },
     async searchUsers(): Promise<UserSearchPage> {
+      return { items: [], nextCursor: null }
+    },
+    async searchPosts(): Promise<PostSearchPage> {
       return { items: [], nextCursor: null }
     },
   }

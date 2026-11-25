@@ -215,3 +215,26 @@ describe('containsLinkOrContact：负样本不误杀', () => {
     expect(containsLinkOrContact(undefined as unknown as string)).toBe(false)
   })
 })
+
+describe('code-v1.1-4 L-1 回归：NUMERIC_ID_RE 与前导日期的微边界', () => {
+  it('平台词 + 6 位数量词（粉丝 / 阅读 / 播放等）不误杀', () => {
+    for (const text of ['小红书 100000粉丝', '微博 100000阅读', '抖音 100000播放', '小红书 100000 粉丝']) {
+      expect(containsLinkOrContact(text), text).toBe(false)
+    }
+  })
+
+  it('日期在开头时后面的数字串 / 句柄仍被拦截（日期替换不再绕过 ^ 锚定）', () => {
+    for (const text of ['微信 2026-11-25 123456', '微信 2026-11-25 abc123', '微信 2026/11/25 123456', '微信2026-11-25 123456']) {
+      expect(containsLinkOrContact(text), text).toBe(true)
+    }
+  })
+
+  it('只有日期、没有其它号码时依旧放行；真实 6 位账号数字串仍拦截', () => {
+    for (const text of ['微信 2026-11-25', '周三 2026-11-25 见面', '微信 2026-11-25 到时候见']) {
+      expect(containsLinkOrContact(text), text).toBe(false)
+    }
+    for (const text of ['微信 123456', '加我微信 123456789', '小红书 100000']) {
+      expect(containsLinkOrContact(text), text).toBe(true)
+    }
+  })
+})

@@ -33,6 +33,7 @@ import {
   useDesktopLayout,
 } from '@/app/plaza/postLayout'
 import { demoPostCityOf, invalidateFollowingCache, plazaSession, syncDemoPosts } from '@/app/plaza/plazaSession'
+import { dropSearchPost } from '@/app/search/searchSession'
 import { TextCover } from '@/app/plaza/TextCover'
 import { PostVideoPlayer } from '@/app/plaza/PostVideoPlayer'
 import { commentDomId, useComments } from '@/app/plaza/useComments'
@@ -857,6 +858,7 @@ function PostBody({
         target={target}
         onReported={() => {
           patchSessionList((items) => items.filter((item) => item.id !== post.id))
+          dropSearchPost(post.id)
           onGone()
         }}
         onBlocked={() => {

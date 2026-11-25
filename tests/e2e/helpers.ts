@@ -33,6 +33,7 @@ export const ALLOWED_KEYS = [
   'gs.localSession.',
   'gs.notifications.',
   'gs.privacy.',
+  'gs.searchHistory.',
   'gs.dm',
 ] as const
 

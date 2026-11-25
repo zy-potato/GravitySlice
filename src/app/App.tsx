@@ -11,6 +11,7 @@ import { PlazaPage } from '@/app/plaza/PlazaPage'
 import { PostDetailPage } from '@/app/plaza/PostDetailPage'
 import { FollowListPage } from '@/app/profile/FollowListPage'
 import { UserProfilePage } from '@/app/profile/UserProfilePage'
+import { SearchPage } from '@/app/search/SearchPage'
 import { AppRoot } from '@/app/shell/AppRoot'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 
@@ -21,7 +22,7 @@ const DesignPage = import.meta.env.DEV
 /**
  * 路由（PRODUCT §7）：`/` 附近、`/plaza` 广场、`/plaza/:postId` 帖子详情（DATA §20.5）、`/messages` 消息、`/me` 我的、
  * `/meet/:roomId` 接头房间（DATA §15.3）、`/me/liked` 我的同感、`/me/favorites` 我的收藏（DATA §25.3）、
- * `/me/follows` 我的关系列表、`/u/:sliceId` 个人主页、`/u/:sliceId/follows` 关注/粉丝/互关列表（DATA §33）；
+ * `/me/follows` 我的关系列表、`/search` 统一搜索（DATA §37.4）、`/u/:sliceId` 个人主页、`/u/:sliceId/follows` 关注/粉丝/互关列表（DATA §33）；
  * `/design` 内部规范页仅在开发模式挂载、不进生产包，且不走外壳。
  * 新访客打开四个页面中的任何一页都先看到首屏，进入后停在原本要去的那一页；未知路径不论有没有访客都立即回到 `/`。
  */
@@ -46,6 +47,7 @@ export function App() {
             <Route index element={<NearbyPage />} />
             <Route path="plaza" element={<PlazaPage />} />
             <Route path="plaza/:postId" element={<PostDetailPage />} />
+            <Route path="search" element={<SearchPage />} />
             <Route path="messages" element={<MessagesPage />} />
             <Route path="dm/peer/:targetId" element={<DmRoomRoute />} />
             <Route path="dm/:conversationId" element={<DmRoomRoute />} />

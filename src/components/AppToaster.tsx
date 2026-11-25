@@ -29,7 +29,7 @@ const MOBILE_DETAIL_TOP = 68
  * ≥768 顶部居中。顶距按页面取，让提示落在该页顶部没有操作的那一条上（全站只有这一处知道）：
  * - 缺省 16：贴齐 44 高的标题行（两行操作轻提示高 63px，底边落在 79px，不明显压入附近页切片栏；A-4）
  * - 广场 72：标题行右侧有「发帖」，提示落到标题行下面那句说明上（说明是纯文字，筛选在它之下）
- * - 帖子详情、接头房间、我的同感与收藏 88：页头是吸顶的一整条（返回键、头像、代号），提示落到它下面
+ * - 帖子详情、接头房间、我的同感与收藏、搜索页 88：页头是吸顶的一整条（返回键、头像、代号），提示落到它下面
  */
 const WIDE_TOP = 16
 const WIDE_TOP_BY_PAGE: readonly (readonly [RegExp, number])[] = [
@@ -37,6 +37,7 @@ const WIDE_TOP_BY_PAGE: readonly (readonly [RegExp, number])[] = [
   [/^\/(?:u\/[^/]+\/follows|me\/follows)/, 112],
   [/^\/(plaza|meet|dm|u)\/[^/]+/, 88],
   [/^\/me\/(liked|favorites|privacy)/, 88],
+  [/^\/search/, 88],
 ]
 
 /**
