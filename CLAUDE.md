@@ -43,7 +43,8 @@
 - 设计令牌以 `docs/DESIGN.md` 为准，全部数值写成平台无关形式（色值、字号、间距、圆角、动效时长），便于 `V2.0-1` 共享给原生 App 与小程序。
 
 ## 常用命令
-- 验收四道：`pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`
+- 常态验收（小里程碑）：`pnpm typecheck && pnpm lint && pnpm test` + `pnpm test:e2e:local <新增与受影响 spec>` + `pnpm test:e2e:smoke`
+- 分级全量：`pnpm test:e2e:local`（本机全量，改全局底座时跑）、`pnpm test:e2e:site`（站点全量）、`pnpm test:e2e`（完整全量：local + site，大版本封版 / 上线前跑）
 - 本地预览：`pnpm dev`（5173 端口）
 - 浏览器安装：`pnpm exec playwright install chromium webkit`
 - 设计检测：`pnpm dlx impeccable detect src/`（Node 22.12+）
@@ -94,7 +95,10 @@
 | 高风险：坐标/位置、凭证与账号、私信与拉黑、并发与事务、上线部署 | qa 补契约单测 + 关键 E2E + 隐私用例 | `code-reviewer` 必审；界面改动大时并行加 `design-reviewer` |
 - **只有「高」严重度（阻塞）问题才返工**；中/低问题记入 `docs/STATUS.md` 对应阶段的「遗留小项」，攒到合适里程碑顺手修，不为它单开一轮。
 - **返工最多一轮**；复审只核对阻塞项的修复 diff，不重新全量审；一轮后仍不过，停下来问用户。
-- **全量 E2E 只在收尾由负责人跑一次**；qa 阶段只跑本轮新增与受影响的 spec。站点模式（`tests/e2e/site/`）只在改动 `sites/` 或 `src/data/site.ts` 行为时跑。
+- **E2E 三档分层（2026-11-25 用户定）**：
+  - **小里程碑收尾（常态）**：跑全量 `typecheck` / `lint` / `test`（单测）+ 本轮新增与受影响 `pnpm test:e2e:local <spec>` + 核心冒烟 `pnpm test:e2e:smoke`（不跑 `site/` 与无关历史 spec）；
+  - **改动全局底座**（`AppShell`、全局路由、`storage.ts` 恢复逻辑、核心依赖升级）：跑全量本机 `pnpm test:e2e:local`；
+  - **大版本阶段封版或改动站点**：大版本收口（如 `V1.1-7` 闭环、`V1.2` 完结、`V1.3-1` 上线前）跑完整全量 `pnpm test:e2e`；仅改动 `sites/` 或 `src/data/site.ts` 真实行为时可单独跑 `pnpm test:e2e:site`（封版仍跑全量）。
 - 报告写短：测试报告 ≤ 1 页（总表 + 失败项 + 结论）；审查报告只列问题与改法，不写「分维度审计明细」长表。
 
 ## 红线（全程不可违背）
@@ -114,11 +118,11 @@
 你是产品负责人兼总架构师，用户只和你对话。推进里程碑时 Claude Code 按 `.claude/skills/run-milestone`，Antigravity 按 `AGENTS.md` + `docs/COLLABORATION.md §5`。
 1. 影响数据结构、隐私、费用、发布的问题先问用户；其余自行决定并写入 `docs/DECISIONS.md`。
 2. 派活提示里写清任务编号、要读的文档章节、可写目录、验收命令，因为成员看不到你的对话历史。
-3. 成员说「完成」不算完成；以你亲自跑通的验收四道和按「测试与审查分级」需要的审查结论（可合并）为准。等成员交付后再汇总，不替成员写代码。
+3. 成员说「完成」不算完成；以你亲自跑通对应档位的验收门禁（`typecheck` / `lint` / `test` 及分级 E2E）和按「测试与审查分级」需要的审查结论（可合并）为准。等成员交付后再汇总，不替成员写代码。
 4. 每个里程碑验收通过后本地 `git commit` 一次（不 `push`），方便回退。
 5. **每次任务 / 里程碑收尾汇报格式（中文、简短、必含五项，双工具通用）**：
    - **完成了什么**：核心交付、改了什么、本地预览方式与本地 commit 号。
-   - **验收结果**：四道门禁（`typecheck` / `lint` / `test` / `test:e2e`）及审查结论（纯文档调整时注明无需跑测试）。
+   - **验收结果**：四道门禁（`typecheck` / `lint` / `test` / 对应档位 `test:e2e*`，标明范围与用例数）及审查结论（纯文档调整时注明无需跑测试）。
    - **已确认 vs 待用户决定**：如有阻塞决策则列出；无则省略。
    - **下一步应该做什么**：紧接着要推进的里程碑/任务与前提条件。
    - **新开对话提示词（可直接复制）**：分别给出 **Antigravity 新对话提示词** 与 **Claude Code 新对话提示词**（例如 `/continue` 或直接指明读 `docs/HANDOFF.md` / `docs/STATUS.md` 启动下一里程碑），方便用户随时重开干净会话或双工具接力。

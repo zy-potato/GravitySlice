@@ -44,8 +44,8 @@
 
 1. **先提交再切换**：不在有未提交改动的工作树上直接换另一个工具改代码。
 2. **单工作树单写者**：默认按小里程碑串行接力；若确需双工具同时并行开发，必须对其中一方开独立 `git worktree` 并严守 `CLAUDE.md` 目录归属，禁止同时修改 `docs/STATUS.md`、`docs/HANDOFF.md`、`docs/DECISIONS.md`。
-3. **测试与端口独占**：不能两边同时启动 `pnpm dev`（5173）、`pnpm test:e2e`（占用 5197–5199 端口与 `test-results/`）或 `docker compose`（V1.2 起）。
-4. **私有配置互不越界**：Antigravity 不修改 `.claude/`；Claude Code 不修改 `.agents/`；两边交付统一以四道验收（`pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`）为准。
+3. **测试与端口独占**：不能两边同时启动 `pnpm dev`（5173）、`pnpm test:e2e*`（按 `GS_E2E_SCOPE` 占用 5199 或 5197–5198 端口及 `test-results/`）或 `docker compose`（V1.2 起）。
+4. **私有配置互不越界**：Antigravity 不修改 `.claude/`；Claude Code 不修改 `.agents/`；两边交付统一以四道验收（`pnpm typecheck && pnpm lint && pnpm test` + 按 `CLAUDE.md` 三档分级的 `pnpm test:e2e*`）为准。
 
 ## 5. Antigravity 原生多智能体编排（2026-11-22 启用）
 
