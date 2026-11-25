@@ -274,7 +274,7 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
         onOpenChange={setSafetyOpen}
         target={room ? roomSafetyTarget(room) : null}
         // 拉黑后这间房对双方都不可见：退回「消息」（替换历史，返回键不再回到这里）
-        onBlocked={() => navigate('/messages', { replace: true })}
+        onBlocked={() => navigate('/messages?tab=rooms', { replace: true })}
       />
 
       {state.status === 'ready' ? (
@@ -399,7 +399,7 @@ function RoomHeader({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const location = useLocation()
   // 站内点进来的回上一页；直接打开链接（没有站内上一页）的回「消息」
-  const back = () => (location.key === 'default' ? navigate('/messages') : navigate(-1))
+  const back = () => (location.key === 'default' ? navigate('/messages?tab=rooms') : navigate(-1))
   return (
     <header className="sticky top-0 z-20 flex min-h-16 items-center gap-2 border-b border-line bg-bg py-2 pr-4 pl-1 md:pt-4">
       <button

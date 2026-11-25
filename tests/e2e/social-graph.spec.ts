@@ -18,7 +18,7 @@ async function goNearby(page: Page): Promise<void> {
 }
 
 async function goMessages(page: Page): Promise<void> {
-  await nav(page).getByRole('link', { name: '消息', exact: true }).first().click()
+  await nav(page).getByRole('link', { name: /^消息/ }).first().click()
   await expect(page.getByRole('heading', { level: 1, name: '消息' })).toBeVisible()
 }
 
@@ -343,6 +343,7 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
     // 4) B 首次用手机号登录 → 进「消息」打开接头房间 → 发一句 → 点「下次还约」→ 返回消息 → 登出
     await loginFromWelcome(page, '13800138912')
     await goMessages(page)
+    await page.getByTestId('messages-tab-rooms').click()
     const roomRowForB = page.getByTestId('meet-room-row').filter({ hasText: '甲搭子' }).first()
     await expect(roomRowForB).toBeVisible()
     await roomRowForB.click()
@@ -359,6 +360,7 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
     // 5) A 改用已绑定的邮箱登录 → 进「消息」打开接头房间 → 点「下次还约」成立搭子
     await loginFromWelcome(page, 'buddy-a@example.com', 'email')
     await goMessages(page)
+    await page.getByTestId('messages-tab-rooms').click()
     const roomRowForA = page.getByTestId('meet-room-row').filter({ hasText: '乙搭子' }).first()
     await expect(roomRowForA).toBeVisible()
     await roomRowForA.click()

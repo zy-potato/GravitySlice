@@ -9,6 +9,7 @@ import {
 } from '@/data'
 import { newId, newVisitorKey } from '@/lib/id'
 import { getDataMode } from '@/app/dataMode'
+import { emitLocalWrite } from '@/app/shell/localWrites'
 import { deleteAvatarMedia } from '@/app/me/avatarMedia'
 import { purgeDeletedVisitorLocalData } from '@/app/plaza/localPosts'
 import { storage, type StoredProfile } from '@/app/storage'
@@ -144,6 +145,8 @@ export function persistLocalAccounts(activeAccount?: AccountView | null): void {
  * 关注/取关/拉黑/注销/迁移后同步落盘 gs.follows（仅 local / fallback 模式，DATA §33.4）。
  */
 export function persistLocalFollows(): void {
+  // 关注 / 取关 / 拉黑之后都会调到这里：顺手告诉外壳「本机刚写过」，红点立即刷新（DATA §34.6）
+  emitLocalWrite()
   if (getDataMode() === 'site') return
   bootstrapLocalAccounts()
   storage.setFollows(exportLocalFollows())

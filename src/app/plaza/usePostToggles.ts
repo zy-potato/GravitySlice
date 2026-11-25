@@ -34,6 +34,7 @@ export function usePostToggles(visitorId: string, apply: (postId: string, patch:
       on: boolean,
       call: () => Promise<PostView>,
       patch: (on: boolean) => PostPatch,
+      onSuccess?: () => void,
     ) => {
       const key = `${kind}:${postId}`
       const mine = (seq.current.get(key) ?? 0) + 1
@@ -43,6 +44,7 @@ export function usePostToggles(visitorId: string, apply: (postId: string, patch:
         const fresh = await call()
         void persistPostMarks(visitorId)
         if (seq.current.get(key) !== mine) return
+        onSuccess?.()
         // 以数据层为准（数量里可能有别人的同感）；只取这次操作的字段，不碰同时在途的另一种
         apply(postId, (post) =>
           kind === 'like'
@@ -70,7 +72,11 @@ export function usePostToggles(visitorId: string, apply: (postId: string, patch:
   const toggleFavorite = useCallback(
     (post: PostView) => {
       const on = !post.favorited
-      return run(post.id, 'favorite', on, () => data.setPostFavorite(visitorId, post.id, on), favoritePatch)
+      // 收藏是实名通知（DATA §34 前言 ⑤）：收藏别人的真实帖子时说一句，演示帖与自己的帖子不产生通知就不说
+      const notice = on && !post.isMine && !post.isDemo
+      return run(post.id, 'favorite', on, () => data.setPostFavorite(visitorId, post.id, on), favoritePatch, () => {
+        if (notice) toast('已收藏，作者会在通知里看到', { id: 'post-favorite-notice' })
+      })
     },
     [run, visitorId],
   )

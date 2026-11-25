@@ -1580,7 +1580,7 @@ interface CreatePostInput { /* 原有字段 */ video?: PostVideo | null }
 ## 25. M3.5-3a 接口契约：同感、收藏与帖子安全（local）（2026-11-16，负责人）
 
 > 范围：CHANGES 变更 4 的同感、收藏、分享链接、帖子举报与拉黑入口、发帖频控与敏感词；修 M3.5-1 code L-2。只做本机实现，site 模式下这组接口全部走本机实现（M3.5-4 换成站点）。
-> 用户 2026-11-16 定：同感与收藏刷新后保留；同感只公开数量、不显示谁点过；收藏只有自己能看到、不显示收藏数；举报的人立刻看不到那条帖子；拉黑作者沿用现有双向拉黑；「我的」里能看到我的同感与我的收藏。
+> 用户 2026-11-16 定：同感与收藏刷新后保留；同感只公开数量、不显示谁点过；收藏只有自己能看到、不显示收藏数（2026-11-25 用户改：收藏数仍不公开，但帖子作者会在互动通知里实名看到收藏人，见 §34）；举报的人立刻看不到那条帖子；拉黑作者沿用现有双向拉黑；「我的」里能看到我的同感与我的收藏。
 > **不做**：评论与回复（M3.5-3b）；转成信号（M3.5-3c）；站点表与接口（M3.5-4）；解除拉黑与拉黑名单（数据层没有接口，沿用 §18.10「目前不能撤销」）；拉黑与搭子的本机持久化（M4-1）；M4-1 遗留项；不发布站点、不 push。
 
 ### 25.1 类型与接口（backend；同步进 §2 的 `DataStore` 与 §11.1 的 `DataApi`）
@@ -2314,3 +2314,191 @@ export interface SeedFollowInput {
   - 广场顶部新增「发现 / 同城 / 关注」切换条（默认「同城」保持既往体验）；
   - 双层标识分层：`BuddyBadge`（搭子）优先于 `MutualBadge`（互关），同步出现在个人主页、关注列表、广场卡片、帖子详情作者条、评论区与「我的 → 搭子」行；
   - 拉黑入口保留在个人主页页头「更多」抽屉内，拉黑后主页立即呈现中性不可见状态（绝不出现「拉黑」提示词），同时同步刷新三项计数与广场列表。
+
+## 34. V1.1-2 互动通知与楼层直达契约（2026-11-25，负责人）
+
+> 范围：`local` 内存实现 + 本机持久化 + 演示互动，`/messages` 新增「互动通知」、楼层直达 `/plaza/:postId?comment=:commentId`、行内快捷回复、分类免打扰；顺带「我的」页输入引力号精确跳转。
+> **不做**：私信（`V1.1-3`）、实时推送（`V1.2-5`，本轮本机即时 + 15 秒轮询出红点）、系统通知/举报回执、站点模式真实通知（`site.ts` 只做空实现）。
+> 用户 2026-11-25 定：① 演示用户会对真实访客的帖子产生带「演示」标记的互动；② 对方取消同感 / 收藏 / 关注后**通知保留不动**（但拉黑、删帖、删评照常清理）；③ 免打扰 = **照常记录，只不计入未读与红点**；④ 转信号通知只显示切片与状态，不显示距离 / 地点，且**不显示是谁转的**（沿用 §27「不暴露是谁转的」）；⑤ 收藏通知**实名显示是谁收藏的**（修改 §25「收藏只有自己知道」的口径：收藏数仍不公开，但帖子作者能在通知里看到收藏人）。
+
+### 34.1 类型与常量（`src/data/store.ts`，同步导出）
+
+```ts
+export const NOTIFICATIONS_PAGE_SIZE = 30
+export const NOTIFICATIONS_LIMIT_MAX = 100
+/** 聚合通知最多给出几个可见头像（最近在前） */
+export const NOTIFICATION_ACTORS_PREVIEW = 3
+/** 一条聚合通知内部最多记多少个 actorId（超出只累加 actorCount 依据的去重集合截断，最早的丢弃） */
+export const NOTIFICATION_ACTORS_MAX = 50
+/** 每个收件人最多保留多少条（超出按 updatedAt 最旧的丢弃） */
+export const STORED_NOTIFICATIONS_MAX = 500
+export const NOTIFICATION_RETENTION_DAYS = 90
+/** 摘要截断长度（帖子与评论摘要，按字符计、不切代理对与组合表情） */
+export const NOTIFICATION_EXCERPT_MAX = 40
+
+export type NotificationKind = 'follow' | 'like' | 'favorite' | 'comment' | 'reply' | 'conversion'
+/** 列表筛选：comments = comment + reply；reactions = like + favorite；follows = follow；all = 全部（含 conversion） */
+export type NotificationFilter = 'all' | 'comments' | 'reactions' | 'follows'
+/** 免打扰分组：comments = comment + reply；reactions = like + favorite；follows；conversions */
+export type NotificationGroup = 'comments' | 'reactions' | 'follows' | 'conversions'
+
+export interface NotificationPostRef {
+  id: string
+  /** 标题优先，否则正文第一行；按 NOTIFICATION_EXCERPT_MAX 截断；纯媒体无字为 '' */
+  excerpt: string
+  slice: SliceKey | null
+  /** 首图或视频封面，供缩略图；纯文字帖为 null（界面用 TextCover） */
+  cover: PostImage | null
+  isDemo: boolean
+}
+
+export interface NotificationCommentRef {
+  id: string
+  /** 所属一级评论 id；一级评论本身为 null */
+  parentId: string | null
+  excerpt: string
+}
+
+export interface NotificationView {
+  id: string
+  kind: NotificationKind
+  /** 对收件人可见的发起人，最近在前，至多 NOTIFICATION_ACTORS_PREVIEW 个；conversion 恒为 [] */
+  actors: VisitorPublic[]
+  /** 对收件人可见的去重发起人总数；conversion 恒为 0 */
+  actorCount: number
+  /** follow 为 null；其余为相关帖子 */
+  post: NotificationPostRef | null
+  /** comment / reply：对方新发的那条评论（直达与快捷回复的目标）；其余 null */
+  comment: NotificationCommentRef | null
+  /** reply：被回复的我的那条评论；其余 null */
+  replyTarget: NotificationCommentRef | null
+  /** conversion：信号切片与读取时的状态；其余 null。不含距离、地点、坐标、信号 id */
+  signal: { slice: SliceKey; status: 'active' | 'ended' } | null
+  /** follow：收件人视角与 actors[0] 的关系（回关按钮用）；其余 null */
+  relation: SocialRelation | null
+  /** 任一发起人是演示访客，或帖子是演示帖 */
+  isDemo: boolean
+  read: boolean
+  /** 所属分组此刻处于免打扰（只影响未读计数，不影响是否出现在列表） */
+  muted: boolean
+  createdAt: string
+  /** 最近一次聚合进来的时间；排序键 */
+  updatedAt: string
+}
+
+export interface NotificationPage {
+  items: NotificationView[]
+  nextCursor: string | null
+}
+
+/** 未读数：只统计未读、未免打扰、此刻可见的通知；total = 四组之和 */
+export interface NotificationUnread {
+  total: number
+  comments: number
+  reactions: number
+  follows: number
+  conversions: number
+}
+
+/** true = 该分组免打扰。默认全 false */
+export type NotificationSettings = Record<NotificationGroup, boolean>
+
+/** 楼层直达：目标评论所在的整条一级评论串 */
+export interface CommentContext {
+  postId: string
+  /** 目标评论 id（可能是一级评论，也可能是回复） */
+  targetId: string
+  /** replies = 最早 COMMENT_REPLIES_PREVIEW 条回复；目标是回复且不在其中时按时间顺序插入（总数最多 PREVIEW + 1） */
+  thread: CommentThread
+}
+
+/** 本机持久化记录（`gs.notifications.<recipientId>`），不含任何坐标、凭证或文本快照 */
+export interface StoredNotification {
+  id: string
+  kind: NotificationKind
+  /** 最近在前，≤ NOTIFICATION_ACTORS_MAX；conversion 为转换者 id（只存不展示） */
+  actorIds: string[]
+  postId: string | null
+  commentId: string | null
+  replyTargetId: string | null
+  signalId: string | null
+  read: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface StoredNotificationState {
+  items: StoredNotification[]
+  settings: NotificationSettings
+}
+```
+
+- **红线编译守卫**：`NotificationView`、`NotificationPage`、`NotificationPostRef`、`NotificationCommentRef`、`NotificationUnread`、`CommentContext`、`StoredNotification`、`StoredNotificationState` 全部加入 `ViewsContainNoCoordinates` 与 `ViewsContainNoRawCredentials`。
+- 通知视图里**不存文本快照**：摘要、头像、切片、状态全部在读取时按收件人可见性现算，原内容消失则通知随之消失。
+
+### 34.2 产生规则（在既有写接口成功后内部写入，不新增写入 API）
+
+通用：收件人 = 内容所有者；**发起人 = 收件人时不产生**；收件人是演示访客时不产生（演示用户不需要通知）；收件人与发起人任一方向拉黑时不产生；写入时不检查免打扰（免打扰只影响未读）。新通知 `read: false`。
+
+| 触发 | 收件人 | 通知与聚合 |
+| --- | --- | --- |
+| `followUser` 新建关注边（幂等重复调用不算） | 被关注者 | `follow`，键 `(收件人, actor)`。**同一人对同一收件人终生只通知一次**：已有该键的通知（无论之后是否取关）→ 不新建、不置未读、不改时间（防关注/取关刷屏） |
+| `setPostLike(on=true)` 从未点变为已点 | 帖子作者 | `like`，按帖子聚合：该帖若有**未读**的 `like` 通知 → 把 actor 放到 `actorIds` 首位并刷新 `updatedAt`；否则新建一条。**同一人对同一帖子的同一种动作终生只计一次**（取消后再点不再通知、也不刷新），以收件人现存所有该帖同种通知的 `actorIds` 判断 |
+| `setPostFavorite(on=true)` | 帖子作者 | `favorite`，规则同 `like`（实名，用户定） |
+| `createComment` 一级评论 | 帖子作者 | `comment`，每条评论一条，不聚合；`commentId` = 新评论 |
+| `createComment` 回复（含回复的回复） | 被回复评论的作者（`replyToId` 指向的那条；未传时为所属一级评论作者） | `reply`，每条一条；`commentId` = 新回复，`replyTargetId` = 被回复的那条。帖子作者**不因他人之间的回复**收到通知 |
+| `emitSignal` 带有效 `sourcePostId` 且登记了转换记录（真实访客） | 帖子作者 | `conversion`，每个信号一条；`signalId` = 新信号；视图不给出 actor |
+
+- 取消同感 / 收藏 / 关注**不动通知**（用户定）。
+- 每次写入后执行收件人维度的上限与保留裁剪：丢弃 `updatedAt` 早于 `NOTIFICATION_RETENTION_DAYS` 天的，再按 `updatedAt` 保留最新 `STORED_NOTIFICATIONS_MAX` 条。
+
+### 34.3 清理与读取可见性
+
+- **写时清理**：
+  - `block(A, B)`：删除 A 收到的、`actorIds` 含 B 的通知中的 B（聚合通知移除该 actor，移空则删整条；非聚合直接删），反向同理；
+  - `deletePost`：删除所有 `postId` 为该帖的通知；
+  - `deleteComment`：删除 `commentId` 或 `replyTargetId` 为该评论的通知；删一级评论时连带其下所有回复引用的通知；
+  - 注销永久清理（`purgeDeletedAccount`）：删除该账号作为收件人的全部通知，并从他人通知的 `actorIds` 中移除；
+  - 游客合并（`mergeGuestIntoAccount`）：游客作为收件人的通知迁到目标账号（同键去重保留较早 `createdAt`、`read` 取与）；`actorIds` 中的游客 id 替换为账号 id；迁移后发起人 = 收件人的条目丢弃；
+  - `prune`（演示清理）：删除只含演示 actor 的通知，聚合通知移除演示 actor；演示帖被清掉后其相关通知一并删除。
+- **转信号通知不按发起人处理**（2026-11-25 负责人定，防推断）：`conversion` 不参与 `block`、注销、合并、`prune` 的按 actor 清理，读时也不检查 actor 可见性，只看帖子与信号；否则拉黑某人后某条转信号通知消失，会让作者推断出是谁转的。
+- **帖子被举报隐藏**：作者仍能看到自己的帖子（`canSeePost`），相关通知对作者照常保留。
+- **读时可见性**（`listNotifications` 与 `getNotificationUnread` **同一口径**，保证红点与列表一致）：actor 须当前在内存、未删除、与收件人无任一方向拉黑；`post` 须对收件人可见（`canSeePost`）；`comment` / `replyTarget` 须对收件人可见（`canSeeComment`，含被举报隐藏）；`conversion` 的信号须仍存在（不论是否结束）。聚合通知只要还有 ≥1 个可见 actor 就展示，`actorCount` 按可见人数；不满足的条目在视图中跳过（不必立刻物理删除）。
+- `signal.status`：信号仍在进行中（未结束、未到期）为 `'active'`，否则 `'ended'`。
+
+### 34.4 函数契约（同步进 `DataStore` / `DataApi` / `createLocalApi` / `data` / `withDemoPartner` / `site.ts`）
+
+| 函数 | 行为 | 典型错误 |
+| --- | --- | --- |
+| `listNotifications(viewerId, filter, options?)` | 校验 `viewerId`（`unauthorized`）与 `filter`（非法 → `invalid_input` `无效的通知类型`）；按 `updatedAt DESC, id ASC` 不透明游标分页，默认 `NOTIFICATIONS_PAGE_SIZE`、上限 `NOTIFICATIONS_LIMIT_MAX`；不改变已读状态 | `身份校验失败，请重新进入`、`分页参数不正确` |
+| `getNotificationUnread(viewerId)` | 返回 `NotificationUnread`；免打扰分组恒为 0 | `unauthorized` |
+| `markNotificationsRead(viewerId, filter)` | 把该筛选下（`all` = 全部）可见的未读置为已读，返回最新 `NotificationUnread`；幂等 | `unauthorized`、`invalid_input` |
+| `getNotificationSettings(viewerId)` / `setNotificationSettings(viewerId, patch)` | 读 / 部分更新免打扰（`patch` 只接受四个分组键的布尔值，其他键或非布尔 → `invalid_input`），返回完整设置 | `unauthorized`、`invalid_input` |
+| `getCommentContext(viewerId, commentId)` | 目标评论不存在或对 `viewerId` 不可见（含帖子不可见、拉黑、被举报隐藏）→ 返回 `null`（不抛错、不泄露原因）；否则返回 `CommentContext`，`thread.replyCount` 与 `listComments` 口径一致 | `unauthorized` |
+
+- **快捷回复不新增接口**：界面直接调 `createComment(viewerId, { postId, text, replyToId: notification.comment.id })`，沿用全部评论校验、敏感词与频控。
+- **内存实现专属能力**：`MemoryStoreNotifications` → `exportNotifications(recipientId): StoredNotificationState`、`importNotifications(recipientId, state)`；`src/data/index.ts` 导出 `exportLocalNotifications(recipientId)` 与 `restoreLocalNotifications(recipientId, raw)`：校验 `kind` 枚举、ID 格式、严格 ISO 时间且不晚于未来 24h、`actorIds` 去重且 ≤ `NOTIFICATION_ACTORS_MAX`、条目 ≤ `STORED_NOTIFICATIONS_MAX`、超过保留期的丢弃、`settings` 只取四个布尔键；非法条目逐条丢弃，不整体失败。
+- **`site.ts`**：`listNotifications` 返回空页、`getNotificationUnread` 全 0、`markNotificationsRead` 返回全 0、设置读写返回默认全 false（不持久化）、`getCommentContext` 返回 `null`（界面退回普通列表不高亮）。
+
+### 34.5 演示互动（`src/demo/partner.ts` 扩展，只走标准接口）
+
+- 真实访客在 `local` 模式发帖成功（`createPost`）且演示数据未隐藏 → 对该帖安排：2 位当前城市演示访客先后同感（4–8s）、1 位收藏（6–10s）、1 位一级评论（8–14s，短语取自新增 `DEMO_COMMENT_PHRASES`），若其中一位尚未关注该访客则关注（10–16s）。每篇帖子最多安排一次；同一会话内累计最多为 5 篇帖子安排。
+- 真实访客**回复**演示访客的评论，或在演示帖下发一级评论 → 演示作者 / 被回复者回复一次（6–10s，短语取自 `DEMO_REPLY_PHRASES`）；每条一级评论串最多回一次。
+- **演示互动不持久化**（2026-11-25 负责人定）：演示访客的评论、回复与关注边只在内存，刷新后对应的评论 / 回复通知按读时可见性随之消失，同感 / 收藏 / 关注通知保留但关注按钮按实际关系显示；真实访客之间的互动不受影响。
+- 定时只经 `schedule`；演示动作抛错一律吞掉；`onDemoCleared` 时取消全部未触发的安排。演示访客的评论与互动带 `isDemo`，绝不进入站点或公共数据库。
+
+### 34.6 本机持久化与轮询（frontend，`src/app/`）
+
+- `src/app/storage.ts` 新增前缀 `gs.notifications.`；保存当前访客，以及 `gs.accounts` 中本机其他账号（同机切换账号时互相产生的通知不丢）。写入时机：每次轮询结果变化或本机写操作后去抖 ≤ 1s；恢复在本机会话恢复流程中、`follows`/`comments` 之后执行。
+- 外壳每 15 秒（与「我的房间」同节奏）及页面重新可见时拉 `getNotificationUnread`；本机写操作（含演示互动落地）后立即刷新。底部「消息」标签与侧栏显示未读数徽标（> 99 显示 `99+`），`total = 0` 不显示。
+
+### 34.7 界面调用约定（frontend）
+
+- `/messages` 顶部分段：「互动通知」|「接头房间」（`V1.1-3` 再加「私信」），支持 `?tab=notifications|rooms`；缺省进入「互动通知」，但有进行中（未只读）房间时缺省进入「接头房间」。
+- 「互动通知」内四个筛选「全部 / 评论与回复 / 赞与收藏 / 新增关注」，各带未读数；**进入某筛选即调用 `markNotificationsRead(该筛选)`**（离开时不再回滚）；筛选键盘可切换（`tablist`）。
+- 每类行文（示例，最终文案由 frontend 与 design 定）：`A 关注了你` + 回关 / 已互关按钮（就地 `followUser`）；`A、B 等 5 人同感了你的帖子` + 帖子缩略图；`A 收藏了你的帖子`；`A 评论了你：<摘要>`；`A 回复了你的评论「<我的摘要>」：<摘要>`；`有人把你的帖子转成了「咖啡」信号 · 进行中`。头像点进 `/u/:sliceId`；演示通知带「演示」标记。
+- 点评论 / 回复通知 → `/plaza/:postId?comment=:commentId`；同感 / 收藏 / 转信号 → `/plaza/:postId`。详情页带 `comment` 参数时调 `getCommentContext`：返回非 `null` 则把该评论串置顶展示于评论区、滚动定位并高亮目标楼层约 2s（`prefers-reduced-motion` 时无动画只给静态高亮），普通列表中去重；返回 `null` 则轻提示「这条评论已经看不到了」并正常展示。
+- 评论 / 回复通知行内「回复」→ 展开单行输入就地发送（`createComment` 带 `replyToId`），成功后行内显示「已回复」。
+- 通知页右上「免打扰」入口 → 抽屉内四个开关（评论与回复 / 同感与收藏 / 新增关注 / 转成信号），文案说明「仍会收到，只是不提醒」。
+- **收藏按钮文案调整**：帖子收藏后的轻提示补一句「作者会在通知里看到」，与 §34 前言 ⑤ 一致。
+- **引力号精确跳转**：「我的」页加「输入引力号找人」入口，只接受 `/^(XL|GS)\d{8}$/i`（大小写不敏感、去首尾空白），格式不对就地提示；合法则 `navigate('/u/<大写>')`，找不到由主页既有中性空态承接。不做昵称搜索（`V1.1-5`）。

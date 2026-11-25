@@ -34,7 +34,7 @@ const COPY: Record<PostMarkKind, PageCopy> = {
   },
   favorited: {
     title: '我的收藏',
-    note: '只有你自己看得到，作者也不会知道。',
+    note: '收藏夹只有你自己看得到；收藏时作者会在通知里看到是你。',
     emptyIcon: Star,
     emptyTitle: '还没有收藏',
     emptyText: '在帖子里点「收藏」，想再看时来这里找。',

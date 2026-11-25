@@ -31,6 +31,7 @@ export const ALLOWED_KEYS = [
   'gs.comments.',
   'gs.postConversions.',
   'gs.localSession.',
+  'gs.notifications.',
 ] as const
 
 /** 每个用例自动收集 console error / pageerror，结束时断言为空 */

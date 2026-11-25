@@ -9,6 +9,7 @@ import { AdminSliceIdSheet } from '@/app/me/AdminSliceIdSheet'
 import { AuthDrawer, type AuthDrawerTarget } from '@/app/me/AuthDrawer'
 import { BuddySections } from '@/app/me/BuddySections'
 import { DeleteAccountSheet } from '@/app/me/DeleteAccountSheet'
+import { FindBySliceId } from '@/app/me/FindBySliceId'
 import type { MarkedRouteState } from '@/app/me/MarkedPostsPage'
 import { ProfileEditSheet } from '@/app/me/ProfileEditSheet'
 import { demoPostCityOf } from '@/app/plaza/plazaSession'
@@ -123,6 +124,7 @@ export function MePage() {
           onLogin={() => openAuth({ mode: 'login', context: 'guest' })}
         />
 
+        <FindBySliceId />
         <PlazaMarksSection />
         <MySignalsSection />
         <BuddySections />

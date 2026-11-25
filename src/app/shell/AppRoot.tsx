@@ -49,6 +49,7 @@ import { ShellContext, type ShellValue } from '@/app/shell/ShellContext'
 import { useJoinWatch } from '@/app/shell/useJoinWatch'
 import { useMeetRooms } from '@/app/shell/useMeetRooms'
 import { useMySignals } from '@/app/shell/useMySignals'
+import { useNotificationUnread } from '@/app/shell/useNotificationUnread'
 import { useResponses } from '@/app/shell/useResponses'
 import { AppToaster } from '@/components/AppToaster'
 import { BrandMark } from '@/components/BrandMark'
@@ -175,6 +176,11 @@ export function AppRoot() {
   }, [visitorId])
   const { state: mySignals, refresh: refreshMySignals, added: addMySignal, end: endMySignal } = useMySignals(visitorId)
   const { state: meetRooms, refresh: refreshMeetRooms, remember: rememberRoom, findRoom: findMeetRoom } = useMeetRooms(visitorId)
+  const {
+    unread: notificationUnread,
+    refresh: refreshNotificationUnread,
+    apply: applyNotificationUnread,
+  } = useNotificationUnread(visitorId, location.origin?.point ?? null)
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const pathnameRef = useRef(pathname)
@@ -366,6 +372,9 @@ export function AppRoot() {
             notifyBlocked,
             socialTick,
             notifySocialChanged,
+            notificationUnread,
+            refreshNotificationUnread,
+            applyNotificationUnread,
           }
         : null,
     [
@@ -403,6 +412,9 @@ export function AppRoot() {
       notifyBlocked,
       socialTick,
       notifySocialChanged,
+      notificationUnread,
+      refreshNotificationUnread,
+      applyNotificationUnread,
     ],
   )
 

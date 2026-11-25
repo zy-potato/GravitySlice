@@ -25,8 +25,20 @@ export interface ThreadState {
 
 export type CommentsStatus = 'loading' | 'error' | 'ready'
 
+/**
+ * 楼层直达（DATA §34.7）：带 ?comment= 打开时目标评论的去向。
+ * pending = 还在取；found = 已把它所在的整条一级评论串置顶（targetId 是要高亮的那一条）；missing = 看不到了；none = 没有目标
+ */
+export type CommentFocus =
+  | { status: 'none' }
+  | { status: 'pending' }
+  | { status: 'found'; targetId: string; threadId: string }
+  | { status: 'missing' }
+
 export interface CommentsController {
   status: CommentsStatus
+  /** 楼层直达的结果（只在第一次取列表时处理一次） */
+  focus: CommentFocus
   errorReason: string
   threads: ThreadState[]
   nextCursor: string | null
@@ -93,8 +105,13 @@ export function useComments(
   visitorId: string,
   postId: string,
   onCount: (count: number) => void,
+  /** 楼层直达的目标评论 id（DATA §34.7）：第一次取列表时一并 getCommentContext，把那条一级评论串置顶、普通列表里去重 */
+  focusCommentId: string | null = null,
 ): CommentsController {
   const [status, setStatus] = useState<CommentsStatus>('loading')
+  const [focus, setFocus] = useState<CommentFocus>(() => (focusCommentId ? { status: 'pending' } : { status: 'none' }))
+  /** 只处理一次：拿到结果后清掉，之后的重取（拉黑后等）不再置顶、不再提示 */
+  const focusRef = useRef(focusCommentId)
   const [errorReason, setErrorReason] = useState('')
   const [threads, setThreads] = useState<ThreadState[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -123,10 +140,26 @@ export function useComments(
   useEffect(() => {
     let alive = true
     const mine = ++generation.current
-    data.listComments(visitorId, postId).then(
-      (page) => {
+    const focusId = focusRef.current
+    // 目标评论取不到（网络）当作没有目标，不误报「看不到了」；null 才是看不到
+    const context = focusId
+      ? data.getCommentContext(visitorId, focusId).catch(() => undefined)
+      : Promise.resolve(undefined)
+    Promise.all([data.listComments(visitorId, postId), context]).then(
+      ([page, found]) => {
         if (!alive) return
-        setThreads(page.threads.map(toState))
+        let next = page.threads.map(toState)
+        if (focusId) {
+          focusRef.current = null
+          if (found && found.postId === postId) {
+            const pinned = toState(found.thread)
+            next = [pinned, ...next.filter((thread) => thread.comment.id !== pinned.comment.id)]
+            setFocus({ status: 'found', targetId: found.targetId, threadId: pinned.comment.id })
+          } else {
+            setFocus(found === null ? { status: 'missing' } : { status: 'none' })
+          }
+        }
+        setThreads(next)
         setNextCursor(page.nextCursor)
         setMoreState('idle')
         setStatus('ready')
@@ -262,6 +295,7 @@ export function useComments(
 
   return {
     status,
+    focus,
     errorReason,
     threads,
     nextCursor,

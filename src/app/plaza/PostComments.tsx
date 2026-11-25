@@ -16,6 +16,7 @@ import { Button } from '@/components/Button'
 import { DemoBadge, QuietTag } from '@/components/DemoBadge'
 import { formatActivityAgo, formatRecordTime } from '@/components/format'
 import { RelationBadges } from '@/components/RelationBadges'
+import { useMoment } from '@/components/useMoment'
 import { useMinuteNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
@@ -64,6 +65,7 @@ function CommentRow({
   fresh,
   postAuthorId,
   authorRelation,
+  highlight = false,
 }: {
   comment: CommentView
   reply: boolean
@@ -75,9 +77,12 @@ function CommentRow({
   authorRelation?: SocialRelation
   /** 刚发出的那一条：挂上时淡入（state-in）；加载更多、展开出来的不播，免得一屏一起动 */
   fresh: boolean
+  /** 楼层直达的目标（DATA §34.7）：挂上时铺一层 --subtle 底，停留后淡出（时刻高亮，DESIGN §6） */
+  highlight?: boolean
 }) {
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const lit = useMoment(highlight, { atMount: true })
   const cancelRef = useRef<HTMLButtonElement>(null)
   const deleteRef = useRef<HTMLButtonElement>(null)
 
@@ -104,9 +109,13 @@ function CommentRow({
       data-comment-id={comment.id}
       data-demo={comment.isDemo}
       data-mine={comment.isMine}
+      data-moment={lit || undefined}
+      data-target={highlight || undefined}
       className={cx(
         // 左右各让出 8：键盘焦点的内描边不贴着头像与行尾「更多」，内容位置不变
         'focus-ring-inset -mx-2 flex rounded-card px-2 outline-none',
+        'transition-[background-color] ease-soft',
+        lit ? 'bg-subtle duration-enter' : 'duration-exit',
         fresh && 'state-in',
         // 滚到可见时让开吸顶页头（56）与贴底的输入区
         'scroll-mt-16 scroll-mb-24',
@@ -231,11 +240,14 @@ const ThreadItem = memo(function ThreadItem({
   freshId,
   postAuthorId,
   relations,
+  highlightId,
 }: {
   thread: ThreadState
   handlers: CommentHandlers
   onExpand: (topId: string) => void
   freshId: string | null
+  /** 楼层直达要高亮的那一条（只传给它所在的这一组） */
+  highlightId: string | null
   postAuthorId: string
   relations?: ReadonlyMap<string, SocialRelation>
 }) {
@@ -243,7 +255,12 @@ const ThreadItem = memo(function ThreadItem({
   const remaining = remainingOf(thread)
   const expandable = canExpand(thread)
   return (
-    <li data-testid="comment-thread" data-comment-id={thread.comment.id} data-reply-count={thread.replyCount}>
+    <li
+      data-testid="comment-thread"
+      data-comment-id={thread.comment.id}
+      data-reply-count={thread.replyCount}
+      data-pinned={highlightId !== null || undefined}
+    >
       <CommentRow
         comment={thread.comment}
         reply={false}
@@ -252,6 +269,7 @@ const ThreadItem = memo(function ThreadItem({
         fresh={thread.comment.id === freshId}
         postAuthorId={postAuthorId}
         authorRelation={relations?.get(thread.comment.author.id)}
+        highlight={thread.comment.id === highlightId}
       />
       {replies.length > 0 || expandable ? (
         <div className="pl-11">
@@ -266,6 +284,7 @@ const ThreadItem = memo(function ThreadItem({
                   fresh={reply.id === freshId}
                   postAuthorId={postAuthorId}
                   authorRelation={relations?.get(reply.author.id)}
+                  highlight={reply.id === highlightId}
                 />
               ))}
             </ul>
@@ -341,6 +360,8 @@ export interface PostCommentsProps {
   relations?: ReadonlyMap<string, SocialRelation>
   /** rail：区头右侧只对键盘可见的「写评论」，直接跳到底部输入框（不用 Tab 过整个列表） */
   onSkipToComposer?: () => void
+  /** 楼层直达：置顶的那一组（一级评论 id）与要高亮的那一条 */
+  pinned?: { threadId: string; targetId: string } | null
 }
 
 /**
@@ -364,6 +385,7 @@ export function PostComments({
   postAuthorId,
   relations,
   onSkipToComposer,
+  pinned = null,
 }: PostCommentsProps) {
   const rail = layout === 'rail'
   const { status, threads } = comments
@@ -423,6 +445,7 @@ export function PostComments({
               onExpand={onExpand}
               postAuthorId={postAuthorId}
               relations={relations}
+              highlightId={pinned && pinned.threadId === thread.comment.id ? pinned.targetId : null}
               // 只把与这一组有关的 id 传下去：别的组 memo 不失效
               freshId={freshId && (thread.comment.id === freshId || [...thread.replies, ...thread.added].some((r) => r.id === freshId)) ? freshId : null}
             />

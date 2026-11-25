@@ -8,6 +8,7 @@ import {
   type StoredComments,
   type StoredFollowRecord,
   type StoredLocalSession,
+  type StoredNotificationState,
   type StoredPostConversion,
   type StoredPostMarks,
 } from '@/data'
@@ -58,6 +59,8 @@ const KEYS = {
   postConversionsPrefix: 'gs.postConversions.',
   /** 后接访客 id：local / fallback 模式的本机会话（200m 网格坐标信号、回应、拉黑、搭子，绝不含精确坐标，DATA §31） */
   localSessionPrefix: 'gs.localSession.',
+  /** 后接收件人 id：本机互动通知与免打扰（只存引用 id 与时刻，不含文本快照、坐标与凭证，DATA §34.6） */
+  notificationsPrefix: 'gs.notifications.',
 } as const
 
 function readRaw(key: string): string | null {
@@ -335,8 +338,23 @@ export const storage = {
     write(KEYS.follows, records.slice(0, STORED_FOLLOWS_MAX))
   },
 
+  /**
+   * 本机互动通知（DATA §34.6）：按收件人 id 分开存。只看外层是不是对象，逐条校验交给 restoreLocalNotifications；
+   * 不是对象时视为没有。
+   */
+  getNotifications(recipientId: string): StoredNotificationState | null {
+    const value = read(KEYS.notificationsPrefix + recipientId)
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+    return value as StoredNotificationState
+  },
+  /** 存不下时静默失败：只是刷新后通知不保留 */
+  setNotifications(recipientId: string, state: StoredNotificationState) {
+    write(KEYS.notificationsPrefix + recipientId, state)
+  },
+
   /** 清理单个访客在本机的附表缓存（游客合并登录或账号彻底注销后调用，DATA §32.5） */
   clearVisitorArtifacts(visitorId: string) {
+    remove(KEYS.notificationsPrefix + visitorId)
     remove(KEYS.postMarksPrefix + visitorId)
     remove(KEYS.commentsPrefix + visitorId)
     remove(KEYS.postConversionsPrefix + visitorId)

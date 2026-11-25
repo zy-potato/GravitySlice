@@ -2,12 +2,16 @@ import {
   DataError,
   store as defaultStore,
   type BuddyState,
+  type CommentView,
+  type CreateCommentInput,
   type DataApi,
   type MeetRoom,
+  type PostView,
   type Response,
   type SignalView,
 } from '@/data'
-import { DEMO_PARTNER_OPENERS, DEMO_PARTNER_REPLIES } from './phrases'
+import { DEMO_COMMENT_PHRASES, DEMO_PARTNER_OPENERS, DEMO_PARTNER_REPLIES, DEMO_REPLY_PHRASES } from './phrases'
+import { demoPostVisitorIds } from './posts'
 import { createRng } from './random'
 import { demoVisitorIds, onDemoCleared, type DemoStore } from './registry'
 
@@ -35,6 +39,18 @@ export const DEMO_PARTNER_DELAYS = {
 
 /** 每间房演示伙伴最多回几句（开场那句不算） */
 export const DEMO_PARTNER_MAX_REPLIES = 3
+
+/** 演示互动（DATA §34.5）：真实访客发帖后演示访客同感、收藏、评论、关注，以及回复真实访客的评论 */
+export const DEMO_INTERACTION_DELAYS = {
+  likeMs: [4000, 8000],
+  favoriteMs: [6000, 10000],
+  commentMs: [8000, 14000],
+  followMs: [10000, 16000],
+  replyMs: [6000, 10000],
+} as const
+
+/** 同一会话内最多为几篇帖子安排演示互动 */
+export const DEMO_INTERACTION_POSTS_MAX = 5
 
 const PARTNER_SEED = 0x5eed9a27
 
@@ -87,6 +103,11 @@ export function withDemoPartner(
 
   /** 安排一个动作；取消（clearDemoSignals / dispose）后不再执行，并调用 onCancel */
   function later(range: DelayRange, action: () => void, onCancel?: () => void): void {
+    laterAt(delayOf(range), action, onCancel)
+  }
+
+  /** 同 later，但延时由调用方给出（需要先后顺序时用） */
+  function laterAt(delayMs: number, action: () => void, onCancel?: () => void): void {
     if (disposed) return
     const task: { cancelled: boolean; cancelTimer?: () => void } = { cancelled: false }
     const cancel = (): void => {
@@ -100,7 +121,7 @@ export function withDemoPartner(
       // 已取消的不执行：不依赖调度器的取消一定生效
       if (task.cancelled || !pending.delete(cancel)) return
       quietly(action)
-    }, delayOf(range))
+    }, delayMs)
   }
 
   /** 同一个 key 只安排一次 */
@@ -208,6 +229,100 @@ export function withDemoPartner(
     )
   }
 
+  /** 已为几篇帖子安排过演示互动（同一会话累计，DATA §34.5） */
+  let arrangedPostCount = 0
+
+  /** 演示互动人选：当前城市演示帖的作者与评论者优先，其次演示信号的访客；只取此刻仍在本机的演示访客，随机打乱 */
+  function interactionPool(): string[] {
+    const ids = [...new Set([...demoPostVisitorIds(store), ...demoVisitorIds(store).all])].filter(isDemoVisitor)
+    for (let i = ids.length - 1; i > 0; i -= 1) {
+      const j = pickIndex(i + 1)
+      ;[ids[i], ids[j]] = [ids[j]!, ids[i]!]
+    }
+    return ids
+  }
+
+  /**
+   * 真实访客在本机发帖成功 → 2 位演示访客先后同感、1 位收藏、1 位一级评论；其中尚未关注访客的一位再关注（DATA §34.5）。
+   * 每篇帖子最多安排一次，同一会话累计最多 DEMO_INTERACTION_POSTS_MAX 篇；演示数据隐藏（演示访客已清空）时什么都不做
+   */
+  function afterCreatePost(visitorId: string, post: PostView): void {
+    if (post.isDemo || isDemoVisitor(visitorId)) return
+    if (arrangedPostCount >= DEMO_INTERACTION_POSTS_MAX) return
+    const key = `post:${post.id}`
+    if (disposed || arranged.has(key)) return
+    // 只对本机内存里的帖子安排（站点模式的帖子不在本机 store）
+    if (!store.getPost(visitorId, post.id)) return
+    const pool = interactionPool()
+    if (pool.length === 0) return
+    arranged.add(key)
+    arrangedPostCount += 1
+    const at = (i: number): string => pool[i % pool.length]!
+    const likers = pool.length >= 2 ? [at(0), at(1)] : [at(0)]
+    const favoriter = at(2)
+    const commenter = at(3)
+    const likeDelays = likers.map(() => delayOf(DEMO_INTERACTION_DELAYS.likeMs)).sort((a, b) => a - b)
+    likers.forEach((likerId, i) => {
+      laterAt(likeDelays[i]!, () => {
+        store.setPostLike(likerId, post.id, true)
+      })
+    })
+    later(DEMO_INTERACTION_DELAYS.favoriteMs, () => {
+      store.setPostFavorite(favoriter, post.id, true)
+    })
+    const text = DEMO_COMMENT_PHRASES[pickIndex(DEMO_COMMENT_PHRASES.length)]
+    later(DEMO_INTERACTION_DELAYS.commentMs, () => {
+      if (text) store.createComment(commenter, { postId: post.id, text })
+    })
+    const actors = [...new Set([...likers, favoriter, commenter])]
+    later(DEMO_INTERACTION_DELAYS.followMs, () => {
+      // 帖子已删或已看不到就作罢：关注是因这篇帖子而来
+      if (!store.getPost(visitorId, post.id)) return
+      for (const actorId of actors) {
+        const relation = store.getSocialRelations(visitorId, [actorId])[actorId]
+        if (!relation || relation.isFollower) continue
+        try {
+          store.followUser(actorId, visitorId)
+          return
+        } catch {
+          // 这位关注不了（拉黑、已不在）就换下一位
+        }
+      }
+    })
+  }
+
+  /**
+   * 真实访客回复演示访客的评论，或在演示帖下发一级评论 → 被回复者 / 演示帖作者回复一次（DATA §34.5）；
+   * 每条一级评论串最多回一次
+   */
+  function afterCreateComment(visitorId: string, input: CreateCommentInput, comment: CommentView): void {
+    if (comment.isDemo || isDemoVisitor(visitorId)) return
+    let responderId: string
+    if (comment.parentId === null) {
+      const post = store.getPost(visitorId, comment.postId)
+      if (!post?.isDemo) return
+      responderId = post.author.id
+    } else {
+      const replyToId = typeof input?.replyToId === 'string' ? input.replyToId : null
+      if (replyToId === null) return
+      const context = store.getCommentContext(visitorId, replyToId)
+      if (!context) return
+      const target =
+        context.thread.comment.id === replyToId
+          ? context.thread.comment
+          : context.thread.replies.find((reply) => reply.id === replyToId)
+      if (!target?.author.isDemo) return
+      responderId = target.author.id
+    }
+    if (responderId === visitorId || !isDemoVisitor(responderId)) return
+    const speakerId = responderId
+    const threadId = comment.parentId ?? comment.id
+    const text = DEMO_REPLY_PHRASES[pickIndex(DEMO_REPLY_PHRASES.length)]
+    once(`reply:${threadId}`, DEMO_INTERACTION_DELAYS.replyMs, () => {
+      if (text) store.createComment(speakerId, { postId: comment.postId, text, replyToId: comment.id })
+    })
+  }
+
   /** 调用照常转发、结果原样返回；安排演示伙伴的过程出任何错都不影响访客的调用 */
   function after(hook: () => void): void {
     if (!disposed) quietly(hook)
@@ -258,14 +373,22 @@ export function withDemoPartner(
     listBuddies: (...a) => api.listBuddies(...a),
     removeBuddy: (...a) => api.removeBuddy(...a),
     searchPlaces: (...a) => api.searchPlaces(...a),
-    createPost: (...a) => api.createPost(...a),
+    async createPost(visitorId, input) {
+      const post = await api.createPost(visitorId, input)
+      after(() => afterCreatePost(visitorId, post))
+      return post
+    },
     listPosts: (...a) => api.listPosts(...a),
     getPost: (...a) => api.getPost(...a),
     deletePost: (...a) => api.deletePost(...a),
     setPostLike: (...a) => api.setPostLike(...a),
     setPostFavorite: (...a) => api.setPostFavorite(...a),
     listMarkedPosts: (...a) => api.listMarkedPosts(...a),
-    createComment: (...a) => api.createComment(...a),
+    async createComment(visitorId, input) {
+      const comment = await api.createComment(visitorId, input)
+      after(() => afterCreateComment(visitorId, input, comment))
+      return comment
+    },
     deleteComment: (...a) => api.deleteComment(...a),
     listComments: (...a) => api.listComments(...a),
     listReplies: (...a) => api.listReplies(...a),
@@ -289,6 +412,12 @@ export function withDemoPartner(
     listFollows: (...a) => api.listFollows(...a),
     getSocialCounts: (...a) => api.getSocialCounts(...a),
     getSocialRelations: (...a) => api.getSocialRelations(...a),
+    listNotifications: (...a) => api.listNotifications(...a),
+    getNotificationUnread: (...a) => api.getNotificationUnread(...a),
+    markNotificationsRead: (...a) => api.markNotificationsRead(...a),
+    getNotificationSettings: (...a) => api.getNotificationSettings(...a),
+    setNotificationSettings: (...a) => api.setNotificationSettings(...a),
+    getCommentContext: (...a) => api.getCommentContext(...a),
     disposeDemoPartner() {
       if (disposed) return
       cancelAll()

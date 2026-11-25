@@ -66,7 +66,7 @@ export function useJoinWatch(visitorId: string | null, { refreshMeetRooms, findM
           onClick: () => {
             // 房间一般在提示弹出前就已刷到；万一还没有，去「消息」页，那里会补拉
             const roomId = findRef.current(signal.id)
-            navigate(roomId ? meetPath(roomId) : '/messages')
+            navigate(roomId ? meetPath(roomId) : '/messages?tab=rooms')
           },
         },
       })

@@ -515,6 +515,14 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     async listFollows() { return { items: [], nextCursor: null, total: 0 } },
     async getSocialCounts() { return { followingCount: 0, followerCount: 0, mutualCount: 0 } },
     async getSocialRelations() { return {} },
+
+    // ---- 互动通知（DATA §34.4）：与 src/data/site.ts 对齐的空实现
+    async listNotifications() { return { items: [], nextCursor: null } },
+    async getNotificationUnread() { return { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0 } },
+    async markNotificationsRead() { return { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0 } },
+    async getNotificationSettings() { return { comments: false, reactions: false, follows: false, conversions: false } },
+    async setNotificationSettings() { return { comments: false, reactions: false, follows: false, conversions: false } },
+    async getCommentContext() { return null },
   }
 
   return {

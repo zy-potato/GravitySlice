@@ -2,10 +2,12 @@ import {
   ensureLocalViewer,
   exportLocalAccounts,
   exportLocalComments,
+  exportLocalNotifications,
   exportLocalPostConversions,
   exportLocalPostMarks,
   exportLocalSession,
   restoreLocalComments,
+  restoreLocalNotifications,
   restoreLocalPostConversions,
   restoreLocalPostMarks,
   restoreLocalPosts,
@@ -15,6 +17,7 @@ import {
 } from '@/data'
 import { getDataMode, resumeLocalDemoPartner } from '@/app/dataMode'
 import { bootstrapLocalAccounts, persistLocalFollows } from '@/app/shell/identity'
+import { emitLocalWrite } from '@/app/shell/localWrites'
 import { storage } from '@/app/storage'
 import { forgetImages, idbKeyOf, rememberImages, toStoredImage } from '@/app/plaza/localMedia'
 import { BY_VISITOR, IMAGES, POSTS, openPlazaDb, openPlazaDbStatus, runTx } from '@/app/plaza/plazaDb'
@@ -76,6 +79,7 @@ export async function commitLocalPost(
   post: PostView,
   media: readonly { key: string; blob: Blob }[],
 ): Promise<CommitResult> {
+  emitLocalWrite()
   rememberImages(media)
   const db = await openPlazaDb()
   if (!db) return 'unavailable'
@@ -227,6 +231,24 @@ const conversionsReady = new Set<string>()
 /** 同上，local / fallback 模式的本机会话（信号、回应、拉黑、搭子，DATA §31）：恢复生效之后才往本机写 */
 const sessionReady = new Set<string>()
 
+/** 本机互动通知（DATA §34.6）：每个收件人每次页面加载只恢复一次；恢复生效（收件人在本机 store 里）之后才往本机写 */
+const notificationsAttempted = new Set<string>()
+const notificationsReady = new Set<string>()
+/** 上一次写进本机的内容：没变就不再写（轮询每 15 秒一次，不必每次都写 localStorage） */
+const notificationsWritten = new Map<string, string>()
+
+/**
+ * 把本机保留的通知放回本机 store（DATA §34.4、§34.6）：在标记、评论、本机会话之后，关注在外壳引入时已恢复。
+ * 收件人此刻不在本机 store 里（还没建好）就先不算尝试过，下次落盘前再试。
+ */
+function restoreNotificationsFor(recipientId: string): void {
+  if (notificationsAttempted.has(recipientId)) return
+  const raw = storage.getNotifications(recipientId)
+  if (!restoreLocalNotifications(recipientId, raw)) return
+  notificationsAttempted.add(recipientId)
+  notificationsReady.add(recipientId)
+}
+
 /**
  * 顺序固定（DATA §25.2、§26.2、§27.2、§29.1、§31、code 审查 P-1）：先确保访客在本机 store 里（ensureLocalViewer：site 模式补本机访客，
  * local 模式什么都不做）→ 恢复帖子 → 恢复标记 → 恢复评论 → 恢复转换记录 → 恢复本机会话（仅 local / fallback）。
@@ -301,6 +323,11 @@ async function restore(visitorId: string): Promise<void> {
       sessionReady.add(visitorId)
     }
   }
+  // 互动通知最后恢复（DATA §34.6：在 follows / comments 之后）：当前访客与本机其他账号各一份，同机切换账号时互相产生的通知不丢
+  if (!isSite) {
+    restoreNotificationsFor(visitorId)
+    for (const acc of storage.getAccounts()) restoreNotificationsFor(acc.id)
+  }
   // 清孤儿图片与恢复结果无关，不等它（code 审查 S-3）：IndexedDB 打开卡住时恢复不必多等一次 3 秒超时。
   // 发帖写图片与帖子在同一个读写事务里，和这次清理按事务排队，不会误删新帖的图片
   void pruneOrphanImages().catch(() => undefined)
@@ -312,6 +339,7 @@ async function restore(visitorId: string): Promise<void> {
  * 存不下时 storage 静默失败，只是刷新后不保留。
  */
 export async function persistPostMarks(visitorId: string): Promise<void> {
+  emitLocalWrite()
   await restoreLocalPostsOnce(visitorId)
   if (!marksReady.has(visitorId)) return
   storage.setPostMarks(visitorId, exportLocalPostMarks(visitorId))
@@ -322,6 +350,7 @@ export async function persistPostMarks(visitorId: string): Promise<void> {
  * 同 persistPostMarks：先等恢复做完，恢复没成就不写；存不下时静默失败。
  */
 export async function persistComments(visitorId: string): Promise<void> {
+  emitLocalWrite()
   await restoreLocalPostsOnce(visitorId)
   if (!commentsReady.has(visitorId)) return
   storage.setComments(visitorId, exportLocalComments(visitorId))
@@ -332,6 +361,7 @@ export async function persistComments(visitorId: string): Promise<void> {
  * 刷新后「已促成 N 个信号」不丢。同 persistPostMarks：先等恢复做完，恢复没成就不写；存不下时静默失败。
  */
 export async function persistPostConversions(visitorId: string): Promise<void> {
+  emitLocalWrite()
   await restoreLocalPostsOnce(visitorId)
   if (!conversionsReady.has(visitorId)) return
   storage.setPostConversions(visitorId, exportLocalPostConversions(visitorId))
@@ -342,10 +372,44 @@ export async function persistPostConversions(visitorId: string): Promise<void> {
  * （只含 200m 网格坐标信号与 id，绝不含精确坐标）；site 模式空操作，不污染 localStorage。
  */
 export async function persistLocalSession(visitorId: string): Promise<void> {
+  emitLocalWrite()
   if (getDataMode() === 'site') return
   await restoreLocalPostsOnce(visitorId)
   if (!sessionReady.has(visitorId)) return
   storage.setLocalSession(visitorId, exportLocalSession(visitorId))
+}
+
+/**
+ * 互动通知落盘（DATA §34.6）：仅 local / fallback。当前访客与 gs.accounts 里本机其他账号各存一份
+ * （A 关注了同机的 B，B 的通知也要留住）。先等当前访客的恢复做完；恢复没成的收件人不写，免得空导出盖掉存着的通知。
+ * 内容没变就跳过；存不下时静默失败。
+ */
+export async function persistLocalNotifications(visitorId: string): Promise<void> {
+  if (getDataMode() === 'site') return
+  await restoreLocalPostsOnce(visitorId)
+  const ids = new Set<string>([visitorId])
+  for (const acc of storage.getAccounts()) ids.add(acc.id)
+  for (const id of ids) {
+    restoreNotificationsFor(id)
+    if (!notificationsReady.has(id)) continue
+    const state = exportLocalNotifications(id)
+    const serialized = JSON.stringify(state)
+    if (notificationsWritten.get(id) === serialized) continue
+    notificationsWritten.set(id, serialized)
+    storage.setNotifications(id, state)
+  }
+}
+
+let notificationsTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 去抖落盘（≤ 1s，DATA §34.6）：轮询结果变化、本机写操作、标记已读、改免打扰之后调 */
+export function scheduleNotificationsPersist(visitorId: string): void {
+  if (getDataMode() === 'site') return
+  if (notificationsTimer) clearTimeout(notificationsTimer)
+  notificationsTimer = setTimeout(() => {
+    notificationsTimer = null
+    void persistLocalNotifications(visitorId).catch(() => undefined)
+  }, 800)
 }
 
 const restoring = new Map<string, Promise<void>>()
@@ -405,9 +469,18 @@ export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId
   if (!isSite) {
     sessionReady.add(toVisitorId)
     storage.setLocalSession(toVisitorId, exportLocalSession(toVisitorId))
+    // 游客的通知已由数据层迁到账号名下（DATA §34.3）：账号那份整份落盘，游客的键随附表一起清掉
+    notificationsAttempted.add(toVisitorId)
+    notificationsReady.add(toVisitorId)
+    const notifications = exportLocalNotifications(toVisitorId)
+    notificationsWritten.set(toVisitorId, JSON.stringify(notifications))
+    storage.setNotifications(toVisitorId, notifications)
   }
 
   storage.clearVisitorArtifacts(fromVisitorId)
+  notificationsAttempted.delete(fromVisitorId)
+  notificationsReady.delete(fromVisitorId)
+  notificationsWritten.delete(fromVisitorId)
   marksReady.delete(fromVisitorId)
   commentsReady.delete(fromVisitorId)
   conversionsReady.delete(fromVisitorId)
@@ -421,6 +494,8 @@ export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId
  */
 export async function purgeDeletedVisitorLocalData(visitorId: string): Promise<void> {
   storage.clearVisitorArtifacts(visitorId)
+  notificationsReady.delete(visitorId)
+  notificationsWritten.delete(visitorId)
   marksReady.delete(visitorId)
   commentsReady.delete(visitorId)
   conversionsReady.delete(visitorId)

@@ -7,6 +7,8 @@ import { useShell } from '@/app/shell/ShellContext'
 import { RightRail } from '@/app/shell/RightRail'
 import { BrandLockup, BrandMark } from '@/components/BrandMark'
 import { LocalOnlyNote } from '@/components/LocalOnlyNote'
+import { UnreadBadge } from '@/components/UnreadBadge'
+import { formatUnread } from '@/components/unread'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
 interface NavItem {
@@ -16,20 +18,42 @@ interface NavItem {
   icon: LucideIcon | null
   /** 只在路径完全相同时算当前项；「广场」「我的」不是：帖子详情、我的同感与收藏也算在内 */
   end: boolean
+  /** 「消息」：显示互动通知未读徽标（DATA §34.6） */
+  unread?: boolean
 }
 
 const NAV: readonly NavItem[] = [
   { to: '/', label: '附近', icon: Radar, end: true },
   { to: '/plaza', label: '广场', icon: Images, end: false },
-  { to: '/messages', label: '消息', icon: MessageCircle, end: true },
+  { to: '/messages', label: '消息', icon: MessageCircle, end: true, unread: true },
   // 「我的同感」「我的收藏」（`/me/liked`、`/me/favorites`）也属于「我的」
   { to: '/me', label: '我的', icon: null, end: false },
 ]
 
-/** 导航图标位：普通项为 20px lucide 图标；「我的」为 20px 头像，选中时外圈 1.5px 主文字色描边（box-shadow，不占布局） */
-function NavIcon({ icon: Icon, active }: { icon: LucideIcon | null; active: boolean }) {
+/** 「消息」的未读数（DATA §34.6）：其余导航项为 0 */
+function useNavUnread(unread: boolean | undefined): number {
+  const { notificationUnread } = useShell()
+  return unread ? notificationUnread.total : 0
+}
+
+/** 读屏：链接名后接「，n 条未读」（徽标本身对读屏隐藏） */
+function UnreadSr({ count }: { count: number }) {
+  return count > 0 ? <span className="sr-only">，{formatUnread(count)} 条未读</span> : null
+}
+
+/**
+ * 导航图标位：普通项为 20px lucide 图标；「我的」为 20px 头像，选中时外圈 1.5px 主文字色描边（box-shadow，不占布局）。
+ * badge > 0：未读徽标叠在图标右上角（手机标签栏、平板图标栏；电脑左栏的徽标放在行尾，不叠）
+ */
+function NavIcon({ icon: Icon, active, badge = 0 }: { icon: LucideIcon | null; active: boolean; badge?: number }) {
   const { me } = useShell()
-  if (Icon) return <Icon size={20} strokeWidth={1.5} aria-hidden />
+  if (Icon)
+    return (
+      <span className="relative flex">
+        <Icon size={20} strokeWidth={1.5} aria-hidden />
+        <UnreadBadge count={badge} overlay className="absolute -top-2 left-3" testId="nav-unread-badge" />
+      </span>
+    )
   return (
     <span
       aria-hidden
@@ -48,20 +72,23 @@ interface RailLinkProps {
   end: boolean
   /** 接头房间里：房间属于「消息」分区，「消息」项算当前项（DESIGN §4） */
   inRoom: boolean
+  /** 「消息」：children 第二个参数拿到未读数 */
+  unread?: boolean
   className: (active: boolean) => string
-  children: (active: boolean) => ReactNode
+  children: (active: boolean, badge: number) => ReactNode
 }
 
 /**
  * 侧栏导航项（平板、电脑）。不用 NavLink：它只在路径完全匹配时给 aria-current，
  * 而房间页 `/meet/:id` 要把「消息」标为当前项。
  */
-function RailLink({ to, end, inRoom, className, children }: RailLinkProps) {
+function RailLink({ to, end, inRoom, unread, className, children }: RailLinkProps) {
   const matched = useMatch({ path: to, end }) !== null
   const active = matched || (inRoom && to === '/messages')
+  const badge = useNavUnread(unread)
   return (
     <Link to={to} aria-current={active ? 'page' : undefined} className={className(active)}>
-      {children(active)}
+      {children(active, badge)}
     </Link>
   )
 }
@@ -159,31 +186,39 @@ function MobileTabBar() {
         className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve))]"
       >
         <ul className="flex h-(--tabbar-h)">
-          {NAV.map(({ to, label, icon, end }) => (
+          {NAV.map(({ to, label, icon, end, unread }) => (
             <li key={to} className="flex-1">
-              <NavLink
-                to={to}
-                end={end}
-                className={({ isActive }) =>
-                  cx(
-                    'focus-ring flex h-full flex-col items-center justify-center gap-0.5 rounded-card text-xs',
-                    press,
-                    isActive ? 'font-medium text-text' : 'text-text-secondary',
-                  )
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <NavIcon icon={icon} active={isActive} />
-                    {label}
-                  </>
-                )}
-              </NavLink>
+              <MobileNavLink to={to} label={label} icon={icon} end={end} unread={unread} />
             </li>
           ))}
         </ul>
       </nav>
     </div>
+  )
+}
+
+function MobileNavLink({ to, label, icon, end, unread }: NavItem) {
+  const badge = useNavUnread(unread)
+  return (
+    <NavLink
+      to={to}
+      end={end}
+      className={({ isActive }) =>
+        cx(
+          'focus-ring flex h-full flex-col items-center justify-center gap-0.5 rounded-card text-xs',
+          press,
+          isActive ? 'font-medium text-text' : 'text-text-secondary',
+        )
+      }
+    >
+      {({ isActive }) => (
+        <>
+          <NavIcon icon={icon} active={isActive} badge={badge} />
+          {label}
+          <UnreadSr count={badge} />
+        </>
+      )}
+    </NavLink>
   )
 }
 
@@ -202,12 +237,13 @@ function TabletRail({ inRoom }: { inRoom: boolean }) {
       </Link>
       <nav aria-label="主导航" className="mt-6">
         <ul className="flex flex-col gap-1">
-          {NAV.map(({ to, label, icon, end }) => (
+          {NAV.map(({ to, label, icon, end, unread }) => (
             <li key={to}>
               <RailLink
                 to={to}
                 end={end}
                 inRoom={inRoom}
+                unread={unread}
                 className={(active) =>
                   cx(
                     'focus-ring flex w-16 flex-col items-center gap-1 rounded-card py-2 text-xs',
@@ -216,10 +252,11 @@ function TabletRail({ inRoom }: { inRoom: boolean }) {
                   )
                 }
               >
-                {(active) => (
+                {(active, badge) => (
                   <>
-                    <NavIcon icon={icon} active={active} />
+                    <NavIcon icon={icon} active={active} badge={badge} />
                     {label}
+                    <UnreadSr count={badge} />
                   </>
                 )}
               </RailLink>
@@ -260,12 +297,13 @@ function DesktopRail({ localOnly, inRoom }: { localOnly: boolean; inRoom: boolea
       </Link>
       <nav aria-label="主导航" className="mt-6">
         <ul className="flex flex-col gap-1">
-          {NAV.map(({ to, label, icon, end }) => (
+          {NAV.map(({ to, label, icon, end, unread }) => (
             <li key={to}>
               <RailLink
                 to={to}
                 end={end}
                 inRoom={inRoom}
+                unread={unread}
                 className={(active) =>
                   cx(
                     'focus-ring flex h-12 items-center gap-3 rounded-card px-3 text-base transition-[background-color,color] duration-press ease-soft active:bg-line-strong/75',
@@ -273,10 +311,12 @@ function DesktopRail({ localOnly, inRoom }: { localOnly: boolean; inRoom: boolea
                   )
                 }
               >
-                {(active) => (
+                {(active, badge) => (
                   <>
                     <NavIcon icon={icon} active={active} />
-                    {label}
+                    <span className="min-w-0 flex-1 truncate">{label}</span>
+                    <UnreadBadge count={badge} testId="nav-unread-badge" />
+                    <UnreadSr count={badge} />
                   </>
                 )}
               </RailLink>

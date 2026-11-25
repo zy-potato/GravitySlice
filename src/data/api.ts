@@ -63,5 +63,11 @@ export function createLocalApi(store: DataStore): DataApi {
     listFollows: async (...a) => store.listFollows(...a),
     getSocialCounts: async (...a) => store.getSocialCounts(...a),
     getSocialRelations: async (...a) => store.getSocialRelations(...a),
+    listNotifications: async (...a) => store.listNotifications(...a),
+    getNotificationUnread: async (...a) => store.getNotificationUnread(...a),
+    markNotificationsRead: async (...a) => store.markNotificationsRead(...a),
+    getNotificationSettings: async (...a) => store.getNotificationSettings(...a),
+    setNotificationSettings: async (...a) => store.setNotificationSettings(...a),
+    getCommentContext: async (...a) => store.getCommentContext(...a),
   }
 }

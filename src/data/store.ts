@@ -729,6 +729,128 @@ export interface SeedFollowInput {
   createdAt?: string
 }
 
+// ---- 互动通知与楼层直达（DATA §34.1）
+
+export const NOTIFICATIONS_PAGE_SIZE = 30
+export const NOTIFICATIONS_LIMIT_MAX = 100
+/** 聚合通知最多给出几个可见头像（最近在前） */
+export const NOTIFICATION_ACTORS_PREVIEW = 3
+/** 一条聚合通知内部最多记多少个 actorId（超出时最早的丢弃） */
+export const NOTIFICATION_ACTORS_MAX = 50
+/** 每个收件人最多保留多少条（超出按 updatedAt 最旧的丢弃） */
+export const STORED_NOTIFICATIONS_MAX = 500
+export const NOTIFICATION_RETENTION_DAYS = 90
+/** 摘要截断长度（帖子与评论摘要，按字符计、不切代理对与组合表情） */
+export const NOTIFICATION_EXCERPT_MAX = 40
+
+export type NotificationKind = 'follow' | 'like' | 'favorite' | 'comment' | 'reply' | 'conversion'
+export const NOTIFICATION_KINDS: readonly NotificationKind[] = ['follow', 'like', 'favorite', 'comment', 'reply', 'conversion']
+/** 列表筛选：comments = comment + reply；reactions = like + favorite；follows = follow；all = 全部（含 conversion） */
+export type NotificationFilter = 'all' | 'comments' | 'reactions' | 'follows'
+export const NOTIFICATION_FILTERS: readonly NotificationFilter[] = ['all', 'comments', 'reactions', 'follows']
+/** 免打扰分组：comments = comment + reply；reactions = like + favorite；follows；conversions */
+export type NotificationGroup = 'comments' | 'reactions' | 'follows' | 'conversions'
+export const NOTIFICATION_GROUPS: readonly NotificationGroup[] = ['comments', 'reactions', 'follows', 'conversions']
+/** 每类通知所属的免打扰分组 */
+export const NOTIFICATION_GROUP_OF: Readonly<Record<NotificationKind, NotificationGroup>> = Object.freeze({
+  follow: 'follows',
+  like: 'reactions',
+  favorite: 'reactions',
+  comment: 'comments',
+  reply: 'comments',
+  conversion: 'conversions',
+})
+
+export interface NotificationPostRef {
+  id: string
+  /** 标题优先，否则正文第一行；按 NOTIFICATION_EXCERPT_MAX 截断；纯媒体无字为 '' */
+  excerpt: string
+  slice: SliceKey | null
+  /** 首图或视频封面，供缩略图；纯文字帖为 null（界面用 TextCover） */
+  cover: PostImage | null
+  isDemo: boolean
+}
+
+export interface NotificationCommentRef {
+  id: string
+  /** 所属一级评论 id；一级评论本身为 null */
+  parentId: string | null
+  excerpt: string
+}
+
+export interface NotificationView {
+  id: string
+  kind: NotificationKind
+  /** 对收件人可见的发起人，最近在前，至多 NOTIFICATION_ACTORS_PREVIEW 个；conversion 恒为 [] */
+  actors: VisitorPublic[]
+  /** 对收件人可见的去重发起人总数；conversion 恒为 0 */
+  actorCount: number
+  /** follow 为 null；其余为相关帖子 */
+  post: NotificationPostRef | null
+  /** comment / reply：对方新发的那条评论（直达与快捷回复的目标）；其余 null */
+  comment: NotificationCommentRef | null
+  /** reply：被回复的我的那条评论；其余 null */
+  replyTarget: NotificationCommentRef | null
+  /** conversion：信号切片与读取时的状态；其余 null。不含距离、地点、坐标、信号 id */
+  signal: { slice: SliceKey; status: 'active' | 'ended' } | null
+  /** follow：收件人视角与 actors[0] 的关系（回关按钮用）；其余 null */
+  relation: SocialRelation | null
+  /** 任一发起人是演示访客，或帖子是演示帖 */
+  isDemo: boolean
+  read: boolean
+  /** 所属分组此刻处于免打扰（只影响未读计数，不影响是否出现在列表） */
+  muted: boolean
+  createdAt: string
+  /** 最近一次聚合进来的时间；排序键 */
+  updatedAt: string
+}
+
+export interface NotificationPage {
+  items: NotificationView[]
+  nextCursor: string | null
+}
+
+/** 未读数：只统计未读、未免打扰、此刻可见的通知；total = 四组之和 */
+export interface NotificationUnread {
+  total: number
+  comments: number
+  reactions: number
+  follows: number
+  conversions: number
+}
+
+/** true = 该分组免打扰。默认全 false */
+export type NotificationSettings = Record<NotificationGroup, boolean>
+
+/** 楼层直达：目标评论所在的整条一级评论串 */
+export interface CommentContext {
+  postId: string
+  /** 目标评论 id（可能是一级评论，也可能是回复） */
+  targetId: string
+  /** replies = 最早 COMMENT_REPLIES_PREVIEW 条回复；目标是回复且不在其中时按时间顺序插入（总数最多 PREVIEW + 1） */
+  thread: CommentThread
+}
+
+/** 本机持久化记录（`gs.notifications.<recipientId>`），不含任何坐标、凭证或文本快照 */
+export interface StoredNotification {
+  id: string
+  kind: NotificationKind
+  /** 最近在前，≤ NOTIFICATION_ACTORS_MAX；conversion 为转换者 id（只存不展示） */
+  actorIds: string[]
+  postId: string | null
+  commentId: string | null
+  replyTargetId: string | null
+  signalId: string | null
+  read: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface StoredNotificationState {
+  items: StoredNotification[]
+  settings: NotificationSettings
+}
+
 type CoordinateField =
   | 'lat'
   | 'lng'
@@ -782,7 +904,15 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof FollowItemView
     | keyof FollowPage
     | keyof FollowMutationResult
-    | keyof StoredFollowRecord,
+    | keyof StoredFollowRecord
+    | keyof NotificationView
+    | keyof NotificationPage
+    | keyof NotificationPostRef
+    | keyof NotificationCommentRef
+    | keyof NotificationUnread
+    | keyof CommentContext
+    | keyof StoredNotification
+    | keyof StoredNotificationState,
     CoordinateField
   > extends never
     ? true
@@ -815,7 +945,15 @@ export type ViewsContainNoRawCredentials = AssertTrue<
     | keyof FollowItemView
     | keyof FollowPage
     | keyof FollowMutationResult
-    | keyof StoredFollowRecord,
+    | keyof StoredFollowRecord
+    | keyof NotificationView
+    | keyof NotificationPage
+    | keyof NotificationPostRef
+    | keyof NotificationCommentRef
+    | keyof NotificationUnread
+    | keyof CommentContext
+    | keyof StoredNotification
+    | keyof StoredNotificationState,
     RawCredentialField
   > extends never
     ? true
@@ -1102,6 +1240,14 @@ export interface DataStore {
   getSocialCounts(viewerId: string, targetVisitorId?: string): SocialCounts
   getSocialRelations(viewerId: string, targetVisitorIds: string[]): Record<string, SocialRelation>
 
+  /** 互动通知与楼层直达（DATA §34.4）：通知只在既有写接口成功后内部产生，不新增写入 API */
+  listNotifications(viewerId: string, filter: NotificationFilter, options?: PageOptions): NotificationPage
+  getNotificationUnread(viewerId: string): NotificationUnread
+  markNotificationsRead(viewerId: string, filter: NotificationFilter): NotificationUnread
+  getNotificationSettings(viewerId: string): NotificationSettings
+  setNotificationSettings(viewerId: string, patch: Partial<NotificationSettings>): NotificationSettings
+  getCommentContext(viewerId: string, commentId: string): CommentContext | null
+
   /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
   seed(input: SeedInput): SeedResult
 }
@@ -1151,6 +1297,51 @@ export interface MemoryStoreAccounts {
 export interface MemoryStoreFollows {
   exportFollows(): StoredFollowRecord[]
   importFollows(records: StoredFollowRecord[]): number
+}
+
+/** 内存实现专属能力：本机互动通知的导出与导入（DATA §34.4）。入参由 restoreLocalNotifications 先校验 */
+export interface MemoryStoreNotifications {
+  /** 收件人现存通知（按 updatedAt 降序，≤ STORED_NOTIFICATIONS_MAX）与免打扰设置；访客不存在时为空与默认设置 */
+  exportNotifications(recipientId: string): StoredNotificationState
+  /** 同 id 已存在的跳过（幂等）；访客不存在或是演示访客时什么都不做；返回实际导入条数 */
+  importNotifications(recipientId: string, state: StoredNotificationState): number
+}
+
+/** 存储层的通知（DATA §34.1）：只存引用 id，不存文本快照；视图在读取时按收件人可见性现算 */
+interface NotificationRecord {
+  id: string
+  kind: NotificationKind
+  /** 最近在前，去重，≤ NOTIFICATION_ACTORS_MAX */
+  actorIds: string[]
+  postId: string | null
+  commentId: string | null
+  replyTargetId: string | null
+  signalId: string | null
+  read: boolean
+  createdAt: string
+  updatedAt: string
+  /** updatedAt 的毫秒，排序、游标与保留期用 */
+  updatedAtMs: number
+}
+
+const NOTIFICATION_FILTER_INVALID = '无效的通知类型'
+const NOTIFICATION_SETTINGS_INVALID = '免打扰设置不正确'
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** 筛选 → 包含的通知类型 */
+const NOTIFICATION_FILTER_KINDS: Readonly<Record<NotificationFilter, readonly NotificationKind[]>> = {
+  all: NOTIFICATION_KINDS,
+  comments: ['comment', 'reply'],
+  reactions: ['like', 'favorite'],
+  follows: ['follow'],
+}
+
+function defaultNotificationSettings(): NotificationSettings {
+  return { comments: false, reactions: false, follows: false, conversions: false }
+}
+
+function isNotificationFilter(value: unknown): value is NotificationFilter {
+  return typeof value === 'string' && (NOTIFICATION_FILTERS as readonly string[]).includes(value)
 }
 
 /** 存储层的评论；replyToId 是被回复的那条评论（一级或回复），视图里的 replyTo 读取时再推出 */
@@ -1795,7 +1986,8 @@ export function createMemoryStore(
   MemoryStorePostConversions &
   MemoryStoreSession &
   MemoryStoreAccounts &
-  MemoryStoreFollows {
+  MemoryStoreFollows &
+  MemoryStoreNotifications {
   const now = options.now ?? ((): number => Date.now())
   const iso = (): string => new Date(now()).toISOString()
 
@@ -1838,6 +2030,9 @@ export function createMemoryStore(
    */
   const conversions = new Map<string, PostConversion>()
   const conversionsByPost = new Map<string, Set<string>>()
+  /** 互动通知（DATA §34）：收件人 id → 通知 id → 记录；免打扰设置按收件人记，缺省全 false */
+  const notifications = new Map<string, Map<string, NotificationRecord>>()
+  const notificationSettings = new Map<string, NotificationSettings>()
 
   /** 账号与凭证索引（DATA §32）：只存单向哈希与脱敏串，绝不存明文手机号/邮箱/验证码 */
   const accounts = new Map<string, AccountState>()
@@ -1966,6 +2161,12 @@ export function createMemoryStore(
       if (record.followerId === targetId || record.followeeId === targetId) follows.delete(key)
     }
     followRateEvents.delete(targetId)
+    // 互动通知（DATA §34.3）：删除其作为收件人的全部通知与设置，并从他人通知的 actorIds 中移除
+    notifications.delete(targetId)
+    notificationSettings.delete(targetId)
+    dropNotificationActorEverywhere(targetId)
+    // conversion 按信号清：其信号已随账号删除（不按 actor 清，DATA §34.3）
+    dropNotificationsWhere((record) => record.signalId !== null && removedSignalIds.has(record.signalId))
     for (const [key, blk] of blocks) {
       if (blk.blockerId === targetId || blk.blockedId === targetId) blocks.delete(key)
     }
@@ -2467,6 +2668,9 @@ export function createMemoryStore(
       if (byReporter.size === 0) commentReports.delete(commentId)
     }
 
+    // 9.5 互动通知迁移（DATA §34.3）：拉黑已在第 1 步合并，读时可见性会再挡一次
+    mergeGuestNotifications(guestId, targetId)
+
     // 10. 年龄确认与资料兜底继承，删除游客空壳
     if (!targetVisitor.ageConfirmedAt && guestVisitor.ageConfirmedAt) {
       targetVisitor.ageConfirmedAt = guestVisitor.ageConfirmedAt
@@ -2718,17 +2922,18 @@ export function createMemoryStore(
     return post && canSeePost(post, viewerId) ? post.id : null
   }
 
-  /** 同感、收藏共用：on 为真时记下（已有则保留原时刻），为假时删掉 */
-  function setMark(marks: Map<string, Map<string, string>>, postId: string, visitorId: string, on: boolean): void {
+  /** 同感、收藏共用：on 为真时记下（已有则保留原时刻），为假时删掉；返回是否由未点变为已点（通知用） */
+  function setMark(marks: Map<string, Map<string, string>>, postId: string, visitorId: string, on: boolean): boolean {
     const byVisitor = marks.get(postId)
     if (on) {
-      if (byVisitor?.has(visitorId)) return
+      if (byVisitor?.has(visitorId)) return false
       if (byVisitor) byVisitor.set(visitorId, iso())
       else marks.set(postId, new Map([[visitorId, iso()]]))
-      return
+      return true
     }
     byVisitor?.delete(visitorId)
     if (byVisitor?.size === 0) marks.delete(postId)
+    return false
   }
 
   /** 某位访客的全部标记，按点的时刻降序（同刻按帖子 id） */
@@ -2791,6 +2996,8 @@ export function createMemoryStore(
     }
     // 转换记录一并删掉（DATA §27.1）：已发出的信号不动，其 sourcePostId 随即读成 null
     for (const signalId of [...(conversionsByPost.get(postId) ?? [])]) dropConversion(signalId)
+    // 该帖的全部通知（DATA §34.3）
+    dropNotificationsWhere((record) => record.postId === postId)
   }
 
   // ---- 评论（DATA §26.1）
@@ -2800,6 +3007,8 @@ export function createMemoryStore(
     comments.delete(commentId)
     commentReports.delete(commentId)
     commentHides.delete(commentId)
+    // 引用这条评论的通知（DATA §34.3）；删一级评论时调用方逐条删回复，回复引用的通知随之清掉
+    dropNotificationsForComment(commentId)
   }
 
   /**
@@ -2962,6 +3171,347 @@ export function createMemoryStore(
 
   function fallbackPublic(visitorId: string): VisitorPublic {
     return { id: visitorId, name: '未知访客', avatarSeed: visitorId, isDemo: false }
+  }
+
+  // ---- 互动通知（DATA §34）
+
+  /**
+   * 收件人能否收到 actorId 的通知（DATA §34.2 通用规则）：发起人 ≠ 收件人；收件人在内存且不是演示访客；
+   * 双方任一方向都没有拉黑。写入时不看免打扰（免打扰只影响未读）
+   */
+  function canNotify(recipientId: string, actorId: string): boolean {
+    if (!recipientId || !actorId || recipientId === actorId) return false
+    const recipient = visitors.get(recipientId)
+    if (!recipient || recipient.isDemo) return false
+    return !isBlocked(recipientId, actorId)
+  }
+
+  function compareNotificationRecord(a: NotificationRecord, b: NotificationRecord): number {
+    return b.updatedAtMs - a.updatedAtMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  }
+
+  /** 收件人维度的保留期与上限裁剪：先丢超过保留期的，再按 updatedAt 保留最新 STORED_NOTIFICATIONS_MAX 条 */
+  function trimNotifications(recipientId: string): void {
+    const box = notifications.get(recipientId)
+    if (!box) return
+    const cutoff = now() - NOTIFICATION_RETENTION_DAYS * DAY_MS
+    for (const [id, record] of box) {
+      if (record.updatedAtMs < cutoff) box.delete(id)
+    }
+    if (box.size > STORED_NOTIFICATIONS_MAX) {
+      const sorted = [...box.values()].sort(compareNotificationRecord)
+      for (const record of sorted.slice(STORED_NOTIFICATIONS_MAX)) box.delete(record.id)
+    }
+    if (box.size === 0) notifications.delete(recipientId)
+  }
+
+  /**
+   * 在写接口成功后写一条通知（DATA §34.2）。follow 同一人对同一收件人终生一次；like / favorite 同一人对同一帖同一动作终生一次，
+   * 该帖有未读的同种通知时把 actor 放到首位并刷新 updatedAt，否则新建；comment / reply / conversion 每次一条
+   */
+  function addNotification(
+    recipientId: string,
+    kind: NotificationKind,
+    actorId: string,
+    refs: { postId?: string; commentId?: string; replyTargetId?: string; signalId?: string } = {},
+  ): void {
+    if (!canNotify(recipientId, actorId)) return
+    const postId = refs.postId ?? null
+    let box = notifications.get(recipientId)
+    if (box && (kind === 'follow' || kind === 'like' || kind === 'favorite')) {
+      let unread: NotificationRecord | undefined
+      for (const record of box.values()) {
+        if (record.kind !== kind) continue
+        if (kind !== 'follow' && record.postId !== postId) continue
+        // 终生一次：现存同键通知里已有此人 → 不新建、不置未读、不刷新
+        if (record.actorIds.includes(actorId)) return
+        if (kind !== 'follow' && !record.read && !unread) unread = record
+      }
+      if (unread) {
+        const nowMs = now()
+        unread.actorIds = [actorId, ...unread.actorIds].slice(0, NOTIFICATION_ACTORS_MAX)
+        unread.updatedAtMs = nowMs
+        unread.updatedAt = new Date(nowMs).toISOString()
+        trimNotifications(recipientId)
+        return
+      }
+    }
+    const nowMs = now()
+    const at = new Date(nowMs).toISOString()
+    const record: NotificationRecord = {
+      id: newId(),
+      kind,
+      actorIds: [actorId],
+      postId,
+      commentId: refs.commentId ?? null,
+      replyTargetId: refs.replyTargetId ?? null,
+      signalId: refs.signalId ?? null,
+      read: false,
+      createdAt: at,
+      updatedAt: at,
+      updatedAtMs: nowMs,
+    }
+    if (!box) {
+      box = new Map()
+      notifications.set(recipientId, box)
+    }
+    box.set(record.id, record)
+    trimNotifications(recipientId)
+  }
+
+  /** 删除满足条件的通知（删帖、删评、prune 共用） */
+  function dropNotificationsWhere(match: (record: NotificationRecord) => boolean): void {
+    for (const [recipientId, box] of notifications) {
+      for (const [id, record] of box) {
+        if (match(record)) box.delete(id)
+      }
+      if (box.size === 0) notifications.delete(recipientId)
+    }
+  }
+
+  /** 从某位收件人的通知里移除 actorId：聚合通知去掉此人，移空则删整条（非聚合只有一位发起人，即直接删） */
+  function dropNotificationActor(recipientId: string, actorId: string): void {
+    const box = notifications.get(recipientId)
+    if (!box) return
+    for (const [id, record] of box) {
+      // conversion 不按 actor 清理（DATA §34.3）：拉黑、注销、prune 后通知照留，免得由消失反推出转换人
+      if (record.kind === 'conversion' || !record.actorIds.includes(actorId)) continue
+      record.actorIds = record.actorIds.filter((item) => item !== actorId)
+      if (record.actorIds.length === 0) box.delete(id)
+    }
+    if (box.size === 0) notifications.delete(recipientId)
+  }
+
+  /** 从所有人的通知里移除 actorId（注销永久清理、prune 用） */
+  function dropNotificationActorEverywhere(actorId: string): void {
+    for (const recipientId of [...notifications.keys()]) dropNotificationActor(recipientId, actorId)
+  }
+
+  /** 引用了这条评论（新评论或被回复的那条）的通知 */
+  function dropNotificationsForComment(commentId: string): void {
+    dropNotificationsWhere((record) => record.commentId === commentId || record.replyTargetId === commentId)
+  }
+
+  function settingsOf(recipientId: string): NotificationSettings {
+    const saved = notificationSettings.get(recipientId)
+    return saved ? { ...saved } : defaultNotificationSettings()
+  }
+
+  /** 列表、未读、已读共用的筛选校验 */
+  function requireNotificationFilter(filter: unknown): readonly NotificationKind[] {
+    if (!isNotificationFilter(filter)) throw new DataError(NOTIFICATION_FILTER_INVALID, 'invalid_input')
+    return NOTIFICATION_FILTER_KINDS[filter]
+  }
+
+  /**
+   * 读时可见性（DATA §34.3）：列表与未读同一口径。返回对收件人可见的发起人 id（最近在前）；条目此刻不可见时返回 null。
+   * actor 须在内存、不是收件人本人、与收件人无任一方向拉黑；帖子、评论、被回复的评论须对收件人可见；conversion 的信号须仍存在
+   */
+  function visibleNotificationActors(record: NotificationRecord, recipientId: string): string[] | null {
+    // conversion 不看 actor 可见性（DATA §34.3）：只看帖子对收件人可见、信号仍存在；视图本就不给出 actor
+    if (record.kind === 'conversion') {
+      const post = record.postId === null ? undefined : posts.get(record.postId)
+      if (!post || !canSeePost(post, recipientId)) return null
+      if (record.signalId === null || !signals.has(record.signalId)) return null
+      return []
+    }
+    const actorIds = record.actorIds.filter(
+      (id) => id !== recipientId && visitors.has(id) && !isBlocked(recipientId, id),
+    )
+    if (actorIds.length === 0) return null
+    if (record.kind !== 'follow') {
+      const post = record.postId === null ? undefined : posts.get(record.postId)
+      if (!post || !canSeePost(post, recipientId)) return null
+    }
+    for (const commentId of [record.commentId, record.replyTargetId]) {
+      if (commentId === null) continue
+      const comment = comments.get(commentId)
+      if (!comment || comment.postId !== record.postId || !canSeeComment(comment, recipientId)) return null
+    }
+    if (record.kind === 'comment' || record.kind === 'reply') {
+      if (record.commentId === null) return null
+      if (record.kind === 'reply' && record.replyTargetId === null) return null
+    }
+    return actorIds
+  }
+
+  /** 摘要：去看不见的字符、空白折成一个空格，按 NOTIFICATION_EXCERPT_MAX 截断（不切字素簇）；只剩表情组成字符时为 '' */
+  function notificationExcerpt(raw: string): string {
+    const line = raw.replace(STRIPPED_CHARS, '').replace(/\s+/g, ' ').trim()
+    if (bareText(line).trim() === '') return ''
+    return clipGraphemes(line, NOTIFICATION_EXCERPT_MAX).trim()
+  }
+
+  function notificationPostRef(post: Post): NotificationPostRef {
+    let source = post.title ?? ''
+    if (bareText(source).trim() === '') {
+      source = ''
+      for (const line of post.text.split(LINE_BREAK)) {
+        if (bareText(line).trim() !== '') {
+          source = line
+          break
+        }
+      }
+    }
+    const firstImage = post.images[0]
+    const cover: PostImage | null = firstImage
+      ? { ref: firstImage.ref, width: firstImage.width, height: firstImage.height }
+      : post.video
+        ? { ref: post.video.posterRef, width: post.video.width, height: post.video.height }
+        : null
+    return { id: post.id, excerpt: notificationExcerpt(source), slice: post.slice, cover, isDemo: post.isDemo }
+  }
+
+  function notificationCommentRef(commentId: string | null): NotificationCommentRef | null {
+    const comment = commentId === null ? undefined : comments.get(commentId)
+    if (!comment) return null
+    return { id: comment.id, parentId: comment.parentId, excerpt: notificationExcerpt(comment.text) }
+  }
+
+  // 前提：调用方已通过 visibleNotificationActors 拿到 actorIds（非 null），新增调用点不得绕过
+  function notificationView(
+    record: NotificationRecord,
+    recipientId: string,
+    actorIds: string[],
+    settings: NotificationSettings,
+  ): NotificationView {
+    const post = record.postId === null ? undefined : posts.get(record.postId)
+    const isConversion = record.kind === 'conversion'
+    const actors = isConversion
+      ? []
+      : actorIds.slice(0, NOTIFICATION_ACTORS_PREVIEW).map((id) => publicOf(visitors.get(id)!))
+    let signal: NotificationView['signal'] = null
+    if (isConversion && record.signalId !== null) {
+      const source = signals.get(record.signalId)
+      if (source) {
+        const ongoing = source.status === 'active' && Date.parse(source.expiresAt) > now()
+        signal = { slice: source.slice, status: ongoing ? 'active' : 'ended' }
+      }
+    }
+    const isDemo =
+      (post?.isDemo ?? false) || (!isConversion && actorIds.some((id) => visitors.get(id)?.isDemo === true))
+    return {
+      id: record.id,
+      kind: record.kind,
+      actors,
+      actorCount: isConversion ? 0 : actorIds.length,
+      post: record.kind === 'follow' || !post ? null : notificationPostRef(post),
+      comment: record.kind === 'comment' || record.kind === 'reply' ? notificationCommentRef(record.commentId) : null,
+      replyTarget: record.kind === 'reply' ? notificationCommentRef(record.replyTargetId) : null,
+      signal,
+      relation: record.kind === 'follow' && actorIds[0] ? computeSocialRelation(recipientId, actorIds[0]) : null,
+      isDemo,
+      read: record.read,
+      muted: settings[NOTIFICATION_GROUP_OF[record.kind]],
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    }
+  }
+
+  /** 未读数（DATA §34.4）：只数此刻可见、未读、未免打扰的；与 listNotifications 同一可见性口径 */
+  function computeNotificationUnread(recipientId: string): NotificationUnread {
+    const settings = settingsOf(recipientId)
+    const unread: NotificationUnread = { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0 }
+    for (const record of notifications.get(recipientId)?.values() ?? []) {
+      if (record.read) continue
+      const group = NOTIFICATION_GROUP_OF[record.kind]
+      if (settings[group]) continue
+      if (visibleNotificationActors(record, recipientId) === null) continue
+      unread[group] += 1
+      unread.total += 1
+    }
+    return unread
+  }
+
+  function notificationPageLimit(limit: unknown): number {
+    if (limit === undefined || limit === null) return NOTIFICATIONS_PAGE_SIZE
+    if (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 1) {
+      throw new DataError(COMMENT_PAGE_INVALID, 'invalid_input')
+    }
+    return Math.min(NOTIFICATIONS_LIMIT_MAX, Math.floor(limit))
+  }
+
+  /** 合并与导入去重用的「同键」：follow 按发起人；其余按类型与引用 */
+  function notificationKey(record: Pick<NotificationRecord, 'kind' | 'actorIds' | 'postId' | 'commentId' | 'replyTargetId' | 'signalId'>): string {
+    if (record.kind === 'follow') return `follow|${record.actorIds[0] ?? ''}`
+    return [record.kind, record.postId, record.commentId, record.replyTargetId, record.signalId].join('|')
+  }
+
+  /** 把 source 并入 target（同键）：actorIds 取并集（较新的一方在前），createdAt 取较早，updatedAt 取较晚，read 取与 */
+  function mergeNotificationInto(target: NotificationRecord, source: NotificationRecord): void {
+    const [newer, older] = source.updatedAtMs > target.updatedAtMs ? [source, target] : [target, source]
+    target.actorIds = [...new Set([...newer.actorIds, ...older.actorIds])].slice(0, NOTIFICATION_ACTORS_MAX)
+    if (Date.parse(source.createdAt) < Date.parse(target.createdAt)) target.createdAt = source.createdAt
+    if (source.updatedAtMs > target.updatedAtMs) {
+      target.updatedAt = source.updatedAt
+      target.updatedAtMs = source.updatedAtMs
+    }
+    target.read = target.read && source.read
+  }
+
+  /** 游客合并（DATA §34.3）：他人通知里的游客换成账号；游客收件箱迁到账号（同键去重）；发起人 = 收件人的丢弃 */
+  function mergeGuestNotifications(guestId: string, targetId: string): void {
+    const guestBox = notifications.get(guestId)
+    notifications.delete(guestId)
+    for (const [recipientId, box] of notifications) {
+      const followByActor = new Map<string, NotificationRecord>()
+      const ordered = [...box.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+      for (const record of ordered) {
+        // conversion 不参与按 actor 的合并清理（DATA §34.3）
+        if (record.kind === 'conversion') continue
+        if (record.actorIds.includes(guestId)) {
+          record.actorIds = [...new Set(record.actorIds.map((id) => (id === guestId ? targetId : id)))]
+        }
+        record.actorIds = record.actorIds.filter((id) => id !== recipientId)
+        if (record.actorIds.length === 0) {
+          box.delete(record.id)
+          continue
+        }
+        if (record.kind === 'follow') {
+          const actorId = record.actorIds[0]!
+          const earlier = followByActor.get(actorId)
+          if (earlier) {
+            mergeNotificationInto(earlier, record)
+            box.delete(record.id)
+          } else {
+            followByActor.set(actorId, record)
+          }
+        }
+      }
+      if (box.size === 0) notifications.delete(recipientId)
+    }
+    if (guestBox && visitors.get(targetId)?.isDemo !== true) {
+      let targetBox = notifications.get(targetId)
+      for (const record of guestBox.values()) {
+        if (record.kind !== 'conversion') {
+          record.actorIds = [...new Set(record.actorIds.map((id) => (id === guestId ? targetId : id)))].filter(
+            (id) => id !== targetId,
+          )
+          if (record.actorIds.length === 0) continue
+        }
+        const key = notificationKey(record)
+        let same: NotificationRecord | undefined
+        for (const existing of targetBox?.values() ?? []) {
+          if (notificationKey(existing) === key) {
+            same = existing
+            break
+          }
+        }
+        if (same) {
+          mergeNotificationInto(same, record)
+          continue
+        }
+        if (!targetBox) {
+          targetBox = new Map()
+          notifications.set(targetId, targetBox)
+        }
+        targetBox.set(record.id, record)
+      }
+      trimNotifications(targetId)
+    }
+    const guestSettings = notificationSettings.get(guestId)
+    notificationSettings.delete(guestId)
+    if (guestSettings && !notificationSettings.has(targetId)) notificationSettings.set(targetId, guestSettings)
   }
 
   function responseCountOf(signalId: string, initiatorId?: string): number {
@@ -3357,6 +3907,10 @@ export function createMemoryStore(
       // 演示信号的引用不计入（DATA §27.1）：EmitSignalInput.isDemo 是公开字段，与 seed 同口径只给非演示信号登记
       if (sourcePostId !== null && !signal.isDemo) {
         addConversion({ postId: sourcePostId, signalId: signal.id, visitorId, at: signal.createdAt })
+        // 转信号通知（DATA §34.2）：只记转换者 id（只存不展示），视图只给切片与状态
+        if (sourcePost && !visitor.isDemo) {
+          addNotification(sourcePost.authorId, 'conversion', visitorId, { postId: sourcePostId, signalId: signal.id })
+        }
       }
       return toView(signal)
     },
@@ -3619,6 +4173,9 @@ export function createMemoryStore(
       if (visitorId === targetVisitorId) throw new DataError('不能拉黑自己', 'forbidden')
       const key = `${visitorId}:${targetVisitorId}`
       const existing = blocks.get(key)
+      // 拉黑双向清理通知（DATA §34.3）：双方收件箱里对方作为发起人的部分移除
+      dropNotificationActor(visitorId, targetVisitorId)
+      dropNotificationActor(targetVisitorId, visitorId)
       if (existing) {
         dropBuddyPair(visitorId, targetVisitorId)
         dropFollowPair(visitorId, targetVisitorId)
@@ -3791,7 +4348,8 @@ export function createMemoryStore(
       requirePostVisitor(visitorId)
       if (typeof on !== 'boolean') throw new DataError(POST_INVALID, 'invalid_input')
       const post = requireVisiblePost(postId, visitorId)
-      setMark(postLikes, post.id, visitorId, on)
+      // 取消不动通知；终生一次由 addNotification 保证（DATA §34.2）
+      if (setMark(postLikes, post.id, visitorId, on)) addNotification(post.authorId, 'like', visitorId, { postId: post.id })
       return postView(post, visitorId)
     },
 
@@ -3799,7 +4357,9 @@ export function createMemoryStore(
       requirePostVisitor(visitorId)
       if (typeof on !== 'boolean') throw new DataError(POST_INVALID, 'invalid_input')
       const post = requireVisiblePost(postId, visitorId)
-      setMark(postFavorites, post.id, visitorId, on)
+      if (setMark(postFavorites, post.id, visitorId, on)) {
+        addNotification(post.authorId, 'favorite', visitorId, { postId: post.id })
+      }
       return postView(post, visitorId)
     },
 
@@ -3849,8 +4409,10 @@ export function createMemoryStore(
       const post = requireVisiblePost(postId, visitorId)
       let parentId: string | null = null
       let replyToId: string | null = null
+      let replyTargetAuthorId: string | null = null
       if (input.replyToId !== undefined && input.replyToId !== null) {
         const target = requireVisibleComment(input.replyToId, visitorId)
+        replyTargetAuthorId = target.authorId
         if (target.postId !== post.id) throw new DataError('评论不存在', 'not_found')
         // 只有两层：回复一级评论挂在它下面；回复某条回复挂在同一条一级评论下，并记下被回复的那条
         parentId = target.parentId ?? target.id
@@ -3875,11 +4437,22 @@ export function createMemoryStore(
         parentId,
         replyToId,
         text,
-        isDemo: false,
+        // 演示访客经标准接口发的评论带演示标记（DATA §34.5）
+        isDemo: visitors.get(visitorId)?.isDemo === true,
         createdAt: new Date(nowMs).toISOString(),
         createdAtMs: nowMs,
       }
       comments.set(comment.id, comment)
+      // 通知（DATA §34.2）：一级评论通知帖子作者；回复只通知被回复那条的作者（帖子作者不因他人之间的回复收到通知）
+      if (replyToId === null) {
+        addNotification(post.authorId, 'comment', visitorId, { postId: post.id, commentId: comment.id })
+      } else if (replyTargetAuthorId !== null) {
+        addNotification(replyTargetAuthorId, 'reply', visitorId, {
+          postId: post.id,
+          commentId: comment.id,
+          replyTargetId: replyToId,
+        })
+      }
       return commentView(comment, visitorId)
     },
 
@@ -5006,6 +5579,8 @@ export function createMemoryStore(
         })
         recent.push(nowMs)
         followRateEvents.set(viewerId, recent)
+        // 新建关注边才通知；同一人对同一收件人终生一次（DATA §34.2）
+        addNotification(targetVisitorId, 'follow', viewerId)
       }
       return {
         targetVisitorId,
@@ -5080,6 +5655,98 @@ export function createMemoryStore(
         result[rawId] = computeSocialRelation(viewerId, rawId)
       }
       return result
+    },
+
+    listNotifications(viewerId: string, filter: NotificationFilter, options: PageOptions = {}): NotificationPage {
+      requirePostVisitor(viewerId)
+      const kinds = requireNotificationFilter(filter)
+      const opts: PageOptions = typeof options === 'object' && options !== null ? options : {}
+      const cursor = decodeCursor(opts.cursor)
+      const limit = notificationPageLimit(opts.limit)
+      const settings = settingsOf(viewerId)
+      const entries: { record: NotificationRecord; actorIds: string[]; createdAtMs: number; id: string }[] = []
+      for (const record of notifications.get(viewerId)?.values() ?? []) {
+        if (!kinds.includes(record.kind)) continue
+        const actorIds = visibleNotificationActors(record, viewerId)
+        if (actorIds === null) continue
+        // 排序键是 updatedAt（DESC, id ASC），借评论分页的游标工具：createdAtMs 位放 updatedAtMs
+        entries.push({ record, actorIds, createdAtMs: record.updatedAtMs, id: record.id })
+      }
+      entries.sort(compareTopLevel)
+      const page = pageAfter(entries, cursor, limit, compareTopLevel)
+      return {
+        items: page.items.map((entry) => notificationView(entry.record, viewerId, entry.actorIds, settings)),
+        nextCursor: page.nextCursor,
+      }
+    },
+
+    getNotificationUnread(viewerId: string): NotificationUnread {
+      requirePostVisitor(viewerId)
+      return computeNotificationUnread(viewerId)
+    },
+
+    markNotificationsRead(viewerId: string, filter: NotificationFilter): NotificationUnread {
+      requirePostVisitor(viewerId)
+      const kinds = requireNotificationFilter(filter)
+      for (const record of notifications.get(viewerId)?.values() ?? []) {
+        if (record.read || !kinds.includes(record.kind)) continue
+        if (visibleNotificationActors(record, viewerId) === null) continue
+        record.read = true
+      }
+      return computeNotificationUnread(viewerId)
+    },
+
+    getNotificationSettings(viewerId: string): NotificationSettings {
+      requirePostVisitor(viewerId)
+      return settingsOf(viewerId)
+    },
+
+    setNotificationSettings(viewerId: string, patch: Partial<NotificationSettings>): NotificationSettings {
+      requirePostVisitor(viewerId)
+      if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
+        throw new DataError(NOTIFICATION_SETTINGS_INVALID, 'invalid_input')
+      }
+      const entries = Object.entries(patch as Record<string, unknown>)
+      for (const [key, value] of entries) {
+        if (!(NOTIFICATION_GROUPS as readonly string[]).includes(key) || typeof value !== 'boolean') {
+          throw new DataError(NOTIFICATION_SETTINGS_INVALID, 'invalid_input')
+        }
+      }
+      const next = settingsOf(viewerId)
+      for (const [key, value] of entries) next[key as NotificationGroup] = value as boolean
+      notificationSettings.set(viewerId, next)
+      return { ...next }
+    },
+
+    getCommentContext(viewerId: string, commentId: string): CommentContext | null {
+      requirePostVisitor(viewerId)
+      const target = typeof commentId === 'string' ? comments.get(commentId) : undefined
+      // 不存在与不可见（帖子不可见、拉黑、举报隐藏）不区分，一律 null，不泄露原因
+      if (!target || !canSeeComment(target, viewerId)) return null
+      const top = target.parentId === null ? target : comments.get(target.parentId)
+      if (!top || !canSeeComment(top, viewerId)) return null
+      // 回复口径与 listComments 一致：同帖、挂在这条一级评论下、对查看者可见
+      const replies: Comment[] = []
+      for (const comment of comments.values()) {
+        if (comment.parentId === top.id && comment.postId === top.postId && commentVisibleOnVisiblePost(comment, viewerId)) {
+          replies.push(comment)
+        }
+      }
+      replies.sort(compareReply)
+      const preview = replies.slice(0, COMMENT_REPLIES_PREVIEW)
+      if (target.parentId !== null && !preview.some((reply) => reply.id === target.id)) {
+        preview.push(target)
+        preview.sort(compareReply)
+      }
+      return {
+        postId: top.postId,
+        targetId: target.id,
+        thread: {
+          comment: commentView(top, viewerId),
+          replies: preview.map((reply) => commentView(reply, viewerId)),
+          replyCount: replies.length,
+        },
+      }
     },
 
     exportAccounts(): StoredAccountRecord[] {
@@ -5376,6 +6043,85 @@ export function createMemoryStore(
       return imported
     },
 
+    exportNotifications(recipientId: string): StoredNotificationState {
+      settleOverdueDeletions()
+      if (typeof recipientId !== 'string' || !visitors.has(recipientId)) {
+        return { items: [], settings: defaultNotificationSettings() }
+      }
+      trimNotifications(recipientId)
+      const items = [...(notifications.get(recipientId)?.values() ?? [])]
+        .sort(compareNotificationRecord)
+        .slice(0, STORED_NOTIFICATIONS_MAX)
+        .map(
+          (record): StoredNotification => ({
+            id: record.id,
+            kind: record.kind,
+            actorIds: [...record.actorIds],
+            postId: record.postId,
+            commentId: record.commentId,
+            replyTargetId: record.replyTargetId,
+            signalId: record.signalId,
+            read: record.read,
+            createdAt: record.createdAt,
+            updatedAt: record.updatedAt,
+          }),
+        )
+      return { items, settings: settingsOf(recipientId) }
+    },
+
+    importNotifications(recipientId: string, state: StoredNotificationState): number {
+      settleOverdueDeletions()
+      const recipient = typeof recipientId === 'string' ? visitors.get(recipientId) : undefined
+      if (!recipient || recipient.isDemo || typeof state !== 'object' || state === null) return 0
+      if (typeof state.settings === 'object' && state.settings !== null) {
+        const next = settingsOf(recipientId)
+        for (const group of NOTIFICATION_GROUPS) {
+          const value = (state.settings as Record<string, unknown>)[group]
+          if (typeof value === 'boolean') next[group] = value
+        }
+        notificationSettings.set(recipientId, next)
+      }
+      if (!Array.isArray(state.items)) return 0
+      let box = notifications.get(recipientId)
+      const keys = new Set<string>()
+      for (const record of box?.values() ?? []) keys.add(notificationKey(record))
+      let imported = 0
+      for (const raw of state.items.slice(0, STORED_NOTIFICATIONS_MAX)) {
+        if (typeof raw !== 'object' || raw === null) continue
+        if (box?.has(raw.id)) continue
+        if (!(NOTIFICATION_KINDS as readonly string[]).includes(raw.kind) || !Array.isArray(raw.actorIds)) continue
+        const actorIds = [...new Set(raw.actorIds)].filter((id) => typeof id === 'string' && id !== recipientId)
+        if (actorIds.length === 0) continue
+        const updatedAtMs = Date.parse(raw.updatedAt)
+        if (Number.isNaN(updatedAtMs) || Number.isNaN(Date.parse(raw.createdAt))) continue
+        const record: NotificationRecord = {
+          id: raw.id,
+          kind: raw.kind,
+          actorIds: actorIds.slice(0, NOTIFICATION_ACTORS_MAX),
+          postId: raw.postId,
+          commentId: raw.commentId,
+          replyTargetId: raw.replyTargetId,
+          signalId: raw.signalId,
+          read: raw.read === true,
+          createdAt: raw.createdAt,
+          updatedAt: raw.updatedAt,
+          updatedAtMs,
+        }
+        // follow 终生一次：同一发起人已有通知时不再导入（其余类型按 id 幂等）
+        const key = notificationKey(record)
+        if (record.kind === 'follow' && keys.has(key)) continue
+        keys.add(key)
+        if (!box) {
+          box = new Map()
+          notifications.set(recipientId, box)
+        }
+        box.set(record.id, record)
+        imported += 1
+      }
+      trimNotifications(recipientId)
+      return imported
+    },
+
     prune(input: { signalIds?: string[]; visitorIds?: string[]; postIds?: string[] }): void {
       const postIds = new Set(input.postIds ?? [])
       const signalIds = new Set(input.signalIds ?? [])
@@ -5462,6 +6208,20 @@ export function createMemoryStore(
           dropConversion(record.signalId)
         }
       }
+      // 互动通知（DATA §34.3）：被移除访客的收件箱与设置删掉；他们作为发起人的部分移除（移空删整条）；
+      // 被清掉的帖子、评论、信号相关的通知一并删除
+      for (const id of visitorIds) {
+        notifications.delete(id)
+        notificationSettings.delete(id)
+        dropNotificationActorEverywhere(id)
+      }
+      dropNotificationsWhere(
+        (record) =>
+          (record.postId !== null && postIds.has(record.postId)) ||
+          (record.commentId !== null && removedComments.has(record.commentId)) ||
+          (record.replyTargetId !== null && removedComments.has(record.replyTargetId)) ||
+          (record.signalId !== null && signalIds.has(record.signalId)),
+      )
       for (const id of visitorIds) {
         purgeAccountRecordOnly(id)
         visitors.delete(id)

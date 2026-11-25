@@ -608,6 +608,13 @@ const DEMO_AUTHOR_BIOS: readonly string[] = [
 /** 每个 store 当前的演示帖登记；换城市先清旧的，同城重复调用不重建 */
 const registry = new WeakMap<DemoStore, DemoPostsResult>()
 
+/**
+ * 当前城市演示帖的作者与评论者 id（DATA §34.5 演示互动的人选）；还没生成或已清掉（演示隐藏）时为空数组
+ */
+export function demoPostVisitorIds(store: DemoStore = defaultStore): string[] {
+  return [...(registry.get(store)?.visitorIds ?? [])]
+}
+
 /** 只删本模块生成的演示帖与它们的演示作者；真实数据一律不动 */
 export function clearDemoPosts(store: DemoStore = defaultStore): void {
   const entry = registry.get(store)

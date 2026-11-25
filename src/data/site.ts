@@ -14,6 +14,7 @@ import {
   type AccountView,
   type BuddyState,
   type BuddyView,
+  type CommentContext,
   type CommentPage,
   type CommentThread,
   type CommentView,
@@ -25,6 +26,9 @@ import {
   type MeetRoomSnapshot,
   type MeetRoomView,
   type NearbySignal,
+  type NotificationPage,
+  type NotificationSettings,
+  type NotificationUnread,
   type PageOptions,
   type PlaceHit,
   type PostImage,
@@ -983,6 +987,31 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
 
     async getSocialRelations() {
       return {}
+    },
+
+    // ---- 互动通知（DATA §34.4）：站点模式不提供真实通知，只做空实现；设置不持久化，恒为默认
+    async listNotifications(): Promise<NotificationPage> {
+      return { items: [], nextCursor: null }
+    },
+
+    async getNotificationUnread(): Promise<NotificationUnread> {
+      return { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0 }
+    },
+
+    async markNotificationsRead(): Promise<NotificationUnread> {
+      return { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0 }
+    },
+
+    async getNotificationSettings(): Promise<NotificationSettings> {
+      return { comments: false, reactions: false, follows: false, conversions: false }
+    },
+
+    async setNotificationSettings(): Promise<NotificationSettings> {
+      return { comments: false, reactions: false, follows: false, conversions: false }
+    },
+
+    async getCommentContext(): Promise<CommentContext | null> {
+      return null
     },
   }
   return api

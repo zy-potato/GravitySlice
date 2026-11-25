@@ -1,0 +1,464 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Bell, CloudOff, Heart, MessageSquare, UserPlus, type LucideIcon } from 'lucide-react'
+import { toast } from 'sonner'
+import { clsx as cx } from 'clsx'
+import {
+  DataError,
+  NOTIFICATION_FILTERS,
+  data,
+  type NotificationFilter,
+  type NotificationPage,
+  type NotificationView,
+  type SocialRelation,
+} from '@/data'
+import { NotificationRow } from '@/app/messages/NotificationRow'
+import { invalidateFollowingCache } from '@/app/plaza/plazaSession'
+import { persistLocalFollows } from '@/app/shell/identity'
+import { useShell } from '@/app/shell/ShellContext'
+import { prepareNotificationReads, unreadOf } from '@/app/shell/useNotificationUnread'
+import { Button } from '@/components/Button'
+import { EmptyState } from '@/components/EmptyState'
+import { UnreadBadge } from '@/components/UnreadBadge'
+import { formatUnread } from '@/components/unread'
+
+const FILTER_LABEL: Record<NotificationFilter, string> = {
+  all: '全部',
+  comments: '评论与回复',
+  reactions: '同感与收藏',
+  follows: '新增关注',
+}
+
+const EMPTY: Record<NotificationFilter, { icon: LucideIcon; title: string; description: string }> = {
+  all: {
+    icon: Bell,
+    title: '还没有新动静',
+    description: '有人关注你、同感或收藏你的帖子、评论或回复你，都会出现在这里。',
+  },
+  comments: {
+    icon: MessageSquare,
+    title: '还没有评论和回复',
+    description: '别人评论你的帖子、回复你的评论时，会出现在这里，可以直接回一句。',
+  },
+  reactions: {
+    icon: Heart,
+    title: '还没有同感和收藏',
+    description: '有人同感或收藏你的帖子，会在这里告诉你。',
+  },
+  follows: {
+    icon: UserPlus,
+    title: '还没有人关注你',
+    description: '在广场发帖、在评论里聊上几句，喜欢的人会来关注你。',
+  },
+}
+
+function reasonOf(error: unknown, fallback: string): string {
+  return error instanceof DataError ? error.reason : fallback
+}
+
+type ListState =
+  | { status: 'loading' }
+  | { status: 'ready'; items: NotificationView[]; nextCursor: string | null }
+  /** 首次就失败：items 为空；刷新失败：保留旧列表 */
+  | { status: 'error'; items: NotificationView[]; nextCursor: string | null; reason: string }
+
+function itemsOf(state: ListState): NotificationView[] {
+  return state.status === 'loading' ? [] : state.items
+}
+
+/** 新的第一页 + 之前已经翻到的（去重）：聚合通知更新时间后排到前面 */
+function mergeFirstPage(fresh: NotificationView[], prev: NotificationView[]): NotificationView[] {
+  const ids = new Set(fresh.map((item) => item.id))
+  return [...fresh, ...prev.filter((item) => !ids.has(item.id))]
+}
+
+const tabId = (filter: NotificationFilter) => `notification-filter-${filter}`
+const PANEL_ID = 'notification-list-panel'
+
+/**
+ * 「互动通知」（DATA §34.7）：四个筛选（tablist，带未读数）+ 列表。
+ * 进入某个筛选：先取第一页（行上的「新」以取到时的已读状态为准，这次访问内不消失）→ 再 markNotificationsRead(该筛选)，
+ * 外壳红点立刻跟着清；离开不回滚。停在这页时外壳轮询发现该筛选又有未读，就补拉第一页并再次标记已读。
+ * 状态：加载 = 同结构骨架；空 = 按筛选的 EmptyState；首次失败 = 空态 +「重试」；刷新失败保留列表，下方一行原因 +「重试」。
+ */
+export function NotificationsPanel({
+  filter,
+  onFilterChange,
+}: {
+  filter: NotificationFilter
+  onFilterChange: (filter: NotificationFilter) => void
+}) {
+  const {
+    visitorId,
+    location,
+    notificationUnread,
+    applyNotificationUnread,
+    notifySocialChanged,
+    socialTick,
+    blockTick,
+  } = useShell()
+  const originPoint = location.origin?.point ?? null
+  const navigate = useNavigate()
+  const [list, setList] = useState<ListState>({ status: 'loading' })
+  const [moreState, setMoreState] = useState<{ status: 'idle' | 'loading' | 'error'; reason?: string }>({
+    status: 'idle',
+  })
+  /** 这次访问里取到时还是未读的通知：一直标着「新」，直到离开这页 */
+  const [freshIds, setFreshIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [retrying, setRetrying] = useState(false)
+  /** 这次访问里行内回复过的通知 */
+  const [repliedIds, setRepliedIds] = useState<ReadonlySet<string>>(() => new Set())
+  const markReplied = useCallback((itemId: string) => {
+    setRepliedIds((prev) => new Set(prev).add(itemId))
+  }, [])
+  const seq = useRef(0)
+
+  // 换筛选：渲染期清掉上一个筛选的列表（不在 effect 里 setState）
+  const [owner, setOwner] = useState(filter)
+  if (owner !== filter) {
+    setOwner(filter)
+    setList({ status: 'loading' })
+    setMoreState({ status: 'idle' })
+  }
+
+  type Loaded =
+    | { ticket: number; mode: 'replace' | 'merge'; ok: true; page: NotificationPage }
+    | { ticket: number; mode: 'replace' | 'merge'; ok: false; reason: string }
+
+  /** 取第一页（不碰状态）：结果交给 settle；请求带序号，只认最新一次 */
+  const fetchFirst = useCallback(
+    async (mode: 'replace' | 'merge'): Promise<Loaded> => {
+      const ticket = ++seq.current
+      try {
+        await prepareNotificationReads(visitorId, originPoint)
+        return { ticket, mode, ok: true, page: await data.listNotifications(visitorId, filter) }
+      } catch (error) {
+        return { ticket, mode, ok: false, reason: reasonOf(error, '网络开小差了，请稍后重试') }
+      }
+    },
+    [visitorId, filter, originPoint],
+  )
+
+  const settle = useCallback(
+    (result: Loaded) => {
+      if (result.ticket !== seq.current) return
+      if (!result.ok) {
+        setList((prev) => ({
+          status: 'error',
+          items: itemsOf(prev),
+          nextCursor: prev.status === 'loading' ? null : prev.nextCursor,
+          reason: result.reason,
+        }))
+        return
+      }
+      const { page, mode } = result
+      setFreshIds((prev) => {
+        const unread = page.items.filter((item) => !item.read && !prev.has(item.id))
+        if (unread.length === 0) return prev
+        const next = new Set(prev)
+        for (const item of unread) next.add(item.id)
+        return next
+      })
+      setList((prev) =>
+        mode === 'merge' && prev.status !== 'loading'
+          ? { status: 'ready', items: mergeFirstPage(page.items, prev.items), nextCursor: prev.nextCursor }
+          : { status: 'ready', items: page.items, nextCursor: page.nextCursor },
+      )
+      // 进入即标记已读（DATA §34.7）：返回最新未读数，外壳红点与筛选计数同步。失败不提示，下次进来再标
+      data.markNotificationsRead(visitorId, filter).then(applyNotificationUnread, () => undefined)
+    },
+    [visitorId, filter, applyNotificationUnread],
+  )
+
+  const load = useCallback((mode: 'replace' | 'merge') => fetchFirst(mode).then(settle), [fetchFirst, settle])
+
+  // 进入、换筛选、拉黑之后（可见发起人会变）重取第一页
+  useEffect(() => {
+    void fetchFirst('replace').then(settle)
+  }, [fetchFirst, settle, blockTick])
+
+  useEffect(
+    () => () => {
+      seq.current += 1
+    },
+    [],
+  )
+
+  // 停在这页时又来了这个筛选下的新通知：补拉第一页、再标记已读。只看未读数变化，列表状态从 ref 读
+  const pending = unreadOf(notificationUnread, filter)
+  const latest = useRef({ load, ready: false })
+  useLayoutEffect(() => {
+    latest.current = { load, ready: list.status === 'ready' }
+  })
+  useEffect(() => {
+    if (pending > 0 && latest.current.ready) void latest.current.load('merge')
+  }, [pending])
+
+  // 别处关注 / 取关之后：行上的回关按钮跟着变（合并第一页即可，不清列表）
+  const lastSocial = useRef(socialTick)
+  useEffect(() => {
+    if (lastSocial.current === socialTick) return
+    lastSocial.current = socialTick
+    void load('merge')
+  }, [socialTick, load])
+
+  async function retry() {
+    if (retrying) return
+    setRetrying(true)
+    await load(list.status === 'error' && list.items.length > 0 ? 'merge' : 'replace')
+    setRetrying(false)
+  }
+
+  async function loadMore() {
+    if (list.status === 'loading' || !list.nextCursor || moreState.status === 'loading') return
+    const cursor = list.nextCursor
+    const ticket = seq.current
+    setMoreState({ status: 'loading' })
+    try {
+      const page = await data.listNotifications(visitorId, filter, { cursor })
+      if (ticket !== seq.current) return
+      setList((prev) => {
+        if (prev.status === 'loading') return prev
+        const ids = new Set(prev.items.map((item) => item.id))
+        return {
+          status: 'ready',
+          items: [...prev.items, ...page.items.filter((item) => !ids.has(item.id))],
+          nextCursor: page.nextCursor,
+        }
+      })
+      setMoreState({ status: 'idle' })
+    } catch (error) {
+      if (ticket !== seq.current) return
+      setMoreState({ status: 'error', reason: reasonOf(error, '网络开小差了，请稍后重试') })
+    }
+  }
+
+  const setRelation = useCallback((itemId: string, relation: SocialRelation) => {
+    setList((prev) =>
+      prev.status === 'loading'
+        ? prev
+        : { ...prev, items: prev.items.map((item) => (item.id === itemId ? { ...item, relation } : item)) },
+    )
+  }, [])
+
+  const follow = useCallback(
+    async (item: NotificationView): Promise<SocialRelation | null> => {
+      const actor = item.actors[0]
+      if (!actor) return null
+      try {
+        const result = await data.followUser(visitorId, actor.id)
+        persistLocalFollows()
+        invalidateFollowingCache()
+        // 先就地更新这一行，再通知全站（socialTick 会触发一次合并刷新）
+        lastSocial.current += 1
+        notifySocialChanged()
+        return result.relation
+      } catch (error) {
+        toast.error(reasonOf(error, '没关注上，请稍后重试'), { id: 'notification-follow' })
+        return null
+      }
+    },
+    [visitorId, notifySocialChanged],
+  )
+
+  const items = itemsOf(list)
+  let body
+  if (list.status === 'loading' || (retrying && items.length === 0)) {
+    body = <NotificationsSkeleton />
+  } else if (items.length === 0) {
+    if (list.status === 'error') {
+      body = (
+        <div className="rounded-card bg-surface" data-testid="notifications-error">
+          <EmptyState
+            icon={CloudOff}
+            title="通知没加载出来"
+            description={list.reason}
+            action={
+              <Button variant="secondary" className="px-6" onClick={() => void retry()}>
+                重试
+              </Button>
+            }
+          />
+        </div>
+      )
+    } else {
+      const empty = EMPTY[filter]
+      body = (
+        <div className="rounded-card bg-surface" data-testid="notifications-empty" data-filter={filter}>
+          <EmptyState
+            icon={empty.icon}
+            title={empty.title}
+            description={empty.description}
+            titleClassName="break-keep"
+            action={
+              <Button variant="secondary" className="px-6" onClick={() => navigate('/plaza')}>
+                去广场发一篇
+              </Button>
+            }
+          />
+        </div>
+      )
+    }
+  } else {
+    body = (
+      <>
+        <ul
+          aria-labelledby={tabId(filter)}
+          data-testid="notification-list"
+          className="divide-y divide-line overflow-hidden rounded-card bg-surface"
+        >
+          {items.map((item) => (
+            <NotificationRow
+              key={item.id}
+              item={item}
+              visitorId={visitorId}
+              fresh={freshIds.has(item.id)}
+              onRelation={setRelation}
+              onFollow={follow}
+              replied={repliedIds.has(item.id)}
+              onReplied={markReplied}
+            />
+          ))}
+        </ul>
+        {list.status === 'error' ? (
+          <div className="mt-2 flex min-h-11 items-center justify-between gap-3 px-4">
+            <p role="alert" className="min-w-0 text-xs text-text-secondary text-pretty">
+              没刷新出来：{list.reason}
+            </p>
+            <Button
+              variant="text"
+              className="-mr-4"
+              aria-disabled={retrying || undefined}
+              aria-busy={retrying || undefined}
+              onClick={() => void retry()}
+            >
+              {retrying ? '正在重试…' : '重试'}
+            </Button>
+          </div>
+        ) : null}
+        {list.nextCursor ? (
+          <div className="pt-3">
+            {moreState.status === 'error' ? (
+              <p className="mb-2 text-center text-xs text-text-secondary text-pretty" data-testid="notifications-more-error">
+                更多通知没加载出来：{moreState.reason}
+              </p>
+            ) : null}
+            <Button
+              variant="secondary"
+              className="w-full aria-disabled:cursor-default aria-disabled:active:scale-100"
+              data-testid="notifications-more"
+              aria-busy={moreState.status === 'loading' || undefined}
+              aria-disabled={moreState.status === 'loading' || undefined}
+              onClick={() => void loadMore()}
+            >
+              {moreState.status === 'loading' ? '正在加载…' : moreState.status === 'error' ? '重试' : '加载更多'}
+            </Button>
+          </div>
+        ) : (
+          <p className="py-4 text-center text-xs text-text-secondary" data-testid="notifications-end">
+            最近 90 天的通知都在这里了
+          </p>
+        )}
+      </>
+    )
+  }
+
+  return (
+    <div data-testid="notifications-panel">
+      <FilterTabs value={filter} onChange={onFilterChange} />
+      <div id={PANEL_ID} role="tabpanel" aria-labelledby={tabId(filter)} className="pt-3" aria-busy={list.status === 'loading'}>
+        {body}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * 四个筛选（WAI-ARIA tablist，DATA §34.7）：下划线式，按字宽分配（「评论与回复」比「全部」宽），每项 44 高；
+ * 有未读时标签后跟一个中性徽标。←/→/Home/End 切换并聚焦，只有当前项在 Tab 序列里。
+ */
+function FilterTabs({ value, onChange }: { value: NotificationFilter; onChange: (filter: NotificationFilter) => void }) {
+  const { notificationUnread } = useShell()
+  const refs = useRef(new Map<NotificationFilter, HTMLButtonElement>())
+  const index = Math.max(0, NOTIFICATION_FILTERS.indexOf(value))
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const last = NOTIFICATION_FILTERS.length - 1
+    let next = -1
+    if (event.key === 'ArrowRight') next = index === last ? 0 : index + 1
+    else if (event.key === 'ArrowLeft') next = index === 0 ? last : index - 1
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = last
+    const target = NOTIFICATION_FILTERS[next]
+    if (!target) return
+    event.preventDefault()
+    onChange(target)
+    refs.current.get(target)?.focus()
+  }
+
+  return (
+    <div
+      role="tablist"
+      aria-label="通知类型"
+      data-testid="notification-filters"
+      onKeyDown={onKeyDown}
+      className="-mx-4 flex overflow-x-auto border-b border-line px-2 [-ms-overflow-style:none] [scrollbar-width:none] md:mx-0 md:px-0 [&::-webkit-scrollbar]:hidden"
+    >
+      {NOTIFICATION_FILTERS.map((filter) => {
+        const active = filter === value
+        // 当前筛选进入即已读，不再显示自己的数
+        const count = active ? 0 : unreadOf(notificationUnread, filter)
+        return (
+          <button
+            key={filter}
+            ref={(node) => {
+              if (node) refs.current.set(filter, node)
+              else refs.current.delete(filter)
+            }}
+            id={tabId(filter)}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            aria-controls={PANEL_ID}
+            tabIndex={active ? 0 : -1}
+            data-testid={`notification-filter-${filter}`}
+            onClick={() => onChange(filter)}
+            className={cx(
+              'focus-ring relative flex h-11 flex-auto shrink-0 cursor-pointer items-center justify-center gap-1 rounded-card px-2 text-sm whitespace-nowrap',
+              'transition-colors duration-micro',
+              active ? 'font-medium text-text' : 'text-text-secondary hover:text-text',
+            )}
+          >
+            {FILTER_LABEL[filter]}
+            <UnreadBadge count={count} testId={`notification-filter-${filter}-unread`} />
+            {count > 0 ? <span className="sr-only">，{formatUnread(count)} 条未读</span> : null}
+            {active ? <span aria-hidden className="absolute right-2 bottom-0 left-2 h-0.5 rounded-full bg-text" /> : null}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** 与通知行同高同结构的占位 */
+export function NotificationsSkeleton() {
+  return (
+    <div
+      role="status"
+      aria-label="正在加载通知"
+      data-testid="notifications-skeleton"
+      className="divide-y divide-line overflow-hidden rounded-card bg-surface"
+    >
+      {[0.62, 0.48, 0.7].map((width, i) => (
+        <div key={i} className="flex animate-pulse items-start gap-3 px-4 py-3">
+          <span className="size-11 shrink-0 rounded-full bg-subtle" />
+          <span className="flex min-w-0 flex-1 flex-col gap-2 py-1">
+            <span className="h-4 rounded-full bg-subtle" style={{ width: `${width * 100}%` }} />
+            <span className="h-3 w-16 rounded-full bg-subtle" />
+          </span>
+          <span className="size-11 shrink-0 rounded-card bg-subtle" />
+        </div>
+      ))}
+    </div>
+  )
+}

@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { AccountView, AuthenticateResult, RadiusMeters, SignalView, SliceKey } from '@/data'
+import type { AccountView, AuthenticateResult, NotificationUnread, RadiusMeters, SignalView, SliceKey } from '@/data'
 import type { useOrigin } from '@/app/nearby/useOrigin'
 import type { Me } from '@/app/shell/identity'
 import type { WatchedSignal } from '@/app/shell/useJoinWatch'
@@ -80,6 +80,12 @@ export interface ShellValue {
   socialTick: number
   /** 关注/取关成功后调用 */
   notifySocialChanged: () => void
+  /** 互动通知未读数（DATA §34.6）：15 秒轮询 + 重新可见 + 本机写操作后立即刷新；底栏 / 侧栏徽标与通知筛选共用 */
+  notificationUnread: NotificationUnread
+  /** 立即重拉未读数 */
+  refreshNotificationUnread: () => Promise<void>
+  /** 就地应用 markNotificationsRead 等返回的最新未读数（并去抖落盘本机通知） */
+  applyNotificationUnread: (unread: NotificationUnread) => void
 }
 
 /** 附近页置顶「我发起的」卡片的标题 id：发出成功、抽屉关闭后焦点交给它 */

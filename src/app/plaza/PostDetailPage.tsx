@@ -7,7 +7,7 @@ import {
   useState,
 } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ChevronLeft, CloudOff, FileQuestion, MapPin } from 'lucide-react'
 import { toast } from 'sonner'
 import { clsx as cx } from 'clsx'
@@ -86,6 +86,8 @@ function patchSessionList(change: (items: PostView[]) => PostView[]) {
  */
 export function PostDetailPage() {
   const { postId = '' } = useParams()
+  /** 楼层直达（DATA §34.7）：从通知点进来时带着目标评论 id */
+  const focusCommentId = useSearchParams()[0].get('comment')
   const { visitorId, location } = useShell()
   /** 演示帖按哪个城市建：与附近页同一套规则，从信号点进来的演示原帖不会被这里重建掉（code 审查 S-2） */
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
@@ -232,9 +234,10 @@ export function PostDetailPage() {
         </div>
       ) : (
         <PostBody
-          // 换帖子时整段重挂：评论列表、草稿、回复对象都从头来
-          key={detail.post.id}
+          // 换帖子（或同一篇换了要直达的楼层）时整段重挂：评论列表、草稿、回复对象都从头来
+          key={`${detail.post.id}\n${focusCommentId ?? ''}`}
           post={detail.post}
+          focusCommentId={focusCommentId}
           onPatch={patchPost}
           onDeleted={() => navigate('/plaza', { replace: true })}
           onGone={leave}
@@ -256,11 +259,14 @@ function PostTime({ iso }: { iso: string }) {
 
 function PostBody({
   post,
+  focusCommentId,
   onPatch,
   onDeleted,
   onGone,
 }: {
   post: PostView
+  /** 楼层直达的目标评论（?comment=） */
+  focusCommentId: string | null
   onPatch: (postId: string, patch: PostPatch) => void
   onDeleted: () => void
   /** 举报或拉黑成功：这篇对本人不再可见 */
@@ -298,7 +304,25 @@ function PostBody({
     (count: number) => onPatch(postKey, (p) => (p.commentCount === count ? p : { ...p, commentCount: count })),
     [onPatch, postKey],
   )
-  const comments = useComments(visitorId, post.id, onCount)
+  const comments = useComments(visitorId, post.id, onCount, focusCommentId)
+  const { focus } = comments
+  // 楼层直达（DATA §34.7）：找到 → 那组已置顶，滚到目标楼层并交焦点（高亮在行里，约 2 秒后淡出）；
+  // 看不到了 → 轻提示一次，评论区照常显示
+  useEffect(() => {
+    if (focus.status === 'missing') {
+      toast('这条评论已经看不到了', { id: 'comment-focus-missing' })
+      return
+    }
+    if (focus.status !== 'found') return
+    const frame = requestAnimationFrame(() => {
+      const el = document.getElementById(commentDomId(focus.targetId))
+      if (!el) return
+      el.scrollIntoView({ block: 'center', behavior: smoothScroll() })
+      el.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focus])
+  const pinned = focus.status === 'found' ? { threadId: focus.threadId, targetId: focus.targetId } : null
   const relationTargetIds = useMemo(() => {
     const ids = [post.author.id]
     for (const thread of comments.threads) {
@@ -604,6 +628,7 @@ function PostBody({
       listRef={listRef}
       postAuthorId={post.author.id}
       relations={socialRelations}
+      pinned={pinned}
       onSkipToComposer={inRail ? () => textareaRef.current?.focus() : undefined}
       composer={inRail ? composer : undefined}
       entry={

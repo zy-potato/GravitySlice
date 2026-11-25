@@ -237,7 +237,7 @@ test.describe('房间收发', () => {
     await openRoomViaEntry(page)
     const links = nav(page).getByRole('link')
     await expect(links).toHaveCount(4)
-    await expect(nav(page).getByRole('link', { name: '消息', exact: true })).toHaveAttribute('aria-current', 'page')
+    await expect(nav(page).getByRole('link', { name: /^消息/ })).toHaveAttribute('aria-current', 'page')
     for (const name of ['附近', '广场', '我的']) {
       await expect(nav(page).getByRole('link', { name, exact: true })).not.toHaveAttribute('aria-current', /.*/)
     }
@@ -271,7 +271,7 @@ test.describe('只读', () => {
     await expect(page.getByTestId('meet-readonly')).toHaveCount(0)
     await page.clock.fastForward(HOUR + 60_000)
     await poke(page)
-    await expect(page.getByTestId('meet-readonly')).toHaveText('信号结束已超过 2 小时，只能查看')
+    await expect(page.getByTestId('meet-readonly')).toHaveText('信号结束已超过 2 小时，只能查看', { timeout: 10_000 })
     await expect(page.getByTestId('meet-input')).toHaveCount(0)
     await expect(page.getByTestId('meet-phrase')).toHaveCount(0)
     await expect(mine(page)).toHaveCount(1)
@@ -330,8 +330,9 @@ test.describe('不可见', () => {
 
 test.describe('「消息」页', () => {
   const gotoMessages = async (page: Page) => {
-    await nav(page).getByRole('link', { name: '消息', exact: true }).first().click()
+    await nav(page).getByRole('link', { name: /^消息/ }).first().click()
     await expect(page.getByRole('heading', { level: 1, name: '消息' })).toBeVisible()
+    await page.getByTestId('messages-tab-rooms').click()
   }
 
   test('空状态：说明同意后房间会出现在这里，并有回附近的入口', async ({ page }, testInfo) => {

@@ -1,0 +1,33 @@
+import {
+  NOTIFICATION_FILTERS,
+  NOTIFICATION_GROUPS,
+  type MeetRoomView,
+  type NotificationFilter,
+  type NotificationSettings,
+  type NotificationView,
+} from '@/data'
+import { postPath } from '@/app/plaza/postLayout'
+import { userProfilePath } from '@/app/profile/profilePath'
+
+export function isNotificationFilter(value: string | null): value is NotificationFilter {
+  return value !== null && (NOTIFICATION_FILTERS as readonly string[]).includes(value)
+}
+
+export function isRoomReadOnly(room: MeetRoomView, now: number): boolean {
+  return room.readOnly || (room.readOnlyAt !== null && now >= Date.parse(room.readOnlyAt))
+}
+
+/** 开了免打扰的分组数 */
+export function mutedCount(settings: NotificationSettings | null): number {
+  return settings ? NOTIFICATION_GROUPS.filter((group) => settings[group]).length : 0
+}
+
+/** 通知点进去的地方（DATA §34.7）：评论 / 回复带楼层；关注去对方主页；其余去帖子 */
+export function notificationHref(item: NotificationView): string | null {
+  if (item.kind === 'follow') return item.actors[0] ? userProfilePath(item.actors[0]) : null
+  if (!item.post) return null
+  if ((item.kind === 'comment' || item.kind === 'reply') && item.comment) {
+    return `${postPath(item.post.id)}?comment=${encodeURIComponent(item.comment.id)}`
+  }
+  return postPath(item.post.id)
+}

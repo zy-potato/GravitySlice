@@ -3,6 +3,10 @@ import {
   COMMENT_TEXT_MAX,
   createMemoryStore,
   isPostAspect,
+  NOTIFICATION_ACTORS_MAX,
+  NOTIFICATION_GROUPS,
+  NOTIFICATION_KINDS,
+  NOTIFICATION_RETENTION_DAYS,
   normalizeCommentText,
   normalizePostText,
   POST_TITLE_MAX,
@@ -14,6 +18,7 @@ import {
   SIGNAL_NOTE_MAX,
   SLICES,
   STORED_FOLLOWS_MAX,
+  STORED_NOTIFICATIONS_MAX,
   TTL_MINUTES,
   type PostVideo,
   type PostView,
@@ -26,6 +31,10 @@ import {
   type StoredLocalResponse,
   type StoredLocalSession,
   type StoredLocalSignal,
+  type NotificationKind,
+  type NotificationSettings,
+  type StoredNotification,
+  type StoredNotificationState,
   type StoredPost,
   type StoredPostConversion,
   type StoredPostMarks,
@@ -106,6 +115,12 @@ export const data: DataApi = {
   listFollows: (...a) => current.listFollows(...a),
   getSocialCounts: (...a) => current.getSocialCounts(...a),
   getSocialRelations: (...a) => current.getSocialRelations(...a),
+  listNotifications: (...a) => current.listNotifications(...a),
+  getNotificationUnread: (...a) => current.getNotificationUnread(...a),
+  markNotificationsRead: (...a) => current.markNotificationsRead(...a),
+  getNotificationSettings: (...a) => current.getNotificationSettings(...a),
+  setNotificationSettings: (...a) => current.setNotificationSettings(...a),
+  getCommentContext: (...a) => current.getCommentContext(...a),
 }
 
 /**
@@ -506,4 +521,102 @@ export function restoreLocalFollows(raw: unknown): number {
     accepted.push({ followerId, followeeId, createdAt })
   }
   return store.importFollows(accepted)
+}
+
+/** 通知记录里的 id（通知、发起人、帖子、评论、信号）：1–64 位字母数字、下划线、连字符；演示 id 也收 */
+const NOTIFICATION_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
+
+function isNotificationId(id: unknown): id is string {
+  return typeof id === 'string' && NOTIFICATION_ID_PATTERN.test(id)
+}
+
+function isNotificationRef(id: unknown): id is string | null {
+  return id === null || isNotificationId(id)
+}
+
+/** 各类型必须有、必须没有的引用（DATA §34.2）：结构对不上的条目丢弃 */
+const NOTIFICATION_REF_SHAPE: Readonly<
+  Record<NotificationKind, { post: boolean; comment: boolean; replyTarget: boolean; signal: boolean; aggregated: boolean }>
+> = {
+  follow: { post: false, comment: false, replyTarget: false, signal: false, aggregated: false },
+  like: { post: true, comment: false, replyTarget: false, signal: false, aggregated: true },
+  favorite: { post: true, comment: false, replyTarget: false, signal: false, aggregated: true },
+  comment: { post: true, comment: true, replyTarget: false, signal: false, aggregated: false },
+  reply: { post: true, comment: true, replyTarget: true, signal: false, aggregated: false },
+  conversion: { post: true, comment: false, replyTarget: false, signal: true, aggregated: false },
+}
+
+function restorableNotification(entry: unknown, recipientId: string, retentionCutoffMs: number): StoredNotification | null {
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null
+  const { id, kind, actorIds, postId, commentId, replyTargetId, signalId, read, createdAt, updatedAt } = entry as Record<
+    string,
+    unknown
+  >
+  if (!isNotificationId(id)) return null
+  if (typeof kind !== 'string' || !(NOTIFICATION_KINDS as readonly string[]).includes(kind)) return null
+  const shape = NOTIFICATION_REF_SHAPE[kind as NotificationKind]
+  if (!Array.isArray(actorIds) || actorIds.length < 1 || actorIds.length > NOTIFICATION_ACTORS_MAX) return null
+  if (!shape.aggregated && actorIds.length !== 1) return null
+  if (!actorIds.every((actor) => isNotificationId(actor) && actor !== recipientId)) return null
+  if (new Set(actorIds).size !== actorIds.length) return null
+  if (!isNotificationRef(postId) || !isNotificationRef(commentId)) return null
+  if (!isNotificationRef(replyTargetId) || !isNotificationRef(signalId)) return null
+  if ((postId !== null) !== shape.post || (commentId !== null) !== shape.comment) return null
+  if ((replyTargetId !== null) !== shape.replyTarget || (signalId !== null) !== shape.signal) return null
+  if (typeof read !== 'boolean') return null
+  if (!isRestorableCreatedAt(createdAt) || !isRestorableCreatedAt(updatedAt)) return null
+  const updatedMs = Date.parse(updatedAt)
+  if (updatedMs < Date.parse(createdAt) || updatedMs < retentionCutoffMs) return null
+  return {
+    id,
+    kind: kind as NotificationKind,
+    actorIds: [...(actorIds as string[])],
+    postId,
+    commentId,
+    replyTargetId,
+    signalId,
+    read,
+    createdAt,
+    updatedAt,
+  }
+}
+
+/** 导出收件人的本机通知与免打扰设置（DATA §34.4）；访客不存在时为空列表与默认设置。不含坐标、凭证与文本快照 */
+export function exportLocalNotifications(recipientId: string): StoredNotificationState {
+  return store.exportNotifications(recipientId)
+}
+
+/**
+ * 刷新后把本机保留的通知恢复进本机 store（DATA §34.4），在 follows / comments 恢复之后调。
+ * 先截断输入再逐条校验：kind 枚举、ID 格式、各类型的引用结构、严格 ISO 时间且不晚于未来 24h、updatedAt 不早于 createdAt、
+ * actorIds 无重复且 1–NOTIFICATION_ACTORS_MAX 个且不含收件人本人、超过保留期的丢弃；同 id 只收第一条，最多 STORED_NOTIFICATIONS_MAX 条。
+ * settings 只取四个分组键的布尔值。非法条目逐条丢弃，不整体失败。
+ * 访客在本机 store 里不存在时返回 false，否则返回 true（含输入为空或全部不合规）。
+ */
+export function restoreLocalNotifications(recipientId: string, raw: unknown): boolean {
+  if (typeof recipientId !== 'string' || store.getVisitor(recipientId) === null) return false
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return true
+  const input = raw as { items?: unknown; settings?: unknown }
+  // 缺的或非布尔的分组沿用本机当前设置（缺省全 false）
+  const settings: NotificationSettings = store.getNotificationSettings(recipientId)
+  if (typeof input.settings === 'object' && input.settings !== null && !Array.isArray(input.settings)) {
+    for (const group of NOTIFICATION_GROUPS) {
+      const value = (input.settings as Record<string, unknown>)[group]
+      if (typeof value === 'boolean') settings[group] = value
+    }
+  }
+  const items: StoredNotification[] = []
+  if (Array.isArray(input.items)) {
+    const cutoff = Date.now() - NOTIFICATION_RETENTION_DAYS * 24 * 60 * 60 * 1000
+    const seen = new Set<string>()
+    for (const entry of (input.items as unknown[]).slice(0, RESTORED_RAW_MAX)) {
+      if (items.length >= STORED_NOTIFICATIONS_MAX) break
+      const record = restorableNotification(entry, recipientId, cutoff)
+      if (!record || seen.has(record.id)) continue
+      seen.add(record.id)
+      items.push(record)
+    }
+  }
+  store.importNotifications(recipientId, { items, settings })
+  return true
 }
