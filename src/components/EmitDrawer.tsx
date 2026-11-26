@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { Check, ChevronLeft, ChevronRight, Images, MapPin, Minus, Plus } from 'lucide-react'
-import { motion } from 'motion/react'
 import { useReduceMotion } from '@/components/motionPreference'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
@@ -489,12 +488,10 @@ export function EmitDrawer({
                 </Drawer.Description>
               </header>
 
-              <motion.div
+              {/* 换步淡入（CSS fade-in，不带 motion，DATA §40.4） */}
+              <div
                 key={step}
-                initial={{ opacity: reduceMotion ? 1 : 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-                className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2"
+                className={cx('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2', !reduceMotion && 'fade-in')}
               >
                 {step === 0 ? (
                   <SliceStep
@@ -690,7 +687,7 @@ export function EmitDrawer({
                     </p>
                   </div>
                 ) : null}
-              </motion.div>
+              </div>
 
               {step === 2 && (errors.form || errors.need || errors.ttl) ? (
                 <p

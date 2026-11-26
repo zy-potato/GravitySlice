@@ -28,7 +28,6 @@ import { getDataMode, resumeLocalDemoPartner } from '@/app/dataMode'
 import { bootstrapLocalAccounts, persistLocalFollows } from '@/app/shell/identity'
 import { emitLocalWrite } from '@/app/shell/localWrites'
 import { storage } from '@/app/storage'
-import { deleteAllDrafts, moveDrafts } from '@/app/plaza/drafts'
 import { forgetImages, idbKeyOf, rememberImages, toStoredImage } from '@/app/plaza/localMedia'
 import { BY_VISITOR, IMAGES, POSTS, openPlazaDb, openPlazaDbStatus, runTx } from '@/app/plaza/plazaDb'
 
@@ -706,7 +705,8 @@ export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId
     storage.setPostViews(toVisitorId, views)
   }
   // 草稿箱（DATA §38.4）：游客的草稿改挂到账号名下（超过上限只留最新的）
-  await moveDrafts(fromVisitorId, toVisitorId)
+  // 草稿模块（含压缩 / 裁剪）不进首包：用到时才加载（DATA §40.4）
+  await (await import('@/app/plaza/drafts')).moveDrafts(fromVisitorId, toVisitorId)
 
   storage.clearVisitorArtifacts(fromVisitorId)
   footprintReady.delete(fromVisitorId)
@@ -736,7 +736,7 @@ export async function purgeDeletedVisitorLocalData(visitorId: string): Promise<v
   postViewsReady.delete(visitorId)
   postViewsWritten.delete(visitorId)
   // 草稿箱在 IndexedDB（DATA §38.4）：该账号的全部草稿及其文件
-  await deleteAllDrafts(visitorId)
+  await (await import('@/app/plaza/drafts')).deleteAllDrafts(visitorId)
   notificationsReady.delete(visitorId)
   notificationsWritten.delete(visitorId)
   marksReady.delete(visitorId)

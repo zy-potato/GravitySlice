@@ -23,8 +23,6 @@ import {
   type SocialRelation,
   type UserProfileView,
 } from '@/data'
-import { AuthDrawer } from '@/app/me/AuthDrawer'
-import { ProfileEditSheet } from '@/app/me/ProfileEditSheet'
 import { dmPath, dmPeerPath } from '@/app/messages/messagesHelpers'
 import { PostFeed, PostFeedSkeleton } from '@/app/plaza/PostCard'
 import { demoPostCityOf, invalidateFollowingCache, plazaSession } from '@/app/plaza/plazaSession'
@@ -32,13 +30,14 @@ import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
 import { canHistoryBack, errorReason, prepareLocalSocialData } from '@/app/profile/profileHelpers'
 import { copyText, userFollowsPath, userProfilePath } from '@/app/profile/profilePath'
 import { persistLocalFollows } from '@/app/shell/identity'
-import { SafetyDrawer } from '@/app/shell/SafetyDrawer'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
 import { EmptyState } from '@/components/EmptyState'
 import { RelationBadges } from '@/components/RelationBadges'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
+import { AuthDrawer, ProfileEditSheet, SafetyDrawer } from '@/app/lazySheets'
+import { LazySheet } from '@/components/LazySheet'
 
 type ProfileState =
   | { status: 'loading' }
@@ -624,62 +623,68 @@ export function UserProfilePage() {
         </div>
       )}
 
-      <SafetyDrawer
-        open={safetyOpen}
-        onOpenChange={setSafetyOpen}
-        target={
-          profile && !profile.isMe
-            ? {
-                kind: 'visitor',
-                name: profile.visitor.name,
-                avatarSeed: profile.visitor.avatarSeed,
-                avatarUrl: profile.visitor.avatarUrl,
-                isDemo: profile.isDemo,
-                subtitle: profile.sliceId
-                  ? `引力号：${profile.sliceId}`
-                  : profile.isDemo
-                    ? '演示用户'
-                    : '广场用户',
-                visitorId: profile.visitor.id,
-              }
-            : null
-        }
-        returnFallback={() => titleRef.current}
-        onBlocked={() => {
-          if (!profile) return
-          if (plazaSession.lastList) {
-            plazaSession.lastList = {
-              ...plazaSession.lastList,
-              items: plazaSession.lastList.items.filter((item) => item.author.id !== profile.visitor.id),
-            }
+      <LazySheet open={safetyOpen}>
+        <SafetyDrawer
+          open={safetyOpen}
+          onOpenChange={setSafetyOpen}
+          target={
+            profile && !profile.isMe
+              ? {
+                  kind: 'visitor',
+                  name: profile.visitor.name,
+                  avatarSeed: profile.visitor.avatarSeed,
+                  avatarUrl: profile.visitor.avatarUrl,
+                  isDemo: profile.isDemo,
+                  subtitle: profile.sliceId
+                    ? `引力号：${profile.sliceId}`
+                    : profile.isDemo
+                      ? '演示用户'
+                      : '广场用户',
+                  visitorId: profile.visitor.id,
+                }
+              : null
           }
-          setState({ status: 'missing' })
-        }}
-      />
+          returnFallback={() => titleRef.current}
+          onBlocked={() => {
+            if (!profile) return
+            if (plazaSession.lastList) {
+              plazaSession.lastList = {
+                ...plazaSession.lastList,
+                items: plazaSession.lastList.items.filter((item) => item.author.id !== profile.visitor.id),
+              }
+            }
+            setState({ status: 'missing' })
+          }}
+        />
+      </LazySheet>
 
       {/* 本人「编辑资料」就地打开（DATA §39.3）：保存后同步外壳账号并重取主页，名片即时换新 */}
-      <ProfileEditSheet
-        open={editOpen}
-        onOpenChange={setEditOpen}
-        visitorId={visitorId}
-        me={me}
-        account={account}
-        onSaved={(updated) => {
-          applyAccount(updated)
-          setReloadTick((tick) => tick + 1)
-        }}
-      />
+      <LazySheet open={editOpen}>
+        <ProfileEditSheet
+          open={editOpen}
+          onOpenChange={setEditOpen}
+          visitorId={visitorId}
+          me={me}
+          account={account}
+          onSaved={(updated) => {
+            applyAccount(updated)
+            setReloadTick((tick) => tick + 1)
+          }}
+        />
+      </LazySheet>
 
-      <AuthDrawer
-        open={authOpen}
-        onOpenChange={setAuthOpen}
-        target={{ mode: 'upgrade' }}
-        visitorId={visitorId}
-        currentName={me.name}
-        descriptionHint="升级正式账号后才能发私信。"
-        onAccountUpdated={applyAccount}
-        onAuthenticated={switchAccountSession}
-      />
+      <LazySheet open={authOpen}>
+        <AuthDrawer
+          open={authOpen}
+          onOpenChange={setAuthOpen}
+          target={{ mode: 'upgrade' }}
+          visitorId={visitorId}
+          currentName={me.name}
+          descriptionHint="升级正式账号后才能发私信。"
+          onAccountUpdated={applyAccount}
+          onAuthenticated={switchAccountSession}
+        />
+      </LazySheet>
     </div>
   )
 }

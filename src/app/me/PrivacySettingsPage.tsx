@@ -11,7 +11,6 @@ import {
   type PrivacySettings,
 } from '@/data'
 import { useDataMode } from '@/app/dataMode'
-import { AuthDrawer } from '@/app/me/AuthDrawer'
 import { commitDmWrite, persistLocalSession, persistPrivacySettings, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { demoPostCityOf } from '@/app/plaza/plazaSession'
 import { canHistoryBack, errorReason, prepareLocalSocialData } from '@/app/profile/profileHelpers'
@@ -24,6 +23,8 @@ import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { SwitchRow } from '@/components/SwitchRow'
 import { useReturnFocus } from '@/components/useReturnFocus'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
+import { AuthDrawer } from '@/app/lazySheets'
+import { LazySheet } from '@/components/LazySheet'
 
 const press = 'transition-[transform,background-color,color] duration-press ease-soft active:scale-[0.97]'
 
@@ -659,19 +660,21 @@ export function PrivacySettingsPage() {
         onConfirm={handleConfirmUnblock}
       />
 
-      <AuthDrawer
-        open={authOpen}
-        onOpenChange={setAuthOpen}
-        target={{ mode: 'upgrade' }}
-        visitorId={visitorId}
-        currentName={me.name}
-        descriptionHint="升级正式账号并获得引力号后，可设置谁能给你发消息请求。"
-        onAccountUpdated={(next) => {
-          applyAccount(next)
-          setSettingsReloadTick((t) => t + 1)
-        }}
-        onAuthenticated={switchAccountSession}
-      />
+      <LazySheet open={authOpen}>
+        <AuthDrawer
+          open={authOpen}
+          onOpenChange={setAuthOpen}
+          target={{ mode: 'upgrade' }}
+          visitorId={visitorId}
+          currentName={me.name}
+          descriptionHint="升级正式账号并获得引力号后，可设置谁能给你发消息请求。"
+          onAccountUpdated={(next) => {
+            applyAccount(next)
+            setSettingsReloadTick((t) => t + 1)
+          }}
+          onAuthenticated={switchAccountSession}
+        />
+      </LazySheet>
     </div>
   )
 }

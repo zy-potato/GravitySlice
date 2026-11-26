@@ -10,9 +10,13 @@ import {
 import { newId, newVisitorKey } from '@/lib/id'
 import { getDataMode } from '@/app/dataMode'
 import { emitLocalWrite } from '@/app/shell/localWrites'
-import { deleteAvatarMedia } from '@/app/me/avatarMedia'
 import { purgeDeletedVisitorLocalData } from '@/app/plaza/localPosts'
 import { storage, type StoredProfile } from '@/app/storage'
+
+/** 头像媒体清理（含图片压缩模块）不进首包：用到时才加载（DATA §40.4） */
+function deleteAvatarMediaLater(avatarUrl: string): Promise<void> {
+  return import('@/app/me/avatarMedia').then((m) => m.deleteAvatarMedia(avatarUrl))
+}
 
 /** 界面里「我」的身份：只有公开字段（id、昵称/代号、几何种子、可选自定义头像与引力号），密钥不进 React 状态 */
 export interface Me {
@@ -70,7 +74,7 @@ export function bootstrapLocalAccounts(): void {
   const expiredIds = new Set(expiredAccounts.map((acc) => acc.id))
   if (expiredAccounts.length > 0) {
     for (const expired of expiredAccounts) {
-      if (expired.avatarUrl) void deleteAvatarMedia(expired.avatarUrl)
+      if (expired.avatarUrl) void deleteAvatarMediaLater(expired.avatarUrl)
       void purgeDeletedVisitorLocalData(expired.id)
       if (storage.getVisitorId() === expired.id) {
         storage.clearIdentity()
@@ -158,7 +162,7 @@ export function persistLocalFollows(): void {
 export function cleanupCompletedAccountDeletion(visitorId: string, oldAvatarUrl?: string | null): void {
   const avatarToClean =
     oldAvatarUrl ?? storage.getAccounts().find((item) => item.id === visitorId)?.avatarUrl ?? null
-  if (avatarToClean) void deleteAvatarMedia(avatarToClean)
+  if (avatarToClean) void deleteAvatarMediaLater(avatarToClean)
   void purgeDeletedVisitorLocalData(visitorId)
   if (storage.getVisitorId() === visitorId) {
     storage.clearIdentity()

@@ -19,6 +19,7 @@ import { persistLocalFollows } from '@/app/shell/identity'
 import { useShell } from '@/app/shell/ShellContext'
 import { prepareNotificationReads, unreadOf } from '@/app/shell/useNotificationUnread'
 import { Button } from '@/components/Button'
+import { useVirtualRows } from '@/components/virtual'
 import { EmptyState } from '@/components/EmptyState'
 import { UnreadBadge } from '@/components/UnreadBadge'
 import { formatUnread } from '@/components/unread'
@@ -79,6 +80,28 @@ function mergeFirstPage(fresh: NotificationView[], prev: NotificationView[]): No
   return [...fresh, ...prev.filter((item) => !ids.has(item.id))]
 }
 
+/**
+ * 从通知点进去（楼层直达、帖子、主页）时记下的列表与位置（只在内存，刷新即清，DATA §40.3）：
+ * 返回「消息 → 互动通知」时列表先按它还原（含翻过的页），滚回原处、焦点回到那一行，再在后台合并第一页。
+ * 按访客 id 记，换身份不会串号；用掉即清。
+ */
+const notificationsReturn: {
+  current: {
+    visitorId: string
+    filter: NotificationFilter
+    items: NotificationView[]
+    nextCursor: string | null
+    freshIds: string[]
+    scrollY: number
+    itemId: string
+  } | null
+} = { current: null }
+
+/** 通知行估高（头像 44 + 上下 12）：实测到位后以实测为准 */
+const ROW_ESTIMATE = 88
+/** 返回时等虚拟列表挂上目标行的最多帧数 */
+const RETURN_FOCUS_FRAMES = 10
+
 const tabId = (filter: NotificationFilter) => `notification-filter-${filter}`
 const PANEL_ID = 'notification-list-panel'
 
@@ -106,12 +129,20 @@ export function NotificationsPanel({
   } = useShell()
   const originPoint = location.origin?.point ?? null
   const navigate = useNavigate()
-  const [list, setList] = useState<ListState>({ status: 'loading' })
+  // 从通知点进去再返回：先用记下的列表（DATA §40.3），用掉即清
+  const [restored] = useState(() => {
+    const saved = notificationsReturn.current
+    notificationsReturn.current = null
+    return saved && saved.visitorId === visitorId && saved.filter === filter ? saved : null
+  })
+  const [list, setList] = useState<ListState>(() =>
+    restored ? { status: 'ready', items: restored.items, nextCursor: restored.nextCursor } : { status: 'loading' },
+  )
   const [moreState, setMoreState] = useState<{ status: 'idle' | 'loading' | 'error'; reason?: string }>({
     status: 'idle',
   })
   /** 这次访问里取到时还是未读的通知：一直标着「新」，直到离开这页 */
-  const [freshIds, setFreshIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [freshIds, setFreshIds] = useState<ReadonlySet<string>>(() => new Set(restored?.freshIds))
   const [retrying, setRetrying] = useState(false)
   /** 这次访问里行内回复过的通知 */
   const [repliedIds, setRepliedIds] = useState<ReadonlySet<string>>(() => new Set())
@@ -179,10 +210,40 @@ export function NotificationsPanel({
 
   const load = useCallback((mode: 'replace' | 'merge') => fetchFirst(mode).then(settle), [fetchFirst, settle])
 
-  // 进入、换筛选、拉黑之后（可见发起人会变）重取第一页
+  // 进入、换筛选、拉黑之后（可见发起人会变）重取第一页；从通知返回时合并第一页，保留翻过的页
+  const firstMode = useRef<'replace' | 'merge'>(restored ? 'merge' : 'replace')
   useEffect(() => {
-    void fetchFirst('replace').then(settle)
+    const mode = firstMode.current
+    firstMode.current = 'replace'
+    void fetchFirst(mode).then(settle)
   }, [fetchFirst, settle, blockTick])
+
+  // 返回后滚回原处、焦点回到点开的那一行（等外壳「换页回顶部」之后再做；虚拟列表要等那一行挂上）
+  useEffect(() => {
+    if (!restored) return
+    let retry = 0
+    const frame = requestAnimationFrame(() => {
+      window.scrollTo(0, restored.scrollY)
+      let tries = 0
+      const focusRow = () => {
+        const row = document.querySelector<HTMLElement>(
+          `[data-testid="notification-row"][data-notification-id="${CSS.escape(restored.itemId)}"]`,
+        )
+        if (!row) {
+          if (++tries < RETURN_FOCUS_FRAMES) retry = requestAnimationFrame(focusRow)
+          return
+        }
+        const rect = row.getBoundingClientRect()
+        if (rect.bottom < 0 || rect.top > window.innerHeight) row.scrollIntoView({ block: 'center' })
+        row.querySelector<HTMLElement>('[data-testid="notification-link"]')?.focus({ preventScroll: true })
+      }
+      focusRow()
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      cancelAnimationFrame(retry)
+    }
+  }, [restored])
 
   useEffect(
     () => () => {
@@ -269,6 +330,34 @@ export function NotificationsPanel({
   )
 
   const items = itemsOf(list)
+  const listRef = useRef<HTMLUListElement>(null)
+  // 长列表虚拟滚动（DATA §40.3）：> 40 条才生效，只挂可视区与缓冲区的行
+  const rows = useVirtualRows({
+    count: items.length,
+    getKey: (index) => items[index]!.id,
+    estimate: ROW_ESTIMATE,
+    listRef,
+  })
+  const listState = useRef({ list, freshIds })
+  useLayoutEffect(() => {
+    listState.current = { list, freshIds }
+  })
+  const rememberOpened = useCallback(
+    (itemId: string) => {
+      const { list: current, freshIds: fresh } = listState.current
+      if (current.status === 'loading') return
+      notificationsReturn.current = {
+        visitorId,
+        filter,
+        items: current.items,
+        nextCursor: current.nextCursor,
+        freshIds: [...fresh],
+        scrollY: window.scrollY,
+        itemId,
+      }
+    },
+    [visitorId, filter],
+  )
   let body
   if (list.status === 'loading' || (retrying && items.length === 0)) {
     body = <NotificationsSkeleton />
@@ -316,13 +405,20 @@ export function NotificationsPanel({
     body = (
       <>
         <ul
+          ref={listRef}
           aria-labelledby={tabId(filter)}
           data-testid="notification-list"
+          data-virtual={rows.active || undefined}
           className="divide-y divide-line overflow-hidden rounded-card bg-surface"
+          style={rows.style}
         >
-          {items.map((item) => (
+          {rows.indexes.map((index) => items[index]!).map((item, i) => (
             <NotificationRow
               key={item.id}
+              virtualIndex={rows.active ? rows.indexes[i] : undefined}
+              virtualSize={rows.active ? items.length : undefined}
+              measureRef={rows.active ? rows.measure : undefined}
+              onOpen={rememberOpened}
               item={item}
               visitorId={visitorId}
               fresh={freshIds.has(item.id)}
@@ -444,7 +540,19 @@ function FilterTabs({ value, onChange }: { value: NotificationFilter; onChange: 
             )}
           >
             {FILTER_LABEL[filter]}
-            <UnreadBadge count={count} className="px-1!" testId={`notification-filter-${filter}-unread`} />
+            {/* 未读：手机（<768）五个筛选放不下数字徽标（3 个「99+」就要横滚、「系统」被挤出屏），改 6px 主文字色圆点；
+                ≥768 照常显示数字。具体数由读屏念（下面的 sr-only），总数在「互动通知」分段与导航上 */}
+            {count > 0 ? (
+              <span
+                aria-hidden
+                data-testid={`notification-filter-${filter}-unread`}
+                data-count={count}
+                className="inline-flex shrink-0 items-center"
+              >
+                <span className="ml-0.5 size-1.5 rounded-full bg-text md:hidden" />
+                <UnreadBadge count={count} className="px-1! max-md:hidden" />
+              </span>
+            ) : null}
             {count > 0 ? <span className="sr-only">，{formatUnread(count)} 条未读</span> : null}
             {active ? <span aria-hidden className="absolute right-1 bottom-0 left-1 h-0.5 rounded-full bg-text" /> : null}
           </button>

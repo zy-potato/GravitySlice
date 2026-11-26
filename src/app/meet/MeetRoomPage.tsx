@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { DataError, data, type MeetMessage, type MeetRoomView } from '@/data'
 import { persistLocalSession } from '@/app/plaza/localPosts'
 import { QUICK_POLL } from '@/app/shell/quickPoll'
-import { SafetyDrawer, type SafetyTarget } from '@/app/shell/SafetyDrawer'
+import type { SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { useShell } from '@/app/shell/ShellContext'
 import { BuddyBadge } from '@/components/BuddyBadge'
 import { BuddyPrompt } from '@/components/BuddyPrompt'
@@ -20,6 +20,8 @@ import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
+import { SafetyDrawer } from '@/app/lazySheets'
+import { LazySheet } from '@/components/LazySheet'
 
 /** 房间里消息的轮询节奏（DATA §15.3） */
 const POLL_MS = 5_000
@@ -269,13 +271,15 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
           </button>
         ) : null}
       </RoomHeader>
-      <SafetyDrawer
-        open={safetyOpen}
-        onOpenChange={setSafetyOpen}
-        target={room ? roomSafetyTarget(room) : null}
-        // 拉黑后这间房对双方都不可见：退回「消息」（替换历史，返回键不再回到这里）
-        onBlocked={() => navigate('/messages?tab=rooms', { replace: true })}
-      />
+      <LazySheet open={safetyOpen}>
+        <SafetyDrawer
+          open={safetyOpen}
+          onOpenChange={setSafetyOpen}
+          target={room ? roomSafetyTarget(room) : null}
+          // 拉黑后这间房对双方都不可见：退回「消息」（替换历史，返回键不再回到这里）
+          onBlocked={() => navigate('/messages?tab=rooms', { replace: true })}
+        />
+      </LazySheet>
 
       {state.status === 'ready' ? (
         <RoomBody

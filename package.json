@@ -26,6 +26,7 @@
   "packageManager": "pnpm@12.18.0",
   "type": "module",
   "dependencies": {
+    "@tanstack/react-virtual": "^3.14.28",
     "clsx": "^2.1.1",
     "geist": "^1.9.1",
     "lucide-react": "^1.69.0",

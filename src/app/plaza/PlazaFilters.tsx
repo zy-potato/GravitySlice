@@ -1,7 +1,5 @@
 import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronDown, MapPin } from 'lucide-react'
-import { motion } from 'motion/react'
-import { useReduceMotion } from '@/components/motionPreference'
 import { clsx as cx } from 'clsx'
 import type { PlazaFeedTab, SliceKey } from '@/data'
 import { CITIES, findCity } from '@/lib/places'
@@ -95,7 +93,6 @@ export function SegmentedTabs<T extends string>({
   testId?: string
   onChange: (value: T) => void
 }) {
-  const reduceMotion = useReduceMotion()
   const refs = useRef(new Map<T, HTMLButtonElement>())
   const index = Math.max(0, options.findIndex((option) => option.value === value))
 
@@ -121,13 +118,10 @@ export function SegmentedTabs<T extends string>({
       onKeyDown={handleKeyDown}
       className="relative flex h-11 w-full rounded-card bg-subtle px-0.5"
     >
-      <motion.span
+      <span
         aria-hidden
-        initial={false}
-        animate={{ x: `${index * 100}%` }}
-        transition={reduceMotion ? { duration: 0 } : { type: 'spring', duration: 0.3, bounce: 0 }}
-        style={{ width: `calc((100% - 4px) / ${options.length})` }}
-        className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface"
+        style={{ width: `calc((100% - 4px) / ${options.length})`, transform: `translateX(${index * 100}%)` }}
+        className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface transition-transform duration-300 ease-soft"
       />
       {options.map((option) => {
         const active = option.value === value
@@ -221,7 +215,6 @@ export function SegmentedRadio<T extends string>({
   testId?: string
   onChange: (value: T) => void
 }) {
-  const reduceMotion = useReduceMotion()
   const refs = useRef(new Map<T, HTMLButtonElement>())
   const index = Math.max(0, options.findIndex((option) => option.value === value))
 
@@ -244,13 +237,10 @@ export function SegmentedRadio<T extends string>({
       onKeyDown={handleKeyDown}
       className="relative flex h-11 w-32 shrink-0 rounded-card bg-subtle px-0.5"
     >
-      <motion.span
+      <span
         aria-hidden
-        initial={false}
-        animate={{ x: `${index * 100}%` }}
-        transition={reduceMotion ? { duration: 0 } : { type: 'spring', duration: 0.3, bounce: 0 }}
-        style={{ width: `calc((100% - 4px) / ${options.length})` }}
-        className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface"
+        style={{ width: `calc((100% - 4px) / ${options.length})`, transform: `translateX(${index * 100}%)` }}
+        className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface transition-transform duration-300 ease-soft"
       />
       {options.map((option) => {
         const active = option.value === value

@@ -24,7 +24,6 @@ import {
   scheduleFootprintPersist,
   scheduleLocalPostRewrite,
 } from '@/app/plaza/localPosts'
-import { OwnPostMoreSheet, PostEditSheet } from '@/app/plaza/PostEditSheet'
 import { PostActionBar } from '@/app/plaza/PostActions'
 import { PostCarousel } from '@/app/plaza/PostCarousel'
 import { PostComments, type CommentHandlers } from '@/app/plaza/PostComments'
@@ -36,7 +35,7 @@ import {
   useDesktopLayout,
 } from '@/app/plaza/postLayout'
 import { demoPostCityOf, invalidateFollowingCache, plazaSession, syncDemoPosts } from '@/app/plaza/plazaSession'
-import { dropSearchPost } from '@/app/search/searchSession'
+import { dropSearchPost, patchSearchPost } from '@/app/search/searchSession'
 import { TextCover } from '@/app/plaza/TextCover'
 import { PostVideoPlayer } from '@/app/plaza/PostVideoPlayer'
 import { commentDomId, useComments } from '@/app/plaza/useComments'
@@ -46,7 +45,7 @@ import { userProfilePath } from '@/app/profile/profilePath'
 import { useSocialRelations } from '@/app/profile/useSocialRelations'
 import { persistLocalFollows } from '@/app/shell/identity'
 import { useRailSlot } from '@/app/shell/railSlot'
-import { SafetyDrawer, type SafetyTarget } from '@/app/shell/SafetyDrawer'
+import type { SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
@@ -58,6 +57,8 @@ import { sliceMeta } from '@/components/slices'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { scrollBehavior } from '@/components/motionPreference'
+import { OwnPostMoreSheet, PostEditSheet, SafetyDrawer } from '@/app/lazySheets'
+import { LazySheet } from '@/components/LazySheet'
 
 type Detail =
   | { status: 'loading' }
@@ -89,6 +90,9 @@ function patchSessionList(change: (items: PostView[]) => PostView[]) {
  * 自己的帖子在元信息下面、操作条之上有「删除」（原地二次确认）。操作条始终是页面最后一个元素、贴在视口底部：
  * 手机上外壳在这页收起标签栏与「发起」；≥768 也贴底，范围只在中间这一栏，滚到底回到元信息下面。
  */
+/** 等虚拟楼层挂上新评论的最多帧数 */
+const REVEAL_FRAMES = 10
+
 export function PostDetailPage() {
   const { postId = '' } = useParams()
   /** 楼层直达（DATA §34.7）：从通知点进来时带着目标评论 id */
@@ -145,6 +149,8 @@ export function PostDetailPage() {
   const patchPost = useCallback((id: string, patch: PostPatch) => {
     setDetail((prev) => (prev.status === 'ready' && prev.post.id === id ? { ...prev, post: patch(prev.post) } : prev))
     patchSessionList((items) => items.map((item) => (item.id === id ? patch(item) : item)))
+    // 搜索页的会话缓存同步（编辑后返回 /search 不再是旧内容）
+    patchSearchPost(id, patch)
   }, [])
 
   const post = detail.status === 'ready' ? detail.post : null
@@ -522,6 +528,27 @@ function PostBody({
     return rows[at + 1] ?? rows[at - 1] ?? headingRef.current
   }
 
+  /**
+   * 新发的评论挂上后再滚动 / 交焦点。长楼层是虚拟的（DATA §40.3）：新的一级评论插在第 0 位，
+   * 读者若已滚到很下面，它此刻不在 DOM 里——先把列表顶部带回可见区，再等几帧它挂上。
+   */
+  function revealComment(id: string, topLevel: boolean, then: (el: HTMLElement) => void) {
+    let tries = 0
+    const attempt = () => {
+      const el = document.getElementById(commentDomId(id))
+      if (el) {
+        then(el)
+        return
+      }
+      if (tries === 0 && topLevel) {
+        if (inRail && listRef.current) listRef.current.scrollTop = 0
+        else headingRef.current?.scrollIntoView({ block: 'start' })
+      }
+      if (++tries < REVEAL_FRAMES) requestAnimationFrame(attempt)
+    }
+    requestAnimationFrame(attempt)
+  }
+
   async function submitComment() {
     if (sendingRef.current) return
     sendingRef.current = true
@@ -538,9 +565,7 @@ function PostBody({
         cancelClose()
         setComposing(false)
       }
-      requestAnimationFrame(() => {
-        const el = document.getElementById(commentDomId(created.id))
-        if (!el) return
+      revealComment(created.id, created.parentId === null, (el) => {
         const behavior = smoothScroll()
         if (inRail) {
           // 右栏：焦点留在输入框里，可以接着写；新评论滚进右栏可见区
@@ -896,63 +921,71 @@ function PostBody({
         ) : null}
       </PostActionBar>
 
-      <SafetyDrawer
-        open={commentSafetyOpen}
-        onOpenChange={setCommentSafetyOpen}
-        target={commentTarget}
-        returnFallback={() => fallbackRef.current ?? headingRef.current}
-        onReported={() => {
-          if (!commentSafety) return
-          fallbackRef.current = neighborOf(commentSafety)
-          comments.drop(commentSafety)
-          if (replyTo?.id === commentSafety.id || replyTo?.parentId === commentSafety.id) dropReplyTarget()
-        }}
-        onBlocked={() => {
-          if (!commentSafety) return
-          fallbackRef.current = headingRef.current
-          patchSessionList((items) => items.filter((item) => item.author.id !== commentSafety.author.id))
-          // 拉黑的是帖子作者：这篇对本人也不可见了，按帖子的逻辑退回
-          if (commentSafety.author.id === post.author.id) onGone()
-          else {
-            if (replyTo && replyTo.author.id === commentSafety.author.id) dropReplyTarget()
-            comments.reload()
-          }
-        }}
-      />
+      <LazySheet open={commentSafetyOpen}>
+        <SafetyDrawer
+          open={commentSafetyOpen}
+          onOpenChange={setCommentSafetyOpen}
+          target={commentTarget}
+          returnFallback={() => fallbackRef.current ?? headingRef.current}
+          onReported={() => {
+            if (!commentSafety) return
+            fallbackRef.current = neighborOf(commentSafety)
+            comments.drop(commentSafety)
+            if (replyTo?.id === commentSafety.id || replyTo?.parentId === commentSafety.id) dropReplyTarget()
+          }}
+          onBlocked={() => {
+            if (!commentSafety) return
+            fallbackRef.current = headingRef.current
+            patchSessionList((items) => items.filter((item) => item.author.id !== commentSafety.author.id))
+            // 拉黑的是帖子作者：这篇对本人也不可见了，按帖子的逻辑退回
+            if (commentSafety.author.id === post.author.id) onGone()
+            else {
+              if (replyTo && replyTo.author.id === commentSafety.author.id) dropReplyTarget()
+              comments.reload()
+            }
+          }}
+        />
+      </LazySheet>
 
       {post.isMine ? (
         <>
-          <OwnPostMoreSheet
-            open={ownMoreOpen}
-            onOpenChange={setOwnMoreOpen}
-            post={post}
-            onEdit={() => setEditOpen(true)}
-          />
-          <PostEditSheet
-            open={editOpen}
-            onOpenChange={setEditOpen}
-            post={post}
-            visitorId={visitorId}
-            onSaved={applyEdited}
-            onConflict={onEditConflict}
-          />
+          <LazySheet open={ownMoreOpen}>
+            <OwnPostMoreSheet
+              open={ownMoreOpen}
+              onOpenChange={setOwnMoreOpen}
+              post={post}
+              onEdit={() => setEditOpen(true)}
+            />
+          </LazySheet>
+          <LazySheet open={editOpen}>
+            <PostEditSheet
+              open={editOpen}
+              onOpenChange={setEditOpen}
+              post={post}
+              visitorId={visitorId}
+              onSaved={applyEdited}
+              onConflict={onEditConflict}
+            />
+          </LazySheet>
         </>
       ) : null}
 
-      <SafetyDrawer
-        open={safetyOpen}
-        onOpenChange={setSafetyOpen}
-        target={target}
-        onReported={() => {
-          patchSessionList((items) => items.filter((item) => item.id !== post.id))
-          dropSearchPost(post.id)
-          onGone()
-        }}
-        onBlocked={() => {
-          patchSessionList((items) => items.filter((item) => item.author.id !== post.author.id))
-          onGone()
-        }}
-      />
+      <LazySheet open={safetyOpen}>
+        <SafetyDrawer
+          open={safetyOpen}
+          onOpenChange={setSafetyOpen}
+          target={target}
+          onReported={() => {
+            patchSessionList((items) => items.filter((item) => item.id !== post.id))
+            dropSearchPost(post.id)
+            onGone()
+          }}
+          onBlocked={() => {
+            patchSessionList((items) => items.filter((item) => item.author.id !== post.author.id))
+            onGone()
+          }}
+        />
+      </LazySheet>
     </>
   )
 }

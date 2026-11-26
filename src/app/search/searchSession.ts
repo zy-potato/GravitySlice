@@ -87,3 +87,18 @@ export function dropSearchPost(postId: string): void {
     }
   }
 }
+
+/**
+ * 在详情页改了一篇帖子（编辑成功、同感 / 收藏、评论数变化）：每一份缓存的帖子结果里同步替换，
+ * 返回 /search 时还原出来的是新内容（V1.1-6 遗留：编辑后搜索缓存仍是旧内容）
+ */
+export function patchSearchPost(postId: string, patch: (post: PostView) => PostView): void {
+  for (const [key, result] of searchSession.posts) {
+    if (result.items.some((item) => item.id === postId)) {
+      searchSession.posts.set(key, {
+        ...result,
+        items: result.items.map((item) => (item.id === postId ? patch(item) : item)),
+      })
+    }
+  }
+}

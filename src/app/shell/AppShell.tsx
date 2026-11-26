@@ -1,12 +1,16 @@
-import { useEffect, useRef, type ReactNode } from 'react'
-import { Link, NavLink, Outlet, useLocation, useMatch } from 'react-router-dom'
+import { Suspense, useEffect, useRef, type ReactNode } from 'react'
+import { Link, Outlet, useLocation, useMatch } from 'react-router-dom'
 import { Images, MessageCircle, Plus, Radar, type LucideIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { useDataMode } from '@/app/dataMode'
+import { NAV_PRELOAD } from '@/app/lazyPages'
+import { ComposeDrawer } from '@/app/lazySheets'
 import { useShell } from '@/app/shell/ShellContext'
 import { RightRail } from '@/app/shell/RightRail'
 import { BrandLockup, BrandMark } from '@/components/BrandMark'
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary'
 import { LocalOnlyNote } from '@/components/LocalOnlyNote'
+import { PageSkeleton } from '@/components/PageSkeleton'
 import { UnreadBadge } from '@/components/UnreadBadge'
 import { formatUnread } from '@/components/unread'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
@@ -34,6 +38,35 @@ const NAV: readonly NavItem[] = [
 function useNavUnread(unread: boolean | undefined): number {
   const { notificationUnread, dmUnread } = useShell()
   return unread ? notificationUnread.total + dmUnread.normal : 0
+}
+
+/**
+ * 导航项是否为当前项：路径匹配；接头房间与私信对话算「消息」（DESIGN §4）；统一搜索 `/search` 从广场进入，算「广场」（V1.1-5 遗留）
+ */
+function useNavActive(to: string, end: boolean, inRoom: boolean): boolean {
+  const matched = useMatch({ path: to, end }) !== null
+  const inSearch = useMatch({ path: '/search', end: true }) !== null
+  return matched || (inRoom && to === '/messages') || (inSearch && to === '/plaza')
+}
+
+/** 悬停 / 按下 / 聚焦导航项时预取那一页的分块（DATA §40.4） */
+function preloadProps(to: string) {
+  const preload = NAV_PRELOAD[to]
+  if (!preload) return {}
+  const run = () => void preload()
+  return { onPointerEnter: run, onPointerDown: run, onFocus: run }
+}
+
+/** 「发起」按钮：按下之前先把发起抽屉的分块拉下来 */
+const composePreload = {
+  onPointerEnter: () => void ComposeDrawer.preload(),
+  onPointerDown: () => void ComposeDrawer.preload(),
+  onFocus: () => void ComposeDrawer.preload(),
+}
+
+/** 一级页面（标题行）还是二级页（返回键吸顶条）：只决定懒加载骨架的样子 */
+function skeletonVariant(pathname: string): 'top' | 'sub' {
+  return pathname === '/plaza' || pathname === '/messages' || pathname === '/me' ? 'top' : 'sub'
 }
 
 /** 读屏：链接名后接「，n 条未读」（徽标本身对读屏隐藏） */
@@ -83,11 +116,10 @@ interface RailLinkProps {
  * 而房间页 `/meet/:id` 要把「消息」标为当前项。
  */
 function RailLink({ to, end, inRoom, unread, className, children }: RailLinkProps) {
-  const matched = useMatch({ path: to, end }) !== null
-  const active = matched || (inRoom && to === '/messages')
+  const active = useNavActive(to, end, inRoom)
   const badge = useNavUnread(unread)
   return (
-    <Link to={to} aria-current={active ? 'page' : undefined} className={className(active)}>
+    <Link to={to} aria-current={active ? 'page' : undefined} className={className(active)} {...preloadProps(to)}>
       {children(active, badge)}
     </Link>
   )
@@ -149,11 +181,17 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
         <div className="mx-auto w-full max-w-[600px]">
           {/* 退回本机演示时的常驻说明：<1024 在内容列最上方，电脑在左栏「发起」下方（DESIGN §8） */}
           {localOnly ? <LocalOnlyNote variant="strip" className="lg:hidden" /> : null}
-          <Outlet />
+          {/* 懒加载页面（DATA §40.4）：首次直达时显示同结构骨架；站内换页走过渡，旧页留到新页就绪，不闪。
+              分块加载失败就地给「刷新重试」，导航照常可用；换页即清掉错误态 */}
+          <ChunkErrorBoundary resetKey={pathname}>
+            <Suspense fallback={<PageSkeleton variant={skeletonVariant(pathname)} />}>
+              <Outlet />
+            </Suspense>
+          </ChunkErrorBoundary>
         </div>
       </main>
       <RightRail />
-      {bare ? null : <MobileTabBar />}
+      {bare ? null : <MobileTabBar inRoom={inConversation} />}
     </div>
   )
 }
@@ -168,13 +206,14 @@ function ComposeLabel() {
 }
 
 /** 手机：底部标签栏（实底 + 顶部 1px 分隔线，不用毛玻璃）+ 右下角发起按钮 */
-function MobileTabBar() {
+function MobileTabBar({ inRoom }: { inRoom: boolean }) {
   const { openCompose } = useShell()
   return (
     <div className="md:hidden">
       <button
         type="button"
         onClick={openCompose}
+        {...composePreload}
         className={cx(
           'focus-ring fixed right-4 bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+var(--site-badge-reserve)+16px)] z-30',
           'inline-flex h-12 cursor-pointer items-center gap-2 rounded-full bg-accent pr-5 pl-4 text-sm font-medium text-on-accent shadow-float select-none',
@@ -190,7 +229,7 @@ function MobileTabBar() {
         <ul className="flex h-(--tabbar-h)">
           {NAV.map(({ to, label, icon, end, unread }) => (
             <li key={to} className="flex-1">
-              <MobileNavLink to={to} label={label} icon={icon} end={end} unread={unread} />
+              <MobileNavLink to={to} label={label} icon={icon} end={end} unread={unread} inRoom={inRoom} />
             </li>
           ))}
         </ul>
@@ -199,28 +238,24 @@ function MobileTabBar() {
   )
 }
 
-function MobileNavLink({ to, label, icon, end, unread }: NavItem) {
+function MobileNavLink({ to, label, icon, end, unread, inRoom }: NavItem & { inRoom: boolean }) {
   const badge = useNavUnread(unread)
+  const isActive = useNavActive(to, end, inRoom)
   return (
-    <NavLink
+    <Link
       to={to}
-      end={end}
-      className={({ isActive }) =>
-        cx(
-          'focus-ring flex h-full flex-col items-center justify-center gap-0.5 rounded-card text-xs',
-          press,
-          isActive ? 'font-medium text-text' : 'text-text-secondary',
-        )
-      }
-    >
-      {({ isActive }) => (
-        <>
-          <NavIcon icon={icon} active={isActive} badge={badge} />
-          {label}
-          <UnreadSr count={badge} />
-        </>
+      aria-current={isActive ? 'page' : undefined}
+      {...preloadProps(to)}
+      className={cx(
+        'focus-ring flex h-full flex-col items-center justify-center gap-0.5 rounded-card text-xs',
+        press,
+        isActive ? 'font-medium text-text' : 'text-text-secondary',
       )}
-    </NavLink>
+    >
+      <NavIcon icon={icon} active={isActive} badge={badge} />
+      {label}
+      <UnreadSr count={badge} />
+    </Link>
   )
 }
 
@@ -269,6 +304,7 @@ function TabletRail({ inRoom }: { inRoom: boolean }) {
       <button
         type="button"
         onClick={openCompose}
+        {...composePreload}
         aria-label="发起"
         title="发起"
         className={cx(
@@ -329,6 +365,7 @@ function DesktopRail({ localOnly, inRoom }: { localOnly: boolean; inRoom: boolea
       <button
         type="button"
         onClick={openCompose}
+        {...composePreload}
         className={cx(
           'focus-ring mt-6 inline-flex h-12 cursor-pointer items-center justify-center gap-2 rounded-card bg-accent px-4 text-base font-medium text-on-accent select-none',
           press,

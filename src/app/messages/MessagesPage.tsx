@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Bell, BellOff } from 'lucide-react'
-import { motion } from 'motion/react'
-import { useReduceMotion } from '@/components/motionPreference'
 import { clsx as cx } from 'clsx'
 import { data, type DmBox, type NotificationFilter, type NotificationSettings } from '@/data'
 import { DmListPanel } from '@/app/messages/DmListPanel'
 import { isNotificationFilter, isRoomReadOnly, mutedCount } from '@/app/messages/messagesHelpers'
-import { NotificationSettingsSheet } from '@/app/messages/NotificationSettingsSheet'
 import { NotificationsPanel, NotificationsSkeleton } from '@/app/messages/NotificationsPanel'
 import { RoomsPanel } from '@/app/messages/RoomsPanel'
 import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
@@ -18,6 +15,8 @@ import { PageHeader } from '@/components/PageHeader'
 import { UnreadBadge } from '@/components/UnreadBadge'
 import { formatUnread } from '@/components/unread'
 import { useNow } from '@/components/useNow'
+import { NotificationSettingsSheet } from '@/app/lazySheets'
+import { LazySheet } from '@/components/LazySheet'
 
 type MessagesTab = 'dm' | 'notifications' | 'rooms'
 
@@ -151,14 +150,16 @@ export function MessagesPage() {
           )}
         </div>
       </div>
-      <NotificationSettingsSheet
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        visitorId={visitorId}
-        settings={settings}
-        onSettings={setSettings}
-        onSaved={() => void refreshNotificationUnread()}
-      />
+      <LazySheet open={settingsOpen}>
+        <NotificationSettingsSheet
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
+          visitorId={visitorId}
+          settings={settings}
+          onSettings={setSettings}
+          onSaved={() => void refreshNotificationUnread()}
+        />
+      </LazySheet>
     </div>
   )
 }
@@ -170,7 +171,6 @@ export function MessagesPage() {
  */
 function SegmentTabs({ value, onChange }: { value: MessagesTab | null; onChange: (tab: MessagesTab) => void }) {
   const { notificationUnread, dmUnread } = useShell()
-  const reduceMotion = useReduceMotion()
   const refs = useRef(new Map<MessagesTab, HTMLButtonElement>())
   const index = value === null ? -1 : TABS.findIndex((tab) => tab.value === value)
 
@@ -197,13 +197,10 @@ function SegmentTabs({ value, onChange }: { value: MessagesTab | null; onChange:
       className="relative flex h-11 w-full rounded-card bg-subtle px-0.5"
     >
       {index >= 0 ? (
-        <motion.span
+        <span
           aria-hidden
-          initial={false}
-          animate={{ x: `${index * 100}%` }}
-          transition={reduceMotion ? { duration: 0 } : { type: 'spring', duration: 0.3, bounce: 0 }}
-          style={{ width: `calc((100% - 4px) / ${TABS.length})` }}
-          className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface"
+          style={{ width: `calc((100% - 4px) / ${TABS.length})`, transform: `translateX(${index * 100}%)` }}
+          className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface transition-transform duration-300 ease-soft"
         />
       ) : null}
       {TABS.map((tab, i) => {

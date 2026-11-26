@@ -32,7 +32,7 @@
 | **V1.1-5 搜索** | 广场搜索：帖子标题 / 正文 / 话题；用户搜索入口联动（已在 `V1.1-4` 交付核心 `searchUsers` 与「我的」用户搜索）；附近信号只在现有距离档内按关键词 / 切片筛选，**不做全城或全网信号搜索**；搜索历史仅存本机 | 本机 | code + design | 完成 |
 | **V1.1-6 草稿箱、限时编辑与创作者足迹** | 多篇草稿本机保存；已发帖 24 小时内可改文字 / 话题并标「已编辑」；帖子浏览数与「促成 N 次线下局」；「我的」组局足迹与轻量成就（无排行、无连签；成就解锁发站内「系统」通知 + 用户主动开启的本机系统横幅） | 本机 | code（仅数据层）+ design | **已完成**（2026-11-26） |
 | **V1.1-6b 「我的」重组、设置中心与密码登录** | 编辑资料只留主页入口；去掉「我的 → 找人」；「我发起的」分「进行中 / 历史信号」；搭子并入组局足迹且四个数可点；提醒、账号与安全、隐私、退出、注销收进「设置」，新增外观、减弱动效、清除本机数据、关于与社区公约；引力号 + 密码 + 绑定验证码二次验证登录 | 本机 | code + design | **已完成**（2026-11-26） |
-| **V1.1-7 首包瘦身与长列表** | 路由与重组件懒加载（`PostComposer` / `CropEditor` / `VideoEditor` / `PostDetailPage`），Web 首包从 ~284KB 压到 < 150KB gzip；广场 / 通知 / 评论长列表虚拟滚动；顺手预留广场长列表 `nextCursor` 加载更多与下拉刷新钩子（`P0`，`local` 仍返回 `null`） | 本机 | code | 未开始 |
+| **V1.1-7 首包瘦身与长列表** | 路由与重组件懒加载（`PostComposer` / `CropEditor` / `VideoEditor` / `PostDetailPage`），Web 首包从 ~284KB 压到 < 150KB gzip；广场 / 通知 / 评论长列表虚拟滚动；顺手预留广场长列表 `nextCursor` 加载更多与下拉刷新钩子（`P0`，`local` 仍返回 `null`） | 本机 | code | **进行中**（2026-11-26 开工，契约 DATA §40） |
 
 ### 第二段 · V1.2 本机 Docker 独立后端（`api` 模式，Docker Desktop）
 
@@ -111,6 +111,20 @@
 | T3 | qa-engineer | `tests/**`、`reports/**` | `search.contract.test.ts`、`searchText` 单测、`dmFilter` L-1 回归、`site-impl`/`identity` 方法数 78；新增 `tests/e2e/search.spec.ts`；跑新增与受影响 local spec + 冒烟；`reports/test-v1.1-5.md` | 定向 `test:e2e:local` + `test:e2e:smoke` | 已完成（单测 62 组 2143 过 28 跳；search 12/12、受影响 8 spec 167 过 3 跳、冒烟 58/58） |
 | R1 | code-reviewer | `reviews/code-v1.1-5.md` | 搜索可见性与拉黑/冷静期过滤、频控与游标绑定、附近筛选零新增暴露、搜索历史零坐标与账号隔离 | — | 复审通过（H-1 已关闭；2 中 5 低，M-2 已修） |
 | R2 | design-reviewer | `reviews/design-v1.1-5.md` | 搜索页、历史、附近筛选、遗留修复 375/1280 浅深色实测 | — | 通过（0 高 1 中 2 低） |
+
+---
+
+#### V1.1-7 任务表（2026-11-26 开工；契约 `docs/DATA.md §40`；档位：**常规偏高**——改全局底座（路由 / `AppShell`），不碰坐标凭证私信 → 用户定只派 `code-reviewer`（Opus），设计顺手项负责人看 diff 与截图；V1.1 收口 → 收尾跑完整全量 `pnpm test:e2e`）
+
+> 起点实测（2026-11-26，`vite build`）：单个入口 JS **1321KB / 391KB gzip**，零路由懒加载（仅 DEV 的 `/design`）；大头 `react-dom` 203KB、`src/app/plaza` 167KB、`src/app/me` 114KB、`store.ts` 113KB、`motion` 132KB（均为未压缩体积）。
+
+| 编号 | 负责人 | 可写目录 | 产出 | 验收命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T1 | frontend-engineer（Opus） | `src/app/**`、`src/components/**`、`src/styles/**`、`docs/DESIGN.md`；经负责人授权 `pnpm add @tanstack/react-virtual` 与 `vite.config.ts` 分块配置 | §40.2–40.4：除首屏外全部路由与重组件懒加载 + Suspense 骨架 + 分块失败兜底；`motion` 改 `LazyMotion`/`m` 或等效瘦身；`usePlazaFeed`（`loadMore`/`refresh`/哨兵）；广场 / 通知 / 评论虚拟滚动；顺修 V1.1-5 负责人项（`/search` 导航高亮、「99+」横滚）与 V1.1-6 `/search` 编辑后旧缓存；`DESIGN.md` 补骨架与虚拟列表规范 | `pnpm typecheck && pnpm lint && pnpm test` + 首包实测 < 150KB gzip | 已交付（界面 + 框架 137.8KB / local-backend 62.0 / 全口径 199.8，起点 379；生产包移除 motion 改 CSS 过渡；负责人复跑三道全绿 66 组 2259 过 28 跳；详见 `reports/frontend-v1.1-7.md`） |
+| T2 | qa-engineer（Sonnet） | `tests/**`、`reports/**` | 先做（与 T1 并行，不跑 Playwright）：`tests/e2e/site/site-buddy.spec.ts` 搭子路径改 `/me/footprint/buddies`；首包预算单测守卫（§40.4） | `pnpm test` | 已交付（`tests/unit/bundle-budget.test.ts`，构建时强制 `NODE_ENV=production`；起点测得 379KB gzip，T1 交付前预期红；site-buddy 静态改完待收尾全量验证） |
+| T3 | frontend-engineer（Opus，新开） | 同 T1（不含依赖与 `vite.config.ts`） | 遗留设计项：`design-v1.1-6` M-1/M-2、L-1~L-10；`design-v1.1-6b` M-1/M-2、L-1~L-8；`code-v1.1-6b` L-6 | `pnpm typecheck && pnpm lint && pnpm test` | 未开始 |
+| T4 | qa-engineer（Sonnet） | `tests/**`、`reports/**` | 新增 `tests/e2e/perf-lists.spec.ts`（大量帖子 / 通知 / 评论下 DOM 条目数受限、滚动加载、详情返回滚动恢复、楼层直达高亮、懒加载路由直达与刷新）；修受影响 spec；`reports/test-v1.1-7.md` | 定向 `test:e2e:local` + `test:e2e:smoke` | 未开始 |
+| R1 | code-reviewer（Opus） | `reviews/code-v1.1-7.md` | 懒加载正确性（白屏、分块失败、Suspense 边界、首屏冒充）、虚拟列表边界（滚动恢复、楼层定位、竞态、内存）、首包口径、无障碍语义、零坐标与零敏感日志不回退 | — | 未开始 |
 
 ---
 

@@ -19,6 +19,7 @@ import { RelationBadges } from '@/components/RelationBadges'
 import { useMoment } from '@/components/useMoment'
 import { useMinuteNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
+import { useVirtualRows } from '@/components/virtual'
 
 
 const press = 'transition-transform duration-press ease-soft active:scale-[0.97]'
@@ -242,7 +243,14 @@ const ThreadItem = memo(function ThreadItem({
   postAuthorId,
   relations,
   highlightId,
+  virtualIndex,
+  virtualSize,
+  measureRef,
 }: {
+  /** 虚拟列表里的位置（DATA §40.3）：读屏 aria-posinset / aria-setsize 与实测高度；全量渲染时不传 */
+  virtualIndex?: number
+  virtualSize?: number
+  measureRef?: (node: Element | null) => void
   thread: ThreadState
   handlers: CommentHandlers
   onExpand: (topId: string) => void
@@ -257,6 +265,10 @@ const ThreadItem = memo(function ThreadItem({
   const expandable = canExpand(thread)
   return (
     <li
+      ref={measureRef}
+      data-index={virtualIndex}
+      aria-setsize={virtualSize}
+      aria-posinset={virtualIndex === undefined ? undefined : virtualIndex + 1}
       data-testid="comment-thread"
       data-comment-id={thread.comment.id}
       data-reply-count={thread.replyCount}
@@ -319,6 +331,9 @@ const ThreadItem = memo(function ThreadItem({
     </li>
   )
 })
+
+/** 一组评论的估高（头像 32 + 一两行正文 + 操作行）：实测到位后以实测为准 */
+const COMMENT_ESTIMATE = 96
 
 function CommentsSkeleton() {
   return (
@@ -390,6 +405,16 @@ export function PostComments({
 }: PostCommentsProps) {
   const rail = layout === 'rail'
   const { status, threads } = comments
+  const threadListRef = useRef<HTMLUListElement>(null)
+  // 长楼层虚拟滚动（DATA §40.3）：> 40 组才生效；楼层直达的那一组被置顶在第 0 位，始终挂着，能定位与高亮
+  const rows = useVirtualRows({
+    count: status === 'ready' ? threads.length : 0,
+    getKey: (index) => threads[index]!.comment.id,
+    estimate: COMMENT_ESTIMATE,
+    listRef: threadListRef,
+    // 右栏：列表在自己的滚动容器里滚（comments-scroll）；手机跟随窗口
+    scrollerSelector: rail ? '[data-testid="comments-scroll"]' : undefined,
+  })
 
   const heading = (
     <h2
@@ -437,10 +462,19 @@ export function PostComments({
       </div>
     ) : (
       <>
-        <ul aria-labelledby={COMMENTS_TITLE_ID} data-testid="comment-list">
-          {threads.map((thread) => (
+        <ul
+          ref={threadListRef}
+          aria-labelledby={COMMENTS_TITLE_ID}
+          data-testid="comment-list"
+          data-virtual={rows.active || undefined}
+          style={rows.style}
+        >
+          {rows.indexes.map((index) => threads[index]!).map((thread, i) => (
             <ThreadItem
               key={thread.comment.id}
+              virtualIndex={rows.active ? rows.indexes[i] : undefined}
+              virtualSize={rows.active ? threads.length : undefined}
+              measureRef={rows.active ? rows.measure : undefined}
               thread={thread}
               handlers={handlers}
               onExpand={onExpand}

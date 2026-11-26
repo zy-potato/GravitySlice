@@ -27,13 +27,12 @@ import {
   type VisitorPublic,
 } from '@/data'
 import { containsLinkOrContact } from '@/lib/dmFilter'
-import { AuthDrawer } from '@/app/me/AuthDrawer'
 import { commitDmWrite, persistDirectMessages } from '@/app/plaza/localPosts'
 import { demoPostCityOf } from '@/app/plaza/plazaSession'
 import { canHistoryBack, errorReason, prepareLocalSocialData } from '@/app/profile/profileHelpers'
 import { userProfilePath } from '@/app/profile/profilePath'
 import { useSocialRelations } from '@/app/profile/useSocialRelations'
-import { SafetyDrawer, type SafetyTarget } from '@/app/shell/SafetyDrawer'
+import type { SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
@@ -42,6 +41,8 @@ import { formatMessageTime } from '@/components/format'
 import { RelationBadges } from '@/components/RelationBadges'
 import { type SafetyView } from '@/components/SafetySheet'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
+import { AuthDrawer, SafetyDrawer } from '@/app/lazySheets'
+import { LazySheet } from '@/components/LazySheet'
 
 /** 私信对话页轮询节奏（DATA §35.5）：每 5 秒轮询，隐藏时暂停，前台补拉 */
 const POLL_MS = 5_000
@@ -547,28 +548,32 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
         ) : null}
       </header>
 
-      <SafetyDrawer
-        open={safetyOpen}
-        onOpenChange={setSafetyOpen}
-        target={safetyTarget}
-        initialView={safetyInitialView}
-        isRequest={activeConv?.status === 'request'}
-        onDeleteConversation={activeConv ? handleDeleteConversation : undefined}
-        onBlocked={() => navigate('/messages?tab=dm', { replace: true })}
-      />
+      <LazySheet open={safetyOpen}>
+        <SafetyDrawer
+          open={safetyOpen}
+          onOpenChange={setSafetyOpen}
+          target={safetyTarget}
+          initialView={safetyInitialView}
+          isRequest={activeConv?.status === 'request'}
+          onDeleteConversation={activeConv ? handleDeleteConversation : undefined}
+          onBlocked={() => navigate('/messages?tab=dm', { replace: true })}
+        />
+      </LazySheet>
 
-      <AuthDrawer
-        open={authOpen}
-        onOpenChange={setAuthOpen}
-        target={{ mode: 'upgrade' }}
-        visitorId={visitorId}
-        currentName={me.name}
-        onAccountUpdated={(next) => {
-          applyAccount(next)
-          void reload(false)
-        }}
-        onAuthenticated={switchAccountSession}
-      />
+      <LazySheet open={authOpen}>
+        <AuthDrawer
+          open={authOpen}
+          onOpenChange={setAuthOpen}
+          target={{ mode: 'upgrade' }}
+          visitorId={visitorId}
+          currentName={me.name}
+          onAccountUpdated={(next) => {
+            applyAccount(next)
+            void reload(false)
+          }}
+          onAuthenticated={switchAccountSession}
+        />
+      </LazySheet>
 
       {state.status === 'ready' ? (
         <>

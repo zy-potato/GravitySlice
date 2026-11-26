@@ -1,3 +1,4 @@
+import type { VirtualItem } from '@tanstack/react-virtual'
 import type { PlazaFeedTab, PostView, SliceKey } from '@/data'
 import { clearDemoPosts, ensureDemoPosts } from '@/demo'
 import { snapToGrid } from '@/lib/grid'
@@ -22,14 +23,23 @@ export const plazaSession: {
   filters: PlazaFilters | null
   /** 用户自己改过城市：之后原点变了也不再跟着改 */
   cityTouched: boolean
-  lastList: { key: string; tab: PlazaFeedTab; items: PostView[] } | null
+  lastList: {
+    key: string
+    tab: PlazaFeedTab
+    items: PostView[]
+    /** 下一页游标（DATA §40.2）；local 恒为 null */
+    nextCursor?: string | null
+  } | null
   /** 点进详情的那张卡片与当时的滚动位置；回到列表用掉即清 */
-  returnTo: { postId: string; scrollY: number } | null
+  returnTo: { postId: string; scrollY: number; cardTop?: number } | null
+  /** 虚拟列表离开时的实测布局（DATA §40.3）：回来按它排，滚动位置精确落回 */
+  feedLayout: { key: string; layout: 'masonry' | 'grid'; viewport: number; items: VirtualItem[] } | null
 } = {
   filters: null,
   cityTouched: false,
   lastList: null,
   returnTo: null,
+  feedLayout: null,
 }
 
 export function listKey(filters: PlazaFilters, demoHidden: boolean, visitorId: string): string {
@@ -42,6 +52,7 @@ export function listKey(filters: PlazaFilters, demoHidden: boolean, visitorId: s
 export function resetPlazaSession(options?: { keepFilters?: boolean }): void {
   plazaSession.lastList = null
   plazaSession.returnTo = null
+  plazaSession.feedLayout = null
   if (!options?.keepFilters) {
     plazaSession.filters = null
     plazaSession.cityTouched = false

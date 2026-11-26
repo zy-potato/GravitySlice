@@ -1,7 +1,5 @@
 import { useRef, type KeyboardEvent, type ReactNode } from 'react'
-import { motion } from 'motion/react'
 import { clsx as cx } from 'clsx'
-import { useReduceMotion } from '@/components/motionPreference'
 
 export interface SegmentedOption<T extends string> {
   value: T
@@ -43,13 +41,11 @@ export function Segmented<T extends string>({
   testId,
   className,
 }: SegmentedProps<T>) {
-  const reduceMotion = useReduceMotion()
   const refs = useRef(new Map<T, HTMLButtonElement>())
   const index = Math.max(
     0,
     options.findIndex((option) => option.value === value),
   )
-  const spring = reduceMotion ? { duration: 0 } : { type: 'spring' as const, duration: 0.3, bounce: 0 }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     let next = -1
@@ -73,13 +69,10 @@ export function Segmented<T extends string>({
       onKeyDown={handleKeyDown}
       className={cx('relative flex h-11 rounded-card bg-subtle px-0.5', className)}
     >
-      <motion.span
+      <span
         aria-hidden
-        initial={false}
-        animate={{ x: `${index * 100}%` }}
-        transition={spring}
-        style={{ width: `calc((100% - 4px) / ${options.length})` }}
-        className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface"
+        style={{ width: `calc((100% - 4px) / ${options.length})`, transform: `translateX(${index * 100}%)` }}
+        className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface transition-transform duration-300 ease-soft"
       />
       {options.map((option) => {
         const active = option.value === value

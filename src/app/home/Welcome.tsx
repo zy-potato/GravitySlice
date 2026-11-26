@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { motion } from 'motion/react'
-import { useReduceMotion } from '@/components/motionPreference'
 import { Check } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import type { AuthenticateResult } from '@/data'
-import { AuthDrawer, type AuthDrawerTarget } from '@/app/me/AuthDrawer'
+import type { AuthDrawerTarget } from '@/app/me/AuthDrawer'
 import { BrandLockup } from '@/components/BrandMark'
 import { Button } from '@/components/Button'
 import { HowToPlay } from '@/components/HowToPlay'
+import { AuthDrawer } from '@/app/lazySheets'
+import { LazySheet } from '@/components/LazySheet'
 
 const WELCOME_LOGIN_TARGET: AuthDrawerTarget = { mode: 'login', context: 'welcome' } as const
 
@@ -28,7 +28,6 @@ export function Welcome({
   notice?: string | null
   onAuthenticated?: (result: AuthenticateResult) => Promise<void> | void
 }) {
-  const reduceMotion = useReduceMotion()
   const [confirmed, setConfirmed] = useState(false)
   const [showHint, setShowHint] = useState(false)
   const [authOpen, setAuthOpen] = useState(false)
@@ -41,14 +40,7 @@ export function Welcome({
     if (notice) noticeRef.current?.focus({ preventScroll: true })
   }, [notice])
 
-  const enter = reduceMotion
-    ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.15 } }
-    : {
-        initial: { opacity: 0, scale: 0.96 },
-        animate: { opacity: 1, scale: 1 },
-        transition: { duration: 0.2, ease: [0.23, 1, 0.32, 1] as const },
-      }
-
+  // 首屏不带 motion（DATA §40.4）：入场用 CSS state-in（200ms 淡入 + 从 0.96 放大），减弱动效下由全局规则压成瞬时
   function handleEnter() {
     if (entering) return
     if (!confirmed) {
@@ -61,7 +53,7 @@ export function Welcome({
 
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col px-4 pt-16 pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+64px)] sm:justify-center sm:pt-12">
-      <motion.div {...enter} className="flex flex-1 flex-col sm:flex-none">
+      <div className="state-in flex flex-1 flex-col sm:flex-none">
         <header>
           <div className="flex items-start justify-between gap-2">
             <BrandLockup size="lg" />
@@ -69,6 +61,8 @@ export function Welcome({
               type="button"
               data-testid="welcome-login-trigger"
               onClick={() => setAuthOpen(true)}
+              onPointerEnter={() => void AuthDrawer.preload()}
+              onFocus={() => void AuthDrawer.preload()}
               className="focus-ring -mr-2 inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-card px-2 text-sm text-text-secondary transition-[color,transform] duration-press ease-soft hover:text-text active:scale-[0.97]"
             >
               账号登录
@@ -133,15 +127,12 @@ export function Welcome({
               <span className="text-sm">我已年满 18 岁</span>
             </label>
             {showHint ? (
-              <motion.p
+              <p
                 id={hintId}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-                className="text-xs text-danger"
+                className="fade-in text-xs text-danger"
               >
                 年满 18 岁才能使用，请先勾选
-              </motion.p>
+              </p>
             ) : null}
           </div>
           {/* 进行中不置灰（站点模式要等一次请求）：只换文字，重复点击由 entering 挡住 */}
@@ -152,15 +143,17 @@ export function Welcome({
             不用注册。进入后会问一次定位，不给也能看。
           </p>
         </div>
-      </motion.div>
+      </div>
 
-      <AuthDrawer
-        open={authOpen}
-        onOpenChange={setAuthOpen}
-        target={WELCOME_LOGIN_TARGET}
-        initialAgeConfirmed={confirmed}
-        onAuthenticated={onAuthenticated}
-      />
+      <LazySheet open={authOpen}>
+        <AuthDrawer
+          open={authOpen}
+          onOpenChange={setAuthOpen}
+          target={WELCOME_LOGIN_TARGET}
+          initialAgeConfirmed={confirmed}
+          onAuthenticated={onAuthenticated}
+        />
+      </LazySheet>
     </main>
   )
 }

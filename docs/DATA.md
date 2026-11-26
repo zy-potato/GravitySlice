@@ -3122,3 +3122,36 @@ export interface CompletePasswordLoginInput {
 
 - `src/lib/password.ts` 纯 TS PBKDF2（1 万次本机约 4ms，已与 node:crypto 逐一比对）；`DataError` 移至 `src/data/errors.ts`（`store.ts` 原样再导出，避免 lib ↔ store 循环引用）；`authenticateWithCode` 分支①抽成 `loginExistingAccount`，`completePasswordLogin` 复用。
 - 负责人确认口径：① `identityId` 不属于票据账号与票据过期同报「登录验证已过期，请重新输入密码」(`unauthorized`)，绑定类型不符报 `not_found`；② 同一账号再次通过第一步时作废旧票据，只留最新一张；③ 冷静期发 `set_password` 验证码沿用 §32 `conflict` 文案，`setPassword` 本身 `forbidden`；冷静期账号可密码登录并自动恢复；④ 恢复时 `passwordHash` 合法但 `passwordUpdatedAt` 非严格 ISO 则两者都置 `null`；⑤ 日志红线措辞按上条修订。
+
+## 40. V1.1-7 首包瘦身与长列表契约（2026-11-26，负责人）
+
+> 用户 2026-11-26 确认范围与审查阵容（只派 `code-reviewer`，不加 `design-reviewer`）。档位：**常规偏高**——改全局底座（`App.tsx` 路由、`AppShell`），不碰坐标 / 凭证 / 私信拉黑主链路。V1.1 阶段收口，收尾跑完整全量 `pnpm test:e2e`。
+
+### 40.1 数据层：不改契约
+
+- `DataApi` 方法数保持 **84**，不新增字段。三处长列表沿用已有分页：`listPosts → PostPage.nextCursor`（§20.1，`local` 恒 `null`）、`listNotifications(…, { cursor })`（§34）、`listComments(…, { cursor })`（§26）。
+- `src/data` / `src/lib` / `src/demo` 本轮默认不动；只有在界面侧拆分后首包仍超预算、且瓶颈确认在数据层时，才由负责人另派 `backend-engineer` 做「演示数据按需加载」之类的拆分（不改契约）。
+
+### 40.2 广场列表钩子（`src/app/plaza`，前端）
+
+- 抽出 `usePlazaFeed(query)`：状态 `{ items, nextCursor, status, loadingMore, refreshing }`，方法 `loadMore()` / `refresh()`。
+  - `loadMore()`：`nextCursor === null` 或正在加载时为空操作；否则 `listPosts(viewerId, { ...query, cursor: nextCursor })`，结果按 `id` 去重后追加。
+  - `refresh()`：重新请求第一页并整体替换 `items`；筛选（城市 / 切片 / 排序 / 发现·同城·关注）变化等同 `refresh()`，并作废在途请求（沿用现有 ticket 防竞态写法）。
+  - 列表底部放一个哨兵（`data-testid=plaza-feed-sentinel`），进入视口即 `loadMore()`。`local` 下 `nextCursor` 恒 `null`，哨兵不触发任何请求、不显示「加载更多」。
+  - **下拉刷新手势不在本轮做**（`V1.2-3` `P1` 再接）；本轮只保证 `refresh()` 可被调用并被现有「切换筛选 / 回到广场」路径复用。
+
+### 40.3 虚拟滚动
+
+- 广场（瀑布流 + 网格两种布局）、互动通知、帖子评论楼层三处长列表虚拟化，只挂载可视区与上下缓冲区内的条目。
+- 依赖：新增 `@tanstack/react-virtual`（无样式、支持窗口滚动与动态测高、`lanes` 支持瀑布流）。如前端实测有更合适方案，交付时说明理由。
+- 门槛：条目数 `≤ VIRTUAL_MIN_ITEMS = 40` 时照常全量渲染（短列表不引入测高抖动，现有 E2E 不受影响）；超过才启用虚拟化。
+- 必须保持：① 已有 `data-testid` 与 `data-*` 属性不变；② 从帖子详情返回广场、从楼层直达返回通知时**滚动位置恢复**；③ 楼层直达（§34 `?comment=`）的目标评论仍能被定位并高亮；④ 读屏列表语义（`ul/li` 或 `role=list`，`aria-setsize` / `aria-posinset`）与键盘 Tab 顺序不乱；⑤ 减弱动效下不出现位移动画；⑥ 375×812 与 1280×800 下无横向滚动、无白屏闪烁。
+
+### 40.4 首包口径与预算
+
+- **首包** = 生产构建 `dist/index.html` 直接引用的入口 JS **加上**它的静态 `import` 链（`modulepreload`）的 gzip 合计，**不含** CSS、字体、图片与动态 `import()` 的分块。预算 **< 150KB gzip**；CSS 另行报告不设预算。
+- 同时报告「打开 `/` 首屏实际下载的 JS 总量」（含首屏立刻触发的动态分块），只作参考，防止把首屏必用代码挪到动态分块里冒充瘦身。
+- **口径拆分（用户 2026-11-26 拍板）**：`local` 模式下本机内存数据层（`src/data/**`）与演示数据（`src/demo/**`）承担「后端」职责，单独打成命名分块 `local-backend-*.js`（`vite.config.ts` 分块配置）。本轮**硬验收** = 首包静态链中**除** `local-backend-*` 以外的 JS gzip **< 150KB**（界面 + 框架）；全口径首包（含 `local-backend`）另设回归上限 **< 210KB** 防反弹，并单独报告 `local-backend` 体积。`V1.2-1` 接入 `HttpApi` 后，在 `api` 构建上按全口径复测 < 150KB。
+- 实现登记（负责人 2026-11-26）：rolldown 分块组把仅被数据层引用的 13 个 `src/lib` 模块（敏感词、地点表、哈希、密码等，约 17KB 未压缩 / 约 6KB gzip）一并收进 `local-backend`；即使把它们算回界面侧仍 < 150KB，接受。T1 交付实测：界面 + 框架 137.8KB、`local-backend` 62.0KB、全口径 199.8KB；首屏不触发任何动态分块。
+- 由 `qa-engineer` 写成单测守卫（构建到系统临时目录后解析 `index.html`，不写仓库 `dist/`），随 `pnpm test` 常跑。
+- 懒加载分块加载失败（如部署后旧分块已删除）必须走 `ErrorBoundary` 给出「刷新重试」，不能白屏。

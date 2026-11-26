@@ -1,6 +1,4 @@
 import { useRef, type KeyboardEvent } from 'react'
-import { motion } from 'motion/react'
-import { useReduceMotion } from '@/components/motionPreference'
 import { clsx as cx } from 'clsx'
 import { RADIUS_OPTIONS, type RadiusMeters } from '@/data'
 import { formatRadiusOption } from '@/components/format'
@@ -16,12 +14,7 @@ export interface RadiusSwitchProps {
  * 胶囊相对容器用 x 平移定位（四段等宽），只在 value 变化时滑动；页面上方内容增减导致的位移随容器走，不单独动画。
  */
 export function RadiusSwitch({ value, onChange, className }: RadiusSwitchProps) {
-  const reduceMotion = useReduceMotion()
   const refs = useRef(new Map<RadiusMeters, HTMLButtonElement>())
-  const spring = reduceMotion
-    ? { duration: 0 }
-    : { type: 'spring' as const, duration: 0.3, bounce: 0 }
-
   const index = Math.max(0, RADIUS_OPTIONS.indexOf(value))
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -42,13 +35,11 @@ export function RadiusSwitch({ value, onChange, className }: RadiusSwitchProps) 
       onKeyDown={handleKeyDown}
       className={cx('relative flex h-11 rounded-card bg-subtle px-0.5', className)}
     >
-      <motion.span
+      {/* 首屏不带 motion（DATA §40.4）：胶囊用 CSS transform 过渡滑动，300ms ease-soft；减弱动效下由全局规则压成瞬时 */}
+      <span
         aria-hidden
-        initial={false}
-        animate={{ x: `${index * 100}%` }}
-        transition={spring}
-        style={{ width: `calc((100% - 4px) / ${RADIUS_OPTIONS.length})` }}
-        className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface"
+        style={{ width: `calc((100% - 4px) / ${RADIUS_OPTIONS.length})`, transform: `translateX(${index * 100}%)` }}
+        className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface transition-transform duration-300 ease-soft"
       />
       {RADIUS_OPTIONS.map((radius) => {
         const active = radius === value

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
 import { useReduceMotion } from '@/components/motionPreference'
+import { useExitList } from '@/components/useExitList'
 import { ChevronDown, CloudOff, MapPin, Radar, Search, SearchX, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, data, type NearbySignal, type RadiusMeters, type ResponseStatus, type SliceKey } from '@/data'
@@ -16,7 +16,7 @@ import { postPath } from '@/app/plaza/postLayout'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
 import { createNearbyFeed, type FeedState, type NearbyFeed } from '@/app/nearby/nearbyFeed'
 import { PINNED_TITLE_ID, locationLabelOf, meetPath, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
-import { SafetyDrawer, type SafetyTarget } from '@/app/shell/SafetyDrawer'
+import type { SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { SignalResponders } from '@/app/shell/SignalResponders'
 import { responseSummary, responsesFor } from '@/app/shell/useResponses'
 import { Button } from '@/components/Button'
@@ -34,6 +34,8 @@ import { sliceMeta, sliceTabId } from '@/components/slices'
 import { SwitchRow } from '@/components/SwitchRow'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
+import { SafetyDrawer } from '@/app/lazySheets'
+import { LazySheet } from '@/components/LazySheet'
 
 const PANEL_ID = 'nearby-panel'
 const PENDING_HINT_DELAY_MS = 800
@@ -251,13 +253,15 @@ export function NearbyPage() {
         onMore={openSafety}
       />
       {/* 关闭时保留 target，抽屉退场动画里内容不跳空 */}
-      <SafetyDrawer
-        open={safety.open}
-        onOpenChange={(open) => setSafety((prev) => ({ ...prev, open }))}
-        target={safety.target}
-        // 拉黑后那一行连同「更多」按钮一起移除：焦点交给列表面板
-        returnFallback={focusPanel}
-      />
+      <LazySheet open={safety.open}>
+        <SafetyDrawer
+          open={safety.open}
+          onOpenChange={(open) => setSafety((prev) => ({ ...prev, open }))}
+          target={safety.target}
+          // 拉黑后那一行连同「更多」按钮一起移除：焦点交给列表面板
+          returnFallback={focusPanel}
+        />
+      </LazySheet>
 
       {/* 等待中的回应有了结果：同意由轻提示播报（sonner 自带读屏通知），婉拒只在这里告诉读屏，不弹提示 */}
       <p className="sr-only" aria-live="polite">
@@ -285,40 +289,48 @@ function MyPinnedSignal({ slice }: { slice: SliceKey }) {
   const now = useNow()
   const reduceMotion = useReduceMotion()
   const mine = signalsOf(mySignals).find((signal) => signal.slice === slice && isLive(signal, now))
+  // 首屏不带 motion（DATA §40.4）：入场用 CSS state-in（打开页面时已在的不播），退场淡出 160ms 后再移除
+  const [initialId] = useState(() => mine?.id ?? null)
+  const pinned = useMemo(() => (mine ? [mine] : NO_SIGNALS), [mine])
+  const entries = useExitList(pinned, signalKey, reduceMotion ? 0 : EXIT_MS)
 
   return (
-    <AnimatePresence initial={false}>
-      {mine ? (
-        <motion.section
-          key={mine.id}
-          aria-labelledby={PINNED_TITLE_ID}
-          initial={{ opacity: 0, scale: reduceMotion ? 1 : 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, transition: { duration: 0.16 } }}
-          transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-          className="px-4 pt-6"
+    <>
+      {entries.map(({ key, item, exiting }) => (
+        <section
+          key={key}
+          aria-labelledby={exiting ? undefined : PINNED_TITLE_ID}
+          aria-hidden={exiting || undefined}
+          inert={exiting}
+          className={cx(
+            'px-4 pt-6 transition-opacity duration-exit ease-soft',
+            key !== initialId && !exiting && 'state-in',
+            exiting && 'opacity-0',
+          )}
         >
-          <h2 id={PINNED_TITLE_ID} tabIndex={-1} className="sr-only">
-            我发起的「{sliceMeta(slice).name}」信号
-          </h2>
+          {exiting ? null : (
+            <h2 id={PINNED_TITLE_ID} tabIndex={-1} className="sr-only">
+              我发起的「{sliceMeta(slice).name}」信号
+            </h2>
+          )}
           <MySignalCard
-            slice={mine.slice}
-            note={mine.note}
-            placeLabel={mine.placeLabel}
-            remaining={mine.remaining}
-            expiresAt={mine.expiresAt}
-            responseCount={mine.responseCount}
-            statusText={responseSummary(responsesFor(responses, mine), mine.responseCount)}
+            slice={item.slice}
+            note={item.note}
+            placeLabel={item.placeLabel}
+            remaining={item.remaining}
+            expiresAt={item.expiresAt}
+            responseCount={item.responseCount}
+            statusText={responseSummary(responsesFor(responses, item), item.responseCount)}
             showSlice={false}
-            signalId={mine.id}
-            sourceHref={mine.sourcePostId ? postPath(mine.sourcePostId) : null}
-            onEnd={() => endSignal(mine.id)}
+            signalId={item.id}
+            sourceHref={item.sourcePostId ? postPath(item.sourcePostId) : null}
+            onEnd={() => endSignal(item.id)}
           >
-            <SignalResponders signal={mine} />
+            <SignalResponders signal={item} />
           </MySignalCard>
-        </motion.section>
-      ) : null}
-    </AnimatePresence>
+        </section>
+      ))}
+    </>
   )
 }
 
@@ -442,12 +454,7 @@ function LiveFeed({
         className="px-4 outline-none"
       >
         {/* 按结果所属查询分 key：换切片/半径/原点时整体重挂（淡入、不播行退场），同一查询内只有到期的行淡出 */}
-        <motion.div
-          key={live.status === 'ready' ? live.queryKey : live.status}
-          initial={{ opacity: reduceMotion ? 1 : 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-        >
+        <div key={live.status === 'ready' ? live.queryKey : live.status} className={reduceMotion ? undefined : 'fade-in'}>
           <FeedBody
             state={filtered}
             totalCount={count ?? 0}
@@ -465,7 +472,7 @@ function LiveFeed({
             fresh={fresh}
             onMore={onMore}
           />
-        </motion.div>
+        </div>
       </section>
     </>
   )
@@ -687,6 +694,11 @@ function FeedBody({
   )
 }
 
+/** 退场淡出时长：与 --transition-duration-exit 一致 */
+const EXIT_MS = 160
+const NO_SIGNALS: never[] = []
+const signalKey = (signal: { id: string }) => signal.id
+
 interface SignalListProps {
   signals: NearbySignal[]
   ticket: number
@@ -700,6 +712,8 @@ interface SignalListProps {
 function SignalList({ signals, ticket, marks, joining, onJoin, fresh, onMore }: SignalListProps) {
   const reduceMotion = useReduceMotion()
   const { findMeetRoom, refreshMeetRooms, visitorId } = useShell()
+  // 到期的行淡出 160ms 再移除（替代 AnimatePresence，DATA §40.4）
+  const entries = useExitList(signals, signalKey, reduceMotion ? 0 : EXIT_MS)
   const responses = signals.map((signal) => myResponseOf(signal, marks, ticket))
   const roomIds = signals.map((signal, i) => (responses[i] === 'accepted' ? findMeetRoom(signal.id) : null))
 
@@ -720,26 +734,28 @@ function SignalList({ signals, ticket, marks, joining, onJoin, fresh, onMore }: 
 
   return (
     <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
-      <AnimatePresence initial={false}>
-        {signals.map((signal, i) => (
-          <motion.li
-            key={signal.id}
-            exit={{ opacity: 0 }}
-            transition={{ duration: reduceMotion ? 0 : 0.16, ease: [0.23, 1, 0.32, 1] }}
+      {entries.map(({ key, item: signal, exiting }) => {
+        const response = myResponseOf(signal, marks, ticket)
+        return (
+          <li
+            key={key}
+            aria-hidden={exiting || undefined}
+            inert={exiting}
+            className={cx('transition-opacity duration-exit ease-soft', exiting && 'opacity-0')}
           >
             <SignalRow
               signal={signal}
-              myResponse={responses[i] ?? null}
+              myResponse={response}
               joining={joining.has(signal.id)}
               onJoin={onJoin}
-              roomId={roomIds[i] ?? null}
+              roomId={response === 'accepted' ? findMeetRoom(signal.id) : null}
               fresh={fresh.has(signal.id)}
               // 附近列表本来不含本人的信号；保险起见本人的不给「更多」
               onMore={signal.initiator.id === visitorId ? undefined : onMore}
             />
-          </motion.li>
-        ))}
-      </AnimatePresence>
+          </li>
+        )
+      })}
     </ul>
   )
 }

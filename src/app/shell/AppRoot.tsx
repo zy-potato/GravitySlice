@@ -29,7 +29,6 @@ import { resetPlazaSession } from '@/app/plaza/plazaSession'
 import { invalidateSearchResults } from '@/app/search/searchSession'
 import { originFromPlace, restoreOrigin, useOrigin } from '@/app/nearby/useOrigin'
 import { AppShell } from '@/app/shell/AppShell'
-import { ComposeDrawer } from '@/app/shell/ComposeDrawer'
 import {
   DELETED_ACCOUNT_NOTICE,
   DeletedAccountError,
@@ -60,8 +59,9 @@ import { AppToaster } from '@/components/AppToaster'
 import { BrandMark } from '@/components/BrandMark'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
-import { PlacePickerDrawer } from '@/components/PlacePickerDrawer'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
+import { ComposeDrawer, PlacePickerDrawer } from '@/app/lazySheets'
+import { LazySheet } from '@/components/LazySheet'
 
 type Phase =
   | { kind: 'welcome' }
@@ -523,39 +523,43 @@ export function AppRoot() {
       {shell ? (
         <ShellContext value={shell}>
           <AppShell focusTitleOnMount={phase.kind === 'entered' && phase.fromWelcome} />
-          <PlacePickerDrawer
-            open={pickerOpen}
-            onOpenChange={setPickerOpen}
-            currentPlaceId={origin && !locating ? origin.placeId : null}
-            currentCityId={origin?.city?.id ?? null}
-            recentPlaceIds={recentPlaceIds}
-            locating={locating}
-            locateSelected={!locating && origin?.source === 'located'}
-            currentSearchedLabel={origin?.source === 'search' ? origin.label : undefined}
-            searchMore={searchMore}
-            onPickHit={(hit: PlaceHit) => {
-              chooseSearched(hit)
-              setPickerOpen(false)
-            }}
-            onPick={(place) => {
-              choosePlace(place)
-              const next = pushRecentPlace(recentPlaceIds, place.id, RECENT_PLACES_MAX)
-              setRecentPlaceIds(next)
-              storage.setRecentPlaces(next)
-              setPickerOpen(false)
-            }}
-            onLocate={() => {
-              setPickerOpen(false)
-              void locate()
-            }}
-          />
-          <ComposeDrawer
-            open={composeOpen}
-            openedAt={composeOpenedAt}
-            onOpenChange={setComposeOpen}
-            recentPlaceIds={recentPlaceIds}
-            fromPost={composePost}
-          />
+          <LazySheet open={pickerOpen}>
+            <PlacePickerDrawer
+              open={pickerOpen}
+              onOpenChange={setPickerOpen}
+              currentPlaceId={origin && !locating ? origin.placeId : null}
+              currentCityId={origin?.city?.id ?? null}
+              recentPlaceIds={recentPlaceIds}
+              locating={locating}
+              locateSelected={!locating && origin?.source === 'located'}
+              currentSearchedLabel={origin?.source === 'search' ? origin.label : undefined}
+              searchMore={searchMore}
+              onPickHit={(hit: PlaceHit) => {
+                chooseSearched(hit)
+                setPickerOpen(false)
+              }}
+              onPick={(place) => {
+                choosePlace(place)
+                const next = pushRecentPlace(recentPlaceIds, place.id, RECENT_PLACES_MAX)
+                setRecentPlaceIds(next)
+                storage.setRecentPlaces(next)
+                setPickerOpen(false)
+              }}
+              onLocate={() => {
+                setPickerOpen(false)
+                void locate()
+              }}
+            />
+          </LazySheet>
+          <LazySheet open={composeOpen}>
+            <ComposeDrawer
+              open={composeOpen}
+              openedAt={composeOpenedAt}
+              onOpenChange={setComposeOpen}
+              recentPlaceIds={recentPlaceIds}
+              fromPost={composePost}
+            />
+          </LazySheet>
         </ShellContext>
       ) : phase.kind === 'welcome' ? (
         <Welcome

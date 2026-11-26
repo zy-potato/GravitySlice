@@ -185,6 +185,13 @@ export interface NotificationRowProps {
   /** 这次访问里已经在行内回复过（切筛选回来仍显示「已回复」） */
   replied: boolean
   onReplied: (itemId: string) => void
+  /** 点进去（楼层直达等）之前：列表记下位置，返回时恢复（DATA §40.3） */
+  onOpen?: (itemId: string) => void
+  /** 虚拟列表里的位置（DATA §40.3）：下标、总数（读屏 aria-posinset / aria-setsize）与实测高度的 ref；全量渲染时不传。
+   *  拆成基本类型，滚动时没换位置的行 memo 不失效 */
+  virtualIndex?: number
+  virtualSize?: number
+  measureRef?: (node: Element | null) => void
 }
 
 /**
@@ -200,6 +207,10 @@ export const NotificationRow = memo(function NotificationRow({
   onFollow,
   replied,
   onReplied,
+  onOpen,
+  virtualIndex,
+  virtualSize,
+  measureRef,
 }: NotificationRowProps) {
   const href = notificationHref(item)
   const replyable = (item.kind === 'comment' || item.kind === 'reply') && item.comment !== null && item.post !== null
@@ -223,6 +234,10 @@ export const NotificationRow = memo(function NotificationRow({
 
   return (
     <li
+      ref={measureRef}
+      data-index={virtualIndex}
+      aria-setsize={virtualSize}
+      aria-posinset={virtualIndex === undefined ? undefined : virtualIndex + 1}
       data-testid="notification-row"
       data-kind={item.kind}
       data-notification-id={item.id}
@@ -238,6 +253,7 @@ export const NotificationRow = memo(function NotificationRow({
               to={href}
               state={item.kind === 'follow' || item.kind === 'achievement' ? undefined : { fromPlaza: true }}
               data-testid="notification-link"
+              onClick={() => onOpen?.(item.id)}
               className={cx(
                 'outline-none',
                 // 整行可点：::after 铺满整行；按下时铺一层 subtle（半透明，压在字上也看得清）

@@ -3,9 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { ChevronRight, Eraser, FilePen, Info, LogOut, Shield, UserX } from 'lucide-react'
 import { toast } from 'sonner'
 import { AccountSecuritySection } from '@/app/me/AccountSecuritySection'
-import { AdminSliceIdSheet } from '@/app/me/AdminSliceIdSheet'
-import { AuthDrawer, type AuthDrawerTarget } from '@/app/me/AuthDrawer'
-import { DeleteAccountSheet } from '@/app/me/DeleteAccountSheet'
+import type { AuthDrawerTarget } from '@/app/me/AuthDrawer'
 import { DeletionCoolingBanner } from '@/app/me/DeletionCoolingBanner'
 import { setPendingReservedSliceId, usePendingReservedSliceId } from '@/app/me/reservedSliceId'
 import { SystemNotifySection } from '@/app/me/SystemNotifySection'
@@ -26,6 +24,8 @@ import {
 } from '@/components/motionPreference'
 import { Segmented } from '@/components/Segmented'
 import { SwitchRow } from '@/components/SwitchRow'
+import { AdminSliceIdSheet, AuthDrawer, DeleteAccountSheet } from '@/app/lazySheets'
+import { LazySheet } from '@/components/LazySheet'
 
 const row =
   'focus-ring-inset flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.99]'
@@ -141,44 +141,50 @@ export function SettingsPage() {
         ) : null}
       </div>
 
-      <AuthDrawer
-        open={authOpen}
-        onOpenChange={setAuthOpen}
-        target={authTarget}
-        visitorId={visitorId}
-        currentName={me.name}
-        reservedSliceId={pendingReservedSliceId}
-        onClearReservedSliceId={() => setPendingReservedSliceId(null)}
-        onAccountUpdated={applyAccount}
-        onAuthenticated={switchAccountSession}
-      />
+      <LazySheet open={authOpen}>
+        <AuthDrawer
+          open={authOpen}
+          onOpenChange={setAuthOpen}
+          target={authTarget}
+          visitorId={visitorId}
+          currentName={me.name}
+          reservedSliceId={pendingReservedSliceId}
+          onClearReservedSliceId={() => setPendingReservedSliceId(null)}
+          onAccountUpdated={applyAccount}
+          onAuthenticated={switchAccountSession}
+        />
+      </LazySheet>
 
-      <AdminSliceIdSheet
-        open={adminSliceOpen}
-        onOpenChange={setAdminSliceOpen}
-        visitorId={visitorId}
-        account={account}
-        pendingReservedSliceId={pendingReservedSliceId}
-        onAssigned={applyAccount}
-        onUseForUpgrade={(sliceId) => {
-          setPendingReservedSliceId(sliceId)
-          setAdminSliceOpen(false)
-          requestAnimationFrame(() => openAuth({ mode: 'upgrade' }))
-        }}
-      />
+      <LazySheet open={adminSliceOpen}>
+        <AdminSliceIdSheet
+          open={adminSliceOpen}
+          onOpenChange={setAdminSliceOpen}
+          visitorId={visitorId}
+          account={account}
+          pendingReservedSliceId={pendingReservedSliceId}
+          onAssigned={applyAccount}
+          onUseForUpgrade={(sliceId) => {
+            setPendingReservedSliceId(sliceId)
+            setAdminSliceOpen(false)
+            requestAnimationFrame(() => openAuth({ mode: 'upgrade' }))
+          }}
+        />
+      </LazySheet>
 
-      <DeleteAccountSheet
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-        visitorId={visitorId}
-        account={account}
-        focusOnRequested={() => bannerRef.current}
-        onRequested={(updated) => {
-          applyAccount(updated)
-          void refreshMySignals()
-          window.scrollTo({ top: 0, behavior: scrollBehavior() })
-        }}
-      />
+      <LazySheet open={deleteOpen}>
+        <DeleteAccountSheet
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
+          visitorId={visitorId}
+          account={account}
+          focusOnRequested={() => bannerRef.current}
+          onRequested={(updated) => {
+            applyAccount(updated)
+            void refreshMySignals()
+            window.scrollTo({ top: 0, behavior: scrollBehavior() })
+          }}
+        />
+      </LazySheet>
     </div>
   )
 }

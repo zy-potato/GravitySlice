@@ -11,7 +11,7 @@ import {
   type DmBox,
   type SocialRelation,
 } from '@/data'
-import { AuthDrawer, type AuthDrawerTarget } from '@/app/me/AuthDrawer'
+import type { AuthDrawerTarget } from '@/app/me/AuthDrawer'
 import { dmPath } from '@/app/messages/messagesHelpers'
 import { commitDmWrite } from '@/app/plaza/localPosts'
 import { demoPostCityOf } from '@/app/plaza/plazaSession'
@@ -27,6 +27,8 @@ import { RelationBadges } from '@/components/RelationBadges'
 import { UnreadBadge } from '@/components/UnreadBadge'
 import { useMinuteNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
+import { AuthDrawer } from '@/app/lazySheets'
+import { LazySheet } from '@/components/LazySheet'
 
 const press = 'transition-[transform,background-color,color] duration-press ease-soft active:scale-[0.97]'
 
@@ -294,15 +296,17 @@ export function DmListPanel({
             }
           />
         </div>
-        <AuthDrawer
-          open={authOpen}
-          onOpenChange={setAuthOpen}
-          target={authTarget}
-          visitorId={visitorId}
-          currentName={me.name}
-          onAccountUpdated={applyAccount}
-          onAuthenticated={switchAccountSession}
-        />
+        <LazySheet open={authOpen}>
+          <AuthDrawer
+            open={authOpen}
+            onOpenChange={setAuthOpen}
+            target={authTarget}
+            visitorId={visitorId}
+            currentName={me.name}
+            onAccountUpdated={applyAccount}
+            onAuthenticated={switchAccountSession}
+          />
+        </LazySheet>
       </div>
     )
   }

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { motion } from 'motion/react'
 import { useReduceMotion } from '@/components/motionPreference'
 import { clsx as cx } from 'clsx'
 import { POST_ASPECTS, type PostAspect } from '@/data'
@@ -438,7 +437,6 @@ export function AspectSwitch({
   className?: string
   label?: string
 }) {
-  const reduceMotion = useReduceMotion()
   const refs = useRef(new Map<PostAspect, HTMLButtonElement>())
   const index = Math.max(0, POST_ASPECTS.indexOf(value))
 
@@ -461,13 +459,10 @@ export function AspectSwitch({
       onKeyDown={handleKeyDown}
       className={cx('relative flex h-11 w-44 shrink-0 rounded-card bg-subtle px-0.5', className)}
     >
-      <motion.span
+      <span
         aria-hidden
-        initial={false}
-        animate={{ x: `${index * 100}%` }}
-        transition={reduceMotion ? { duration: 0 } : { type: 'spring', duration: 0.3, bounce: 0 }}
-        style={{ width: `calc((100% - 4px) / ${POST_ASPECTS.length})` }}
-        className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface"
+        style={{ width: `calc((100% - 4px) / ${POST_ASPECTS.length})`, transform: `translateX(${index * 100}%)` }}
+        className="absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] border border-line-strong bg-surface transition-transform duration-300 ease-soft"
       />
       {POST_ASPECTS.map((aspect) => {
         const active = aspect === value

@@ -6,17 +6,17 @@ import { DataError, MAX_ACTIVE_SIGNALS, data, type PostView, type SliceKey } fro
 import { snapToGrid } from '@/lib/grid'
 import { findCity } from '@/lib/places'
 import { storage } from '@/app/storage'
-import { persistLocalSession, persistPostConversions, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import { persistLocalSession, persistPostConversions } from '@/app/plaza/localPosts'
 import { PlazaFilters } from '@/app/plaza/PlazaFilters'
-import { PostComposer } from '@/app/plaza/PostComposer'
-import { PostFeed, PostFeedSkeleton } from '@/app/plaza/PostCard'
+import { PostFeedSkeleton } from '@/app/plaza/PostCard'
+import { PlazaFeedList } from '@/app/plaza/VirtualPostFeed'
 import {
   demoPostCityOf,
   listKey,
   plazaSession,
-  syncDemoPosts,
   type PlazaFilters as Filters,
 } from '@/app/plaza/plazaSession'
+import { usePlazaFeed, type PlazaFeed } from '@/app/plaza/usePlazaFeed'
 import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
 import { useSocialRelations } from '@/app/profile/useSocialRelations'
 import { noteOf, planSignalFromPost, sliceGateOf } from '@/app/shell/postSignal'
@@ -28,15 +28,10 @@ import { PageHeader } from '@/components/PageHeader'
 import { SwitchRow } from '@/components/SwitchRow'
 import { sliceMeta } from '@/components/slices'
 import { ACTION_TOAST_STYLE } from '@/components/toast-styles'
+import { PostComposer } from '@/app/lazySheets'
+import { LazySheet } from '@/components/LazySheet'
 
-type Feed = { status: 'loading' } | { status: 'error'; reason: string } | { status: 'ready'; items: PostView[] }
-
-const EMPTY_POSTS: PostView[] = []
-
-/** 换筛选后约 300ms 新结果还没到，才把旧列表换成骨架（本机几乎同步，不闪） */
-const SLOW_MS = 300
-
-/** 仅开发环境：?simulate=error / ?simulate=signal-fail 用于审查错误态与测试补发信号，生产构建恒为 null */
+/** 仅开发环境：?simulate=signal-fail 用于测试补发信号，生产构建恒为 null（?simulate=error 见 usePlazaFeed） */
 function readSimulate(): string | null {
   if (!import.meta.env.DEV) return null
   return new URLSearchParams(window.location.search).get('simulate')
@@ -45,6 +40,11 @@ function readSimulate(): string | null {
 function reasonOf(error: unknown): string {
   return error instanceof DataError ? error.reason : '网络开小差了，请稍后重试'
 }
+
+/** 从详情返回时等虚拟列表挂上目标卡片的最多帧数 */
+const RETURN_FOCUS_FRAMES = 10
+/** 找到卡片后再校正位置的帧数 */
+const RETURN_SETTLE_FRAMES = 4
 
 function cardOf(postId: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-testid="post-card"][data-post-id="${CSS.escape(postId)}"]`)
@@ -88,15 +88,15 @@ export function PlazaPage() {
   }, [filters, cityTouched])
 
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
-  const key = listKey(filters, demoHidden, visitorId)
-  const [feed, setFeed] = useState<Feed>(() =>
-    readSimulate() === 'error'
-      ? { status: 'error', reason: '网络开小差了，请稍后重试' }
-      : plazaSession.lastList?.key === key
-        ? { status: 'ready', items: plazaSession.lastList.items }
-        : { status: 'loading' },
-  )
   const [reloadTick, setReloadTick] = useState(0)
+  // 列表、翻页与刷新（DATA §40.2）：拉黑 / 关注变化 / 刚发了帖都会作废当前列表并重取第一页
+  const feed = usePlazaFeed({
+    visitorId,
+    filters,
+    demoHidden,
+    demoCityId,
+    epoch: `${reloadTick}|${blockTick}|${socialTick}`,
+  })
   const [freshId, setFreshId] = useState<string | null>(null)
   const [composeOpen, setComposeOpen] = useState(false)
   /**
@@ -122,54 +122,7 @@ export function PlazaPage() {
   /** 发布成功后关抽屉，焦点交给新帖子的卡片 */
   const focusAfterPublish = useRef<string | null>(null)
 
-  useEffect(() => {
-    let alive = true
-    const slow = setTimeout(() => {
-      if (alive) setFeed({ status: 'loading' })
-    }, SLOW_MS)
-    const load =
-      readSimulate() === 'error'
-        ? Promise.reject(new DataError('网络开小差了，请稍后重试'))
-        : restoreLocalPostsOnce(visitorId).then(() => {
-            syncDemoPosts(demoCityId, demoHidden)
-            return data.listPosts(visitorId, {
-              tab: filters.tab,
-              cityId: filters.tab === 'local' ? filters.cityId : undefined,
-              slice: filters.slice,
-              sort: filters.tab === 'local' ? filters.sort : undefined,
-            })
-          })
-    load
-      .then(
-        (page) => {
-          if (!alive) return
-          plazaSession.lastList = { key, tab: filters.tab, items: page.items }
-          setFeed({ status: 'ready', items: page.items })
-        },
-        (error: unknown) => {
-          if (alive) setFeed({ status: 'error', reason: reasonOf(error) })
-        },
-      )
-      .finally(() => clearTimeout(slow))
-    return () => {
-      alive = false
-      clearTimeout(slow)
-    }
-  }, [
-    visitorId,
-    demoCityId,
-    demoHidden,
-    filters.tab,
-    filters.cityId,
-    filters.slice,
-    filters.sort,
-    key,
-    reloadTick,
-    blockTick,
-    socialTick,
-  ])
-
-  const feedItems = feed.status === 'ready' ? feed.items : EMPTY_POSTS
+  const feedItems = feed.items
   const authorIds = useMemo(() => feedItems.map((item) => item.author.id), [feedItems])
   const relations = useSocialRelations(visitorId, authorIds, socialTick + blockTick)
 
@@ -182,9 +135,28 @@ export function PlazaPage() {
       plazaSession.returnTo = null
       if (!target) return
       window.scrollTo(0, target.scrollY)
-      cardOf(target.postId)?.focus({ preventScroll: true })
+      // 长列表是虚拟的（DATA §40.3）：滚过去之后那张卡片要等下一帧才挂上，最多再等几帧
+      // 瀑布流两条泳道互不影响，虚拟器按实测修正滚动时可能差几十像素：再按卡片离开时在视口里的位置校正几帧
+      let tries = 0
+      let settle = 0
+      const focusCard = () => {
+        const card = cardOf(target.postId)
+        if (!card) {
+          if (++tries < RETURN_FOCUS_FRAMES) retry = requestAnimationFrame(focusCard)
+          return
+        }
+        if (settle === 0) card.focus({ preventScroll: true })
+        const drift = target.cardTop === undefined ? 0 : card.getBoundingClientRect().top - target.cardTop
+        if (Math.abs(drift) > 1) window.scrollBy(0, drift)
+        if (++settle < RETURN_SETTLE_FRAMES) retry = requestAnimationFrame(focusCard)
+      }
+      focusCard()
     })
-    return () => cancelAnimationFrame(frame)
+    let retry = 0
+    return () => {
+      cancelAnimationFrame(frame)
+      cancelAnimationFrame(retry)
+    }
   }, [ready])
 
   const updateFilters = useCallback((next: Partial<Filters>) => {
@@ -208,15 +180,15 @@ export function PlazaPage() {
   }
 
   const rememberOpened = useCallback((postId: string) => {
-    plazaSession.returnTo = { postId, scrollY: window.scrollY }
+    plazaSession.returnTo = { postId, scrollY: window.scrollY, cardTop: cardOf(postId)?.getBoundingClientRect().top }
   }, [])
 
   // 卡片上点同感（DATA §25.3）：改当前列表，也改会话里记着的那份，从详情回来不闪回旧数
-  const patchPost = useCallback((postId: string, patch: PostPatch) => {
-    const update = (items: PostView[]) => items.map((item) => (item.id === postId ? patch(item) : item))
-    setFeed((prev) => (prev.status === 'ready' ? { ...prev, items: update(prev.items) } : prev))
-    if (plazaSession.lastList) plazaSession.lastList = { ...plazaSession.lastList, items: update(plazaSession.lastList.items) }
-  }, [])
+  const { patch: patchFeed } = feed
+  const patchPost = useCallback(
+    (postId: string, patch: PostPatch) => patchFeed((items) => items.map((item) => (item.id === postId ? patch(item) : item))),
+    [patchFeed],
+  )
   const { toggleLike } = usePostToggles(visitorId, patchPost)
 
   /**
@@ -316,7 +288,14 @@ export function PlazaPage() {
           >
             <Search size={20} strokeWidth={1.5} aria-hidden />
           </Link>
-          <Button variant="secondary" className="gap-1.5 px-4" data-testid="plaza-compose" onClick={openComposer}>
+          <Button
+            variant="secondary"
+            className="gap-1.5 px-4"
+            data-testid="plaza-compose"
+            onClick={openComposer}
+            onPointerEnter={() => void PostComposer.preload()}
+            onFocus={() => void PostComposer.preload()}
+          >
             <ImagePlus size={18} strokeWidth={1.5} aria-hidden />
             发帖
           </Button>
@@ -353,10 +332,7 @@ export function PlazaPage() {
                   <Button
                     variant="secondary"
                     className="px-6"
-                    onClick={() => {
-                      setFeed({ status: 'loading' })
-                      setReloadTick((tick) => tick + 1)
-                    }}
+                    onClick={feed.refresh}
                   >
                     重试
                   </Button>
@@ -447,7 +423,8 @@ export function PlazaPage() {
               </div>
             )
           ) : (
-            <PostFeed
+            <PlazaFeedList
+              layoutKey={listKey(filters, demoHidden, visitorId)}
               posts={feed.items}
               freshId={freshId}
               relations={relations}
@@ -455,6 +432,7 @@ export function PlazaPage() {
               onToggleLike={toggleLike}
             />
           )}
+          {feed.status === 'ready' && feed.items.length > 0 ? <FeedSentinel feed={feed} /> : null}
         </div>
       </div>
 
@@ -467,25 +445,70 @@ export function PlazaPage() {
         </p>
       </section>
 
-      <PostComposer
-        draftToLoad={draftToLoad}
-        onDraftLoaded={onDraftLoaded}
-        open={composeOpen}
-        onOpenChange={setComposeOpen}
-        visitorId={visitorId}
-        defaultCityId={originCityId}
-        onPublished={handlePublished}
-        signalGate={(key) => sliceGateOf(key, signalsOf(mySignals), composeOpenedAt, MAX_ACTIVE_SIGNALS)}
-        signalPreview={(draft) => {
-          const plan = planSignalFromPost({ id: '', ...draft }, location.origin)
-          return { note: noteOf(plan.note, draft.slice), placeLabel: plan.placeLabel }
-        }}
-        closeFocusTarget={() => {
-          const id = focusAfterPublish.current
-          focusAfterPublish.current = null
-          return id ? cardOf(id) : null
-        }}
-      />
+      <LazySheet open={composeOpen}>
+        <PostComposer
+          draftToLoad={draftToLoad}
+          onDraftLoaded={onDraftLoaded}
+          open={composeOpen}
+          onOpenChange={setComposeOpen}
+          visitorId={visitorId}
+          defaultCityId={originCityId}
+          onPublished={handlePublished}
+          signalGate={(key) => sliceGateOf(key, signalsOf(mySignals), composeOpenedAt, MAX_ACTIVE_SIGNALS)}
+          signalPreview={(draft) => {
+            const plan = planSignalFromPost({ id: '', ...draft }, location.origin)
+            return { note: noteOf(plan.note, draft.slice), placeLabel: plan.placeLabel }
+          }}
+          closeFocusTarget={() => {
+            const id = focusAfterPublish.current
+            focusAfterPublish.current = null
+            return id ? cardOf(id) : null
+          }}
+        />
+      </LazySheet>
+    </div>
+  )
+}
+
+/** 提前多少开始取下一页：哨兵离视口底边还有约一屏时 */
+const SENTINEL_MARGIN = '800px 0px'
+
+/**
+ * 列表底部哨兵（DATA §40.2）：进入视口（含提前量）即 loadMore()。local 下 nextCursor 恒为 null，
+ * 不挂观察器、不发请求、不显示「加载更多」；只有取下一页时才出现一行状态 / 失败重试。
+ */
+function FeedSentinel({ feed }: { feed: PlazaFeed }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const { nextCursor, loadMore, loadingMore, moreError } = feed
+  useEffect(() => {
+    const el = ref.current
+    if (!el || nextCursor === null || moreError) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) loadMore()
+      },
+      { rootMargin: SENTINEL_MARGIN },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [nextCursor, loadMore, moreError])
+  return (
+    <div data-testid="plaza-feed-sentinel" data-has-more={nextCursor !== null || undefined}>
+      <div ref={ref} aria-hidden className="h-px" />
+      {loadingMore ? (
+        <p role="status" className="py-4 text-center text-xs text-text-secondary" data-testid="plaza-feed-loading-more">
+          正在加载更多…
+        </p>
+      ) : moreError ? (
+        <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2" data-testid="plaza-feed-more-error">
+          <p role="alert" className="min-w-0 text-xs text-text-secondary text-pretty">
+            更多帖子没加载出来：{moreError}
+          </p>
+          <Button variant="text" className="-mr-4" onClick={loadMore}>
+            重试
+          </Button>
+        </div>
+      ) : null}
     </div>
   )
 }

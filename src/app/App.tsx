@@ -1,27 +1,28 @@
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import { MotionConfig } from 'motion/react'
 import { NearbyPage } from '@/app/nearby/NearbyPage'
-import { DraftsPage } from '@/app/me/DraftsPage'
-import { FootprintDetailPage } from '@/app/me/FootprintDetailPage'
-import { FootprintPage } from '@/app/me/FootprintPage'
-import { MarkedPostsPage } from '@/app/me/MarkedPostsPage'
-import { MePage } from '@/app/me/MePage'
-import { PrivacySettingsPage } from '@/app/me/PrivacySettingsPage'
-import { MeetRoomRoute } from '@/app/meet/MeetRoomPage'
-import { DmRoomRoute } from '@/app/messages/DmRoomPage'
-import { MessagesPage } from '@/app/messages/MessagesPage'
-import { PlazaPage } from '@/app/plaza/PlazaPage'
-import { PostDetailPage } from '@/app/plaza/PostDetailPage'
-import { FollowListPage } from '@/app/profile/FollowListPage'
-import { UserProfilePage } from '@/app/profile/UserProfilePage'
-import { SearchPage } from '@/app/search/SearchPage'
-import { AboutPage } from '@/app/settings/AboutPage'
-import { SettingsPage } from '@/app/settings/SettingsPage'
+import {
+  AboutPage,
+  DmRoomRoute,
+  DraftsPage,
+  FollowListPage,
+  FootprintDetailPage,
+  FootprintPage,
+  MarkedPostsPage,
+  MeetRoomRoute,
+  MePage,
+  MessagesPage,
+  PlazaPage,
+  PostDetailPage,
+  PrivacySettingsPage,
+  SearchPage,
+  SettingsPage,
+  UserProfilePage,
+} from '@/app/lazyPages'
 import { initThemePreference } from '@/app/settings/theme'
 import { AppRoot } from '@/app/shell/AppRoot'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
-import { initMotionPreference, useReduceMotion } from '@/components/motionPreference'
+import { initMotionPreference } from '@/components/motionPreference'
 
 // 「设置 → 外观 / 减弱动效」：index.html 内联脚本已在首帧前应用，这里再对齐一次内存值（脚本被拦时兜底）
 initThemePreference()
@@ -37,13 +38,12 @@ const DesignPage = import.meta.env.DEV
  * `/me/follows` 我的关系列表、`/me/drafts` 草稿箱、`/me/footprint` 组局足迹及其四个钻取页 `/me/footprint/{month,all,slices,buddies}`（DATA §38.4–38.5、§39.3）、`/me/settings` 设置与 `/me/settings/about` 关于（DATA §39.3）、`/search` 统一搜索（DATA §37.4）、`/u/:sliceId` 个人主页、`/u/:sliceId/follows` 关注/粉丝/互关列表（DATA §33）；
  * `/design` 内部规范页仅在开发模式挂载、不进生产包，且不走外壳。
  * 新访客打开四个页面中的任何一页都先看到首屏，进入后停在原本要去的那一页；未知路径不论有没有访客都立即回到 `/`。
+ * 首包（DATA §40.4）：只含外壳与首屏 `/`；其余页面在 `lazyPages` 里按需加载，Suspense 回退与分块失败兜底放在外壳的内容列里。
+ * 生产代码不再使用 motion 库：入场、退场与指示条一律 CSS（DESIGN §16.3），减弱动效由 index.css 全局规则与 <html data-motion> 统一生效。
  */
 export function App() {
-  // motion 库的减弱动效跟随本机设置：始终减弱 → always；否则交给系统（DATA §39.3 设置 ⑤）
-  const reduceMotion = useReduceMotion()
   return (
     <ErrorBoundary>
-      <MotionConfig reducedMotion={reduceMotion ? 'always' : 'user'}>
       <BrowserRouter>
         <Routes>
           {DesignPage && (
@@ -85,7 +85,6 @@ export function App() {
           </Route>
         </Routes>
       </BrowserRouter>
-      </MotionConfig>
     </ErrorBoundary>
   )
 }

@@ -4,7 +4,7 @@ import { ChevronRight, CloudOff, Copy, FilePen, Heart, History, Radar, Settings,
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import { data, type AccountView, type PostMarkKind, type SignalView, type SocialCounts } from '@/data'
-import { AuthDrawer, type AuthDrawerTarget } from '@/app/me/AuthDrawer'
+import type { AuthDrawerTarget } from '@/app/me/AuthDrawer'
 import { DeletionCoolingBanner } from '@/app/me/DeletionCoolingBanner'
 import { FootprintSummary } from '@/app/me/FootprintSummary'
 import type { MarkedRouteState } from '@/app/me/MarkedPostsPage'
@@ -28,6 +28,8 @@ import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
+import { AuthDrawer } from '@/app/lazySheets'
+import { LazySheet } from '@/components/LazySheet'
 
 const row =
   'focus-ring-inset flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left text-sm transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.99]'
@@ -121,17 +123,19 @@ export function MePage() {
         </ul>
       </div>
 
-      <AuthDrawer
-        open={authOpen}
-        onOpenChange={setAuthOpen}
-        target={authTarget}
-        visitorId={visitorId}
-        currentName={me.name}
-        reservedSliceId={pendingReservedSliceId}
-        onClearReservedSliceId={() => setPendingReservedSliceId(null)}
-        onAccountUpdated={applyAccount}
-        onAuthenticated={switchAccountSession}
-      />
+      <LazySheet open={authOpen}>
+        <AuthDrawer
+          open={authOpen}
+          onOpenChange={setAuthOpen}
+          target={authTarget}
+          visitorId={visitorId}
+          currentName={me.name}
+          reservedSliceId={pendingReservedSliceId}
+          onClearReservedSliceId={() => setPendingReservedSliceId(null)}
+          onAccountUpdated={applyAccount}
+          onAuthenticated={switchAccountSession}
+        />
+      </LazySheet>
     </div>
   )
 }

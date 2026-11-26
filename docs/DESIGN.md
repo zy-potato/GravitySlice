@@ -177,9 +177,9 @@ lucide 没有篮球、羽毛球，为保证一套风格，六个切片全部自�
 | 缓动-出场类 | `--ease-soft: cubic-bezier(0.23, 1, 0.32, 1)` | 强 ease-out，内建 ease 力度太弱；入场 / 退场用它 |
 | 缓动-位移类 | `--ease-strong: cubic-bezier(0.77, 0, 0.175, 1)` | 屏内移动 / 变形 |
 | 缓动-抽屉 | `--ease-sheet: cubic-bezier(0.32, 0.72, 0, 1)` | iOS 式抽屉曲线 |
-| 切片指示条 | motion `layoutId="slice-indicator"` 弹簧：`{ type:'spring', duration:0.4, bounce:0.12 }` | Apple 式 duration+bounce 写法；bounce 保持轻微 |
+| 切片指示条 | V1.1-7 起：量出选中切片在 tablist 里的位置，CSS `transform` + `width` 过渡 350ms `--ease-soft`（原 motion `layoutId` 弹簧，见 §16.3） | 不用 layout 动画（要 motion 的 domMax 包）；位移手感保持轻快、不回弹 |
 | 只动 transform / opacity | — | 不动 layout 属性；入场退场用可打断的动画而非 keyframes 重启 |
-| `prefers-reduced-motion` | 全局：位移与缩放关闭，仅保留 ≤0.01ms 的透明度过渡；motion 组件用 `useReducedMotion()` 降级 | 不是全部归零，保留帮助理解的淡入淡出 |
+| `prefers-reduced-motion` | 全局：位移与缩放关闭，仅保留 ≤0.01ms 的透明度过渡；V1.1-7 起生产代码不再用 motion 库，全部 CSS 过渡由 index.css 全局规则统一降级 | 不是全部归零，保留帮助理解的淡入淡出 |
 
 禁止：`transition: all`（写明具体属性）、`ease-in` 出现在 UI 入场、键盘触发的动作加动画、同一元素入场退场同速。
 
@@ -345,7 +345,7 @@ Tailwind v4 用 `@theme inline` 把语义变量映射成 `bg-bg`、`text-text-se
 
 - 标题行「消息」+ 右侧「免打扰」文字按钮（18px `BellOff` + 字；有分组开着时为「免打扰 · n 类」），只在「互动通知」分段出现。
 - 顶部分段 `messages-tabs`：「互动通知 | 接头房间」，外观与广场三流切换一致（subtle 底 + surface 滑块 + 1px line-strong，弹簧 0.3s 无回弹，减弱动效下瞬移）；「互动通知」未选中时标签后跟未读徽标。`?tab=notifications|rooms`，切换用 replace。缺省：有进行中（未只读）房间进「接头房间」，否则「互动通知」；房间未取到前给通知骨架，定下后本次访问不再自动跳。从接头房间返回 / 拉黑后退回的地址带 `?tab=rooms`。
-- 「互动通知」下四个筛选 `notification-filters`（tablist）：全部 / 评论与回复 / 同感与收藏 / 新增关注（「赞」统一叫「同感」，与按钮文案一致）。下划线式：每项 44 高、按字宽分配（`flex-auto`），选中 = 500 字重 + 主文字色 + 底部 2px 主文字色条；未选中项有未读时跟一个徽标（当前项进入即已读，不显示自己的数）。手机上整条贴边（`-mx-4`，底部 1px `--line`），窄屏放不下时横向滚动、不出滚动条。`&filter=` 记在地址里，从帖子返回不丢。
+- 「互动通知」下四个筛选 `notification-filters`（tablist）：全部 / 评论与回复 / 同感与收藏 / 新增关注（「赞」统一叫「同感」，与按钮文案一致）。下划线式：每项 44 高、按字宽分配（`flex-auto`），选中 = 500 字重 + 主文字色 + 底部 2px 主文字色条；未选中项有未读时跟一个徽标（当前项进入即已读，不显示自己的数）。**V1.1-7**：手机（<768）五个筛选放不下数字徽标，未读改 6px 主文字色圆点（读屏仍念「n 条未读」），≥768 照常数字，见 §16.4。手机上整条贴边（`-mx-4`，底部 1px `--line`），窄屏放不下时横向滚动、不出滚动条。`&filter=` 记在地址里，从帖子返回不丢。
 - 列表：iOS 分组列表（surface、圆角 12、1px 分隔），底部「加载更多」次级全宽按钮；到底一行 13px「最近 90 天的通知都在这里了」。空态按筛选各一套（Bell / MessageSquare / Heart / UserPlus）+ 次级按钮「去广场发一篇」；首次失败空态「通知没加载出来」+「重试」；刷新失败保留列表，下方一行原因 +「重试」；骨架与行同结构（44 圆 + 两条 + 44 方）。
 
 ### 12.3 通知行 `NotificationRow`
@@ -431,7 +431,7 @@ Tailwind v4 用 `@theme inline` 把语义变量映射成 `bg-bg`、`text-text-se
 - **我发起的**：标题下一条分段控件（`Segmented`，tablist 语义，方向键 / Home / End，roving tabindex）「进行中 N」「历史信号 N」，下方 tabpanel。到期无需刷新自动移入历史（`useNow` 每秒对表）；分段记在 sessionStorage `gs.meSignalsTab`。进行中空态：整块 EmptyState +「发起一个」；历史空态：紧凑提示（32 圆底 16px `History` + 一句说明），不放按钮。
 
 ### 15.2 分段控件 `Segmented`（`src/components/Segmented.tsx`）
-- 与 `RadiusSwitch` 同外观：44 高 subtle 轨道，选中段是 surface 胶囊 + 1px `--line-strong` 描边（不用强调色），胶囊 x 平移，`{ type:'spring', duration:0.3, bounce:0 }`，减弱动效下瞬移。13px，选中 500 字重主文字色。
+- 与 `RadiusSwitch` 同外观：44 高 subtle 轨道，选中段是 surface 胶囊 + 1px `--line-strong` 描边（不用强调色），胶囊 x 平移（V1.1-7 起 CSS `transform` 300ms `--ease-soft`，原 motion 弹簧），减弱动效下瞬移。13px，选中 500 字重主文字色。
 - `kind='radio'`（设置里的单选，radiogroup）或 `kind='tab'`（切换下方内容，tablist + tabpanel）。
 
 ### 15.3 组局足迹钻取
@@ -449,8 +449,33 @@ Tailwind v4 用 `@theme inline` 把语义变量映射成 `bg-bg`、`text-text-se
 
 ### 15.5 主题与减弱动效的落地
 - 主题：`<html data-theme>`（跟随系统时移除）+ 两条 `meta[name=theme-color]` 同步；`index.html` 内联脚本首帧前应用，刷新不闪。
-- 减弱动效：`<html data-motion="reduce">`；`index.css` 的全局减弱规则与 `motion-safe` / `motion-reduce` 变体（`@custom-variant`）同时认系统偏好与该属性；motion 库经 `MotionConfig reducedMotion`；代码里一律用 `src/components/motionPreference.ts` 的 `useReduceMotion()` / `prefersReducedMotion()` / `scrollBehavior()`，不再直接 `matchMedia('(prefers-reduced-motion…)')`。
+- 减弱动效：`<html data-motion="reduce">`；`index.css` 的全局减弱规则与 `motion-safe` / `motion-reduce` 变体（`@custom-variant`）同时认系统偏好与该属性；（V1.1-7 起生产代码不再用 motion 库，原 `MotionConfig` 一并去掉；`/design` 开发页仍用）；代码里一律用 `src/components/motionPreference.ts` 的 `useReduceMotion()` / `prefersReducedMotion()` / `scrollBehavior()`，不再直接 `matchMedia('(prefers-reduced-motion…)')`。
 
 ### 15.6 密码
 - **设置 / 修改密码抽屉**：标题「设置登录密码 / 修改登录密码」→ 一句为什么登录仍要验证码 → 新密码（右侧 44 方 `Eye`/`EyeOff` 切换，`aria-pressed`）+ 规则提示 13px 次级色 → 再输一次（跟随同一显示状态）→ 验证码发到（只有一个绑定写成一张小卡，两个时是单选组）→ 验证码行（同登录抽屉）。提交前先在本地校验规则，不浪费验证码；`autocomplete="new-password"` + 隐藏 `username`（引力号）供密码管理器。
 - **登录抽屉「引力号密码登录」**：验证码登录表单底部居中 13px 文字按钮「用引力号和密码登录」↔ 密码表单底部「改用手机号 / 邮箱验证码登录」。第 1 步引力号（`autocomplete="username"`，显示为大写）+ 密码（`current-password`）→「下一步」；第 2 步标题加「· 验证本人」、左侧返回，显示引力号、选绑定、验证码 →「登录」。错误就地写在对应字段下（引力号或密码错误统一一句，不区分哪个错）；票据过期回第 1 步，保留引力号、清空密码并在密码下说明。密码通过后立即从界面状态清掉。
+
+## 16. V1.1-7 首包瘦身、懒加载与长列表（2026-11-26）
+
+### 16.1 懒加载与骨架
+- **首包只含外壳与首屏 `/`**（`AppRoot`、`AppShell`、`NearbyPage`、`Welcome`）；其余路由在 `src/app/lazyPages.ts` 按需加载，重抽屉（登录、发起、选地点、安全、发帖、编辑帖子、编辑资料、免打扰、注销、管理员引力号）在 `src/app/lazySheets.ts`。发帖抽屉里的裁剪 / 视频封面编辑随发帖抽屉一块加载。
+- **页面骨架**：外壳内容列里的 Suspense 回退 `PageSkeleton`（`page-skeleton`）——一级页是 28px 标题行占位 + 一组分组列表行，二级页是 56 高返回条 + 列表行；与各页自己的加载骨架同结构。先空 120ms 再 200ms 淡入，快速加载不闪；减弱动效下不呼吸（`motion-safe:animate-pulse`）。站内换页走路由过渡：旧页留到新页就绪，不出骨架；只有刷新 / 直达时看到骨架。
+- **抽屉**：`LazySheet` 包一层——第一次打开前不挂载、不下载；打开过就一直挂着，关闭动画与再开都不重新加载。分块到达前不画任何东西（抽屉本来就是后升起的）。触发器悬停 / 按下 / 聚焦时 `preload()`（「发起」三处、首屏「账号登录」、广场「发帖」、主导航「广场 / 消息 / 我的」）。
+- **分块加载失败**（部署后旧分块已删、断网）：页面区就地一张卡片「这一页没加载出来」+「可能是网络不稳，或应用刚更新过。」+ 次级「刷新重试」（`chunk-error`），导航照常可用，换页即清掉；抽屉失败在底部浮一条「没加载出来，刷新后再试」+「刷新重试」（`chunk-error-sheet`），抽屉关上就收起。两者都整页刷新（`React.lazy` 会缓存失败结果，只有刷新能拿到新分块）。
+
+### 16.2 虚拟长列表
+- 广场（手机瀑布流 + ≥768 网格）、互动通知、评论楼层：条目数 **> 40** 才虚拟化（`VIRTUAL_MIN_ITEMS`），只挂可视区与上下缓冲；≤ 40 与原来完全一样。`data-testid` 与 `data-*` 不变，虚拟时列表多一个 `data-virtual`。
+- **瀑布流**：两条泳道按实测高度放进当时最矮的一列，条目绝对定位、列表撑出总高，列间距仍 8；**网格**：按行虚拟化，上下用内边距撑住已卸载的行，网格本身照常排版（列宽、行间距、同行等高不变）；**通知与评论**：同样用上下内边距，挂着的行仍是普通文档流，分隔线、圆角、`:first` / `:last` 不变。
+- **读屏**：列表仍是 `ul > li`，虚拟时每个 `li` 带 `aria-setsize`（总数）/ `aria-posinset`（第几条），DOM 顺序 = 列表顺序，Tab 顺序不乱。
+- **返回恢复**：从帖子详情返回广场——按离开时的实测布局重排、滚回原处，再按那张卡片离开时在视口里的位置校正，焦点回到卡片；从楼层直达返回互动通知——列表（含翻过的页）、滚动位置与「新」标记都还原，焦点回到点开的那一行的链接，后台合并第一页。
+- **楼层直达**：目标所在的一组被置顶在第 0 位，始终挂着，定位与时刻高亮照旧；新发的一级评论插在第 0 位，读者已滚远时先把列表顶部带回可见区再交焦点。
+- **减弱动效**：虚拟列表本身没有位移动画；滚动校正一律瞬移。
+- **广场翻页**：列表底部哨兵 `plaza-feed-sentinel`（进入视口前 800px 即取下一页）；`local` 下没有下一页，不显示任何东西。取下一页时一行 13px 次级色「正在加载更多…」，失败一行原因 + 文字按钮「重试」。
+
+### 16.3 不再用 motion 库（生产代码）
+- 首屏与各页的动效全部改为 CSS：入场 `state-in`（200ms 淡入 + 0.96 放大）/ `fade-in`；附近页「我发起的」置顶卡入场 `state-in`（打开页面时已在的不播）、退场 160ms 淡出后移除，到期的信号行 160ms 淡出后移除（`useExitList`，替代 `AnimatePresence`，退场中的行 `inert` + 读屏隐藏）；分段控件、半径切换、广场排序 / 三流切换、比例切换的胶囊 `transform` 300ms `--ease-soft`；切片指示条见 §6。
+- 减弱动效：全部由 index.css 的全局规则（系统偏好 + `<html data-motion="reduce">`）压成瞬时；`useReduceMotion()` 只在需要分支（退场时长、换步淡入）时使用。
+
+### 16.4 其他（本轮顺修）
+- 统一搜索 `/search` 属于「广场」分区：三种宽度的主导航都把「广场」标为当前项。
+- 互动通知筛选的未读：<768 为 6px 主文字色圆点（`notification-filter-*-unread` 仍在，`data-count` 是实数），≥768 数字徽标；375 宽五个筛选同时有未读也不横滚、「系统」不被挤出屏。

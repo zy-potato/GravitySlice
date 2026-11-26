@@ -33,6 +33,17 @@ export default defineConfig({
       ? { '/api': { target: process.env.GS_API_PROXY }, '/functions/v1/app': { target: process.env.GS_API_PROXY } }
       : undefined,
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        // 首包口径（DATA §40.4）：local 模式的本机内存数据层与演示数据承担「后端」职责，单独成块 local-backend-*，
+        // 守卫单测按它拆分统计（界面 + 框架 < 150KB gzip，全口径 < 210KB）
+        codeSplitting: {
+          groups: [{ name: 'local-backend', test: /[\\/]src[\\/](data|demo)[\\/]/ }],
+        },
+      },
+    },
+  },
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts', 'src/**/*.test.ts'],

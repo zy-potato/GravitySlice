@@ -1,11 +1,11 @@
 /**
  * M3-5 站点模式搭子与拉黑（DATA §18）：两个站点访客（独立浏览器上下文）连本地假后端，不触达线上。
- * - 互点成为搭子：单方点击时对方界面无变化；双方成为搭子后「我的」有搭子；解除
+ * - 互点成为搭子：单方点击时对方界面无变化；双方成为搭子后「组局足迹」搭子页有搭子；解除
  * - 拉黑：房间页拉黑后对方的房间与信号不可见；附近信号行拉黑发起人后那一行消失
  * site-mobile / site-desktop 各跑一遍。页面里无定时器可等的地方用 visibilitychange 让轮询立即补一次。
  */
 import type { BrowserContext, Page, Response } from '@playwright/test'
-import { assertPrivacy, emit, enterAndWait, expect, nav, nearbyRow, newVisitorContext, pinned, recordApi, shot, test, toasts, uniqueNote } from './site-helpers'
+import { assertPrivacy, emit, enterAndWait, expect, nearbyRow, newVisitorContext, pinned, recordApi, shot, test, toasts, uniqueNote } from './site-helpers'
 
 const poke = (page: Page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
 const sheet = (page: Page) => page.getByTestId('safety-sheet')
@@ -69,13 +69,13 @@ test('两个站点访客互点：单方点击对方界面无变化 → 另一方
     await expect(prompt(page)).toHaveAttribute('data-state', 'buddy', { timeout: 10_000 })
     await shot(page, testInfo, 'site-buddy-a-buddy')
 
-    // 「我的」：A 与 B 都有搭子与碰面记录
+    // 组局足迹：A 与 B 都有搭子（/me/footprint/buddies）与碰面记录（/me/footprint/all）
     for (const p of [page, b]) {
-      await p.getByRole('button', { name: '返回' }).click()
-      await nav(p).getByRole('link', { name: '我的', exact: true }).click()
+      await p.goto('/me/footprint/all')
+      await expect(p.getByTestId('meet-record')).toHaveCount(1, { timeout: 10_000 })
+      await p.goto('/me/footprint/buddies')
       await expect(p.getByTestId('buddy-row')).toHaveCount(1, { timeout: 10_000 })
       await expect(p.getByTestId('buddy-stat').first()).toContainText('碰面 1 次')
-      await expect(p.getByTestId('meet-record')).toHaveCount(1)
     }
 
     // A 解除；B 重新进入「我的」后没有搭子
@@ -83,8 +83,7 @@ test('两个站点访客互点：单方点击对方界面无变化 → 另一方
     await rowA.getByTestId('buddy-remove').click()
     await rowA.getByTestId('buddy-remove-confirm').click()
     await expect(page.getByTestId('buddies-empty')).toBeVisible()
-    await b.reload()
-    await expect(b.getByRole('heading', { level: 1, name: '我的' })).toBeVisible({ timeout: 10_000 })
+    await b.goto('/me/footprint/buddies')
     await expect(b.getByTestId('buddies-empty')).toBeVisible({ timeout: 10_000 })
 
     // 请求都成功、响应里没有坐标
