@@ -22,6 +22,7 @@ import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { SafetyDrawer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
+import { useIdlePreload } from '@/components/lazyLoad'
 
 /** 房间里消息的轮询节奏（DATA §15.3） */
 const POLL_MS = 5_000
@@ -88,6 +89,7 @@ export function MeetRoomRoute() {
  * 信号结束满 2 小时只读：输入区换成一行说明，消息照常能看。
  */
 function MeetRoomPage({ roomId }: { roomId: string }) {
+  useIdlePreload(SafetyDrawer.preload)
   const { visitorId, refreshMeetRooms } = useShell()
   const navigate = useNavigate()
   const [state, setState] = useState<RoomState>({ status: 'loading' })

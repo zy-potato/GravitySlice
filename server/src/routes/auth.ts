@@ -1,0 +1,471 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { z, type ZodSchema } from 'zod'
+import type { DataErrorField } from '@/data/constants'
+import { DataError } from '@/data/errors'
+
+import type { ServerConfig } from '../config'
+import type { RedisClient } from '../redis/client'
+import {
+  assertCsrfToken,
+  assertWriteOriginAndHeader,
+  attachSessionCookies,
+  clearSessionCookies,
+  createSession,
+  requireAdminToken,
+  resolveRequestSession,
+  revokeSession,
+  type ActiveSession,
+} from '../security/session'
+import type { AccountService } from '../services/account.service'
+
+const ZOD_ERROR_FIELDS = new Set<string>([
+  'slice',
+  'note',
+  'placeLabel',
+  'need',
+  'ttl',
+  'place',
+  'title',
+  'text',
+  'images',
+  'comment',
+  'phone',
+  'email',
+  'code',
+  'bio',
+  'avatar',
+  'sliceId',
+  'name',
+  'password',
+])
+
+function parseBody<T>(schema: ZodSchema<T>, raw: unknown): T {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new DataError('请求内容无效', 'invalid_input')
+  }
+  const parsed = schema.safeParse(raw)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    const rawField = issue?.path[0]
+    const field = typeof rawField === 'string' && ZOD_ERROR_FIELDS.has(rawField) ? (rawField as DataErrorField) : undefined
+    throw new DataError('请求内容无效', 'invalid_input', field)
+  }
+  return parsed.data
+}
+
+const ensureVisitorSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().optional(),
+  avatarSeed: z.string().optional(),
+  ageConfirmedAt: z.string().nullable().optional(),
+})
+
+const updateVisitorNameSchema = z.object({
+  visitorId: z.string().optional(),
+  name: z.unknown(),
+})
+
+const sendAuthCodeSchema = z.object({
+  visitorId: z.string().optional(),
+  provider: z.unknown(),
+  identifier: z.unknown().optional(),
+  identityId: z.unknown().optional(),
+  purpose: z.unknown(),
+  loginTicket: z.unknown().optional(),
+})
+
+const authenticateWithCodeSchema = z.object({
+  provider: z.unknown(),
+  identifier: z.unknown(),
+  code: z.unknown(),
+  ageConfirmed: z.boolean().optional(),
+  guestVisitorId: z.string().nullable().optional(),
+  mergeGuestData: z.boolean().optional(),
+  adminReservedSliceId: z.unknown().optional(),
+})
+
+const upgradeGuestSchema = z.object({
+  visitorId: z.string().optional(),
+  provider: z.unknown(),
+  identifier: z.unknown(),
+  code: z.unknown(),
+  nickname: z.unknown().optional(),
+  adminReservedSliceId: z.unknown().optional(),
+})
+
+const bindIdentitySchema = z.object({
+  visitorId: z.string().optional(),
+  provider: z.unknown(),
+  identifier: z.unknown(),
+  code: z.unknown(),
+})
+
+const verifyOldIdentitySchema = z.object({
+  visitorId: z.string().optional(),
+  identityId: z.unknown(),
+  code: z.unknown(),
+})
+
+const rebindIdentitySchema = z.object({
+  visitorId: z.string().optional(),
+  identityId: z.unknown(),
+  rebindTicket: z.unknown(),
+  newIdentifier: z.unknown(),
+  code: z.unknown(),
+})
+
+const unbindIdentitySchema = z.object({
+  visitorId: z.string().optional(),
+  identityId: z.unknown(),
+  code: z.unknown(),
+})
+
+const updateProfileSchema = z.object({
+  visitorId: z.string().optional(),
+  name: z.unknown().optional(),
+  bio: z.unknown().optional(),
+  avatarUrl: z.unknown().optional(),
+  avatarSeed: z.unknown().optional(),
+  sliceId: z.unknown().optional(),
+})
+
+const adminAssignSliceIdSchema = z.object({
+  targetVisitorId: z.unknown(),
+  sliceId: z.unknown(),
+})
+
+const requestDeletionSchema = z.object({
+  visitorId: z.string().optional(),
+  identityId: z.unknown(),
+  code: z.unknown(),
+  reason: z.unknown().optional(),
+})
+
+const cancelDeletionSchema = z.object({
+  visitorId: z.string().optional(),
+})
+
+const setPasswordSchema = z.object({
+  visitorId: z.string().optional(),
+  identityId: z.unknown(),
+  code: z.unknown(),
+  password: z.unknown(),
+})
+
+const startPasswordLoginSchema = z.object({
+  sliceId: z.unknown(),
+  password: z.unknown(),
+})
+
+const completePasswordLoginSchema = z.object({
+  loginTicket: z.unknown(),
+  identityId: z.unknown(),
+  code: z.unknown(),
+  guestVisitorId: z.string().nullable().optional(),
+  mergeGuestData: z.boolean().optional(),
+})
+
+export function registerAuthRoutes(
+  app: FastifyInstance,
+  deps: {
+    accountService: AccountService
+    redis: RedisClient
+    config: ServerConfig
+    now: () => number
+  },
+): void {
+  const { accountService, redis, config, now } = deps
+  const iso = () => new Date(now()).toISOString()
+
+  async function requireAuthSession(req: FastifyRequest, expectedVisitorId?: string): Promise<ActiveSession> {
+    const { session } = await resolveRequestSession(req, redis)
+    if (!session) {
+      throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+    }
+    assertCsrfToken(req, session)
+    if (expectedVisitorId !== undefined && expectedVisitorId !== session.userId) {
+      throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+    }
+    return session
+  }
+
+  async function verifyGuestClaimIfPresent(
+    req: FastifyRequest,
+    guestVisitorId?: string | null,
+  ): Promise<ActiveSession | null> {
+    const { session, invalidBearer } = await resolveRequestSession(req, redis)
+    if (typeof guestVisitorId === 'string' && guestVisitorId !== '') {
+      if (invalidBearer || !session || session.userId !== guestVisitorId) {
+        throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+      }
+      assertCsrfToken(req, session)
+    }
+    return session
+  }
+
+  async function issueSessionForReply(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    userId: string,
+    isRegistered: boolean,
+  ): Promise<void> {
+    const created = await createSession(redis, userId, isRegistered, iso())
+    attachSessionCookies(req, reply, config, created.token, created.record.csrfToken)
+  }
+
+  // 1. POST /api/visitors/ensure
+  app.post('/api/visitors/ensure', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(ensureVisitorSchema, req.body ?? {})
+    const { session, invalidBearer } = await resolveRequestSession(req, redis)
+    if (invalidBearer) {
+      throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+    }
+    if (session && body.id && body.id === session.userId) {
+      assertCsrfToken(req, session)
+    }
+
+    const result = await accountService.ensureVisitor(body, session?.userId ?? null)
+    if (result.isRegistered && session?.userId !== result.visitor.id) {
+      throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+    }
+
+    if (session && session.userId === result.visitor.id) {
+      reply.header('X-GS-CSRF-Token', session.csrfToken)
+      return reply.status(200).send(result.visitor)
+    }
+
+    await issueSessionForReply(req, reply, result.visitor.id, result.isRegistered)
+    return reply.status(200).send(result.visitor)
+  })
+
+  // 2. GET /api/visitors/:id
+  app.get('/api/visitors/:id', async (req, reply) => {
+    const { id } = req.params as { id: string }
+    const { session } = await resolveRequestSession(req, redis)
+    if (session) reply.header('X-GS-CSRF-Token', session.csrfToken)
+    const visitor = await accountService.getVisitor(id)
+    if (!visitor) {
+      return reply.status(404).send({ error: { code: 'not_found', reason: '访客不存在' } })
+    }
+    return reply.status(200).send(visitor)
+  })
+
+  // 3. PATCH /api/visitors/me
+  app.patch('/api/visitors/me', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(updateVisitorNameSchema, req.body)
+    const session = await requireAuthSession(req, body.visitorId)
+    const updated = await accountService.updateVisitorName(session.userId, body.name as string)
+    reply.header('X-GS-CSRF-Token', session.csrfToken)
+    return reply.status(200).send(updated)
+  })
+
+  // 4. GET /api/account/me
+  app.get('/api/account/me', async (req, reply) => {
+    const query = req.query as { visitorId?: string }
+    const queryVisitorId = typeof query.visitorId === 'string' && query.visitorId ? query.visitorId : undefined
+    const { session, invalidBearer } = await resolveRequestSession(req, redis)
+    if (invalidBearer) {
+      throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+    }
+    if (!session) {
+      if (!queryVisitorId) {
+        throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+      }
+      if (req.cookies?.gs_session) {
+        clearSessionCookies(req, reply, config)
+      }
+      return reply.status(200).send(null)
+    }
+    if (queryVisitorId && queryVisitorId !== session.userId) {
+      return reply.status(200).send(null)
+    }
+    const account = await accountService.getAccount(session.userId)
+    if (!account) {
+      await revokeSession(redis, session.tokenHash, session.userId)
+      clearSessionCookies(req, reply, config)
+      return reply.status(200).send(null)
+    }
+    reply.header('X-GS-CSRF-Token', session.csrfToken)
+    return reply.status(200).send(account)
+  })
+
+  // 5. POST /api/auth/codes
+  app.post('/api/auth/codes', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(sendAuthCodeSchema, req.body)
+    const purpose = body.purpose
+
+    let authenticatedVisitorId: string | null = null
+    if (purpose !== 'login_or_register' && purpose !== 'password_login') {
+      const { session } = await resolveRequestSession(req, redis)
+      if (!session) {
+        const msg =
+          purpose === 'upgrade' || purpose === 'bind' || purpose === 'rebind_bind_new'
+            ? '请先登录后再操作'
+            : '身份校验失败，请重新进入'
+        throw new DataError(msg, 'unauthorized')
+      }
+      assertCsrfToken(req, session)
+      authenticatedVisitorId = session.userId
+    }
+
+    const res = await accountService.sendAuthCode(body as never, authenticatedVisitorId)
+    return reply.status(200).send(res)
+  })
+
+  // 6. POST /api/auth/login-code
+  app.post('/api/auth/login-code', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(authenticateWithCodeSchema, req.body)
+    const session = await verifyGuestClaimIfPresent(req, body.guestVisitorId)
+    const result = await accountService.authenticateWithCode(body as never)
+    if (session) {
+      await revokeSession(redis, session.tokenHash, session.userId)
+    }
+    await issueSessionForReply(req, reply, result.account.id, true)
+    return reply.status(200).send(result)
+  })
+
+  // 7. POST /api/auth/upgrade
+  app.post('/api/auth/upgrade', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(upgradeGuestSchema, req.body)
+    const session = await requireAuthSession(req, body.visitorId)
+    const account = await accountService.upgradeGuestAccount(session.userId, body as never)
+    await revokeSession(redis, session.tokenHash, session.userId)
+    await issueSessionForReply(req, reply, account.id, true)
+    return reply.status(200).send(account)
+  })
+
+  // 8. POST /api/auth/identities/bind
+  app.post('/api/auth/identities/bind', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(bindIdentitySchema, req.body)
+    const session = await requireAuthSession(req, body.visitorId)
+    const account = await accountService.bindIdentity(session.userId, body as never)
+    reply.header('X-GS-CSRF-Token', session.csrfToken)
+    return reply.status(200).send(account)
+  })
+
+  // 9. POST /api/auth/identities/rebind/verify
+  app.post('/api/auth/identities/rebind/verify', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(verifyOldIdentitySchema, req.body)
+    const session = await requireAuthSession(req, body.visitorId)
+    const result = await accountService.verifyOldIdentityForRebind(session.userId, body as never)
+    reply.header('X-GS-CSRF-Token', session.csrfToken)
+    return reply.status(200).send(result)
+  })
+
+  // 10. POST /api/auth/identities/rebind/confirm
+  app.post('/api/auth/identities/rebind/confirm', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(rebindIdentitySchema, req.body)
+    const session = await requireAuthSession(req, body.visitorId)
+    const account = await accountService.rebindIdentity(session.userId, body as never)
+    reply.header('X-GS-CSRF-Token', session.csrfToken)
+    return reply.status(200).send(account)
+  })
+
+  // 11. POST /api/auth/identities/unbind
+  app.post('/api/auth/identities/unbind', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(unbindIdentitySchema, req.body)
+    const session = await requireAuthSession(req, body.visitorId)
+    const account = await accountService.unbindIdentity(session.userId, body as never)
+    reply.header('X-GS-CSRF-Token', session.csrfToken)
+    return reply.status(200).send(account)
+  })
+
+  // 12. PATCH /api/account/profile
+  app.patch('/api/account/profile', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(updateProfileSchema, req.body)
+    const session = await requireAuthSession(req, body.visitorId)
+    const { visitorId: _ignored, ...patch } = body
+    const account = await accountService.updateProfile(session.userId, patch as never)
+    reply.header('X-GS-CSRF-Token', session.csrfToken)
+    return reply.status(200).send(account)
+  })
+
+  // 13. GET /api/slice-id/check
+  app.get('/api/slice-id/check', async (req, reply) => {
+    const query = req.query as { sliceId?: string }
+    const result = await accountService.checkSliceIdAvailability(query.sliceId ?? '')
+    return reply.status(200).send(result)
+  })
+
+  // 14. POST /api/admin/slice-id
+  app.post('/api/admin/slice-id', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    requireAdminToken(req, config)
+    const body = parseBody(adminAssignSliceIdSchema, req.body)
+    const account = await accountService.adminAssignSliceId(body as never, 'http')
+    return reply.status(200).send(account)
+  })
+
+  // 15. POST /api/account/deletion/request
+  app.post('/api/account/deletion/request', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(requestDeletionSchema, req.body)
+    const session = await requireAuthSession(req, body.visitorId)
+    const account = await accountService.requestAccountDeletion(session.userId, body as never)
+    reply.header('X-GS-CSRF-Token', session.csrfToken)
+    return reply.status(200).send(account)
+  })
+
+  // 16. POST /api/account/deletion/cancel
+  app.post('/api/account/deletion/cancel', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(cancelDeletionSchema, req.body ?? {})
+    const session = await requireAuthSession(req, body.visitorId)
+    const account = await accountService.cancelAccountDeletion(session.userId)
+    reply.header('X-GS-CSRF-Token', session.csrfToken)
+    return reply.status(200).send(account)
+  })
+
+  // 17. POST /api/auth/password/set
+  app.post('/api/auth/password/set', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(setPasswordSchema, req.body)
+    const session = await requireAuthSession(req, body.visitorId)
+    const account = await accountService.setPassword(session.userId, body as never, session.tokenHash)
+    reply.header('X-GS-CSRF-Token', session.csrfToken)
+    return reply.status(200).send(account)
+  })
+
+  // 18. POST /api/auth/password/start
+  app.post('/api/auth/password/start', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(startPasswordLoginSchema, req.body)
+    const result = await accountService.startPasswordLogin(body as never, req.ip)
+    return reply.status(200).send(result)
+  })
+
+  // 19. POST /api/auth/password/complete
+  app.post('/api/auth/password/complete', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(completePasswordLoginSchema, req.body)
+    const session = await verifyGuestClaimIfPresent(req, body.guestVisitorId)
+    const result = await accountService.completePasswordLogin(body as never)
+    if (session) {
+      await revokeSession(redis, session.tokenHash, session.userId)
+    }
+    await issueSessionForReply(req, reply, result.account.id, true)
+    return reply.status(200).send(result)
+  })
+
+  // 20. POST /api/auth/logout
+  app.post('/api/auth/logout', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const { session } = await resolveRequestSession(req, redis)
+    if (session) {
+      assertCsrfToken(req, session)
+      await revokeSession(redis, session.tokenHash, session.userId)
+    }
+    clearSessionCookies(req, reply, config)
+    return reply.status(204).send()
+  })
+}

@@ -43,6 +43,7 @@ import { type SafetyView } from '@/components/SafetySheet'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { AuthDrawer, SafetyDrawer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
+import { useIdlePreload } from '@/components/lazyLoad'
 
 /** 私信对话页轮询节奏（DATA §35.5）：每 5 秒轮询，隐藏时暂停，前台补拉 */
 const POLL_MS = 5_000
@@ -133,6 +134,7 @@ export function DmRoomRoute() {
 }
 
 function DmRoomPage({ conversationId, targetId }: { conversationId: string | null; targetId: string | null }) {
+  useIdlePreload(SafetyDrawer.preload)
   const {
     visitorId,
     me,

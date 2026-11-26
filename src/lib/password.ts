@@ -15,9 +15,9 @@ export const PASSWORD_KDF_ITERATIONS = 10_000
 const PREFIX = 'pbkdf2-sha256'
 const SALT_BYTES = 16
 const HASH_BYTES = 32
-/** 存储格式（与 DATA §39.2 本机恢复校验正则一致） */
-export const PASSWORD_HASH_PATTERN = /^pbkdf2-sha256\$\d{4,7}\$[0-9a-f]{32}\$[0-9a-f]{64}$/
-const PARSE_PATTERN = /^pbkdf2-sha256\$(\d{4,7})\$([0-9a-f]{32})\$([0-9a-f]{64})$/
+/** 存储格式（与 DATA §39.2 本机恢复校验正则一致，迭代次数限定 1000–1,000,000） */
+export const PASSWORD_HASH_PATTERN = /^pbkdf2-sha256\$([1-9]\d{3,5}|1000000)\$[0-9a-f]{32}\$[0-9a-f]{64}$/
+const PARSE_PATTERN = /^pbkdf2-sha256\$([1-9]\d{3,5}|1000000)\$([0-9a-f]{32})\$([0-9a-f]{64})$/
 
 const VISIBLE_ASCII = /^[\x21-\x7e]+$/
 const HAS_LETTER = /[A-Za-z]/
@@ -64,8 +64,9 @@ export function hashPassword(password: string, salt?: Uint8Array): string {
   if (typeof password !== 'string') throw new TypeError('password must be a string')
   let saltBytes: Uint8Array
   if (salt === undefined) {
-    saltBytes = new Uint8Array(SALT_BYTES)
-    globalThis.crypto.getRandomValues(saltBytes)
+    const generated = new Uint8Array(SALT_BYTES)
+    globalThis.crypto.getRandomValues(generated)
+    saltBytes = generated
   } else {
     if (!(salt instanceof Uint8Array) || salt.length !== SALT_BYTES) {
       throw new TypeError(`salt must be ${SALT_BYTES} bytes`)
@@ -95,7 +96,7 @@ export function verifyPassword(password: string, stored: string): boolean {
   const match = PARSE_PATTERN.exec(stored)
   if (!match) return false
   const iterations = Number(match[1])
-  if (!Number.isSafeInteger(iterations) || iterations < 1000) return false
+  if (!Number.isSafeInteger(iterations) || iterations < 1000 || iterations > 1_000_000) return false
   if (typeof password !== 'string') return false
   const expected = hexToBytes(match[3]!)
   const actual = derive(password, hexToBytes(match[2]!), iterations)

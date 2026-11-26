@@ -95,7 +95,9 @@ export function PrivacySettingsPage() {
     switchAccountSession,
   } = useShell()
   const navigate = useNavigate()
-  const isSite = useDataMode() === 'site'
+  const mode = useDataMode()
+  const isSite = mode === 'site'
+  const isLocalMode = mode === 'local' || mode === 'fallback'
   const originPoint = location.origin?.point ?? null
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
 
@@ -132,7 +134,7 @@ export function PrivacySettingsPage() {
   useEffect(() => {
     let alive = true
     const loadSettings = async () => {
-      if (!isSite) {
+      if (isLocalMode) {
         await restoreLocalPostsOnce(visitorId)
       }
       const [policy, privacy] = await Promise.all([
@@ -155,7 +157,7 @@ export function PrivacySettingsPage() {
     return () => {
       alive = false
     }
-  }, [visitorId, isSite, settingsReloadTick])
+  }, [visitorId, isLocalMode, settingsReloadTick])
 
   // 加载黑名单列表（随 blockTick 自动同步）
   useEffect(() => {

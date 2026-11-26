@@ -59,6 +59,7 @@ import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { scrollBehavior } from '@/components/motionPreference'
 import { OwnPostMoreSheet, PostEditSheet, SafetyDrawer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
+import { useIdlePreload } from '@/components/lazyLoad'
 
 type Detail =
   | { status: 'loading' }
@@ -94,6 +95,7 @@ function patchSessionList(change: (items: PostView[]) => PostView[]) {
 const REVEAL_FRAMES = 10
 
 export function PostDetailPage() {
+  useIdlePreload(SafetyDrawer.preload)
   const { postId = '' } = useParams()
   /** 楼层直达（DATA §34.7）：从通知点进来时带着目标评论 id */
   const focusCommentId = useSearchParams()[0].get('comment')
@@ -283,8 +285,9 @@ function PostBody({
   /** 举报或拉黑成功：这篇对本人不再可见 */
   onGone: () => void
 }) {
-  /** 自己的帖子只在本机（local / fallback）；site 模式帖子在站点上，别人打得开（DATA §29.2） */
-  const onDevice = useDataMode() !== 'site'
+  /** 自己的帖子只在本机（local / fallback）；site 与 api 模式帖子在服务端，别人打得开（DATA §29.2） */
+  const mode = useDataMode()
+  const onDevice = mode === 'local' || mode === 'fallback'
   const { visitorId, blockTick, socialTick, notifySocialChanged } = useShell()
   const { toggleLike, toggleFavorite } = usePostToggles(visitorId, onPatch)
   const [safetyOpen, setSafetyOpen] = useState(false)
@@ -1103,7 +1106,8 @@ function SignalCount({ post }: { post: PostView }) {
  * 这一段在贴底的操作条正上方：展开后变高的部分会落到操作条后面，所以展开时把整段滚到操作条之上（scroll-mb 让出操作条的高度）
  */
 function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => void }) {
-  const onDevice = useDataMode() !== 'site'
+  const mode = useDataMode()
+  const onDevice = mode === 'local' || mode === 'fallback'
   const { visitorId } = useShell()
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -1156,7 +1160,7 @@ function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => v
           <p className="text-xs text-text-secondary text-pretty">
             {onDevice
               ? `删除这篇帖子？${post.video ? '视频也会从这台设备上删掉，' : post.images.length > 0 ? '图片也会从这台设备上删掉，' : ''}删了找不回来。`
-              : `删除这篇帖子？${post.images.length > 0 ? '图片也会一起删掉，' : ''}删了找不回来。`}
+              : `删除这篇帖子？${post.video ? '视频也会一起删掉，' : post.images.length > 0 ? '图片也会一起删掉，' : ''}删了找不回来。`}
           </p>
           <div className="mt-2 flex justify-end gap-2">
             <Button

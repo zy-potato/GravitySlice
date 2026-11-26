@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ChevronRight, MapPin } from 'lucide-react'
 import { MAX_ACTIVE_SIGNALS } from '@/data'
+import { useDataMode } from '@/app/dataMode'
 import { locationLabelOf, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
 import { POST_DETAIL_PATH, setRailSlot } from '@/app/shell/railSlot'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
@@ -31,6 +32,7 @@ function RailSection({ id, title, children }: { id: string; title: string; child
 export function RightRail() {
   const { location, radius, openPlacePicker } = useShell()
   const { pathname } = useLocation()
+  const isApi = useDataMode() === 'api'
   const label = locationLabelOf(location)
   const range = scopeLabelOf(radius, location)
 
@@ -74,11 +76,13 @@ export function RightRail() {
         <HowToPlay />
       </RailSection>
 
-      <RailSection id="rail-demo" title="演示模式">
-        <p className="rounded-card bg-surface px-4 py-3 text-xs text-text-secondary text-pretty">
-          标着「演示」的信号和帖子是为这台设备生成的示例，别人看不到。不想看的话，在附近页或广场最下面关掉。
-        </p>
-      </RailSection>
+      {isApi ? null : (
+        <RailSection id="rail-demo" title="演示模式">
+          <p className="rounded-card bg-surface px-4 py-3 text-xs text-text-secondary text-pretty">
+            标着「演示」的信号和帖子是为这台设备生成的示例，别人看不到。不想看的话，在附近页或广场最下面关掉。
+          </p>
+        </RailSection>
+      )}
     </aside>
   )
 }

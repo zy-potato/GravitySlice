@@ -6,6 +6,7 @@ import { DataError, MAX_ACTIVE_SIGNALS, data, type PostView, type SliceKey } fro
 import { snapToGrid } from '@/lib/grid'
 import { findCity } from '@/lib/places'
 import { storage } from '@/app/storage'
+import { useDataMode } from '@/app/dataMode'
 import { persistLocalSession, persistPostConversions } from '@/app/plaza/localPosts'
 import { PlazaFilters } from '@/app/plaza/PlazaFilters'
 import { PostFeedSkeleton } from '@/app/plaza/PostCard'
@@ -87,13 +88,15 @@ export function PlazaPage() {
     plazaSession.cityTouched = cityTouched
   }, [filters, cityTouched])
 
+  const isApi = useDataMode() === 'api'
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
+  const effectiveDemoHidden = isApi ? false : demoHidden
   const [reloadTick, setReloadTick] = useState(0)
   // 列表、翻页与刷新（DATA §40.2）：拉黑 / 关注变化 / 刚发了帖都会作废当前列表并重取第一页
   const feed = usePlazaFeed({
     visitorId,
     filters,
-    demoHidden,
+    demoHidden: effectiveDemoHidden,
     demoCityId,
     epoch: `${reloadTick}|${blockTick}|${socialTick}`,
   })
@@ -383,9 +386,9 @@ export function PlazaPage() {
                 <EmptyState
                   icon={Images}
                   titleClassName="break-keep"
-                  title={demoHidden ? '还没有真实的帖子' : scopeName ? `${scopeName}还没有帖子` : '广场还是空的'}
+                  title={effectiveDemoHidden ? '还没有真实的帖子' : scopeName ? `${scopeName}还没有帖子` : '广场还是空的'}
                   description={
-                    demoHidden
+                    effectiveDemoHidden
                       ? '演示帖子已隐藏。打开它看看广场长什么样，或者自己发第一篇。'
                       : scopeName
                         ? filters.tab === 'local'
@@ -395,7 +398,7 @@ export function PlazaPage() {
                   }
                   action={
                     <div className="flex flex-col items-center gap-2">
-                      {demoHidden ? (
+                      {effectiveDemoHidden ? (
                         <Button variant="secondary" className="px-6" onClick={() => changeDemoShown(true)}>
                           显示演示帖子
                         </Button>
@@ -411,7 +414,7 @@ export function PlazaPage() {
                         </Button>
                       ) : null}
                       <Button
-                        variant={demoHidden || scopeName ? 'text' : 'secondary'}
+                        variant={effectiveDemoHidden || scopeName ? 'text' : 'secondary'}
                         className="px-6"
                         onClick={openComposer}
                       >
@@ -424,7 +427,7 @@ export function PlazaPage() {
             )
           ) : (
             <PlazaFeedList
-              layoutKey={listKey(filters, demoHidden, visitorId)}
+              layoutKey={listKey(filters, effectiveDemoHidden, visitorId)}
               posts={feed.items}
               freshId={freshId}
               relations={relations}
@@ -436,14 +439,16 @@ export function PlazaPage() {
         </div>
       </div>
 
-      <section className="mt-8 px-4">
-        <div className="overflow-hidden rounded-card bg-surface">
-          <SwitchRow label="显示演示帖子" checked={!demoHidden} onChange={changeDemoShown} />
-        </div>
-        <p className="mt-2 px-4 text-xs text-text-secondary text-pretty">
-          演示帖子只在这台设备上生成，别人看不到。和附近页的「显示演示信号」是同一个开关。
-        </p>
-      </section>
+      {isApi ? null : (
+        <section className="mt-8 px-4">
+          <div className="overflow-hidden rounded-card bg-surface">
+            <SwitchRow label="显示演示帖子" checked={!demoHidden} onChange={changeDemoShown} />
+          </div>
+          <p className="mt-2 px-4 text-xs text-text-secondary text-pretty">
+            演示帖子只在这台设备上生成，别人看不到。和附近页的「显示演示信号」是同一个开关。
+          </p>
+        </section>
+      )}
 
       <LazySheet open={composeOpen}>
         <PostComposer

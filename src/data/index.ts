@@ -1,4 +1,5 @@
 import { createLocalApi, type DataApi } from './api'
+import { configureData, data } from './client'
 import {
   ACHIEVEMENT_KEYS,
   COMMENT_TEXT_MAX,
@@ -65,6 +66,8 @@ import {
 export * from './store'
 export * from './api'
 export * from './site'
+export * from './http'
+export { configureData, data } from './client'
 
 /** 默认单例：同步 store 只给 src/demo 与 tests 使用 */
 export const store = createMemoryStore()
@@ -72,100 +75,7 @@ export const store = createMemoryStore()
 /** local 模式实现：内存 store 的异步包装；站点模式下也是演示数据来源与退回本机时的目标（DATA §13.3） */
 export const localData: DataApi = createLocalApi(store)
 
-let current: DataApi = localData
-
-/** 切换 data 转发到的实现；装配由前端适配文件做，src/data 不读构建变量 */
-export function configureData(api: DataApi): void {
-  current = api
-}
-
-/** 界面唯一入口：稳定对象，每次调用转发给当前实现（缺省 localData） */
-export const data: DataApi = {
-  ensureVisitor: (...a) => current.ensureVisitor(...a),
-  getVisitor: (...a) => current.getVisitor(...a),
-  updateVisitorName: (...a) => current.updateVisitorName(...a),
-  getNearbySignals: (...a) => current.getNearbySignals(...a),
-  emitSignal: (...a) => current.emitSignal(...a),
-  collapseSignal: (...a) => current.collapseSignal(...a),
-  getSignal: (...a) => current.getSignal(...a),
-  listMySignals: (...a) => current.listMySignals(...a),
-  respond: (...a) => current.respond(...a),
-  listResponses: (...a) => current.listResponses(...a),
-  accept: (...a) => current.accept(...a),
-  decline: (...a) => current.decline(...a),
-  getMeetRoom: (...a) => current.getMeetRoom(...a),
-  getMeetRoomById: (...a) => current.getMeetRoomById(...a),
-  listMyMeetRooms: (...a) => current.listMyMeetRooms(...a),
-  getMeetRoomSnapshot: (...a) => current.getMeetRoomSnapshot(...a),
-  listMeetMessages: (...a) => current.listMeetMessages(...a),
-  sendMeetMessage: (...a) => current.sendMeetMessage(...a),
-  report: (...a) => current.report(...a),
-  block: (...a) => current.block(...a),
-  wishBuddy: (...a) => current.wishBuddy(...a),
-  listBuddies: (...a) => current.listBuddies(...a),
-  removeBuddy: (...a) => current.removeBuddy(...a),
-  searchPlaces: (...a) => current.searchPlaces(...a),
-  createPost: (...a) => current.createPost(...a),
-  listPosts: (...a) => current.listPosts(...a),
-  getPost: (...a) => current.getPost(...a),
-  deletePost: (...a) => current.deletePost(...a),
-  setPostLike: (...a) => current.setPostLike(...a),
-  setPostFavorite: (...a) => current.setPostFavorite(...a),
-  listMarkedPosts: (...a) => current.listMarkedPosts(...a),
-  createComment: (...a) => current.createComment(...a),
-  deleteComment: (...a) => current.deleteComment(...a),
-  listComments: (...a) => current.listComments(...a),
-  listReplies: (...a) => current.listReplies(...a),
-  getAccount: (...a) => current.getAccount(...a),
-  sendAuthCode: (...a) => current.sendAuthCode(...a),
-  authenticateWithCode: (...a) => current.authenticateWithCode(...a),
-  upgradeGuestAccount: (...a) => current.upgradeGuestAccount(...a),
-  bindIdentity: (...a) => current.bindIdentity(...a),
-  verifyOldIdentityForRebind: (...a) => current.verifyOldIdentityForRebind(...a),
-  rebindIdentity: (...a) => current.rebindIdentity(...a),
-  unbindIdentity: (...a) => current.unbindIdentity(...a),
-  updateProfile: (...a) => current.updateProfile(...a),
-  checkSliceIdAvailability: (...a) => current.checkSliceIdAvailability(...a),
-  adminAssignSliceId: (...a) => current.adminAssignSliceId(...a),
-  requestAccountDeletion: (...a) => current.requestAccountDeletion(...a),
-  cancelAccountDeletion: (...a) => current.cancelAccountDeletion(...a),
-  setPassword: (...a) => current.setPassword(...a),
-  startPasswordLogin: (...a) => current.startPasswordLogin(...a),
-  completePasswordLogin: (...a) => current.completePasswordLogin(...a),
-  getUserProfile: (...a) => current.getUserProfile(...a),
-  listUserPosts: (...a) => current.listUserPosts(...a),
-  followUser: (...a) => current.followUser(...a),
-  unfollowUser: (...a) => current.unfollowUser(...a),
-  listFollows: (...a) => current.listFollows(...a),
-  getSocialCounts: (...a) => current.getSocialCounts(...a),
-  getSocialRelations: (...a) => current.getSocialRelations(...a),
-  listNotifications: (...a) => current.listNotifications(...a),
-  getNotificationUnread: (...a) => current.getNotificationUnread(...a),
-  markNotificationsRead: (...a) => current.markNotificationsRead(...a),
-  getNotificationSettings: (...a) => current.getNotificationSettings(...a),
-  setNotificationSettings: (...a) => current.setNotificationSettings(...a),
-  getCommentContext: (...a) => current.getCommentContext(...a),
-  getDirectPeerState: (...a) => current.getDirectPeerState(...a),
-  listDirectConversations: (...a) => current.listDirectConversations(...a),
-  getDirectConversation: (...a) => current.getDirectConversation(...a),
-  listDirectMessages: (...a) => current.listDirectMessages(...a),
-  sendDirectMessage: (...a) => current.sendDirectMessage(...a),
-  markDirectConversationRead: (...a) => current.markDirectConversationRead(...a),
-  ignoreDirectRequest: (...a) => current.ignoreDirectRequest(...a),
-  deleteDirectConversation: (...a) => current.deleteDirectConversation(...a),
-  getDmUnread: (...a) => current.getDmUnread(...a),
-  getDmRequestPolicy: (...a) => current.getDmRequestPolicy(...a),
-  setDmRequestPolicy: (...a) => current.setDmRequestPolicy(...a),
-  unblock: (...a) => current.unblock(...a),
-  listBlockedUsers: (...a) => current.listBlockedUsers(...a),
-  getPrivacySettings: (...a) => current.getPrivacySettings(...a),
-  setPrivacySettings: (...a) => current.setPrivacySettings(...a),
-  searchUsers: (...a) => current.searchUsers(...a),
-  searchPosts: (...a) => current.searchPosts(...a),
-  editPost: (...a) => current.editPost(...a),
-  recordPostView: (...a) => current.recordPostView(...a),
-  getMyFootprint: (...a) => current.getMyFootprint(...a),
-}
+configureData(localData)
 
 /**
  * 本机 store 里补上这位访客（DATA §29.1）：localPosts 恢复本机标记、评论、转换记录之前调。
@@ -175,7 +85,7 @@ export const data: DataApi = {
 export async function ensureLocalViewer(visitorId: string): Promise<void> {
   if (store.getVisitor(visitorId) !== null) return
   try {
-    const visitor = await current.getVisitor(visitorId)
+    const visitor = await data.getVisitor(visitorId)
     if (!visitor || visitor.id !== visitorId || store.getVisitor(visitorId) !== null) return
     store.ensureVisitor({
       id: visitor.id,

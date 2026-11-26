@@ -38,6 +38,7 @@ import { RelationBadges } from '@/components/RelationBadges'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { AuthDrawer, ProfileEditSheet, SafetyDrawer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
+import { useIdlePreload } from '@/components/lazyLoad'
 
 type ProfileState =
   | { status: 'loading' }
@@ -69,6 +70,7 @@ function relationNoteOf(relation: SocialRelation): string | null {
  * 拉黑或已注销统一呈现中性不可见态，不泄露原因。
  */
 export function UserProfilePage() {
+  useIdlePreload(SafetyDrawer.preload)
   const { sliceId: rawHandle = '' } = useParams()
   const { visitorId, me, account, location, blockTick, notifySocialChanged, applyAccount, switchAccountSession } =
     useShell()

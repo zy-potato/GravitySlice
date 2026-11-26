@@ -26,9 +26,18 @@ function splitTotals(chunks: { name: string; gzip: number }[]) {
   return { ui: all - backend, backend, all }
 }
 
-let outDir = ''
-let prevNodeEnv: string | undefined
 const gz = (file: string) => gzipSync(readFileSync(file)).length
+const kb = (n: number) => `${(n / 1024).toFixed(1)}KB`
+
+function walkFiles(dir: string): string[] {
+  const out: string[] = []
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name)
+    if (statSync(full).isDirectory()) out.push(...walkFiles(full))
+    else out.push(full)
+  }
+  return out
+}
 
 /** 静态 import：`from"./x.js"`、`import"./x.js"`；排除 import("...") 动态导入 */
 function staticImports(code: string): string[] {
@@ -41,8 +50,8 @@ function staticImports(code: string): string[] {
   return out
 }
 
-function firstLoad(): { chunks: { name: string; gzip: number }[]; total: number; css: number } {
-  const html = readFileSync(path.join(outDir, 'index.html'), 'utf8')
+function firstLoad(dir: string): { chunks: { name: string; gzip: number; abs: string }[]; total: number; css: number } {
+  const html = readFileSync(path.join(dir, 'index.html'), 'utf8')
   const entries = new Set<string>()
   for (const m of html.matchAll(/<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]+)"/g)) if (m[1]) entries.add(m[1])
   for (const m of html.matchAll(/<link\b[^>]*\brel="modulepreload"[^>]*\bhref="([^"]+)"/g)) if (m[1]) entries.add(m[1])
@@ -52,18 +61,38 @@ function firstLoad(): { chunks: { name: string; gzip: number }[]; total: number;
     seen.set(abs, gz(abs))
     for (const rel of staticImports(readFileSync(abs, 'utf8'))) visit(path.resolve(path.dirname(abs), rel))
   }
-  for (const href of entries) visit(path.join(outDir, href.replace(/^\//, '')))
-  const chunks = [...seen].map(([abs, gzip]) => ({ name: path.relative(outDir, abs), gzip })).sort((a, b) => b.gzip - a.gzip)
+  for (const href of entries) visit(path.join(dir, href.replace(/^\//, '')))
+  const chunks = [...seen]
+    .map(([abs, gzip]) => ({ name: path.relative(dir, abs), gzip, abs }))
+    .sort((a, b) => b.gzip - a.gzip)
   let css = 0
-  const walk = (d: string) => {
-    for (const n of readdirSync(d)) {
-      const f = path.join(d, n)
-      if (statSync(f).isDirectory()) walk(f)
-      else if (n.endsWith('.css')) css += gz(f)
-    }
+  for (const f of walkFiles(dir)) {
+    if (f.endsWith('.css')) css += gz(f)
   }
-  walk(outDir)
   return { chunks, total: chunks.reduce((s, c) => s + c.gzip, 0), css }
+}
+
+async function runProdBuild(dir: string, dataMode?: 'local' | 'site' | 'api'): Promise<void> {
+  // vitest 下 NODE_ENV='test'，React 等依赖会走开发版；构建期间强制 production，结束后严格恢复
+  const prevNodeEnv = process.env.NODE_ENV
+  const prevDataMode = process.env.VITE_DATA_MODE
+  process.env.NODE_ENV = 'production'
+  if (dataMode === undefined) delete process.env.VITE_DATA_MODE
+  else process.env.VITE_DATA_MODE = dataMode
+  try {
+    await build({
+      root: ROOT,
+      configFile: path.join(ROOT, 'vite.config.ts'),
+      mode: 'production',
+      logLevel: 'silent',
+      build: { outDir: dir, emptyOutDir: true, reportCompressedSize: false, copyPublicDir: false },
+    })
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = prevNodeEnv
+    if (prevDataMode === undefined) delete process.env.VITE_DATA_MODE
+    else process.env.VITE_DATA_MODE = prevDataMode
+  }
 }
 
 describe('静态 import 解析', () => {
@@ -85,23 +114,11 @@ describe('首包口径拆分', () => {
 })
 
 describe('首包预算（DATA §40.4）', () => {
+  let outDir = ''
+
   beforeAll(async () => {
     outDir = mkdtempSync(path.join(os.tmpdir(), 'gs-bundle-budget-'))
-    // vitest 下 NODE_ENV='test'，React 等依赖会走开发版；构建期间强制 production，结束后恢复
-    prevNodeEnv = process.env.NODE_ENV
-    process.env.NODE_ENV = 'production'
-    try {
-      await build({
-        root: ROOT,
-        configFile: path.join(ROOT, 'vite.config.ts'),
-        mode: 'production',
-        logLevel: 'silent',
-        build: { outDir, emptyOutDir: true, reportCompressedSize: false, copyPublicDir: false },
-      })
-    } finally {
-      if (prevNodeEnv === undefined) delete process.env.NODE_ENV
-      else process.env.NODE_ENV = prevNodeEnv
-    }
+    await runProdBuild(outDir)
   }, 120_000)
 
   afterAll(() => {
@@ -109,9 +126,8 @@ describe('首包预算（DATA §40.4）', () => {
   })
 
   it('首包口径：除 local-backend-* 外 < 150KB（硬验收），全口径 < 210KB（回归上限）', () => {
-    const { chunks, css } = firstLoad()
+    const { chunks, css } = firstLoad(outDir)
     const { ui, backend, all } = splitTotals(chunks)
-    const kb = (n: number) => `${(n / 1024).toFixed(1)}KB`
     const detail = chunks.map((c) => `  ${c.name}  ${kb(c.gzip)}${isBackend(c.name) ? '  [local-backend]' : ''}`).join('\n')
     const msg =
       `首包 JS gzip（NODE_ENV=production）：界面+框架 ${kb(ui)}（预算 150KB）｜local-backend ${kb(backend)}｜全口径 ${kb(all)}（上限 210KB）｜CSS 另计 ${kb(css)}\n${detail}`
@@ -122,5 +138,47 @@ describe('首包预算（DATA §40.4）', () => {
     ).toBe(true)
     expect(ui, msg).toBeLessThan(BUDGET)
     expect(all, msg).toBeLessThan(BUDGET_ALL)
+  }, 60_000)
+})
+
+describe('首包预算（VITE_DATA_MODE=api，DATA §41.5）', () => {
+  const MEMORY_AND_DEMO_MARKERS = [
+    'gs-auth-v1:',
+    'pbkdf2-sha256',
+    'demo-v-',
+    'demo-s-',
+    '刚开完会想透口气',
+    'X-Visitor-Key',
+    '引力号号段已耗尽',
+  ]
+  let apiOutDir = ''
+
+  beforeAll(async () => {
+    apiOutDir = mkdtempSync(path.join(os.tmpdir(), 'gs-bundle-budget-api-'))
+    await runProdBuild(apiOutDir, 'api')
+  }, 120_000)
+
+  afterAll(() => {
+    if (apiOutDir) rmSync(apiOutDir, { recursive: true, force: true })
+  })
+
+  it('全口径首包 < 150KB gzip，不含 local-backend-* 分块，且不含内存/演示逻辑', () => {
+    const { chunks, total, css } = firstLoad(apiOutDir)
+    const detail = chunks.map((c) => `  ${c.name}  ${kb(c.gzip)}`).join('\n')
+    const msg = `api 构建首包 JS gzip（NODE_ENV=production）：全口径 ${kb(total)}（预算 150KB）｜CSS 另计 ${kb(css)}\n${detail}`
+
+    expect(chunks.length, '没解析到入口脚本').toBeGreaterThan(0)
+    expect(chunks.some((c) => isBackend(c.name)), `静态链不应出现 local-backend-* 分块\n${msg}`).toBe(false)
+
+    const allFiles = walkFiles(apiOutDir)
+    expect(allFiles.some((f) => isBackend(f)), `输出目录不应包含 local-backend-* 分块\n${msg}`).toBe(false)
+
+    expect(total, msg).toBeLessThan(BUDGET)
+
+    const firstLoadCode = chunks.map((c) => readFileSync(c.abs, 'utf8')).join('\n')
+    expect(firstLoadCode, 'api 首包应包含 HttpApi 适配器').toContain('x-gs-requested-with')
+    for (const marker of MEMORY_AND_DEMO_MARKERS) {
+      expect(firstLoadCode, `api 首包不应包含内存/演示逻辑标记：${marker}`).not.toContain(marker)
+    }
   }, 60_000)
 })

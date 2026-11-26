@@ -1,0 +1,284 @@
+import { createHttpApi, type HttpApiOptions, type HttpDataApi } from '@/data/http'
+
+import { buildServer } from '../../server/src/app'
+import { loadConfig, type ServerConfig } from '../../server/src/config'
+import { runMigrations } from '../../server/src/db/migrate'
+import { createPool } from '../../server/src/db/pool'
+import { createMailer, type OtpDispatchPayload, type OtpObserver } from '../../server/src/mailer'
+import { createRedisClient } from '../../server/src/redis/client'
+
+export const TEST_DATABASE_URL =
+  process.env.TEST_DATABASE_URL ?? 'postgresql://gravityslice:gravityslice@127.0.0.1:5432/gravityslice_test'
+export const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? 'redis://127.0.0.1:6379/1'
+export const MAILPIT_BASE_URL = (process.env.MAILPIT_URL ?? 'http://127.0.0.1:8025').replace(/\/+$/, '')
+export const TEST_ALLOWED_ORIGIN = 'http://127.0.0.1:5173'
+export const TEST_ADMIN_TOKEN = 'test-admin-secret-token-v1-2-1'
+export const TEST_AUTH_PEPPER = 'test-auth-pepper-v1-2-1-secret-32bytes'
+export const TEST_OTP_PEPPER = 'test-otp-pepper-v1-2-1-secret-32bytes'
+export const TEST_ENC_KEY_HEX = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+
+export type TestPool = ReturnType<typeof createPool>
+export type TestRedis = ReturnType<typeof createRedisClient>
+
+export interface HttpClientOptions {
+  /** 缺省注入白名单 Origin；传 null 表示不自动注入 */
+  origin?: string | null
+  /** 缺省 true；false 时不自动携带 Cookie */
+  sendCookies?: boolean
+  /** 附加默认请求头（如 X-GS-Admin-Token / X-Forwarded-For） */
+  extraHeaders?: Record<string, string>
+}
+
+export interface TestHttpClient {
+  readonly baseUrl: string
+  readonly cookies: Map<string, string>
+  getCookie(name: string): string | undefined
+  cookieHeader(): string
+  clearCookies(): void
+  fetch: typeof fetch
+  api(options?: Omit<HttpApiOptions, 'baseUrl' | 'fetch'>): HttpDataApi
+  raw(path: string, init?: RequestInit): Promise<Response>
+}
+
+function parseAndApplySetCookies(headers: Headers, jar: Map<string, string>): void {
+  const rawList = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : []
+  for (const raw of rawList) {
+    const parts = raw.split(';').map((s) => s.trim())
+    const pair = parts[0]
+    if (!pair) continue
+    const eqIdx = pair.indexOf('=')
+    if (eqIdx <= 0) continue
+    const name = pair.slice(0, eqIdx).trim()
+    const value = pair.slice(eqIdx + 1).trim()
+    let expired = value === ''
+    for (const attr of parts.slice(1)) {
+      const lower = attr.toLowerCase()
+      if (lower.startsWith('max-age=')) {
+        const secs = Number(lower.slice('max-age='.length))
+        if (!Number.isNaN(secs) && secs <= 0) expired = true
+      } else if (lower.startsWith('expires=')) {
+        const ms = Date.parse(attr.slice('expires='.length))
+        if (!Number.isNaN(ms) && ms <= Date.now()) expired = true
+      }
+    }
+    if (expired) jar.delete(name)
+    else jar.set(name, value)
+  }
+}
+
+export function createHttpClient(baseUrl: string, options: HttpClientOptions = {}): TestHttpClient {
+  const normalizedBase = baseUrl.replace(/\/+$/, '')
+  const cookies = new Map<string, string>()
+
+  const wrappedFetch: typeof fetch = async (input, init) => {
+    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+    const targetUrl = rawUrl.startsWith('http://') || rawUrl.startsWith('https://')
+      ? rawUrl
+      : `${normalizedBase}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`
+
+    const headers = new Headers(init?.headers)
+    if (options.origin !== null && !headers.has('origin')) {
+      headers.set('origin', options.origin ?? TEST_ALLOWED_ORIGIN)
+    }
+    if (options.extraHeaders) {
+      for (const [k, v] of Object.entries(options.extraHeaders)) {
+        if (!headers.has(k)) headers.set(k, v)
+      }
+    }
+    if (options.sendCookies !== false && init?.credentials !== 'omit' && cookies.size > 0 && !headers.has('cookie')) {
+      headers.set('cookie', [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join('; '))
+    }
+
+    const res = await globalThis.fetch(targetUrl, { ...init, headers })
+    parseAndApplySetCookies(res.headers, cookies)
+    return res
+  }
+
+  return {
+    baseUrl: normalizedBase,
+    cookies,
+    getCookie(name: string) {
+      return cookies.get(name)
+    },
+    cookieHeader() {
+      return [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join('; ')
+    },
+    clearCookies() {
+      cookies.clear()
+    },
+    fetch: wrappedFetch,
+    api(apiOptions = {}) {
+      return createHttpApi({
+        baseUrl: `${normalizedBase}/api`,
+        fetch: wrappedFetch,
+        ...apiOptions,
+      })
+    },
+    raw(path: string, init: RequestInit = {}) {
+      const targetUrl = `${normalizedBase}${path.startsWith('/') ? '' : '/'}${path}`
+      return globalThis.fetch(targetUrl, init)
+    },
+  }
+}
+
+export async function clearMailpitMessages(): Promise<void> {
+  const res = await globalThis.fetch(`${MAILPIT_BASE_URL}/api/v1/messages`, { method: 'DELETE' })
+  if (!res.ok) {
+    throw new Error(`Mailpit clear failed: HTTP ${res.status}`)
+  }
+}
+
+interface MailpitListResponse {
+  messages?: Array<{
+    ID: string
+    Subject?: string
+    Snippet?: string
+    Created?: string
+    To?: Array<{ Address?: string }>
+  }>
+}
+
+interface MailpitMessageResponse {
+  ID: string
+  Subject?: string
+  Text?: string
+  HTML?: string
+  To?: Array<{ Address?: string }>
+}
+
+export async function waitForMailpitOtp(
+  recipientEmail: string,
+  options: { timeoutMs?: number; excludeIds?: ReadonlySet<string> } = {},
+): Promise<{ id: string; code: string; subject: string; text: string }> {
+  const target = recipientEmail.trim().toLowerCase()
+  const timeoutMs = options.timeoutMs ?? 8_000
+  const deadline = Date.now() + timeoutMs
+
+  while (Date.now() < deadline) {
+    const listRes = await globalThis.fetch(`${MAILPIT_BASE_URL}/api/v1/messages?limit=50`)
+    if (listRes.ok) {
+      const data = (await listRes.json()) as MailpitListResponse
+      const matched = (data.messages ?? []).find((msg) => {
+        if (options.excludeIds?.has(msg.ID)) return false
+        return (msg.To ?? []).some((to) => to.Address?.trim().toLowerCase() === target)
+      })
+      if (matched) {
+        const detailRes = await globalThis.fetch(`${MAILPIT_BASE_URL}/api/v1/message/${encodeURIComponent(matched.ID)}`)
+        if (detailRes.ok) {
+          const detail = (await detailRes.json()) as MailpitMessageResponse
+          const subject = detail.Subject ?? ''
+          const text = detail.Text ?? ''
+          const match = /验证码[：:]\s*(\d{6})/.exec(subject) ?? /\b(\d{6})\b/.exec(text) ?? /\b(\d{6})\b/.exec(subject)
+          if (match?.[1]) {
+            return { id: detail.ID, code: match[1], subject, text }
+          }
+        }
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 60))
+  }
+
+  throw new Error(`Timed out waiting for Mailpit OTP email to ${target}`)
+}
+
+export interface TestServerContext {
+  pool: TestPool
+  redis: TestRedis
+  config: ServerConfig
+  baseUrl: string
+  now: () => number
+  setNow: (ms: number) => void
+  advance: (ms: number) => void
+  isoNow: () => string
+  otps: OtpDispatchPayload[]
+  lastOtpFor: (target: string, purpose?: string) => OtpDispatchPayload
+  createClient: (options?: HttpClientOptions) => TestHttpClient
+  resetState: () => Promise<void>
+  close: () => Promise<void>
+}
+
+export async function createTestServer(options: { withOtpObserver?: boolean } = {}): Promise<TestServerContext> {
+  const config = loadConfig({
+    nodeEnv: 'test',
+    databaseUrl: TEST_DATABASE_URL,
+    redisUrl: TEST_REDIS_URL,
+    authPepper: TEST_AUTH_PEPPER,
+    otpPepper: TEST_OTP_PEPPER,
+    encKeyHex: TEST_ENC_KEY_HEX,
+    adminToken: TEST_ADMIN_TOKEN,
+    allowedOrigins: new Set([TEST_ALLOWED_ORIGIN, 'http://localhost:5173']),
+    smtpHost: '127.0.0.1',
+    smtpPort: 1025,
+    smtpFrom: 'no-reply@gravityslice.local',
+    cookieSecureOverride: false,
+  })
+
+  const pool = createPool(config.databaseUrl)
+  const redis = createRedisClient(config.redisUrl)
+  await runMigrations(pool)
+
+  let nowMs = Date.now()
+  const now = () => nowMs
+  const otps: OtpDispatchPayload[] = []
+  const mailer = createMailer(config)
+  const otpObserver: OtpObserver | undefined = options.withOtpObserver
+    ? (payload) => {
+        otps.push(payload)
+      }
+    : undefined
+
+  const app = await buildServer({
+    pool,
+    redis,
+    now,
+    config,
+    mailer,
+    otpObserver,
+    logger: false,
+  })
+
+  const address = await app.listen({ host: '127.0.0.1', port: 0 })
+
+  return {
+    pool,
+    redis,
+    config,
+    baseUrl: address,
+    now,
+    setNow(ms: number) {
+      nowMs = ms
+    },
+    advance(ms: number) {
+      nowMs += ms
+    },
+    isoNow() {
+      return new Date(nowMs).toISOString()
+    },
+    otps,
+    lastOtpFor(target: string, purpose?: string) {
+      for (let i = otps.length - 1; i >= 0; i -= 1) {
+        const item = otps[i]!
+        if (item.target === target && (!purpose || item.purpose === purpose)) {
+          return item
+        }
+      }
+      throw new Error(`No OTP recorded for target=${target} purpose=${purpose ?? '*'}`)
+    },
+    createClient(clientOptions?: HttpClientOptions) {
+      return createHttpClient(address, clientOptions)
+    },
+    async resetState() {
+      nowMs = Date.now()
+      otps.length = 0
+      await pool.query('TRUNCATE users, user_auth_identities, admin_audit_logs CASCADE')
+      await redis.flushdb()
+      await clearMailpitMessages()
+    },
+    async close() {
+      await app.close()
+      mailer.close()
+      await redis.quit()
+      await pool.end()
+    },
+  }
+}

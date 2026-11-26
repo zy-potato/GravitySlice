@@ -125,7 +125,7 @@ export function AppRoot() {
           retireIdentity()
           toast.dismiss()
           setPhase({ kind: 'welcome' })
-          setWelcomeNotice(DELETED_ACCOUNT_NOTICE)
+          setWelcomeNotice(error.message || DELETED_ACCOUNT_NOTICE)
           return
         }
         if (isUnauthorized(error)) return

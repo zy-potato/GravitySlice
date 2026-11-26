@@ -211,8 +211,10 @@ export function PostComposer({
   onDraftLoaded?: () => void
 }) {
   const returnFocus = useReturnFocus(open)
-  /** site 模式（DATA §29.5）：没有视频入口、图片压小并逐张上传、地点可以搜索；fallback 按本机走 */
-  const siteMode = useDataMode() === 'site'
+  /** site 模式（DATA §29.5）：没有视频入口、图片压小并逐张上传、地点可以搜索；api 为独立后端远端模式（V1.2-1 暂不支持视频与外部地点搜索）；fallback 按本机走 */
+  const mode = useDataMode()
+  const siteMode = mode === 'site'
+  const remoteMode = mode === 'site' || mode === 'api'
   const ids = { images: useId(), imageFile: useId(), videoFile: useId(), mediaNote: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId(), placeNote: useId() }
   const titleRef = useRef<HTMLHeadingElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
@@ -311,7 +313,7 @@ export function PostComposer({
   }
 
   useEffect(() => {
-    if (!open || persist !== null || siteMode) return
+    if (!open || persist !== null || remoteMode) return
     let alive = true
     void canPersistLocally().then((ok) => {
       if (alive) setPersist(ok)
@@ -319,7 +321,7 @@ export function PostComposer({
     return () => {
       alive = false
     }
-  }, [open, persist, siteMode])
+  }, [open, persist, remoteMode])
 
   const { titleLength, textLength: length } = normalizePostText({ title: postTitle, text })
   const tooLong = length > POST_TEXT_MAX
@@ -904,8 +906,8 @@ export function PostComposer({
     const alsoSignal = signalOn
     const ready = list as ReadyImage[]
     try {
-      if (siteMode) {
-        // site 模式（DATA §29.5）：逐张压小并上传，已传成功的不重传；全部成功后再建帖。一张失败就停在那张
+      if (remoteMode) {
+        // 远端模式（DATA §29.5）：逐张压小并上传，已传成功的不重传；全部成功后再建帖。一张失败就停在那张
         const uploaded: PostImage[] = []
         for (const [index, image] of ready.entries()) {
           const crop = cropOf(image.key)
@@ -1029,7 +1031,7 @@ export function PostComposer({
         // 地点敏感词（DATA §29.1）：写在地点下方，焦点给地点入口去换一个
         setFieldError({ field: 'place', reason: failure.reason })
         requestAnimationFrame(() => placeEntryRef.current?.focus())
-      } else if (failure instanceof DataError && failure.code === 'rate_limited' && siteMode) {
+      } else if (failure instanceof DataError && failure.code === 'rate_limited' && remoteMode) {
         // 每天上限（DATA §29.3）：明天才能再发，就地写在按钮上方，不用一闪而过的轻提示；草稿原样留着
         setError(failure.reason)
       } else if (failure instanceof DataError && failure.code === 'rate_limited') {
@@ -1075,7 +1077,7 @@ export function PostComposer({
   })()
 
   const note =
-    (siteMode
+    (remoteMode
       ? '发出后，广场上的人都能看到。图片会压缩后上传。'
       : persist === false
       ? '图片、视频和文字只存在这台设备上，只有你自己看得到。这个浏览器存不下来，刷新后这篇帖子就没了。'
@@ -1454,7 +1456,7 @@ export function PostComposer({
                 )}
               >
                 <FieldLabel id={ids.images} aside={images.length > 0 ? `${images.length} / ${POST_IMAGES_MAX}` : null}>
-                  {siteMode ? '图片' : '图片或视频'}
+                  {remoteMode ? '图片' : '图片或视频'}
                 </FieldLabel>
                 <ul aria-labelledby={ids.images} data-testid="composer-images" className="grid grid-cols-4 gap-2 md:grid-cols-6">
                   {images.map((image, index) => (
@@ -1596,8 +1598,8 @@ export function PostComposer({
                       />
                     </li>
                   ) : null}
-                  {/* site 模式没有视频入口：视频只存本机，不上站点（用户 2026-11-21 定） */}
-                  {video || siteMode ? null : (
+                  {/* 远端模式（site 与现阶段 api）没有视频入口：本地视频只存本机，不上远端（用户 2026-11-21 定） */}
+                  {video || remoteMode ? null : (
                     <li style={{ aspectRatio: ASPECT_CSS[aspect] }}>
                       <EntryTile
                         testId="composer-add-video"
@@ -1612,7 +1614,7 @@ export function PostComposer({
                     </li>
                   )}
                 </ul>
-                {siteMode ? null : (
+                {remoteMode ? null : (
                   <input
                     ref={videoInputRef}
                     id={ids.videoFile}
@@ -1639,7 +1641,7 @@ export function PostComposer({
                   onChange={onPick}
                   className="sr-only"
                 />
-                {mediaLocked && !siteMode ? (
+                {mediaLocked && !remoteMode ? (
                   <p id={ids.mediaNote} data-testid="composer-media-note" className="mt-2 px-1 text-xs text-text-secondary text-pretty">
                     图片和视频只能选一种
                   </p>

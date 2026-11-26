@@ -1,8 +1,8 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  /** 数据模式（CLAUDE.md「两种数据模式」）：缺省 / 'local' = 本机内存实现；'site' = 站点函数 /api */
-  readonly VITE_DATA_MODE?: 'local' | 'site'
+  /** 数据模式（DATA §13.3、§41）：缺省 / 'local' = 本机内存实现；'site' = 站点函数；'api' = 独立后端 /api */
+  readonly VITE_DATA_MODE?: 'local' | 'site' | 'api'
 }
 
 interface ImportMeta {

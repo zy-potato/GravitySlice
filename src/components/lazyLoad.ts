@@ -1,4 +1,4 @@
-import { lazy, useState, type ComponentType } from 'react'
+import { lazy, useEffect, useState, type ComponentType } from 'react'
 
 /**
  * 按需加载的组件（DATA §40.4、DESIGN §16）：`React.lazy` 外加一个 `preload()`，
@@ -32,4 +32,28 @@ export function useMountedOnce(open: boolean): boolean {
   const [mounted, setMounted] = useState(open)
   if (open && !mounted) setMounted(true)
   return mounted || open
+}
+
+/**
+ * 挂载后在浏览器空闲时预取重组件分块（code-v1.1-7 M-4）：
+ * 优先 requestIdleCallback（timeout 2000ms），无该方法时（如 Safari）回退 setTimeout(1500ms)；
+ * 卸载时清理回调，不产生内存泄漏。
+ */
+export function useIdlePreload(preload: () => Promise<unknown>): void {
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (callback: IdleRequestCallback, options?: IdleRequestOptions) => number
+      cancelIdleCallback?: (handle: number) => void
+    }
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(() => void preload(), { timeout: 2000 })
+      return () => {
+        win.cancelIdleCallback?.(id)
+      }
+    }
+    const timer = window.setTimeout(() => void preload(), 1500)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [preload])
 }

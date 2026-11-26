@@ -65,4 +65,25 @@
 
 > `V1.2-1` 起每轮完成后由负责人按 §2 格式追加记录于此。
 
-- *（待 `V1.2-1` 完成后写入首条研读卡）*
+### V1.2-1 · 后端基座与账号会话（2026-11-27）
+
+1. **必读源码路径（精确到核心片段）**：
+   - [server/migrations/0001_init.sql](file:///Users/zy/Personal/引力切片GravitySlice/server/migrations/0001_init.sql#L3-L58)：`users`（`slice_id` 唯一+正则约束与 `BEFORE UPDATE` 不可改触发器 `trg_users_slice_id_immutable`、冷静期部分索引 `idx_users_deletion_scheduled`）与 `user_auth_identities`（`UNIQUE(provider, identifier_hash)` + `UNIQUE(user_id, provider)`）。
+   - [server/src/redis/client.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/redis/client.ts#L3-L120)：`ISSUE_OTP_LUA`（冷却 + 小时 ZSet + 写 OTP Hash）、`VERIFY_CONSUME_OTP_LUA`（原子过期/5 次锁定/校验/一次性删除）与 `SLIDING_WINDOW_LUA`（ZSet 滑窗计数与双层锁）。
+   - [server/src/security/crypto.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/security/crypto.ts#L5-L48)、[server/src/security/password.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/security/password.ts#L6-L45)、[server/src/security/session.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/security/session.ts#L31-L206)：HMAC-SHA256 + pepper 盲索引、AES-256-GCM 投递密文、Argon2id（`19456 KiB / t=2 / p=1`）+ 历史 PBKDF2 自动重哈希升级、Redis 不透明 Session + `gs_session` / `X-GS-CSRF-Token` / `Bearer` 双通道。
+2. **核心原理与设计取舍**：
+   - **Redis 不透明 Session vs JWT**：采用 32 字节随机不透明 Token（Redis 仅存 SHA-256 哈希与 `gs:user_sess:<userId>` 集合），换取「修改密码踢出其他设备」「7 天注销期满秒级吊销全端会话」能力；同一鉴权中间件优先解析 `Authorization: Bearer` 预留给 `V2.0` 原生 App/小程序，Browser 端走 `HttpOnly; SameSite=Lax` Cookie + `X-GS-Requested-With` + Origin 白名单 + `X-GS-CSRF-Token` 常量时间比对防 CSRF。
+   - **盲索引（HMAC-SHA256 + pepper）+ AES-256-GCM 投递密文 vs 裸 SHA-256 / 明文列**：中国大陆 11 位手机号空间仅 ~10¹⁰，裸 SHA-256 可在数小时内穷举反查；加服务端 `GS_AUTH_PEPPER` 后即使整库拖库也无法离线撞库，同时用 `GS_ENC_KEY` AES-256-GCM 单独加密 `identifier_enc` 供发验证码解密投递，做到「唯一判重可索引 + 投递可用 + 永不存明文」。
+   - **Argon2id `19456/2/1` 与 `2C2G` 防 OOM**：遵循 OWASP 最低推荐基线（19 MiB 内存硬开销对抗 GPU/ASIC 暴力破解），服务启动预生成占位哈希防不存在账号的计时枚举；并支持验证老 `pbkdf2-sha256$` 后无缝升级。
+   - **Redis Lua 单线程原子性**：验证码的「查过期 → 查错误上限 → 比对摘要 → 错加 1 / 对即删」打包成单条 Lua 脚本在 Redis 主线程原子执行，彻底消除高并发下「同一 OTP 被双并发请求同时消费成功」的竞态条件。
+3. **动手验证命令（可在当前 Docker 容器直接执行）**：
+   - 核查数据库不可改触发器与零明文落库：`docker compose exec -T postgres psql -U gravityslice -d gravityslice -c "\d+ users"` 与 `SELECT id, provider, left(identifier_hash, 12), masked_identifier, left(identifier_enc, 16) FROM user_auth_identities LIMIT 5;`
+   - 实时观察 OTP 与滑窗 Lua 执行：`docker compose exec -T redis redis-cli MONITOR`（触发一次发码或错密登录，观察 `EVALSHA` 原子命令与 `gs:sess:*` / `gs:user_sess:*` 键结构）。
+   - 查看 Mailpit 真实捕获邮件与 API 健康状态：`curl -fsS http://127.0.0.1:8787/api/health && curl -fsS http://127.0.0.1:8025/api/v1/messages | head -c 400`
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：为什么登录态不用无状态 JWT，而选 Redis 不透明 Session？如何同时兼容以后原生 App？**
+     - 框架：从「吊销即时性」切入——JWT 在有效期内无法主动踢出单端或全部端（如改密、账号封禁/注销），引入黑名单又退化为有状态；我们用 `base64url` 随机 Token + Redis `gs:user_sess:<userId>` 集合实现改密单端保留/全端秒级吊销；同时鉴权中间件优先识别 `Authorization: Bearer <token>`（不走 Cookie 故免 CSRF），Browser 走 `HttpOnly Cookie + X-GS-CSRF-Token`，实现同一套 Redis 会话服务 Web 与原生 App。
+   - **Q2：如果数据库只存手机号单向哈希，怎么给用户发验证码？如果存了加密手机号，怎么防拖库？**
+     - 框架：检索与投递分离——检索列 `identifier_hash` 用 `HMAC-SHA256(pepper, provider:normalized)` 实现等值唯一索引与抗彩虹表穷举；投递列 `identifier_enc` 用随机 12 字节 IV 的 AES-256-GCM 密文存储，仅在发验证码时由应用内存瞬时解密且配置 `pino` 日志 redact 脱敏；密钥全走服务端环境变量，数据库与日志永不出现明文。
+   - **Q3：高并发下怎么防止同一个 6 位短信/邮件验证码被重放消费两次？Redis 滑窗限流怎么防止并发边界穿透？**
+     - 框架：用 Redis Lua 脚本把「读取 Hash → 判断过期与 attempts>=5 → 校验摘要 → DEL 消费」合并为单条原子指令（比 `WATCH/MULTI` 乐观锁少网络往返且高并发不重试）；滑窗限流用 `ZSet`（score=时间戳，member=唯一随机串），在 Lua 内先 `ZREMRANGEBYSCORE` 清理过期窗口再 `ZCARD` 判断并 `ZADD` + `PEXPIRE`，实现零竞态滑动窗口。

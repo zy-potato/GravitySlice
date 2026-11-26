@@ -21,7 +21,8 @@ type Loaded = { ok: true; buddies: BuddyView[] } | { ok: false; reason: string }
 async function load(visitorId: string, origin?: GridPoint | null): Promise<Loaded> {
   try {
     // local / fallback 模式先同步当前原点的演示访客并等待本机会话恢复，刷新直达「我的」页也能读到完整搭子（DATA §31）
-    if (getDataMode() !== 'site') {
+    const mode = getDataMode()
+    if (mode === 'local' || mode === 'fallback') {
       if (origin) await syncDemo(origin, storage.getDemoHidden(), visitorId)
       await restoreLocalPostsOnce(visitorId)
     }

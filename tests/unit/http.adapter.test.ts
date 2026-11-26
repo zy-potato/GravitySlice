@@ -1,0 +1,471 @@
+/**
+ * V1.2-1 HttpApi 适配器单测（DATA §41.4）：
+ * 用 mock fetch 验证 84+1 方法暴露、写请求安全头与 CSRF 同步、Bearer Token、
+ * 错误还原（含 field: 'password' 与 401/429）、404 not_found、网络/非 JSON 降级及未后端化方法安全兜底。
+ */
+import { describe, expect, it, vi } from 'vitest'
+
+import { ACHIEVEMENT_KEYS, DataError, createHttpApi, type AccountView, type Visitor } from '@/data'
+
+const EXPECTED_API_KEYS = [
+  'ensureVisitor', 'getVisitor', 'updateVisitorName', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'getSignal',
+  'listMySignals', 'respond', 'listResponses', 'accept', 'decline', 'getMeetRoom', 'getMeetRoomById', 'listMyMeetRooms',
+  'getMeetRoomSnapshot', 'listMeetMessages', 'sendMeetMessage', 'report', 'block',
+  'wishBuddy', 'listBuddies', 'removeBuddy', 'searchPlaces',
+  'createPost', 'listPosts', 'getPost', 'deletePost',
+  'setPostLike', 'setPostFavorite', 'listMarkedPosts',
+  'createComment', 'deleteComment', 'listComments', 'listReplies',
+  'getAccount', 'sendAuthCode', 'authenticateWithCode', 'upgradeGuestAccount',
+  'bindIdentity', 'verifyOldIdentityForRebind', 'rebindIdentity', 'unbindIdentity',
+  'updateProfile', 'checkSliceIdAvailability', 'adminAssignSliceId',
+  'requestAccountDeletion', 'cancelAccountDeletion',
+  'getUserProfile', 'listUserPosts', 'followUser', 'unfollowUser',
+  'listFollows', 'getSocialCounts', 'getSocialRelations',
+  'listNotifications', 'getNotificationUnread', 'markNotificationsRead', 'getNotificationSettings', 'setNotificationSettings', 'getCommentContext',
+  'getDirectPeerState', 'listDirectConversations', 'getDirectConversation', 'listDirectMessages', 'sendDirectMessage',
+  'markDirectConversationRead', 'ignoreDirectRequest', 'deleteDirectConversation', 'getDmUnread', 'getDmRequestPolicy', 'setDmRequestPolicy',
+  'unblock', 'listBlockedUsers', 'getPrivacySettings', 'setPrivacySettings', 'searchUsers', 'searchPosts',
+  'editPost', 'recordPostView', 'getMyFootprint',
+  'setPassword', 'startPasswordLogin', 'completePasswordLogin',
+  'logout',
+].sort()
+
+const SAMPLE_VISITOR: Visitor = {
+  id: '3f2b8c1e-5d4a-4b6c-8a9d-0e1f2a3b4c5d',
+  name: '微风企鹅',
+  avatarSeed: 'ab12cd34',
+  ageConfirmedAt: '2026-11-26T00:00:00.000Z',
+  isDemo: false,
+  createdAt: '2026-11-26T00:00:00.000Z',
+}
+
+const SAMPLE_ACCOUNT: AccountView = {
+  id: SAMPLE_VISITOR.id,
+  isRegistered: true,
+  status: 'active',
+  sliceId: 'GS20261126',
+  name: SAMPLE_VISITOR.name,
+  avatarSeed: SAMPLE_VISITOR.avatarSeed,
+  avatarUrl: null,
+  bio: '测试简介',
+  ageConfirmedAt: SAMPLE_VISITOR.ageConfirmedAt,
+  createdAt: SAMPLE_VISITOR.createdAt,
+  identities: [
+    {
+      id: 'idn-1',
+      provider: 'email',
+      maskedIdentifier: 'a***z@example.com',
+      verifiedAt: SAMPLE_VISITOR.createdAt,
+    },
+  ],
+  nicknameQuota: { limit: 2, remaining: 2, nextAvailableAt: null },
+  deletionRequestedAt: null,
+  deletionScheduledAt: null,
+  hasPassword: true,
+  passwordUpdatedAt: SAMPLE_VISITOR.createdAt,
+}
+
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  const payload = body === undefined ? null : JSON.stringify(body)
+  return new Response(payload, {
+    status,
+    headers: {
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+      ...headers,
+    },
+  })
+}
+
+async function catchDataError(p: Promise<unknown>): Promise<DataError> {
+  try {
+    await p
+  } catch (err) {
+    expect(err).toBeInstanceOf(DataError)
+    return err as DataError
+  }
+  throw new Error('预期 reject DataError')
+}
+
+describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
+  it('完整暴露 DataApi 84 个方法 + logout()，全部为函数', () => {
+    const api = createHttpApi({ fetch: vi.fn<typeof fetch>() })
+    expect(Object.keys(api).sort()).toEqual(EXPECTED_API_KEYS)
+    expect(EXPECTED_API_KEYS).toHaveLength(85)
+    for (const fn of Object.values(api)) {
+      expect(typeof fn).toBe('function')
+    }
+  })
+
+  it('写请求携带 X-GS-Requested-With: fetch、credentials: include，并自动同步与清除 X-GS-CSRF-Token', async () => {
+    const calls: { url: string; method: string; headers: Record<string, string>; credentials?: RequestCredentials; body?: string }[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      calls.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        headers: { ...headers },
+        credentials: init?.credentials,
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      })
+      if (calls.length === 1) {
+        return jsonResponse(SAMPLE_VISITOR, 200, { 'X-GS-CSRF-Token': 'csrf-token-1' })
+      }
+      if (calls.length === 2) {
+        return jsonResponse(SAMPLE_VISITOR, 200, { 'X-GS-CSRF-Token': 'csrf-token-2' })
+      }
+      if (calls.length === 3) {
+        return jsonResponse(SAMPLE_ACCOUNT, 200)
+      }
+      if (calls.length === 4) {
+        return new Response(null, { status: 204 })
+      }
+      return jsonResponse(SAMPLE_VISITOR, 200)
+    })
+
+    const api = createHttpApi({ baseUrl: '/api/', fetch: fetchMock })
+
+    // 1. 首次写请求：有 X-GS-Requested-With，尚无 X-GS-CSRF-Token；响应同步 csrf-token-1
+    await api.ensureVisitor({ name: '访客甲' })
+    expect(calls[0]).toMatchObject({
+      url: '/api/visitors/ensure',
+      method: 'POST',
+      credentials: 'include',
+    })
+    expect(calls[0]!.headers['x-gs-requested-with']).toBe('fetch')
+    expect(calls[0]!.headers['x-gs-csrf-token']).toBeUndefined()
+
+    // 2. GET 请求：不带 X-GS-Requested-With 与 X-GS-CSRF-Token，仍携带 credentials: include，并同步新 token
+    await api.getVisitor(SAMPLE_VISITOR.id)
+    expect(calls[1]).toMatchObject({
+      url: `/api/visitors/${SAMPLE_VISITOR.id}`,
+      method: 'GET',
+      credentials: 'include',
+    })
+    expect(calls[1]!.headers['x-gs-requested-with']).toBeUndefined()
+    expect(calls[1]!.headers['x-gs-csrf-token']).toBeUndefined()
+
+    // 3. 后续写请求：自动携带最新 csrf-token-2
+    await api.updateProfile(SAMPLE_VISITOR.id, { bio: '新简介' })
+    expect(calls[2]).toMatchObject({
+      url: '/api/account/profile',
+      method: 'PATCH',
+      credentials: 'include',
+    })
+    expect(calls[2]!.headers['x-gs-requested-with']).toBe('fetch')
+    expect(calls[2]!.headers['x-gs-csrf-token']).toBe('csrf-token-2')
+
+    // 4. logout() 带当前 CSRF Token 并清空内存里的 csrfToken
+    await api.logout()
+    expect(calls[3]).toMatchObject({
+      url: '/api/auth/logout',
+      method: 'POST',
+      credentials: 'include',
+    })
+    expect(calls[3]!.headers['x-gs-requested-with']).toBe('fetch')
+    expect(calls[3]!.headers['x-gs-csrf-token']).toBe('csrf-token-2')
+
+    // 5. logout 后新写请求不再带旧 token
+    await api.ensureVisitor({})
+    expect(calls[4]!.headers['x-gs-csrf-token']).toBeUndefined()
+  })
+
+  it('getBearerToken 返回 token 时携带 Authorization: Bearer <token>，为 null 时不携带', async () => {
+    let token: string | null = 'opaque-bearer-token-xyz'
+    const authHeaders: Array<string | undefined> = []
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      authHeaders.push(headers.authorization)
+      return jsonResponse(SAMPLE_ACCOUNT, 200)
+    })
+
+    const api = createHttpApi({
+      baseUrl: 'http://127.0.0.1:8787/api',
+      getBearerToken: () => token,
+      fetch: fetchMock,
+    })
+
+    await api.getAccount(SAMPLE_VISITOR.id)
+    await api.updateProfile(SAMPLE_VISITOR.id, { bio: 'hi' })
+    token = null
+    await api.getAccount(SAMPLE_VISITOR.id)
+
+    expect(authHeaders).toEqual([
+      'Bearer opaque-bearer-token-xyz',
+      'Bearer opaque-bearer-token-xyz',
+      undefined,
+    ])
+  })
+
+  it('已后端化的 20 个接口均映射至正确端点、HTTP 方法与请求体', async () => {
+    const seen: { method: string; url: string; body: unknown }[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      seen.push({
+        method: init?.method ?? 'GET',
+        url: String(input),
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+      })
+      if (String(input).endsWith('/auth/logout')) return new Response(null, { status: 204 })
+      return jsonResponse({ ok: true }, 200)
+    })
+    const api = createHttpApi({ fetch: fetchMock })
+    const vid = 'v-1'
+
+    await api.ensureVisitor({ name: 'a' })
+    await api.getVisitor('a/b')
+    await api.updateVisitorName(vid, '新名')
+    await api.getAccount(vid)
+    await api.sendAuthCode({ provider: 'email', identifier: 'a@b.com', purpose: 'login_or_register' })
+    await api.authenticateWithCode({ provider: 'email', identifier: 'a@b.com', code: '123456', ageConfirmed: true })
+    await api.upgradeGuestAccount(vid, { provider: 'email', identifier: 'a@b.com', code: '123456' })
+    await api.bindIdentity(vid, { provider: 'phone', identifier: '13800138000', code: '123456' })
+    await api.verifyOldIdentityForRebind(vid, { identityId: 'idn-1', code: '123456' })
+    await api.rebindIdentity(vid, { identityId: 'idn-1', rebindTicket: 'rt', newIdentifier: 'b@b.com', code: '654321' })
+    await api.unbindIdentity(vid, { identityId: 'idn-1', code: '123456' })
+    await api.updateProfile(vid, { bio: 'b' })
+    await api.checkSliceIdAvailability('gs 12345678')
+    await api.adminAssignSliceId({ targetVisitorId: vid, sliceId: 'GS88888888' })
+    await api.requestAccountDeletion(vid, { identityId: 'idn-1', code: '123456' })
+    await api.cancelAccountDeletion(vid)
+    await api.setPassword(vid, { identityId: 'idn-1', code: '123456', password: 'Password1' })
+    await api.startPasswordLogin({ sliceId: 'GS20261126', password: 'Password1' })
+    await api.completePasswordLogin({ loginTicket: 'lt', identityId: 'idn-1', code: '123456' })
+    await api.logout()
+
+    expect(seen).toEqual([
+      { method: 'POST', url: '/api/visitors/ensure', body: { name: 'a' } },
+      { method: 'GET', url: '/api/visitors/a%2Fb', body: undefined },
+      { method: 'PATCH', url: '/api/visitors/me', body: { visitorId: vid, name: '新名' } },
+      { method: 'GET', url: `/api/account/me?visitorId=${vid}`, body: undefined },
+      { method: 'POST', url: '/api/auth/codes', body: { provider: 'email', identifier: 'a@b.com', purpose: 'login_or_register' } },
+      { method: 'POST', url: '/api/auth/login-code', body: { provider: 'email', identifier: 'a@b.com', code: '123456', ageConfirmed: true } },
+      { method: 'POST', url: '/api/auth/upgrade', body: { provider: 'email', identifier: 'a@b.com', code: '123456', visitorId: vid } },
+      { method: 'POST', url: '/api/auth/identities/bind', body: { provider: 'phone', identifier: '13800138000', code: '123456', visitorId: vid } },
+      { method: 'POST', url: '/api/auth/identities/rebind/verify', body: { identityId: 'idn-1', code: '123456', visitorId: vid } },
+      { method: 'POST', url: '/api/auth/identities/rebind/confirm', body: { identityId: 'idn-1', rebindTicket: 'rt', newIdentifier: 'b@b.com', code: '654321', visitorId: vid } },
+      { method: 'POST', url: '/api/auth/identities/unbind', body: { identityId: 'idn-1', code: '123456', visitorId: vid } },
+      { method: 'PATCH', url: '/api/account/profile', body: { bio: 'b', visitorId: vid } },
+      { method: 'GET', url: '/api/slice-id/check?sliceId=gs%2012345678', body: undefined },
+      { method: 'POST', url: '/api/admin/slice-id', body: { targetVisitorId: vid, sliceId: 'GS88888888' } },
+      { method: 'POST', url: '/api/account/deletion/request', body: { identityId: 'idn-1', code: '123456', visitorId: vid } },
+      { method: 'POST', url: '/api/account/deletion/cancel', body: { visitorId: vid } },
+      { method: 'POST', url: '/api/auth/password/set', body: { identityId: 'idn-1', code: '123456', password: 'Password1', visitorId: vid } },
+      { method: 'POST', url: '/api/auth/password/start', body: { sliceId: 'GS20261126', password: 'Password1' } },
+      { method: 'POST', url: '/api/auth/password/complete', body: { loginTicket: 'lt', identityId: 'idn-1', code: '123456' } },
+      { method: 'POST', url: '/api/auth/logout', body: undefined },
+    ])
+  })
+
+  it('{ error: { code, reason, field } } 完整还原为 DataError（含 field: password 与 401/429）', async () => {
+    const responses: Response[] = [
+      jsonResponse({ error: { code: 'invalid_input', reason: '密码需为 8–32 位', field: 'password' } }, 400),
+      jsonResponse({ error: { code: 'unauthorized', reason: '引力号或密码错误', field: 'password' } }, 401),
+      jsonResponse({ error: { code: 'bad_token', reason: '会话已过期' } }, 401),
+      jsonResponse({ error: { code: 'rate_limited', reason: '密码错误次数过多，请 15 分钟后再试', field: 'password' } }, 429),
+      new Response('Too Many Requests', { status: 429 }),
+      jsonResponse({ error: { code: 'conflict', reason: '字段将被忽略', field: 'unknown_field' } }, 409),
+    ]
+    const fetchMock = vi.fn<typeof fetch>(async () => responses.shift()!)
+    const api = createHttpApi({ fetch: fetchMock })
+
+    const e400 = await catchDataError(api.setPassword('v1', { identityId: 'i1', code: '123456', password: 'short' }))
+    expect([e400.code, e400.reason, e400.field]).toEqual(['invalid_input', '密码需为 8–32 位', 'password'])
+
+    const e401 = await catchDataError(api.startPasswordLogin({ sliceId: 'GS20261126', password: 'wrong' }))
+    expect([e401.code, e401.reason, e401.field]).toEqual(['unauthorized', '引力号或密码错误', 'password'])
+
+    const e401Norm = await catchDataError(api.getAccount('v1'))
+    expect([e401Norm.code, e401Norm.reason, e401Norm.field]).toEqual(['unauthorized', '会话已过期', undefined])
+
+    const e429 = await catchDataError(api.startPasswordLogin({ sliceId: 'GS20261126', password: 'wrong' }))
+    expect([e429.code, e429.reason, e429.field]).toEqual(['rate_limited', '密码错误次数过多，请 15 分钟后再试', 'password'])
+
+    const e429Fallback = await catchDataError(api.sendAuthCode({ provider: 'email', identifier: 'a@b.com', purpose: 'login_or_register' }))
+    expect([e429Fallback.code, e429Fallback.reason]).toEqual(['rate_limited', '现在人有点多，稍后再试'])
+
+    const e409 = await catchDataError(api.bindIdentity('v1', { provider: 'email', identifier: 'a@b.com', code: '123456' }))
+    expect([e409.code, e409.reason, e409.field]).toEqual(['conflict', '字段将被忽略', undefined])
+  })
+
+  it('404 + not_found 在 getVisitor/getAccount 返回 null；非 JSON 或网络异常降级为 DataError(network)', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    const api = createHttpApi({
+      fetch: fetchMock,
+      getVisitorId: () => 'fallback-vid',
+      timeoutMs: 30,
+    })
+
+    // 1. 404 + not_found -> null
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: { code: 'not_found', reason: '访客不存在' } }, 404))
+    expect(await api.getVisitor('missing-id')).toBeNull()
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: { code: 'not_found', reason: '账号不存在' } }, 404))
+    expect(await api.getAccount('')).toBeNull()
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/account/me?visitorId=fallback-vid', expect.anything())
+
+    // 2. 空 visitorId：getVisitor 直接返 null 不发请求；无 getVisitorId 时 getAccount 亦直接返 null
+    const callsBefore = fetchMock.mock.calls.length
+    expect(await api.getVisitor('')).toBeNull()
+    const apiNoFallback = createHttpApi({ fetch: fetchMock })
+    expect(await apiNoFallback.getAccount('')).toBeNull()
+    expect(fetchMock.mock.calls.length).toBe(callsBefore)
+
+    // 3. 404 但 code 不是 not_found -> 抛 DataError
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: { code: 'forbidden', reason: '无权访问' } }, 404))
+    const e404Forbidden = await catchDataError(api.getVisitor('v1'))
+    expect([e404Forbidden.code, e404Forbidden.reason]).toEqual(['forbidden', '无权访问'])
+
+    // 4. 200 非 JSON 响应体 -> DataError(..., 'network')
+    fetchMock.mockResolvedValueOnce(new Response('<html>502 Bad Gateway</html>', { status: 200 }))
+    const e200BadJson = await catchDataError(api.getVisitor('v1'))
+    expect(e200BadJson.code).toBe('network')
+
+    // 5. 502 非 JSON 响应体 -> DataError(..., 'network')
+    fetchMock.mockResolvedValueOnce(new Response('Bad Gateway', { status: 502 }))
+    const e502 = await catchDataError(api.ensureVisitor({}))
+    expect(e502.code).toBe('network')
+
+    // 6. fetch 网络异常 -> DataError(..., 'network')
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const eNet = await catchDataError(api.ensureVisitor({}))
+    expect([eNet.code, eNet.reason]).toEqual(['network', '没能连上，请稍后重试'])
+
+    // 7. Abort 超时 -> DataError(..., 'network')
+    fetchMock.mockImplementationOnce(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'))
+          })
+        }),
+    )
+    const eTimeout = await catchDataError(api.getVisitor('v1'))
+    expect(eTimeout.code).toBe('network')
+  })
+
+  it('未后端化读方法返回安全空态，getUserProfile 仅支持读取本人', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse(SAMPLE_ACCOUNT, 200))
+    const api = createHttpApi({ fetch: fetchMock })
+
+    expect(await api.getNearbySignals('v1', {} as never)).toEqual([])
+    expect(await api.getSignal('v1', 's1')).toBeNull()
+    expect(await api.listMySignals('v1')).toEqual([])
+    expect(await api.listResponses('v1', 's1')).toEqual([])
+    expect(await api.getMeetRoom('v1', 's1')).toBeNull()
+    expect(await api.getMeetRoomById('v1', 'r1')).toBeNull()
+    expect(await api.listMyMeetRooms('v1')).toEqual([])
+    expect(await api.getMeetRoomSnapshot('v1', 'r1')).toBeNull()
+    expect(await api.listMeetMessages('v1', 'r1')).toEqual([])
+    expect(await api.listBuddies('v1')).toEqual([])
+    expect(await api.searchPlaces('v1', 'coffee')).toEqual([])
+    expect(await api.listPosts('v1', {})).toEqual({ items: [], nextCursor: null })
+    expect(await api.getPost('v1', 'p1')).toBeNull()
+    expect(await api.listMarkedPosts('v1', 'liked')).toEqual([])
+    expect(await api.listComments('v1', 'p1')).toEqual({ threads: [], nextCursor: null, total: 0 })
+    expect(await api.listReplies('v1', 'c1')).toEqual({ replies: [], nextCursor: null })
+    expect(await api.listUserPosts('v1', 'u1')).toEqual({ items: [], nextCursor: null })
+    expect(await api.listFollows('v1', 'u1', 'following')).toEqual({ items: [], nextCursor: null, total: 0 })
+    expect(await api.getSocialCounts('v1')).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0 })
+    expect(await api.getSocialRelations('v1', ['u2'])).toEqual({})
+    expect(await api.listNotifications('v1', 'all')).toEqual({ items: [], nextCursor: null })
+    expect(await api.getNotificationUnread('v1')).toEqual({
+      total: 0,
+      comments: 0,
+      reactions: 0,
+      follows: 0,
+      conversions: 0,
+      system: 0,
+    })
+    expect(await api.getNotificationSettings('v1')).toEqual({
+      comments: false,
+      reactions: false,
+      follows: false,
+      conversions: false,
+      system: false,
+    })
+    expect(await api.getCommentContext('v1', 'c1')).toBeNull()
+    expect(await api.getDirectPeerState('v1', 'u2')).toEqual({
+      peer: null,
+      conversation: null,
+      mode: 'unavailable',
+      maxLength: 0,
+      reason: '该功能将在后续独立后端阶段接入',
+    })
+    expect(await api.listDirectConversations('v1', 'inbox')).toEqual({ items: [], nextCursor: null })
+    expect(await api.getDirectConversation('v1', 'd1')).toBeNull()
+    expect(await api.listDirectMessages('v1', 'd1')).toEqual({ items: [], nextCursor: null })
+    expect(await api.getDmUnread('v1')).toEqual({ normal: 0, requests: 0 })
+    expect(await api.getDmRequestPolicy('v1')).toBe('everyone')
+    expect(await api.listBlockedUsers('v1')).toEqual({ items: [], nextCursor: null, total: 0 })
+    expect(await api.getPrivacySettings('v1')).toEqual({ hideFollowLists: false, hideFromNicknameSearch: false })
+    expect(await api.searchUsers('v1', 'abc')).toEqual({ items: [], nextCursor: null })
+    expect(await api.searchPosts('v1', 'abc')).toEqual({ items: [], nextCursor: null })
+    expect(await api.getMyFootprint('v1')).toEqual({
+      totalMeets: 0,
+      monthMeets: 0,
+      slices: [],
+      buddyCount: 0,
+      recent: [],
+      achievements: ACHIEVEMENT_KEYS.map((key) => ({ key, unlockedAt: null, isDemo: false })),
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // getUserProfile：匹配本人 sliceId（大小写不敏感）或 visitorId 返回本人视图；其他人返 null
+    const selfProfile = await api.getUserProfile(SAMPLE_VISITOR.id, ' gs20261126 ')
+    expect(selfProfile).toMatchObject({
+      isMe: true,
+      sliceId: 'GS20261126',
+      isRegistered: true,
+      bio: '测试简介',
+      visitor: {
+        id: SAMPLE_VISITOR.id,
+        name: SAMPLE_VISITOR.name,
+        avatarSeed: SAMPLE_VISITOR.avatarSeed,
+        isDemo: false,
+        sliceId: 'GS20261126',
+      },
+    })
+    expect(await api.getUserProfile(SAMPLE_VISITOR.id, 'GS99999999')).toBeNull()
+    expect(await api.getUserProfile(SAMPLE_VISITOR.id, '   ')).toBeNull()
+  })
+
+  it('未后端化写方法统一 reject DataError(not_implemented)', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    const api = createHttpApi({ fetch: fetchMock })
+    const writeCalls: Array<[string, () => Promise<unknown>]> = [
+      ['emitSignal', () => api.emitSignal('v1', {} as never)],
+      ['collapseSignal', () => api.collapseSignal('v1', 's1')],
+      ['respond', () => api.respond('v1', 's1')],
+      ['accept', () => api.accept('v1', 'r1')],
+      ['decline', () => api.decline('v1', 'r1')],
+      ['sendMeetMessage', () => api.sendMeetMessage('v1', 'm1', 'hi')],
+      ['report', () => api.report('v1', { targetType: 'signal', targetId: 's1', reason: 'spam' })],
+      ['block', () => api.block('v1', 'u2')],
+      ['wishBuddy', () => api.wishBuddy('v1', 'm1')],
+      ['removeBuddy', () => api.removeBuddy('v1', 'u2')],
+      ['createPost', () => api.createPost('v1', {})],
+      ['deletePost', () => api.deletePost('v1', 'p1')],
+      ['setPostLike', () => api.setPostLike('v1', 'p1', true)],
+      ['setPostFavorite', () => api.setPostFavorite('v1', 'p1', true)],
+      ['createComment', () => api.createComment('v1', { postId: 'p1', text: 'hi' })],
+      ['deleteComment', () => api.deleteComment('v1', 'c1')],
+      ['followUser', () => api.followUser('v1', 'u2')],
+      ['unfollowUser', () => api.unfollowUser('v1', 'u2')],
+      ['markNotificationsRead', () => api.markNotificationsRead('v1', 'all')],
+      ['setNotificationSettings', () => api.setNotificationSettings('v1', {})],
+      ['sendDirectMessage', () => api.sendDirectMessage('v1', 'u2', 'hi')],
+      ['markDirectConversationRead', () => api.markDirectConversationRead('v1', 'd1')],
+      ['ignoreDirectRequest', () => api.ignoreDirectRequest('v1', 'd1')],
+      ['deleteDirectConversation', () => api.deleteDirectConversation('v1', 'd1')],
+      ['setDmRequestPolicy', () => api.setDmRequestPolicy('v1', 'everyone')],
+      ['unblock', () => api.unblock('v1', 'u2')],
+      ['setPrivacySettings', () => api.setPrivacySettings('v1', {})],
+      ['editPost', () => api.editPost('v1', 'p1', {})],
+      ['recordPostView', () => api.recordPostView('v1', 'p1')],
+    ]
+    for (const [name, invoke] of writeCalls) {
+      const err = await catchDataError(invoke())
+      expect(err.code, name).toBe('not_implemented')
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})

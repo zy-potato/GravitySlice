@@ -66,7 +66,8 @@ async function hasLiveDemoInteraction(demo: DemoResult, visitorId?: string): Pro
  * 与 localPosts.ts restore() 形成双保险：无论 syncDemo 还是 restore 先跑，都能触发且 withDemoPartner.once() 自动去重。
  */
 function resumePartnerIfLocal(visitorId?: string): void {
-  if (getDataMode() === 'site') return
+  const mode = getDataMode()
+  if (mode === 'site' || mode === 'api') return
   const viewerId = visitorId ?? storage.getVisitorId()
   if (viewerId) resumeLocalDemoPartner(viewerId)
 }
@@ -77,11 +78,13 @@ async function replenishIfAllExpired(
   demo: DemoResult,
   visitorId?: string,
 ): Promise<void> {
+  const mode = getDataMode()
+  if (mode === 'api') return
   if (await hasActiveNearDemoSignal(demo)) return
   if (demoKey !== key || lastDemo !== demo) return
   if (await hasLiveDemoInteraction(demo, visitorId)) return
   if (demoKey !== key || lastDemo !== demo) return
-  const isLocal = getDataMode() !== 'site'
+  const isLocal = mode !== 'site'
   const viewerId = visitorId ?? storage.getVisitorId()
   // code C-4：generateDemoSignals 内部的 clearDemoSignals -> prune 会移除演示访客关联的 buddies/wishes，
   // 同原点到期补充前先快照，重建后立刻回填，避免无故丢掉已成演示搭子与意愿
@@ -100,6 +103,7 @@ async function replenishIfAllExpired(
 }
 
 export function syncDemo(origin: GridPoint, hidden: boolean, visitorId?: string): Promise<void> {
+  if (getDataMode() === 'api') return Promise.resolve()
   const key = hidden ? 'hidden' : `${origin.lat},${origin.lng}`
   if (key !== demoKey) {
     if (hidden) {

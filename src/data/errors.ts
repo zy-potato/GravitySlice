@@ -2,7 +2,7 @@
  * DataError 单独成文件（V1.1-6b）：src/lib/password.ts 需要抛 DataError，
  * 放在 store.ts 会形成 lib ↔ store 循环引用；store.ts 原样再导出，外部用法不变。
  */
-import type { DataErrorField } from './store'
+import type { DataErrorField } from './constants'
 
 export class DataError extends Error {
   readonly reason: string

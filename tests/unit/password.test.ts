@@ -120,31 +120,39 @@ describe('hashPassword / verifyPassword', () => {
     expect(verifyPassword('', stored)).toBe(false)
   })
 
-  it('按存储的 iterations 重算', () => {
-    const digest = pbkdf2Sync('Abcd1234', Buffer.from(salt), 2000, 32, 'sha256').toString('hex')
-    const custom = `pbkdf2-sha256$2000$${bytesToHex(salt)}$${digest}`
-    expect(isPasswordHashFormat(custom)).toBe(true)
-    expect(verifyPassword('Abcd1234', custom)).toBe(true)
-    expect(verifyPassword('Abcd1235', custom)).toBe(false)
+  it('按存储的 iterations 重算，且严格限定 1000–1,000,000 边界（code-v1.1-6b L-1）', () => {
+    for (const iterations of [1000, 2000, 1_000_000]) {
+      const digest = pbkdf2Sync('Abcd1234', Buffer.from(salt), iterations, 32, 'sha256').toString('hex')
+      const custom = `pbkdf2-sha256$${iterations}$${bytesToHex(salt)}$${digest}`
+      expect(isPasswordHashFormat(custom), `iter=${iterations}`).toBe(true)
+      expect(verifyPassword('Abcd1234', custom), `iter=${iterations}`).toBe(true)
+      expect(verifyPassword('Abcd1235', custom), `iter=${iterations}`).toBe(false)
+    }
   })
 
-  it('非法格式一律返回 false，不抛', () => {
+  it('非法格式与越界迭代数一律返回 false，不抛（code-v1.1-6b L-1）', () => {
     const good = hashPassword('Abcd1234')
+    const validIter1 = `pbkdf2-sha256$0001$${bytesToHex(salt)}$${pbkdf2Sync('Abcd1234', Buffer.from(salt), 1, 32, 'sha256').toString('hex')}`
+    const validIter999 = `pbkdf2-sha256$0999$${bytesToHex(salt)}$${pbkdf2Sync('Abcd1234', Buffer.from(salt), 999, 32, 'sha256').toString('hex')}`
     const bad: unknown[] = [
       '', 'plain', null, undefined, 123, {},
       good.toUpperCase(),
       good.replace('pbkdf2-sha256', 'argon2id'),
       good.slice(0, -1),
       good + '0',
+      good.replace(/\$\d+\$/, '$0001$'),
+      good.replace(/\$\d+\$/, '$0999$'),
       good.replace(/\$\d+\$/, '$999$'),
+      good.replace(/\$\d+\$/, '$1000001$'),
+      good.replace(/\$\d+\$/, '$9999999$'),
       good.replace(/\$\d+\$/, '$12345678$'),
+      validIter1,
+      validIter999,
     ]
     for (const stored of bad) {
-      expect(verifyPassword('Abcd1234', stored as string)).toBe(false)
-      expect(isPasswordHashFormat(stored)).toBe(false)
+      expect(verifyPassword('Abcd1234', stored as string), String(stored)).toBe(false)
+      expect(isPasswordHashFormat(stored), String(stored)).toBe(false)
     }
     expect(verifyPassword(undefined as unknown as string, good)).toBe(false)
-    // 迭代次数低于 1000 的存储串即使格式匹配也拒绝（防降级）
-    expect(verifyPassword('Abcd1234', good.replace(/\$\d+\$/, '$0001$'))).toBe(false)
   })
 })

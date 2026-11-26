@@ -157,8 +157,9 @@ export function useComments(
             next = [pinned, ...next.filter((thread) => thread.comment.id !== pinned.comment.id)]
             setFocus({ status: 'found', targetId: found.targetId, threadId: pinned.comment.id })
           } else {
-            // site 模式 getCommentContext 返回 null 时静默退回普通列表，不弹「这条评论已经看不到了」（DATA §34.4 / code L-6）
-            setFocus(found === null && getDataMode() !== 'site' ? { status: 'missing' } : { status: 'none' })
+            // site 与当前阶段 api 模式下 getCommentContext 返回 null 时静默退回普通列表，不弹「这条评论已经看不到了」（DATA §34.4 / code L-6）
+            const mode = getDataMode()
+            setFocus(found === null && (mode === 'local' || mode === 'fallback') ? { status: 'missing' } : { status: 'none' })
           }
         }
         setThreads(next)

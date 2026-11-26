@@ -26,8 +26,10 @@ export async function prepareLocalSocialData(
   originPoint: GridPoint | null,
   demoCityId: string | null,
 ): Promise<void> {
+  const mode = getDataMode()
+  if (mode === 'api') return
   await restoreLocalPostsOnce(visitorId)
-  if (getDataMode() !== 'site' && originPoint) {
+  if (mode !== 'site' && originPoint) {
     await syncDemo(originPoint, storage.getDemoHidden(), visitorId)
   }
   syncDemoPosts(demoCityId, storage.getDemoHidden())

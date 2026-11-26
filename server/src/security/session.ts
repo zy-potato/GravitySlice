@@ -1,0 +1,206 @@
+import type { FastifyReply, FastifyRequest } from 'fastify'
+import { DataError } from '@/data/errors'
+
+import type { ServerConfig } from '../config'
+import type { RedisClient } from '../redis/client'
+import { constantTimeEqualStr, generateOpaqueToken, sha256HexNode } from './crypto'
+
+export const SESSION_COOKIE_NAME = 'gs_session'
+export const CSRF_COOKIE_NAME = 'gs_csrf'
+export const CSRF_HEADER_NAME = 'x-gs-csrf-token'
+export const REQUESTED_WITH_HEADER = 'x-gs-requested-with'
+export const ADMIN_TOKEN_HEADER = 'x-gs-admin-token'
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
+export const SESSION_TTL_SECONDS = Math.floor(SESSION_TTL_MS / 1000)
+
+export interface SessionRecord {
+  userId: string
+  csrfToken: string
+  isRegistered: boolean
+  createdAt: string
+}
+
+export interface ActiveSession extends SessionRecord {
+  tokenHash: string
+  via: 'cookie' | 'bearer'
+}
+
+const sessionKey = (tokenHash: string): string => `gs:sess:${tokenHash}`
+const userSessionsKey = (userId: string): string => `gs:user_sess:${userId}`
+
+export async function createSession(
+  redis: RedisClient,
+  userId: string,
+  isRegistered: boolean,
+  nowIso: string,
+): Promise<{ token: string; tokenHash: string; record: SessionRecord }> {
+  const token = generateOpaqueToken()
+  const tokenHash = sha256HexNode(token)
+  const record: SessionRecord = {
+    userId,
+    csrfToken: generateOpaqueToken(),
+    isRegistered,
+    createdAt: nowIso,
+  }
+  await redis
+    .multi()
+    .set(sessionKey(tokenHash), JSON.stringify(record), 'PX', SESSION_TTL_MS)
+    .sadd(userSessionsKey(userId), tokenHash)
+    .pexpire(userSessionsKey(userId), SESSION_TTL_MS)
+    .exec()
+  return { token, tokenHash, record }
+}
+
+export async function getSessionByToken(redis: RedisClient, token: string): Promise<SessionRecord & { tokenHash: string } | null> {
+  if (!token) return null
+  const tokenHash = sha256HexNode(token)
+  const raw = await redis.get(sessionKey(tokenHash))
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as Partial<SessionRecord>
+    if (
+      typeof parsed.userId !== 'string' ||
+      typeof parsed.csrfToken !== 'string' ||
+      typeof parsed.isRegistered !== 'boolean' ||
+      typeof parsed.createdAt !== 'string'
+    ) {
+      return null
+    }
+    return {
+      tokenHash,
+      userId: parsed.userId,
+      csrfToken: parsed.csrfToken,
+      isRegistered: parsed.isRegistered,
+      createdAt: parsed.createdAt,
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function revokeSession(redis: RedisClient, tokenHash: string, userId?: string): Promise<void> {
+  const tx = redis.multi().del(sessionKey(tokenHash))
+  if (userId) tx.srem(userSessionsKey(userId), tokenHash)
+  await tx.exec()
+}
+
+export async function revokeUserSessions(
+  redis: RedisClient,
+  userId: string,
+  exceptTokenHash?: string,
+): Promise<void> {
+  const hashes = await redis.smembers(userSessionsKey(userId))
+  if (hashes.length === 0) return
+  const tx = redis.multi()
+  for (const hash of hashes) {
+    if (exceptTokenHash && hash === exceptTokenHash) continue
+    tx.del(sessionKey(hash))
+    tx.srem(userSessionsKey(userId), hash)
+  }
+  await tx.exec()
+}
+
+function isSecureRequest(req: FastifyRequest, config: ServerConfig): boolean {
+  if (config.cookieSecureOverride !== undefined) return config.cookieSecureOverride
+  if (req.protocol === 'https') return true
+  const proto = req.headers['x-forwarded-proto']
+  return typeof proto === 'string' && proto.split(',')[0]?.trim().toLowerCase() === 'https'
+}
+
+export function attachSessionCookies(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  config: ServerConfig,
+  token: string,
+  csrfToken: string,
+): void {
+  const secure = isSecureRequest(req, config)
+  reply.setCookie(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: SESSION_TTL_SECONDS,
+    secure,
+  })
+  reply.setCookie(CSRF_COOKIE_NAME, csrfToken, {
+    httpOnly: false,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: SESSION_TTL_SECONDS,
+    secure,
+  })
+  reply.header('X-GS-CSRF-Token', csrfToken)
+}
+
+export function clearSessionCookies(req: FastifyRequest, reply: FastifyReply, config: ServerConfig): void {
+  const secure = isSecureRequest(req, config)
+  reply.clearCookie(SESSION_COOKIE_NAME, { path: '/', sameSite: 'lax', httpOnly: true, secure })
+  reply.clearCookie(CSRF_COOKIE_NAME, { path: '/', sameSite: 'lax', httpOnly: false, secure })
+}
+
+export async function resolveRequestSession(
+  req: FastifyRequest,
+  redis: RedisClient,
+): Promise<{ session: ActiveSession | null; invalidBearer: boolean }> {
+  const authHeader = req.headers.authorization
+  if (typeof authHeader === 'string' && authHeader.trim() !== '') {
+    const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim())
+    if (!match?.[1]) {
+      return { session: null, invalidBearer: true }
+    }
+    const found = await getSessionByToken(redis, match[1].trim())
+    if (!found) return { session: null, invalidBearer: true }
+    return { session: { ...found, via: 'bearer' }, invalidBearer: false }
+  }
+  const cookieToken = req.cookies?.[SESSION_COOKIE_NAME]
+  if (typeof cookieToken === 'string' && cookieToken.length > 0) {
+    const found = await getSessionByToken(redis, cookieToken)
+    if (found) return { session: { ...found, via: 'cookie' }, invalidBearer: false }
+  }
+  return { session: null, invalidBearer: false }
+}
+
+function originOfHeader(raw: string | undefined): string | null {
+  if (!raw) return null
+  try {
+    return new URL(raw).origin
+  } catch {
+    return null
+  }
+}
+
+/** 校验写请求防线（DATA §41.3）：X-GS-Requested-With: fetch + Origin/Referer 白名单 */
+export function assertWriteOriginAndHeader(req: FastifyRequest, config: ServerConfig): void {
+  const reqWith = req.headers[REQUESTED_WITH_HEADER]
+  if (reqWith !== 'fetch') {
+    throw new DataError('请求来源未通过安全校验', 'forbidden')
+  }
+  const rawOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined
+  const rawReferer = typeof req.headers.referer === 'string' ? req.headers.referer : undefined
+  if (rawOrigin !== undefined) {
+    const origin = originOfHeader(rawOrigin)
+    if (!origin || !config.allowedOrigins.has(origin)) {
+      throw new DataError('请求来源未通过安全校验', 'forbidden')
+    }
+  } else if (rawReferer !== undefined) {
+    const refOrigin = originOfHeader(rawReferer)
+    if (!refOrigin || !config.allowedOrigins.has(refOrigin)) {
+      throw new DataError('请求来源未通过安全校验', 'forbidden')
+    }
+  }
+}
+
+export function assertCsrfToken(req: FastifyRequest, session: ActiveSession): void {
+  if (session.via === 'bearer') return
+  const headerToken = req.headers[CSRF_HEADER_NAME]
+  if (typeof headerToken !== 'string' || !constantTimeEqualStr(headerToken, session.csrfToken)) {
+    throw new DataError('安全校验失效，请刷新页面重试', 'forbidden')
+  }
+}
+
+export function requireAdminToken(req: FastifyRequest, config: ServerConfig): void {
+  const token = req.headers[ADMIN_TOKEN_HEADER]
+  if (!config.adminToken || typeof token !== 'string' || !constantTimeEqualStr(token, config.adminToken)) {
+    throw new DataError('无管理员权限', 'forbidden')
+  }
+}

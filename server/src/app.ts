@@ -1,0 +1,136 @@
+import cookie from '@fastify/cookie'
+import Fastify, { type FastifyInstance } from 'fastify'
+import type { Pool } from 'pg'
+import { DataError } from '@/data/errors'
+
+import { loadConfig, type ServerConfig } from './config'
+import { createPool } from './db/pool'
+import { createMailer, type Mailer, type OtpObserver } from './mailer'
+import { attachRedisScripts, createRedisClient, type RedisClient } from './redis/client'
+import { registerAuthRoutes } from './routes/auth'
+import { registerHealthRoutes } from './routes/health'
+import { initPasswordSecurity } from './security/password'
+import { createAccountService } from './services/account.service'
+
+export interface BuildServerDeps {
+  config?: ServerConfig
+  pool?: Pool
+  redis?: RedisClient
+  now?: () => number
+  mailer?: Mailer
+  otpObserver?: OtpObserver
+  logger?: boolean
+}
+
+const CODE_TO_STATUS: Record<string, number> = {
+  invalid_input: 400,
+  unauthorized: 401,
+  forbidden: 403,
+  not_found: 404,
+  conflict: 409,
+  payload_too_large: 413,
+  rate_limited: 429,
+  internal: 500,
+  not_implemented: 501,
+  unavailable: 503,
+}
+
+export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyInstance> {
+  const config = deps.config ?? loadConfig()
+  const ownsPool = !deps.pool
+  const ownsRedis = !deps.redis
+  const ownsMailer = !deps.mailer && !deps.otpObserver
+
+  const pool = deps.pool ?? createPool(config.databaseUrl)
+  const redis = deps.redis ? attachRedisScripts(deps.redis) : createRedisClient(config.redisUrl)
+  const now = deps.now ?? (() => Date.now())
+  const mailer = deps.mailer ?? (deps.otpObserver ? undefined : createMailer(config))
+
+  await initPasswordSecurity()
+
+  const app = Fastify({
+    trustProxy: true,
+    logger:
+      deps.logger === false
+        ? false
+        : {
+            level: config.logLevel,
+            redact: {
+              paths: [
+                'req.headers.cookie',
+                'req.headers.authorization',
+                "req.headers['x-gs-csrf-token']",
+                "req.headers['x-gs-admin-token']",
+                'req.body.password',
+                'req.body.code',
+                'req.body.identifier',
+                'req.body.newIdentifier',
+                'req.body.phone',
+                'req.body.email',
+                'req.body.loginTicket',
+                'req.body.rebindTicket',
+                'req.body.token',
+                '*.password',
+                '*.passwordHash',
+                '*.code',
+                '*.identifier',
+                '*.newIdentifier',
+                '*.phone',
+                '*.email',
+                '*.loginTicket',
+                '*.rebindTicket',
+                '*.token',
+              ],
+              censor: '[REDACTED]',
+            },
+          },
+  })
+
+  await app.register(cookie)
+
+  app.setErrorHandler((error, _req, reply) => {
+    if (error instanceof DataError) {
+      const code = error.code ?? 'invalid_input'
+      const status = CODE_TO_STATUS[code] ?? 400
+      return reply.status(status).send({
+        error: {
+          code,
+          reason: error.reason,
+          ...(error.field ? { field: error.field } : {}),
+        },
+      })
+    }
+
+    const fastifyErr = error as { statusCode?: number; code?: string }
+    if (fastifyErr?.statusCode === 400 || fastifyErr?.code === 'FST_ERR_CTP_INVALID_JSON') {
+      return reply.status(400).send({
+        error: { code: 'invalid_input', reason: '请求内容无效' },
+      })
+    }
+
+    app.log.error({ errCode: fastifyErr?.code, statusCode: fastifyErr?.statusCode }, 'Unhandled server error')
+    return reply.status(500).send({
+      error: { code: 'internal', reason: '服务开小差了，请稍后重试' },
+    })
+  })
+
+  const accountService = createAccountService({
+    pool,
+    redis,
+    config,
+    now,
+    mailer,
+    otpObserver: deps.otpObserver,
+  })
+
+  registerHealthRoutes(app, { pool, redis })
+  registerAuthRoutes(app, { accountService, redis, config, now })
+
+  app.addHook('onClose', async () => {
+    if (ownsMailer && mailer) mailer.close()
+    if (ownsRedis) await redis.quit().catch(() => undefined)
+    if (ownsPool) await pool.end().catch(() => undefined)
+  })
+
+  return app
+}

@@ -3,6 +3,7 @@ import type { PlazaFeedTab, PostView, SliceKey } from '@/data'
 import { clearDemoPosts, ensureDemoPosts } from '@/demo'
 import { snapToGrid } from '@/lib/grid'
 import { nearestCity } from '@/lib/places'
+import { getDataMode } from '@/app/dataMode'
 
 /**
  * 广场的会话内记忆（只在内存，刷新即清）：筛选条件、上一次的列表、从哪张卡片点进详情。
@@ -71,6 +72,7 @@ export function invalidateFollowingCache(): void {
  * 隐藏时清掉。附近页与广场共用 gs.demoHidden。
  */
 export function syncDemoPosts(cityId: string | null, hidden: boolean): void {
+  if (getDataMode() === 'api') return
   if (hidden) clearDemoPosts()
   else ensureDemoPosts({ cityId })
 }
@@ -91,6 +93,6 @@ export function demoPostCityOf(origin: { lat: number; lng: number }): string {
  * 用户在广场改过城市就不动（plazaSession.cityTouched），引用可能读成 null，可接受。
  */
 export function syncDemoPostsForNearby(origin: { lat: number; lng: number }, hidden: boolean): void {
-  if (plazaSession.cityTouched) return
+  if (getDataMode() === 'api' || plazaSession.cityTouched) return
   syncDemoPosts(demoPostCityOf(origin), hidden)
 }

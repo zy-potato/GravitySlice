@@ -1,9 +1,6 @@
-import type { DataStore } from './store'
+import type { DataApi, DataStore } from './constants'
 
-type Async<F> = F extends (...args: infer A) => infer R ? (...args: A) => Promise<R> : never
-
-/** DataStore 去掉 seed 后，每个方法改为返回 Promise；错误以 DataError reject */
-export type DataApi = { [K in Exclude<keyof DataStore, 'seed'>]: Async<DataStore[K]> }
+export type { DataApi }
 
 /** local 模式：逐个方法 async 透传（同步抛错 → reject 原样 DataError）；不暴露 seed/prune */
 export function createLocalApi(store: DataStore): DataApi {

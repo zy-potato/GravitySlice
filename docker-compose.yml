@@ -1,0 +1,107 @@
+# 引力切片 GravitySlice — 本机 Docker 开发与全套基础设施编排（V1.2-1 起）
+# 直接复用本机已预拉的双架构镜像（arm64 + amd64）；所有宿主机端口支持 .env 覆写防冲突。
+
+services:
+  postgres:
+    image: imresamu/postgis:16-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${GS_PG_USER:-gravityslice}
+      POSTGRES_PASSWORD: ${GS_PG_PASSWORD:-gravityslice}
+      POSTGRES_DB: ${GS_PG_DB:-gravityslice}
+    ports:
+      - '${GS_PG_PORT:-5432}:5432'
+    volumes:
+      - gs_pg_data:/var/lib/postgresql/data
+      - ./server/migrations/init-test-db.sql:/docker-entrypoint-initdb.d/00-init-test-db.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${GS_PG_USER:-gravityslice} -d ${GS_PG_DB:-gravityslice}']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '${GS_REDIS_PORT:-6379}:6379'
+    volumes:
+      - gs_redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: ${GS_S3_ACCESS_KEY:-gravityslice}
+      RUSTFS_SECRET_KEY: ${GS_S3_SECRET_KEY:-gravityslice123}
+      RUSTFS_VOLUMES: /data
+    ports:
+      - '${GS_S3_PORT:-9000}:9000'
+      - '${GS_S3_CONSOLE_PORT:-9001}:9001'
+    volumes:
+      - gs_rustfs_data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fsS http://localhost:9000/health/ready >/dev/null || exit 1']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - '${GS_SMTP_PORT:-1025}:1025'
+      - '${GS_MAILPIT_PORT:-8025}:8025'
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 8787
+      DATABASE_URL: postgresql://${GS_PG_USER:-gravityslice}:${GS_PG_PASSWORD:-gravityslice}@postgres:5432/${GS_PG_DB:-gravityslice}
+      REDIS_URL: redis://redis:6379/0
+      GS_AUTH_PEPPER: ${GS_AUTH_PEPPER:-dev-local-auth-pepper-change-in-production-32bytes}
+      GS_OTP_PEPPER: ${GS_OTP_PEPPER:-dev-local-otp-pepper-change-in-production-32bytes}
+      GS_ENC_KEY: ${GS_ENC_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      GS_ADMIN_TOKEN: ${GS_ADMIN_TOKEN:-dev-local-admin-token}
+      GS_ALLOWED_ORIGINS: ${GS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:5199,http://127.0.0.1:5199}
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_FROM: ${SMTP_FROM:-no-reply@gravityslice.local}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - '${GS_API_PORT:-8787}:8787'
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:8787/api/health >/dev/null || exit 1']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  gs_pg_data:
+  gs_redis_data:
+  gs_rustfs_data:

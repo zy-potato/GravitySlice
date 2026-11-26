@@ -78,11 +78,20 @@ export type CommitResult = 'saved' | 'unavailable' | 'failed'
  * 任何一步失败（转换、写图、写记录）就整体不保留，不会留下有记录没图的帖子。
  * 图片、视频先放进内存缓存，落盘失败这次打开期间也照常能看（视频帖写不下时由发帖抽屉删帖并 forgetImages）。
  */
+/** api 模式所有业务数据均在独立后端，不触发本机演示/IndexedDB/localStorage 持久化 */
+const isApiMode = () => getDataMode() === 'api'
+/** site 与 api 均为远端模式：帖子与本机会话不存本机 IndexedDB */
+const isRemoteMode = () => {
+  const m = getDataMode()
+  return m === 'site' || m === 'api'
+}
+
 export async function commitLocalPost(
   visitorId: string,
   post: PostView,
   media: readonly { key: string; blob: Blob }[],
 ): Promise<CommitResult> {
+  if (isRemoteMode()) return 'saved'
   emitLocalWrite()
   rememberImages(media)
   const db = await openPlazaDb()
@@ -115,7 +124,7 @@ export async function commitLocalPost(
 export async function removeLocalPost(post: PostView): Promise<boolean> {
   const keys = mediaKeysOf(post)
   forgetImages(keys)
-  if (getDataMode() === 'site') return true
+  if (isRemoteMode()) return true
   const { db, unavailable } = await openPlazaDbStatus()
   if (!db) return unavailable
   try {
@@ -273,7 +282,7 @@ let dmWritten: string | null = null
 let dmTimer: ReturnType<typeof setTimeout> | null = null
 
 function restoreDmOnce(): void {
-  if (dmRestored || getDataMode() === 'site') return
+  if (dmRestored || isRemoteMode()) return
   dmRestored = true
   const raw = storage.getDm()
   if (raw !== null) restoreLocalDirectMessages(raw)
@@ -314,6 +323,7 @@ function restoreNotificationsFor(recipientId: string): void {
  * 3a L-8：直接依据各 restoreLocal* 返回值（访客存在即 true，即使条目全不合规或为空）决定是否放行写入，不再用「导出非空」判断。
  */
 async function restore(visitorId: string): Promise<void> {
+  if (isApiMode()) return
   const isSite = getDataMode() === 'site'
   const records = isSite ? [] : await readRecords(visitorId)
   const otherAccountPosts: { visitorId: string; records: StoredPost[] }[] = []
@@ -418,6 +428,7 @@ async function restore(visitorId: string): Promise<void> {
  * 存不下时 storage 静默失败，只是刷新后不保留。
  */
 export async function persistPostMarks(visitorId: string): Promise<void> {
+  if (isApiMode()) return
   emitLocalWrite()
   await restoreLocalPostsOnce(visitorId)
   if (!marksReady.has(visitorId)) return
@@ -429,6 +440,7 @@ export async function persistPostMarks(visitorId: string): Promise<void> {
  * 同 persistPostMarks：先等恢复做完，恢复没成就不写；存不下时静默失败。
  */
 export async function persistComments(visitorId: string): Promise<void> {
+  if (isApiMode()) return
   emitLocalWrite()
   await restoreLocalPostsOnce(visitorId)
   if (!commentsReady.has(visitorId)) return
@@ -440,6 +452,7 @@ export async function persistComments(visitorId: string): Promise<void> {
  * 刷新后「已促成 N 个信号」不丢。同 persistPostMarks：先等恢复做完，恢复没成就不写；存不下时静默失败。
  */
 export async function persistPostConversions(visitorId: string): Promise<void> {
+  if (isApiMode()) return
   emitLocalWrite()
   await restoreLocalPostsOnce(visitorId)
   if (!conversionsReady.has(visitorId)) return
@@ -448,9 +461,10 @@ export async function persistPostConversions(visitorId: string): Promise<void> {
 
 /**
  * 信号、回应、拉黑、搭子变动之后调（DATA §31）：仅在 local / fallback 模式把本人此刻会话整份存进本机
- * （只含 200m 网格坐标信号与 id，绝不含精确坐标）；site 模式空操作，不污染 localStorage。
+ * （只含 200m 网格坐标信号与 id，绝不含精确坐标）；site / api 模式空操作，不污染 localStorage。
  */
 export async function persistLocalSession(visitorId: string): Promise<void> {
+  if (isApiMode()) return
   emitLocalWrite()
   if (getDataMode() === 'site') return
   await restoreLocalPostsOnce(visitorId)
@@ -462,6 +476,7 @@ export async function persistLocalSession(visitorId: string): Promise<void> {
  * 隐私开关变动后调（DATA §36.4）：仅在 local / fallback 模式持久化（先等恢复完成，避免写空）。
  */
 export async function persistPrivacySettings(visitorId: string): Promise<void> {
+  if (isApiMode()) return
   emitLocalWrite()
   if (getDataMode() === 'site') return
   await restoreLocalPostsOnce(visitorId)
@@ -478,7 +493,7 @@ export async function persistPrivacySettings(visitorId: string): Promise<void> {
  * 内容没变就跳过；存不下时静默失败。
  */
 export async function persistLocalNotifications(visitorId: string): Promise<void> {
-  if (getDataMode() === 'site') return
+  if (isRemoteMode()) return
   await restoreLocalPostsOnce(visitorId)
   const ids = new Set<string>([visitorId])
   for (const acc of storage.getAccounts()) ids.add(acc.id)
@@ -498,7 +513,7 @@ export async function persistLocalNotifications(visitorId: string): Promise<void
  * 先等当前访客的恢复做完，恢复没成的不写；内容没变就跳过；存不下时静默失败。
  */
 export async function persistLocalFootprint(visitorId: string): Promise<void> {
-  if (getDataMode() === 'site') return
+  if (isRemoteMode()) return
   await restoreLocalPostsOnce(visitorId)
   const ids = new Set<string>([visitorId])
   for (const acc of storage.getAccounts()) ids.add(acc.id)
@@ -528,7 +543,7 @@ let footprintTimer: ReturnType<typeof setTimeout> | null = null
 
 /** 去抖落盘足迹与浏览记录（≤ 1s）：通知轮询每次刷新、浏览上报之后调；导出是内存操作，内容没变不写 */
 export function scheduleFootprintPersist(visitorId: string): void {
-  if (getDataMode() === 'site') return
+  if (isRemoteMode()) return
   if (footprintTimer) clearTimeout(footprintTimer)
   footprintTimer = setTimeout(() => {
     footprintTimer = null
@@ -542,7 +557,7 @@ export function scheduleFootprintPersist(visitorId: string): void {
  */
 const rewriteTimers = new Map<string, ReturnType<typeof setTimeout>>()
 export function scheduleLocalPostRewrite(postId: string): void {
-  if (getDataMode() === 'site') return
+  if (isRemoteMode()) return
   const pending = rewriteTimers.get(postId)
   if (pending) clearTimeout(pending)
   rewriteTimers.set(
@@ -574,7 +589,7 @@ let notificationsTimer: ReturnType<typeof setTimeout> | null = null
 
 /** 去抖落盘（≤ 1s，DATA §34.6）：轮询结果变化、本机写操作、标记已读、改免打扰之后调 */
 export function scheduleNotificationsPersist(visitorId: string): void {
-  if (getDataMode() === 'site') return
+  if (isRemoteMode()) return
   if (notificationsTimer) clearTimeout(notificationsTimer)
   notificationsTimer = setTimeout(() => {
     notificationsTimer = null
@@ -587,7 +602,7 @@ export function scheduleNotificationsPersist(visitorId: string): void {
  * 内容未变化时跳过写入；写操作后立即调用，轮询时通过 scheduleDirectMessagesPersist 去抖。
  */
 export async function persistDirectMessages(visitorId?: string): Promise<void> {
-  if (getDataMode() === 'site') return
+  if (isRemoteMode()) return
   if (dmTimer) {
     clearTimeout(dmTimer)
     dmTimer = null
@@ -605,7 +620,7 @@ export async function persistDirectMessages(visitorId?: string): Promise<void> {
 
 /** 去抖落盘私信（≤ 1s，DATA §35.5） */
 export function scheduleDirectMessagesPersist(visitorId?: string): void {
-  if (getDataMode() === 'site') return
+  if (isRemoteMode()) return
   if (dmTimer) clearTimeout(dmTimer)
   dmTimer = setTimeout(() => {
     dmTimer = null
@@ -615,6 +630,7 @@ export function scheduleDirectMessagesPersist(visitorId?: string): void {
 
 /** 私信写操作成功后调用：通知外壳立即刷新未读数并落盘 gs.dm */
 export function commitDmWrite(visitorId: string): void {
+  if (isApiMode()) return
   emitLocalWrite()
   void persistDirectMessages(visitorId)
 }
@@ -623,9 +639,10 @@ const restoring = new Map<string, Promise<void>>()
 
 /**
  * 每个访客每次页面加载只恢复一次（外壳进入后就开始，广场页取列表前再等它一下）。
- * 恢复失败不影响使用：最多是刷新前发的帖子这次看不到。
+ * 恢复失败不影响使用：最多是刷新前发的帖子这次看不到。api 模式直接返回，不触达本机演示或 IndexedDB。
  */
 export function restoreLocalPostsOnce(visitorId: string): Promise<void> {
+  if (isApiMode()) return Promise.resolve()
   let pending = restoring.get(visitorId)
   if (!pending) {
     pending = restore(visitorId).catch(() => undefined)
@@ -639,9 +656,15 @@ export function restoreLocalPostsOnce(visitorId: string): Promise<void> {
  * 1. 先确保 toVisitorId 在本机原有的历史帖子与附表已恢复（与刚从 fromVisitorId 合并进内存的数据取并集）；
  * 2. 把 IndexedDB POSTS 表中 visitorId === fromVisitorId 的帖子记录改写归属到 toVisitorId；
  * 3. 将合并后的 marks / comments / conversions / localSession 持久化到 toVisitorId 名下，并清除 fromVisitorId 的旧键。
+ * api 模式仅迁移设备本地草稿与清除原游客本地搜索历史等设备级附表。
  */
 export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId: string): Promise<void> {
   if (!fromVisitorId || !toVisitorId || fromVisitorId === toVisitorId) return
+  if (isApiMode()) {
+    await (await import('@/app/plaza/drafts')).moveDrafts(fromVisitorId, toVisitorId)
+    storage.clearVisitorArtifacts(fromVisitorId)
+    return
+  }
   const isSite = getDataMode() === 'site'
   if (!isSite && !privacyReady.has(toVisitorId)) {
     const current = exportLocalPrivacySettings(toVisitorId)
@@ -746,7 +769,7 @@ export async function purgeDeletedVisitorLocalData(visitorId: string): Promise<v
   privacyReady.delete(visitorId)
   restoring.delete(visitorId)
 
-  if (getDataMode() === 'site') return
+  if (isRemoteMode()) return
   const db = await openPlazaDb()
   if (db) {
     try {
@@ -775,5 +798,5 @@ export async function purgeDeletedVisitorLocalData(visitorId: string): Promise<v
     }
   }
   persistLocalFollows()
-  if (getDataMode() !== 'site') void persistDirectMessages()
+  if (!isRemoteMode()) void persistDirectMessages()
 }

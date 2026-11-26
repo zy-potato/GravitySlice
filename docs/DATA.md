@@ -3096,7 +3096,7 @@ export interface CompletePasswordLoginInput {
 | `completePasswordLogin(input)` | 校验 `loginTicket` 有效、`identityId` 属于票据账号，校验并消费 `password_login` 验证码（输错计入该验证码 5 次上限，票据不作废；验证码用尽后需重新发码）；成功后作废票据，其余语义与 `authenticateWithCode` 分支 ①（凭证已绑定正式账号）**完全一致**：冷静期自动恢复（`restoredFromDeletion`）、未注册 `guestVisitorId` 且 `mergeGuestData !== false` 时无损归并游客数据（`migratedFromVisitorId`）。`isNewAccount` 恒 `false` | 「登录验证已过期，请重新输入密码」(`unauthorized`)、验证码类 (`code`) |
 
 - **生命周期**：彻底注销清除 `passwordHash`；游客合并不影响目标账号密码；`unbindIdentity` 底线不变（至少剩 1 个绑定，所以密码登录第二步永远有可发码的对象）；失败计数与票据只在内存，不落盘。
-- **持久化**：`gs.accounts` 单条记录新增 `passwordHash: string | null` 与 `passwordUpdatedAt: string | null`；`restoreLocalAccounts` 校验 `passwordHash` 必须匹配 `^pbkdf2-sha256\$\d{4,7}\$[0-9a-f]{32}\$[0-9a-f]{64}$`，否则置 `null`。（local 模式的哈希存在本机存储，仅用于本机演示闭环；`V1.2-1` 起凭证只存服务端。）
+- **持久化**：`gs.accounts` 单条记录新增 `passwordHash: string | null` 与 `passwordUpdatedAt: string | null`；`restoreLocalAccounts` 校验 `passwordHash` 必须匹配 `^pbkdf2-sha256\$([1-9]\d{3,5}|1000000)\$[0-9a-f]{32}\$[0-9a-f]{64}$`（迭代次数限定 1000–1,000,000），否则置 `null`。（local 模式的哈希存在本机存储，仅用于本机演示闭环；`V1.2-1` 起凭证只存服务端，并在 Redis 增加按 IP / 客户端的 15 分钟总失败次数第二道锁。）
 - **site 适配器**：`setPassword` / `startPasswordLogin` / `completePasswordLogin` 一律 `not_implemented`；`getAccount` 的 `hasPassword` 恒 `false`、`passwordUpdatedAt` 恒 `null`。
 - **日志红线**：密码、哈希、票据、验证码不得进入 `console.*`、错误 `reason`、通知或任何用户可见的数据导出（`gs.accounts` 本机持久化带哈希属例外，见上）。
 
@@ -3155,3 +3155,97 @@ export interface CompletePasswordLoginInput {
 - 实现登记（负责人 2026-11-26，R1 M-1 现改后）：`vite.config.ts` 分块组显式设 `includeDependenciesRecursively: false` 且仅收项目根下 `src/data/`、`src/demo/`，避免把界面也在用的 `src/lib` 工具拉进 `local-backend`。现改后实测：界面 + 框架 **147.3KB**（< 150KB 硬预算）、`local-backend` **53.2KB**、全口径 **200.5KB**（< 210KB 回归上限），CSS 另计 13.1KB；首屏不触发任何动态分块。
 - 由 `qa-engineer` 写成单测守卫（构建到系统临时目录后解析 `index.html`，不写仓库 `dist/`），随 `pnpm test` 常跑。
 - 懒加载分块加载失败（如部署后旧分块已删除）必须走 `ErrorBoundary` 给出「刷新重试」，不能白屏。
+
+
+---
+
+## 41. V1.2-1 独立后端基座、账号会话与 `HttpApi` 契约（2026-11-26，负责人）
+
+> 范围：`V1.2` 本机 Docker 独立后端第一棒（`VITE_DATA_MODE=api`）。先在基础设施、PostgreSQL 16 + PostGIS、Redis 7、RustFS（S3 兼容）、Mailpit（SMTP）与 Fastify 5 服务骨架上打通 **账号体系、不可改引力号、密码登录与 Redis 会话/CSRF**，接入 `createHttpApi` 跑通同一组账号/密码契约并在 `api` 构建上复测全口径首包 `< 150KB gzip`。
+> 档位：**高风险**（凭证、账号与会话）→ `code-reviewer` 必审。
+
+### 41.1 基础设施与工作区
+
+- **Monorepo 工作区**：根目录新增 `pnpm-workspace.yaml`（`packages: ['server']`），`server/` 作为独立工作区包 `@gravityslice/server`，通过 TS 路径别名 `@/*` 复用 `src/lib/*` 纯 TS 工具，后端依赖（`fastify`、`pg`、`ioredis`、`zod`、`@node-rs/argon2`、`nodemailer`）隔离在 `server/package.json`，绝不进入前端构建。
+- **Docker Compose 编排（`docker-compose.yml`）**：直接复用本机双架构（`arm64 + amd64`）镜像，全部宿主机端口支持 `.env` 覆写：
+  - `postgres`：`imresamu/postgis:16-3.5`，默认端口 `5432`，启动时经 `/docker-entrypoint-initdb.d/00-init-test-db.sql` 自动创建开发库 `gravityslice` 与测试库 `gravityslice_test` 并均启用 `postgis` 扩展；
+  - `redis`：`redis:7-alpine`（`--appendonly yes`），默认端口 `6379`（开发 DB `0`，测试 DB `1`）；
+  - `rustfs`：`rustfs/rustfs:latest`，默认端口 `9000`（S3 API）/ `9001`（Console），健康检查 `curl -fsS http://localhost:9000/health/ready`；
+  - `mailpit`：`axllent/mailpit:latest`，默认端口 `1025`（SMTP）/ `8025`（Web & HTTP API），健康检查 `/mailpit readyz`；
+  - `api`：由 `server/Dockerfile` 多阶段（`node:22-alpine`）构建，默认端口 `8787`，`depends_on` 全部 4 个基础服务 `service_healthy`，健康检查 `GET /api/health`。
+
+### 41.2 数据库表与纯 SQL 迁移（`server/migrations/0001_init.sql`）
+
+- 不引入 ORM，采用 `pg` 连接池 + `schema_migrations(version, applied_at)` 记录已执行迁移。
+- **`users`**：
+  - `id uuid PRIMARY KEY`、`is_registered boolean NOT NULL DEFAULT false`、`status text NOT NULL CHECK (status IN ('guest', 'active', 'pending_deletion'))`；
+  - `slice_id text UNIQUE CHECK (slice_id IS NULL OR slice_id ~ '^(XL|GS)[0-9]{8}$')`；
+  - `name text NOT NULL`、`avatar_seed text NOT NULL`、`avatar_url text`、`bio text NOT NULL DEFAULT ''`；
+  - `age_confirmed_at timestamptz`、`is_demo boolean NOT NULL DEFAULT false`；
+  - `password_hash text`、`password_updated_at timestamptz`、`nickname_changed_at jsonb NOT NULL DEFAULT '[]'::jsonb`；
+  - `deletion_requested_at timestamptz`、`deletion_scheduled_at timestamptz`、`created_at timestamptz NOT NULL`、`updated_at timestamptz NOT NULL`；
+  - **不可改触发器**：`trg_users_slice_id_immutable`（`BEFORE UPDATE`）：一旦 `OLD.slice_id IS NOT NULL` 且 `NEW.slice_id IS DISTINCT FROM OLD.slice_id`，除非同一事务显式执行 `SET LOCAL app.allow_admin_slice_id = 'true'`（仅管理员靓号脚本/接口允许），否则数据库层直接拒绝修改；
+  - 部分索引：`CREATE INDEX idx_users_deletion_scheduled ON users (deletion_scheduled_at) WHERE status = 'pending_deletion' AND deletion_scheduled_at IS NOT NULL`。
+- **`user_auth_identities`**：
+  - `id uuid PRIMARY KEY`、`user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE`；
+  - `provider text NOT NULL CHECK (provider IN ('phone', 'email', 'wechat_mp', 'wechat_app', 'apple'))`；
+  - `identifier_hash text NOT NULL`（64 位小写 hex）、`masked_identifier text NOT NULL`、`identifier_enc text NOT NULL`（AES-256-GCM 密文，仅服务端发邮件/短信时解密使用，绝不入日志与任何响应视图）；
+  - `verified_at timestamptz NOT NULL`、`created_at timestamptz NOT NULL`；
+  - `UNIQUE (provider, identifier_hash)` 与 `UNIQUE (user_id, provider)`（每渠道每账号至多 1 条，全局不重）。
+- **`admin_audit_logs`**：记录管理员分配预留靓号（`action`、`target_user_id`、`slice_id`、`meta jsonb`、`created_at`）。
+
+### 41.3 密码、盲索引、会话、CSRF 与风控（服务端安全防线）
+
+- **盲索引与投递密文**：
+  - 凭证盲索引 `identifier_hash = HMAC-SHA256(GS_AUTH_PEPPER, "gs-auth-v2:" + provider + ":" + normalized)`，防 10¹⁰ 空间手机号/邮箱彩虹表穷举；
+  - 仅发验证码投递需要的原始邮箱/手机号使用 `GS_ENC_KEY`（32 字节密钥）做 AES-256-GCM 随机 12 字节 IV 加密存 `identifier_enc`（格式 `v1:<ivHex>:<tagHex>:<cipherHex>`），任何 API 响应与日志永不解密返回明文。
+- **密码哈希（`@node-rs/argon2`）**：
+  - 算法 `Argon2id`，参数适配 2C2G 容器：`memoryCost = 19456`（19 MiB）、`timeCost = 2`、`parallelism = 1`；
+  - 服务启动时预生成占位哈希用于不存在/未设密码账号的等价耗时比对（收口 `code-v1.1-6b` L-2）；
+  - 验证时按前缀兼容历史 `pbkdf2-sha256$` 哈希，校验通过后自动重哈希升级为 `argon2id`（`update password_hash`）。
+- **Redis 不透明 Session + Cookie/CSRF + Bearer 预留**：
+  - 登录/升级/创建访客时生成 32 字节 `base64url` 随机不透明 Token，Redis 存 `gs:sess:<sha256(token)>`（JSON `{ userId, csrfToken, isRegistered, createdAt }`，TTL 30 天）与集合 `gs:user_sess:<userId>`；
+  - 浏览器端下发 `gs_session`（`HttpOnly; SameSite=Lax; Path=/`，生产 HTTPS 自动 `Secure`）与 `gs_csrf`（非 HttpOnly，方便同域读取）及响应头 `X-GS-CSRF-Token`；
+  - 鉴权中间件优先读取 `Authorization: Bearer <token>`（命中则跳过 CSRF 校验，预留给 `V2.0` 原生 App/小程序），否则校验 Cookie 会话；
+  - 所有非安全 HTTP 方法（`POST` / `PATCH` / `PUT` / `DELETE`）强制校验请求头 `X-GS-Requested-With: fetch` 与白名单 `Origin`/`Referer`；当携带 Cookie 会话时额外要求 `X-GS-CSRF-Token` 与会话内 `csrfToken` 常量时间相等，失败返回 `403 forbidden`；
+  - 修改密码成功（`setPassword`）立即吊销该用户除当前会话外的全部 Redis 会话；完成注销清理时吊销该用户全部 Redis 会话。
+- **验证码与 Redis Lua 原子风控**：
+  - OTP 6 位数字通过 HMAC-SHA256(`GS_OTP_PEPPER`, `purpose:provider:identifierHash:code`) 存 Redis Hash（`gs:otp:...`），**校验、错 5 次锁定与一次性消费在单条 Redis Lua 脚本内原子执行**，并发重放零竞态；
+  - 滑动窗口限流（OTP 60s 冷却、每目标 10 次/h；密码登录单引力号 15 分钟 5 次失败锁 + **按客户端 IP 15 分钟 20 次跨号喷洒锁**，收口 `code-v1.1-6b` M-1）使用 Redis ZSet + Lua 脚本原子维护；
+  - `provider === 'email'` 通过 `nodemailer` 经 SMTP（本机为 Mailpit `1025`）投递真实验证码邮件；HTTP 响应**绝不返回 `demoCode`**；`provider === 'phone'` 在 `V1.3-3` 接国内短信前按未开通短信通道拒绝或仅由测试注入投递钩子观察，绝不写入日志。
+- **管理员权限边界（收口 `code-v1.0-2` P2-3）**：
+  - 公开接口 `POST /api/auth/login-code` 与 `POST /api/auth/upgrade` 收到非空 `adminReservedSliceId` 一律返回 `403 forbidden`（`reason: '无管理员权限'`，`field: 'sliceId'`）；
+  - `POST /api/admin/slice-id` 强制校验请求头 `X-GS-Admin-Token` 与环境变量 `GS_ADMIN_TOKEN` 常量时间相等（未配置或不等一律 `403 forbidden`）。
+- **日志脱敏**：Fastify `pino` 配置 `redact` 覆盖 `req.headers.cookie`、`req.headers.authorization`、`req.headers['x-gs-csrf-token']`、`req.headers['x-gs-admin-token']` 及请求体敏感字段（`password`、`code`、`identifier`、`phone`、`email`、`loginTicket`、`rebindTicket`、`token`）。
+
+### 41.4 HTTP 路由表与 `HttpApi` 适配器（`src/data/http.ts`）
+
+- 响应错误统一形状 `{ error: { code, reason, field? } }`，其中 `ERROR_FIELDS` 与 §39.1 对齐并包含 `'password'`。
+- 20 个后端端点（前 19 个业务接口 1:1 对齐 `DataApi`，另加 `/api/health` 与 `/api/auth/logout`）：
+  - `GET /api/health` → `{ ok: true, db: 'ok', redis: 'ok', postgis: string }`
+  - `POST /api/visitors/ensure` → `ensureVisitor`（设会话 Cookie + `X-GS-CSRF-Token`）
+  - `GET /api/visitors/:id` → `getVisitor`
+  - `PATCH /api/visitors/me` → `updateVisitorName`（需当前会话）
+  - `GET /api/account/me` → `getAccount`（需当前会话或查本机 `visitorId`）
+  - `POST /api/auth/codes` → `sendAuthCode`
+  - `POST /api/auth/login-code` → `authenticateWithCode`（含游客合并事务与会话切换）
+  - `POST /api/auth/upgrade` → `upgradeGuestAccount`（需当前游客会话）
+  - `POST /api/auth/identities/bind` → `bindIdentity`
+  - `POST /api/auth/identities/rebind/verify` → `verifyOldIdentityForRebind`
+  - `POST /api/auth/identities/rebind/confirm` → `rebindIdentity`
+  - `POST /api/auth/identities/unbind` → `unbindIdentity`
+  - `PATCH /api/account/profile` → `updateProfile`
+  - `GET /api/slice-id/check?sliceId=...` → `checkSliceIdAvailability`
+  - `POST /api/admin/slice-id` → `adminAssignSliceId`（需 `X-GS-Admin-Token`）
+  - `POST /api/account/deletion/request` → `requestAccountDeletion`
+  - `POST /api/account/deletion/cancel` → `cancelAccountDeletion`
+  - `POST /api/auth/password/set` → `setPassword`
+  - `POST /api/auth/password/start` → `startPasswordLogin`
+  - `POST /api/auth/password/complete` → `completePasswordLogin`
+  - `POST /api/auth/logout` → 吊销当前 Redis 会话并清除 Cookie
+- **`DataApi` 保持 84 个方法不变**；`createHttpApi(options)` 返回 `HttpDataApi`（在 `DataApi` 基础上附带可选 `logout(): Promise<void>`），平台无关（仅用 `globalThis.fetch` 与 `AbortController`，零 DOM/window）。`V1.2-1` 阶段暂未后端化的其余方法（信号/广场/社交/通知/私信/足迹）读接口返回空数组/空分页/`0`/默认设置，写接口抛 `DataError('该功能将在后续独立后端阶段接入', 'not_implemented')`。
+
+### 41.5 `api` 构建首包口径与模块拆分
+
+- 将界面用到的纯常量与纯文本工具抽至 `src/data/constants.ts`，将 `data` / `configureData` 单例代理抽至 `src/data/client.ts`。
+- 新增 `src/data/index.api.ts` 与 `src/demo/index.api.ts`；当 `VITE_DATA_MODE=api` 时，`vite.config.ts` 将 `@/data` 与 `@/demo` 精确映射到这两个轻量入口，彻底剥离 `src/data/store.ts`、`src/data/site.ts` 与 `src/demo/posts.ts` 等本机内存/演示代码，**全口径首包 JS gzip 须 < 150KB**（由 `tests/unit/bundle-budget.test.ts` 守卫）。

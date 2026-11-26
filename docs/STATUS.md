@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.2-1`（后端基座与账号会话）**——**V1.1 本机阶段已于 2026-11-26 全量封版收口**（`V1.1-7` 全部门禁与完整 `pnpm test:e2e` 通过），接下来进入第二段 **V1.2 本机 Docker 独立后端**。开工前请打开 Docker Desktop（建议内存上限 4GB、开启 Resource Saver、关闭开机自启），按 `docs/DECISIONS.md` 2026-11-26 已拍板的 10 项技术选型推进；推荐新开会话执行。
+> **下一个开工小里程碑：`V1.2-2`（信号、回应与接头房间）**——`V1.2-1`（后端基座与账号会话）已于 2026-11-27 完成全部门禁、真实容器契约与 `code-reviewer` 复审收口；5 个 Docker 服务（`imresamu/postgis:16-3.5`、`redis:7-alpine`、`rustfs/rustfs:latest`、`axllent/mailpit:latest`、`api`）已通过 `docker compose up -d --wait` 健康就绪。下一步进入 `V1.2-2`（PostGIS `ST_DWithin` + GiST、200m/100m 吸附、ACID 防超员事务、`S1`–`S3` 及顺手收口 `code-v1.2-1` M-2/M-3/L-1~L-2）。
 
 ---
 
@@ -40,7 +40,7 @@
 
 | 小里程碑 | 范围 | 需要什么 | 审查 | 状态 |
 | --- | --- | --- | --- | --- |
-| **V1.2-1 后端基座与账号会话** | `docker-compose.yml`（PostgreSQL 16 + PostGIS、Redis、MinIO）、`server/` 骨架、迁移工具、健康检查；账号与会话（手机号 / 邮箱用 **HMAC-SHA256 + 服务端 pepper** 存哈希，HttpOnly Cookie 会话 + CSRF 防护）、`adminReservedSliceId` 仅管理员脚本可用；契约测试可切到 `HttpApi` 跑；本机邮件用 Mailpit 收验证码 | Docker | code | 未开始 |
+| **V1.2-1 后端基座与账号会话** | `docker-compose.yml`（PostgreSQL 16 + PostGIS、Redis、RustFS、Mailpit、`api`）、`pnpm-workspace.yaml`、`server/` 骨架、纯 SQL 迁移、健康检查；账号与会话（HMAC-SHA256 + pepper 盲索引、AES-256-GCM 投递密文、`@node-rs/argon2`、Redis Lua 原子 OTP/滑窗双层锁、HttpOnly Cookie + CSRF + Bearer 预留）、`adminReservedSliceId` 仅管理员脚本/Token 可用、DB `slice_id` 不可改触发器；`HttpApi` 跑通 14 条真实容器契约、`VITE_DATA_MODE=api` 全口径首包 148.8KB gzip < 150KB | Docker | code | **已完成**（2026-11-27） |
 | **V1.2-2 信号、回应与接头房间** | `ST_DWithin` + GiST、200m / 100m 双端吸附、ACID 事务替代补偿逻辑、部分唯一索引（一人一切片一信号）、Redis 滑窗频控与防三角定位；`S1` 多人局（`need > 1`）共享临时接头房（2h 只读不沉淀）、`S2` 撤回举手与退出接头事务释放名额、`S3` 发起人续时（限 1 次） | Docker | code | 未开始 |
 | **V1.2-3 广场内容与图片存储** | 帖子、评论回复、同感收藏、举报、转信号；图片预签名直传 MinIO + 服务端 EXIF 复检 + 缩略图；`P1` 广场真游标分页与下拉换新、`P2` 负反馈（`post_feedback`）与「个性化内容推荐」开关、`P3` 线下局返图回流广场（零坐标/不未经同意暴露同行者）、`P4` 帖子卡片「附近正在约」模糊联动 | Docker | code | 未开始 |
 | **V1.2-4 社交、通知、私信与搜索后端** | 关注图谱、互动通知（含聚合）、私信与消息请求、隐私中心开关、黑名单；搜索后端（中文分词方案在开工时评估：`pg_bigm` / `zhparser` / Meilisearch）；`P5` 评论点赞 / 作者赞过 / `@互关或搭子`、`P6` 广场轻量 `#自由话题标签`（≤5 个/帖，过敏感词） | Docker | code | 未开始 |
@@ -66,6 +66,18 @@
 | **V2.0-3 微信小程序与冷启动工具** | 微信一键登录 + `S5` 订阅消息（举手 / 同意 / 接头 / 评论）、公众号与微信群分享回流、校园/园区密度运营 | 未开始 |
 | **V2.0-4 规模化推荐升级（阶段 2，万级 DAU 触发）** | `R5` `pgvector` 语义向量召回 + ItemCF/Swing 协同过滤；`R6` 轻量精排模型（LightGBM）与 A/B 灰度实验（北极星：次周留存 + 转信号/促成线下局转化率，而非纯停留时长） | 未开始 |
 
+
+#### V1.2-1 任务表（2026-11-26 开工；契约 `docs/DATA.md §41`；档位：**高风险**（凭证、账号与会话）→ `code-reviewer` 必审；小里程碑收尾跑全量单测 + `test:api` + 定向/冒烟 E2E）
+
+| 编号 | 负责人 | 可写目录 | 产出 | 验收命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T0 | 负责人（Active Lead） | `docs/DATA.md`、根目录配置 | §39.2 正则收紧 + §41 契约；`pnpm-workspace.yaml`、`docker-compose.yml`、`.env.example`、`vitest.api.config.ts`、`package.json`、`vite.config.ts`、`eslint.config.js`、`.gitignore` | `docker compose up -d --wait` | 已完成（5 容器全部 healthy） |
+| T1 | backend-engineer | `src/data/**`、`src/lib/**`、`src/demo/**`、`server/**` | `code-v1.1-6b` L-1~L-5 收口；拆分 `constants.ts` / `client.ts`、新增 `http.ts` / `index.api.ts` / `src/demo/index.api.ts`；构建 `server/`（Fastify 5 + Zod + `pg` + `0001_init.sql` + `@node-rs/argon2` + Redis Lua + Mailpit + Dockerfile）；返工修复 H-1 | `pnpm typecheck && pnpm --filter @gravityslice/server build` | 已交付（含 H-1 返工） |
+| T2 | frontend-engineer | `src/app/**`、`src/components/**` | 接入 `VITE_DATA_MODE=api`、`dataMode.ts`（含 `watchUnauthorized` 登录/换绑 401 豁免与 `logoutApiSession`）、全仓 `getDataMode`/`useDataMode` 适配；`useIdlePreload(SafetyDrawer.preload)` 收口 `code-v1.1-7` M-4 | `pnpm typecheck && pnpm lint` | 已交付 |
+| T3 | qa-engineer | `tests/**`、`reports/**` | 补 `password.test.ts` L-1、`bundle-budget.test.ts` `api` 首包守卫（148.8KB < 150KB）、`http.adapter.test.ts`；新增 `tests/api/{helpers,account.api,password.api}.test.ts`（含 Mailpit 真邮件与 H-1 回归）；`reports/test-v1.2-1.md` | `pnpm test && pnpm test:api` + 定向/冒烟 E2E | 已完成（单测 2268 过、API 14/14 过、定向 E2E 28/28 过、冒烟 58/58 过） |
+| R1 | code-reviewer | `reviews/code-v1.2-1.md` | 独立对抗审查（凭证盲索引/加密、Argon2id、Redis Session/CSRF/Lua、管理员边界与触发器、首包与平台守卫）；复审 H-1 修复 diff | — | **复审通过（可合并）**（H-1 已关闭；余 3 中 3 低记入遗留小项） |
+
+---
 
 #### V1.1-2 任务表（2026-11-25 开工；契约 `docs/DATA.md §34`；档位：**常规偏高**——界面 + 数据层都改，涉及拉黑联动 → `code-reviewer` + `design-reviewer` 各一次）
 
@@ -157,7 +169,6 @@
 
 | 来源 | 内容 | 建议放进 |
 | --- | --- | --- |
-| `reviews/code-v1.0-2.md` P2-3 | 公开认证接口禁止普通用户自传 `adminReservedSliceId` | `V1.2-1` |
 | `reviews/code-v1.1-1.md` P2-2 | `followUser` 对「不存在」与「拉黑」返回不同错误码，统一为同一防探测口径 | `V1.2-4` |
 | `reviews/code-v1.1-1.md` P2-4 | `site.ts` 的 `getUserProfile` 对 `'me'` 与非法 `viewerId` 口径与 `local` 略异 | 站点模式退役时一并删除 |
 | `reviews/code-v1.1-2.md` L-1/L-3/L-4/L-8 | 「终生一次」改独立去重表；转换人 id 不得经 API 下发；标已读按「截至」时间戳；分页游标对聚合前移的稳定性 | `V1.2-4` 契约 |
@@ -168,11 +179,13 @@
 | `reviews/code-v1.1-5.md` L-3 | 翻页全表扫描（全文索引 + 键集分页；L-4/L-5 已在 `V1.1-6` 修妥） | `V1.2-4` |
 | `reviews/code-v1.1-6.md` L-1~L-5 | `importFootprint` 不校验 `sourcePostId` 存在与未来 24h（仅本机自改可虚增）；浏览去重表满 500 淘汰 24h 内旧记录致重复计数；拉黑后演示成就待 `prune` 才清；导入时内存已有同 key 演示成就通知会挡掉真实通知（时序罕见）；`editedAt` 未校验不早于 `createdAt` | `V1.2-4`（服务端计数与去重落库时一并收口） |
 | V1.1-6 qa 观察 | 删帖后若 `seed` 复用同一帖子 id，旧碰面记录经 `meetupsByPost` 索引计入新帖（真实 id 为随机 uuid 不触发）；`deletePost` 可顺手清索引 | `V1.2-4` |
-| `reviews/code-v1.1-6b.md` M-1 | 密码失败锁只按引力号计，可用常见密码横扫多个引力号；服务端加按 IP / 设备总量限流、失败计数放 Redis | `V1.2-1` |
-| `reviews/code-v1.1-6b.md` L-1~L-5 | 哈希正则收紧为迭代数 1000–1,000,000（同步 DATA §39.2）；占位哈希预生成；失败表清扫阈值；收窄 `hashPassword` / `verifyPassword` 对界面层导出；改密时清未用 `password_login` 验证码 | `V1.2-1`（凭证迁服务端时一并处理） |
 | `reviews/code-v1.1-7.md` M-2/M-3 | 换筛选窗口期 `loadMore` 用旧游标配新筛选；分页模式下从详情返回丢失已翻页（`local` 恒单页不触发） | `V1.2-3`（`P1` 真游标分页时必修） |
-| `reviews/code-v1.1-7.md` M-4 | 拉黑入口 `SafetyDrawer` 懒加载后建议空闲预取，弱网下拉黑不应等分块 | `V1.2-1` 顺手 |
 | `reviews/code-v1.1-7.md` L-1~L-6 | 分块错误与运行时错误文案区分；`LazySheet` 注释；动态 import 的头像 / 草稿清理失败补偿；`aria-setsize` 有下一页时写 `-1`；跨 40 门槛整列重挂丢焦点；换页待定反馈 | `V1.2-3` 顺手 |
+| `reviews/code-v1.2-1.md` M-1 | `server/src/app.ts` `trustProxy: true` 应改为可配置 `GS_TRUST_PROXY`（默认 `loopback, linklocal, uniquelocal`），防直连伪造 `X-Forwarded-For` 绕过按 IP 喷洒锁 | `V1.2-7` / `V1.3-1` 上线前必修 |
+| `reviews/code-v1.2-1.md` M-2 | `createHttpApi` 增加可选 `getCsrfToken` 读取 `gs_csrf` Cookie 兜底，且 `GET /api/account/me` 返回 `null` 但有会话时仍回传 `X-GS-CSRF-Token` | `V1.2-2` 顺手 |
+| `reviews/code-v1.2-1.md` M-3 | `rebindIdentity` 与 `completePasswordLogin` 单次票据改为事务提交前 / OTP 校验后原子 `DEL` 消费，消除并发重放窗口 | `V1.2-2` 顺手 |
+| `reviews/code-v1.2-1.md` L-1/L-2 | `logoutAccount` 等待 `logoutApiSession()`（附短超时）避免清除新 Cookie 竞态；`api` 模式记录轻量已注销 ID 标记以支持 7 天期满回访 `DeletedAccountError` | `V1.2-2` 顺手 |
+| `reviews/code-v1.2-1.md` L-3 | 高并发 Argon2id（19MiB/次）增加最大并发度保护防 2C2G 容器 OOM（注：`auth.ts` 冗余 `revokeSession` 分支已于 H-1 修复时合并） | `V1.2-7` 压测一并收口 |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

@@ -29,7 +29,8 @@ export function AccountSecuritySection({
   onOpenAdminSliceId,
   passwordRow,
 }: AccountSecuritySectionProps) {
-  const isLocalMode = useDataMode() !== 'site'
+  const mode = useDataMode()
+  const isLocalMode = mode === 'local' || mode === 'fallback'
   const isRegistered = Boolean(account?.isRegistered)
 
   const identities = account?.identities ?? []

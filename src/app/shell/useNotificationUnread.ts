@@ -137,7 +137,8 @@ export function useNotificationUnread(visitorId: string | null, originPoint: Gri
     const unsubscribe = onLocalWrite(() => {
       hasLocalWriteRef.current = true
       void refresh()
-      if (getDataMode() === 'site') return
+      const mode = getDataMode()
+      if (mode === 'site' || mode === 'api') return
       until = Date.now() + BURST_MAX_MS
       if (burst) return
       burst = setInterval(() => {

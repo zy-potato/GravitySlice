@@ -1,0 +1,1653 @@
+import crypto from 'node:crypto'
+import type { Pool, PoolClient } from 'pg'
+import {
+  ACCOUNT_DELETION_COOLING_MS,
+  AUTH_CODE_COOLDOWN_SECONDS,
+  AUTH_CODE_HOURLY_LIMIT,
+  AUTH_CODE_MAX_ATTEMPTS,
+  AUTH_CODE_TTL_MS,
+  BIO_MAX,
+  NICKNAME_CHANGE_LIMIT,
+  NICKNAME_CHANGE_WINDOW_MS,
+  PASSWORD_LOGIN_LOCK_MS,
+  PASSWORD_LOGIN_MAX_FAILURES,
+  PASSWORD_LOGIN_TICKET_TTL_MS,
+  POST_REF_MAX,
+  REBIND_TICKET_TTL_MS,
+  REPORT_REASON_MAX,
+  bareText,
+  sensitiveText,
+  type AccountStatus,
+  type AccountView,
+  type AdminAssignSliceIdInput,
+  type AuthCodePurpose,
+  type AuthIdentityView,
+  type AuthenticateResult,
+  type AuthenticateWithCodeInput,
+  type BindIdentityInput,
+  type CompletePasswordLoginInput,
+  type EnsureVisitorInput,
+  type NicknameQuotaView,
+  type RebindIdentityInput,
+  type RequestAccountDeletionInput,
+  type SendAuthCodeInput,
+  type SendAuthCodeResult,
+  type SetPasswordInput,
+  type SliceIdCheckResult,
+  type StartPasswordLoginInput,
+  type StartPasswordLoginResult,
+  type UnbindIdentityInput,
+  type UpdateProfileInput,
+  type UpgradeGuestInput,
+  type VerifyOldIdentityInput,
+  type VerifyOldIdentityResult,
+  type Visitor,
+} from '@/data/constants'
+import { DataError } from '@/data/errors'
+import {
+  AUTH_PROVIDERS,
+  maskEmail,
+  maskPhone,
+  normalizeEmail,
+  normalizePhone,
+  type ActiveAuthProvider,
+  type AuthProvider,
+} from '@/lib/auth'
+import { newAvatarSeed } from '@/lib/id'
+import { validatePassword } from '@/lib/password'
+import { STRIPPED_CHARS } from '@/lib/searchText'
+import { containsSensitive } from '@/lib/sensitive'
+import { generateRandomSliceId, inspectSliceId, isValidSliceId, normalizeSliceId } from '@/lib/sliceId'
+
+import type { ServerConfig } from '../config'
+import { withTransaction } from '../db/pool'
+import type { Mailer, OtpObserver } from '../mailer'
+import type { RedisClient } from '../redis/client'
+import {
+  blindIdentifierHash,
+  decryptText,
+  encryptText,
+  generateOpaqueToken,
+  generateSixDigitCode,
+  otpDigestHash,
+  sha256HexNode,
+} from '../security/crypto'
+import { hashPasswordArgon2, verifyPasswordWithUpgrade } from '../security/password'
+import { revokeUserSessions } from '../security/session'
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const IDB_AVATAR_REF = /^idb:avatar-[A-Za-z0-9_-]{1,64}$/
+const SITE_AVATAR_REF = /^\/api\/avatars\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const AVATAR_SEED_SAFE = /^[A-Za-z0-9_-]{1,64}$/
+const PASSWORD_LOGIN_EXPIRED = '登录验证已过期，请重新输入密码'
+const PASSWORD_LOGIN_IP_MAX_FAILURES = 20
+
+const AUTH_CODE_PURPOSES: readonly AuthCodePurpose[] = [
+  'login_or_register',
+  'upgrade',
+  'bind',
+  'rebind_verify_old',
+  'rebind_bind_new',
+  'unbind',
+  'delete_account',
+  'set_password',
+  'password_login',
+]
+
+const NAME_ADJECTIVES: readonly string[] = [
+  '散步', '发呆', '晒太阳', '买咖啡', '夜跑', '投篮',
+  '摸鱼', '元气满满', '遛弯', '拉伸', '追风', '看云',
+  '哼歌', '蹦跶', '犯困', '充电', '冒雨', '追日落', '打哈欠', '躲进云里',
+]
+const NAME_ANIMALS: readonly string[] = [
+  '企鹅', '柴犬', '橘猫', '柯基', '考拉', '羊驼',
+  '海鸥', '刺猬', '松鼠', '仓鼠', '水獭', '火烈鸟',
+  '熊猫', '浣熊', '兔子', '狐狸', '猫头鹰', '水豚', '小恐龙', '金毛',
+]
+
+function pickRandomName(): string {
+  const adj = NAME_ADJECTIVES[crypto.randomInt(0, NAME_ADJECTIVES.length)] ?? '散步'
+  const animal = NAME_ANIMALS[crypto.randomInt(0, NAME_ANIMALS.length)] ?? '企鹅'
+  return `${adj}的${animal}`
+}
+
+interface UserRow {
+  id: string
+  is_registered: boolean
+  status: AccountStatus
+  slice_id: string | null
+  name: string
+  avatar_seed: string
+  avatar_url: string | null
+  bio: string
+  age_confirmed_at: Date | string | null
+  is_demo: boolean
+  password_hash: string | null
+  password_updated_at: Date | string | null
+  nickname_changed_at: unknown
+  deletion_requested_at: Date | string | null
+  deletion_scheduled_at: Date | string | null
+  created_at: Date | string
+  updated_at: Date | string
+}
+
+interface IdentityRow {
+  id: string
+  user_id: string
+  provider: AuthProvider
+  identifier_hash: string
+  masked_identifier: string
+  identifier_enc: string
+  verified_at: Date | string
+  created_at: Date | string
+}
+
+interface PasswordLoginTicketData {
+  userId: string
+  expiresAtMs: number
+}
+
+interface RebindTicketData {
+  userId: string
+  identityId: string
+  provider: ActiveAuthProvider
+  expiresAtMs: number
+}
+
+function toIso(value: Date | string | null | undefined): string | null {
+  if (value === null || value === undefined) return null
+  if (value instanceof Date) return value.toISOString()
+  const ms = Date.parse(value)
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString()
+}
+
+function parseNicknameChangedAt(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((item): item is string => typeof item === 'string' && !Number.isNaN(Date.parse(item)))
+}
+
+function isAvatarUrl(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length <= POST_REF_MAX &&
+    (IDB_AVATAR_REF.test(value) || SITE_AVATAR_REF.test(value))
+  )
+}
+
+function isActiveAuthProvider(provider: AuthProvider): provider is ActiveAuthProvider {
+  return provider === 'phone' || provider === 'email'
+}
+
+function requireActiveProvider(provider: unknown): ActiveAuthProvider {
+  if (typeof provider !== 'string' || !(AUTH_PROVIDERS as readonly string[]).includes(provider)) {
+    throw new DataError('未知的登录方式', 'invalid_input')
+  }
+  if (!isActiveAuthProvider(provider as AuthProvider)) {
+    throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+  }
+  return provider as ActiveAuthProvider
+}
+
+function checkVisitorName(raw: unknown): string {
+  if (typeof raw !== 'string') throw new DataError('代号不能为空', 'invalid_input', 'name')
+  const name = raw.replace(STRIPPED_CHARS, '').replace(/\s+/g, ' ').trim()
+  if (bareText(name).trim() === '') throw new DataError('代号不能为空', 'invalid_input', 'name')
+  if ([...name].length > 20) throw new DataError('代号不能超过 20 字', 'invalid_input', 'name')
+  const hit = containsSensitive(sensitiveText(name))
+  if (hit) throw new DataError(`代号包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'name')
+  return name
+}
+
+function normalizeNicknameField(raw: unknown): string {
+  if (typeof raw !== 'string') throw new DataError('昵称不能为空', 'invalid_input', 'name')
+  const cleaned = raw.replace(STRIPPED_CHARS, '').replace(/\s+/g, ' ').trim()
+  if (bareText(cleaned).trim() === '') throw new DataError('昵称不能为空', 'invalid_input', 'name')
+  if ([...cleaned].length > 20) throw new DataError('昵称不能超过 20 字', 'invalid_input', 'name')
+  const hit = containsSensitive(sensitiveText(cleaned))
+  if (hit) throw new DataError(`昵称包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'name')
+  return cleaned
+}
+
+function normalizeBioField(raw: unknown): string {
+  if (typeof raw !== 'string') throw new DataError('简介格式无效', 'invalid_input', 'bio')
+  const collapsed = raw.replace(STRIPPED_CHARS, '').replace(/\s+/g, ' ').trim()
+  const cleaned = bareText(collapsed).trim() === '' ? '' : collapsed
+  if ([...cleaned].length > BIO_MAX) throw new DataError(`简介不能超过 ${BIO_MAX} 字`, 'invalid_input', 'bio')
+  if (cleaned !== '') {
+    const hit = containsSensitive(sensitiveText(cleaned))
+    if (hit) throw new DataError(`简介包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'bio')
+  }
+  return cleaned
+}
+
+function computeNicknameQuota(isRegistered: boolean, changedAt: string[], nowMs: number): NicknameQuotaView {
+  if (!isRegistered) {
+    return { limit: NICKNAME_CHANGE_LIMIT, remaining: NICKNAME_CHANGE_LIMIT, nextAvailableAt: null }
+  }
+  const active = changedAt
+    .map((ts) => Date.parse(ts))
+    .filter((ms) => !Number.isNaN(ms) && ms + NICKNAME_CHANGE_WINDOW_MS > nowMs)
+    .sort((a, b) => a - b)
+  const remaining = Math.max(0, NICKNAME_CHANGE_LIMIT - active.length)
+  if (remaining > 0) {
+    return { limit: NICKNAME_CHANGE_LIMIT, remaining, nextAvailableAt: null }
+  }
+  const earliest = active[active.length - NICKNAME_CHANGE_LIMIT]!
+  return {
+    limit: NICKNAME_CHANGE_LIMIT,
+    remaining: 0,
+    nextAvailableAt: new Date(earliest + NICKNAME_CHANGE_WINDOW_MS).toISOString(),
+  }
+}
+
+function toVisitorView(row: UserRow): Visitor {
+  return {
+    id: row.id,
+    name: row.name,
+    avatarSeed: row.avatar_seed,
+    ageConfirmedAt: toIso(row.age_confirmed_at),
+    isDemo: row.is_demo,
+    createdAt: toIso(row.created_at) ?? new Date(0).toISOString(),
+  }
+}
+
+function toIdentityView(row: IdentityRow): AuthIdentityView {
+  return {
+    id: row.id,
+    provider: row.provider,
+    maskedIdentifier: row.masked_identifier,
+    verifiedAt: toIso(row.verified_at) ?? new Date(0).toISOString(),
+  }
+}
+
+function toAccountView(user: UserRow, identities: IdentityRow[], nowMs: number): AccountView {
+  const changedAt = parseNicknameChangedAt(user.nickname_changed_at)
+  const hasPassword = user.is_registered && typeof user.password_hash === 'string' && user.password_hash.length > 0
+  return {
+    id: user.id,
+    isRegistered: user.is_registered,
+    status: user.status,
+    sliceId: user.is_registered ? user.slice_id : null,
+    name: user.name,
+    avatarSeed: user.avatar_seed,
+    avatarUrl: user.avatar_url,
+    bio: user.bio,
+    ageConfirmedAt: toIso(user.age_confirmed_at),
+    createdAt: toIso(user.created_at) ?? new Date(0).toISOString(),
+    identities: user.is_registered ? identities.map(toIdentityView) : [],
+    nicknameQuota: computeNicknameQuota(user.is_registered, changedAt, nowMs),
+    deletionRequestedAt: user.status === 'pending_deletion' ? toIso(user.deletion_requested_at) : null,
+    deletionScheduledAt: user.status === 'pending_deletion' ? toIso(user.deletion_scheduled_at) : null,
+    hasPassword,
+    passwordUpdatedAt: hasPassword ? toIso(user.password_updated_at) : null,
+  }
+}
+
+export interface AccountServiceDeps {
+  pool: Pool
+  redis: RedisClient
+  config: ServerConfig
+  now: () => number
+  mailer?: Mailer
+  otpObserver?: OtpObserver
+}
+
+export function createAccountService(deps: AccountServiceDeps) {
+  const { pool, redis, config, now, mailer, otpObserver } = deps
+  const iso = (): string => new Date(now()).toISOString()
+
+  const identityTargetKey = (provider: ActiveAuthProvider, identifierHash: string): string =>
+    `${provider}:${identifierHash}`
+  const otpKey = (provider: ActiveAuthProvider, identifierHash: string, purpose: AuthCodePurpose): string =>
+    `gs:otp:${provider}:${identifierHash}:${purpose}`
+  const otpCoolUnconsumedKey = (targetKey: string): string => `gs:otp_cool_u:${targetKey}`
+  const otpCoolPurposeKey = (provider: ActiveAuthProvider, identifierHash: string, purpose: AuthCodePurpose): string =>
+    `gs:otp_cool_p:${provider}:${identifierHash}:${purpose}`
+  const otpHourlyKey = (targetKey: string): string => `gs:otp_hourly:${targetKey}`
+  const pwOtpIdxKey = (userId: string): string => `gs:pw_otp_idx:${userId}`
+  const pwTicketKey = (ticketHash: string): string => `gs:pw_ticket:${ticketHash}`
+  const pwTicketUserIdxKey = (userId: string): string => `gs:pw_ticket_idx:${userId}`
+  const rebindTicketKey = (ticketHash: string): string => `gs:rebind:${ticketHash}`
+  const rebindTicketIdxKey = (userId: string, identityId: string): string => `gs:rebind_idx:${userId}:${identityId}`
+  const pwSliceFailKey = (sliceId: string): string => `gs:rl:pw_slice:${sliceId}`
+  const pwIpFailKey = (ip: string): string => `gs:rl:pw_ip:${ip}`
+
+  function normalizeTarget(
+    provider: ActiveAuthProvider,
+    rawIdentifier: unknown,
+  ): { normalized: string; identifierHash: string; maskedTarget: string } {
+    const raw = typeof rawIdentifier === 'string' ? rawIdentifier : ''
+    if (provider === 'phone') {
+      const normalized = normalizePhone(raw)
+      if (!normalized) throw new DataError('请输入正确的 11 位手机号', 'invalid_input', 'phone')
+      return {
+        normalized,
+        identifierHash: blindIdentifierHash(config.authPepper, 'phone', normalized),
+        maskedTarget: maskPhone(normalized),
+      }
+    }
+    const normalized = normalizeEmail(raw)
+    if (!normalized) throw new DataError('请输入正确的邮箱地址', 'invalid_input', 'email')
+    return {
+      normalized,
+      identifierHash: blindIdentifierHash(config.authPepper, 'email', normalized),
+      maskedTarget: maskEmail(normalized),
+    }
+  }
+
+  async function settleOverdueDeletions(queryable: Pool | PoolClient = pool): Promise<void> {
+    const nowIso = iso()
+    const overdue = await queryable.query<{ id: string }>(
+      `SELECT id FROM users
+       WHERE status = 'pending_deletion'
+         AND deletion_scheduled_at IS NOT NULL
+         AND deletion_scheduled_at <= $1::timestamptz`,
+      [nowIso],
+    )
+    if (overdue.rows.length === 0) return
+
+    for (const row of overdue.rows) {
+      const deleted = await queryable.query<{ id: string }>(
+        `DELETE FROM users
+         WHERE id = $1
+           AND status = 'pending_deletion'
+           AND deletion_scheduled_at IS NOT NULL
+           AND deletion_scheduled_at <= $2::timestamptz
+         RETURNING id`,
+        [row.id, nowIso],
+      )
+      if (deleted.rows.length > 0) {
+        await revokeUserSessions(redis, row.id)
+        await revokePasswordLoginTickets(row.id)
+      }
+    }
+  }
+
+  async function getUserAndIdentities(
+    userId: string,
+    queryable: Pool | PoolClient = pool,
+    forUpdate = false,
+  ): Promise<{ user: UserRow; identities: IdentityRow[] } | null> {
+    if (!UUID_PATTERN.test(userId)) return null
+    const lock = forUpdate ? ' FOR UPDATE' : ''
+    const uRes = await queryable.query<UserRow>(
+      `SELECT * FROM users WHERE id = $1 AND is_demo = false${lock}`,
+      [userId],
+    )
+    const user = uRes.rows[0]
+    if (!user) return null
+    const iRes = await queryable.query<IdentityRow>(
+      `SELECT * FROM user_auth_identities WHERE user_id = $1 ORDER BY created_at ASC, id ASC`,
+      [userId],
+    )
+    return { user, identities: iRes.rows }
+  }
+
+  async function findUserByIdentity(
+    provider: ActiveAuthProvider,
+    identifierHash: string,
+    queryable: Pool | PoolClient = pool,
+  ): Promise<{ user: UserRow; identities: IdentityRow[] } | null> {
+    const res = await queryable.query<{ user_id: string }>(
+      `SELECT i.user_id
+       FROM user_auth_identities i
+       JOIN users u ON u.id = i.user_id
+       WHERE i.provider = $1 AND i.identifier_hash = $2 AND u.is_registered = true AND u.is_demo = false`,
+      [provider, identifierHash],
+    )
+    const ownerId = res.rows[0]?.user_id
+    if (!ownerId) return null
+    return getUserAndIdentities(ownerId, queryable)
+  }
+
+  async function allocateRandomSliceId(client: PoolClient): Promise<string> {
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const candidate = generateRandomSliceId(() => false)
+      const exists = await client.query<{ id: string }>('SELECT id FROM users WHERE slice_id = $1', [candidate])
+      if (exists.rows.length === 0) return candidate
+    }
+    throw new DataError('引力号分配繁忙，请稍后重试', 'internal')
+  }
+
+  async function revokePasswordLoginTickets(userId: string): Promise<void> {
+    const oldTicketHash = await redis.get(pwTicketUserIdxKey(userId))
+    const otpKeys = await redis.smembers(pwOtpIdxKey(userId))
+    const tx = redis.multi().del(pwTicketUserIdxKey(userId)).del(pwOtpIdxKey(userId))
+    if (oldTicketHash) tx.del(pwTicketKey(oldTicketHash))
+    for (const k of otpKeys) {
+      if (k.startsWith('gs:otp:')) tx.del(k)
+    }
+    await tx.exec()
+  }
+
+  async function revokeRebindTicketsForIdentity(userId: string, identityId: string): Promise<void> {
+    const idxKey = rebindTicketIdxKey(userId, identityId)
+    const oldHash = await redis.get(idxKey)
+    const tx = redis.multi().del(idxKey)
+    if (oldHash) tx.del(rebindTicketKey(oldHash))
+    await tx.exec()
+  }
+
+  async function requireActivePasswordTicket(rawTicket: unknown): Promise<{
+    ticketHash: string
+    user: UserRow
+    identities: IdentityRow[]
+  }> {
+    if (typeof rawTicket !== 'string' || !rawTicket) {
+      throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+    }
+    const ticketHash = sha256HexNode(rawTicket)
+    const raw = await redis.get(pwTicketKey(ticketHash))
+    if (!raw) throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+
+    let parsed: PasswordLoginTicketData
+    try {
+      parsed = JSON.parse(raw) as PasswordLoginTicketData
+    } catch {
+      await redis.del(pwTicketKey(ticketHash))
+      throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+    }
+
+    if (now() >= parsed.expiresAtMs) {
+      await redis.del(pwTicketKey(ticketHash))
+      throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+    }
+
+    const found = await getUserAndIdentities(parsed.userId)
+    if (
+      !found ||
+      !found.user.is_registered ||
+      !found.user.password_hash ||
+      found.user.is_demo
+    ) {
+      await redis.del(pwTicketKey(ticketHash))
+      throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+    }
+    return { ticketHash, ...found }
+  }
+
+  function validateCodeFormat(rawCode: unknown): string {
+    const trimmed = typeof rawCode === 'string' ? rawCode.trim() : ''
+    if (!/^\d{6}$/.test(trimmed)) {
+      throw new DataError('请输入 6 位数字验证码', 'invalid_input', 'code')
+    }
+    return trimmed
+  }
+
+  async function verifyAndConsumeOtp(
+    provider: ActiveAuthProvider,
+    identifierHash: string,
+    purpose: AuthCodePurpose,
+    rawCode: unknown,
+    expectedVisitorId = '',
+  ): Promise<void> {
+    const trimmed = validateCodeFormat(rawCode)
+    const key = otpKey(provider, identifierHash, purpose)
+    const targetKey = identityTargetKey(provider, identifierHash)
+    const expectedHash = otpDigestHash(config.otpPepper, purpose, provider, identifierHash, trimmed)
+    const status = await redis.gsVerifyConsumeOtp(
+      key,
+      otpCoolUnconsumedKey(targetKey),
+      String(now()),
+      String(AUTH_CODE_MAX_ATTEMPTS),
+      expectedHash,
+      expectedVisitorId,
+    )
+    if (status === 'OK') return
+    if (status === 'EXPIRED') {
+      throw new DataError('验证码已过期，请重新获取', 'invalid_input', 'code')
+    }
+    if (status === 'LOCKED') {
+      throw new DataError('验证码错误次数过多，请重新获取', 'invalid_input', 'code')
+    }
+    throw new DataError('验证码错误，请核对后重试', 'invalid_input', 'code')
+  }
+
+  async function dispatchOtp(payload: {
+    purpose: AuthCodePurpose
+    provider: ActiveAuthProvider
+    target: string
+    maskedTarget: string
+    code: string
+    expiresAt: string
+  }): Promise<void> {
+    if (payload.provider === 'phone') {
+      if (otpObserver) {
+        await otpObserver(payload)
+        return
+      }
+      throw new DataError('短信验证码通道将在后续版本开通，请先使用邮箱登录', 'not_implemented')
+    }
+    if (otpObserver) {
+      await otpObserver(payload)
+      if (!mailer) return
+    }
+    if (mailer) {
+      await mailer.sendOtpEmail(payload.target, payload.code, payload.purpose)
+      return
+    }
+    throw new DataError('邮件投递服务暂不可用，请稍后重试', 'unavailable')
+  }
+
+  async function mergeGuestTx(
+    client: PoolClient,
+    guestId: string,
+    targetId: string,
+  ): Promise<string | null> {
+    if (!UUID_PATTERN.test(guestId) || guestId === targetId) return null
+    const orderedIds = guestId < targetId ? [guestId, targetId] : [targetId, guestId]
+    const locked = await client.query<UserRow>(
+      `SELECT * FROM users WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR UPDATE`,
+      [orderedIds],
+    )
+    const guestRow = locked.rows.find((r) => r.id === guestId)
+    const targetRow = locked.rows.find((r) => r.id === targetId)
+    if (!guestRow || !targetRow || guestRow.is_demo || guestRow.is_registered) return null
+
+    const nextAgeConfirmedAt = targetRow.age_confirmed_at ?? guestRow.age_confirmed_at
+    const nextAvatarUrl = targetRow.avatar_url ?? guestRow.avatar_url
+    const nextBio = targetRow.bio || guestRow.bio
+    await client.query(
+      `UPDATE users
+       SET age_confirmed_at = COALESCE($2::timestamptz, age_confirmed_at),
+           avatar_url = COALESCE($3, avatar_url),
+           bio = $4,
+           updated_at = $5::timestamptz
+       WHERE id = $1`,
+      [targetId, toIso(nextAgeConfirmedAt), nextAvatarUrl, nextBio, iso()],
+    )
+    await client.query(`DELETE FROM users WHERE id = $1 AND is_registered = false`, [guestId])
+    return guestId
+  }
+
+  async function loginExistingAccountTx(
+    ownerId: string,
+    options: { ageConfirmed?: boolean; guestVisitorId?: string | null; mergeGuestData?: boolean },
+  ): Promise<AuthenticateResult> {
+    const nowIso = iso()
+    let migratedGuestId: string | null = null
+    let restoredFromDeletion = false
+
+    const result = await withTransaction(pool, async (client) => {
+      const found = await getUserAndIdentities(ownerId, client, true)
+      if (!found || !found.user.is_registered) {
+        throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+      }
+      const user = found.user
+      if (user.status === 'pending_deletion') {
+        restoredFromDeletion = true
+        await client.query(
+          `UPDATE users
+           SET status = 'active',
+               deletion_requested_at = NULL,
+               deletion_scheduled_at = NULL,
+               updated_at = $2::timestamptz
+           WHERE id = $1`,
+          [user.id, nowIso],
+        )
+      }
+      if (options.ageConfirmed === true && !user.age_confirmed_at) {
+        await client.query(
+          `UPDATE users SET age_confirmed_at = $2::timestamptz, updated_at = $2::timestamptz WHERE id = $1`,
+          [user.id, nowIso],
+        )
+      }
+      const guestId = typeof options.guestVisitorId === 'string' && options.guestVisitorId ? options.guestVisitorId : null
+      if (guestId && guestId !== user.id && options.mergeGuestData !== false) {
+        migratedGuestId = await mergeGuestTx(client, guestId, user.id)
+      }
+      const refreshed = (await getUserAndIdentities(user.id, client))!
+      return {
+        account: toAccountView(refreshed.user, refreshed.identities, now()),
+        isNewAccount: false,
+        restoredFromDeletion,
+        migratedFromVisitorId: migratedGuestId,
+      }
+    })
+
+    if (migratedGuestId) {
+      await revokeUserSessions(redis, migratedGuestId)
+    }
+    return result
+  }
+
+  return {
+    async ensureVisitor(
+      input: EnsureVisitorInput = {},
+      authenticatedVisitorId: string | null = null,
+    ): Promise<{ visitor: Visitor; isRegistered: boolean }> {
+      await settleOverdueDeletions()
+      if (input.id !== undefined && (typeof input.id !== 'string' || !UUID_PATTERN.test(input.id))) {
+        throw new DataError('访客 ID 格式无效', 'invalid_input')
+      }
+
+      if (input.id) {
+        const existing = await getUserAndIdentities(input.id)
+        if (existing) {
+          if (!authenticatedVisitorId || authenticatedVisitorId !== existing.user.id) {
+            throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+          }
+          if (input.ageConfirmedAt && !existing.user.age_confirmed_at) {
+            const parsedMs = Date.parse(input.ageConfirmedAt)
+            if (!Number.isNaN(parsedMs)) {
+              const confirmedIso = new Date(parsedMs).toISOString()
+              await pool.query(
+                `UPDATE users SET age_confirmed_at = $2::timestamptz, updated_at = $3::timestamptz WHERE id = $1`,
+                [existing.user.id, confirmedIso, iso()],
+              )
+              existing.user.age_confirmed_at = confirmedIso
+            }
+          }
+          return { visitor: toVisitorView(existing.user), isRegistered: existing.user.is_registered }
+        }
+      }
+
+      const id = input.id ?? crypto.randomUUID()
+      const given = typeof input.name === 'string' ? input.name.trim() : ''
+      const name = given ? checkVisitorName(given) : pickRandomName()
+      const avatarSeed =
+        typeof input.avatarSeed === 'string' && AVATAR_SEED_SAFE.test(input.avatarSeed)
+          ? input.avatarSeed
+          : newAvatarSeed()
+      let ageConfirmedAt: string | null = null
+      if (typeof input.ageConfirmedAt === 'string' && input.ageConfirmedAt.trim() !== '') {
+        const ms = Date.parse(input.ageConfirmedAt)
+        if (Number.isNaN(ms)) throw new DataError('年龄确认时间无效', 'invalid_input')
+        ageConfirmedAt = new Date(ms).toISOString()
+      }
+      const createdIso = iso()
+
+      const inserted = await pool.query<UserRow>(
+        `INSERT INTO users (
+           id, is_registered, status, slice_id, name, avatar_seed, avatar_url, bio,
+           age_confirmed_at, is_demo, created_at, updated_at
+         ) VALUES ($1, false, 'guest', NULL, $2, $3, NULL, '', $4::timestamptz, false, $5::timestamptz, $5::timestamptz)
+         ON CONFLICT (id) DO NOTHING
+         RETURNING *`,
+        [id, name, avatarSeed, ageConfirmedAt, createdIso],
+      )
+      if (inserted.rows[0]) {
+        return { visitor: toVisitorView(inserted.rows[0]), isRegistered: false }
+      }
+      const raceFound = await getUserAndIdentities(id)
+      if (!raceFound) throw new DataError('创建访客失败，请稍后重试', 'internal')
+      if (!authenticatedVisitorId || authenticatedVisitorId !== raceFound.user.id) {
+        throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+      }
+      return { visitor: toVisitorView(raceFound.user), isRegistered: raceFound.user.is_registered }
+    },
+
+    async getVisitor(visitorId: string): Promise<Visitor | null> {
+      await settleOverdueDeletions()
+      const found = await getUserAndIdentities(visitorId)
+      return found ? toVisitorView(found.user) : null
+    },
+
+    async updateVisitorName(visitorId: string, rawName: string): Promise<Visitor> {
+      await settleOverdueDeletions()
+      const nowMs = now()
+      const nowIso = new Date(nowMs).toISOString()
+      const nextName = checkVisitorName(rawName)
+
+      return withTransaction(pool, async (client) => {
+        const found = await getUserAndIdentities(visitorId, client, true)
+        if (!found) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+        const user = found.user
+        if (user.status === 'pending_deletion') {
+          throw new DataError('账号正在注销冷静期，撤销注销后才能修改资料', 'forbidden')
+        }
+        const changedAt = parseNicknameChangedAt(user.nickname_changed_at)
+        if (nextName !== user.name) {
+          if (user.is_registered) {
+            const quota = computeNicknameQuota(true, changedAt, nowMs)
+            if (quota.remaining <= 0) {
+              throw new DataError('昵称 30 天内最多修改 2 次，请稍后再试', 'rate_limited', 'name')
+            }
+            changedAt.push(nowIso)
+          }
+          const updated = await client.query<UserRow>(
+            `UPDATE users
+             SET name = $2, nickname_changed_at = $3::jsonb, updated_at = $4::timestamptz
+             WHERE id = $1
+             RETURNING *`,
+            [user.id, nextName, JSON.stringify(changedAt), nowIso],
+          )
+          return toVisitorView(updated.rows[0]!)
+        }
+        return toVisitorView(user)
+      })
+    },
+
+    async getAccount(visitorId: string): Promise<AccountView | null> {
+      await settleOverdueDeletions()
+      const found = await getUserAndIdentities(visitorId)
+      if (!found) return null
+      return toAccountView(found.user, found.identities, now())
+    },
+
+    async sendAuthCode(input: SendAuthCodeInput, authenticatedVisitorId: string | null): Promise<SendAuthCodeResult> {
+      await settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const purpose = input.purpose
+      if (typeof purpose !== 'string' || !(AUTH_CODE_PURPOSES as readonly string[]).includes(purpose)) {
+        throw new DataError('验证码用途无效', 'invalid_input')
+      }
+      const provider = requireActiveProvider(input.provider)
+
+      let identifierHash: string
+      let maskedTarget: string
+      let plainDeliveryTarget: string
+      let challengeVisitorId = ''
+
+      if (purpose === 'password_login') {
+        const ticket = await requireActivePasswordTicket(input.loginTicket)
+        const bound =
+          typeof input.identityId === 'string' && input.identityId
+            ? ticket.identities.find((item) => item.id === input.identityId)
+            : undefined
+        if (!bound) {
+          throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+        }
+        if (bound.provider !== provider) {
+          throw new DataError('未找到对应的绑定方式', 'not_found')
+        }
+        if (!isActiveAuthProvider(bound.provider)) {
+          throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+        }
+        identifierHash = bound.identifier_hash
+        maskedTarget = bound.masked_identifier
+        plainDeliveryTarget = decryptText(config.encKeyHex, bound.identifier_enc)
+        challengeVisitorId = ticket.user.id
+      } else if (
+        purpose === 'rebind_verify_old' ||
+        purpose === 'unbind' ||
+        purpose === 'delete_account' ||
+        purpose === 'set_password'
+      ) {
+        if (!authenticatedVisitorId || !input.visitorId || input.visitorId !== authenticatedVisitorId) {
+          throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+        }
+        const found = await getUserAndIdentities(authenticatedVisitorId)
+        if (!found) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+        const { user, identities } = found
+        if (!user.is_registered) {
+          if (purpose === 'delete_account') {
+            throw new DataError('当前为游客身份，无需注销正式账号', 'invalid_input')
+          }
+          throw new DataError('请先升级为正式账号', 'forbidden')
+        }
+        if (purpose === 'delete_account' && user.status === 'pending_deletion') {
+          throw new DataError('账号已处于注销冷静期', 'conflict')
+        }
+        if (user.status === 'pending_deletion' && purpose !== 'delete_account') {
+          throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+        }
+        let bound: IdentityRow | undefined
+        if (typeof input.identityId === 'string' && input.identityId) {
+          bound = identities.find((item) => item.id === input.identityId)
+          if (bound && bound.provider !== provider) {
+            throw new DataError('未找到对应的绑定方式', 'not_found')
+          }
+        } else if (typeof input.identifier === 'string' && input.identifier) {
+          const parsed = normalizeTarget(provider, input.identifier)
+          bound = identities.find((item) => item.provider === provider && item.identifier_hash === parsed.identifierHash)
+        }
+        if (!bound) {
+          throw new DataError('未找到对应的绑定方式', 'not_found')
+        }
+        if (!isActiveAuthProvider(bound.provider)) {
+          throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+        }
+        if (purpose === 'unbind' && identities.length <= 1) {
+          throw new DataError('至少保留一种登录方式，无法解绑', 'conflict')
+        }
+        identifierHash = bound.identifier_hash
+        maskedTarget = bound.masked_identifier
+        plainDeliveryTarget = decryptText(config.encKeyHex, bound.identifier_enc)
+        challengeVisitorId = user.id
+      } else {
+        let senderUser: { user: UserRow; identities: IdentityRow[] } | null = null
+        if (purpose === 'upgrade' || purpose === 'bind' || purpose === 'rebind_bind_new') {
+          if (!authenticatedVisitorId || !input.visitorId || input.visitorId !== authenticatedVisitorId) {
+            throw new DataError('请先登录后再操作', 'unauthorized')
+          }
+          senderUser = await getUserAndIdentities(authenticatedVisitorId)
+          if (!senderUser) {
+            throw new DataError('请先登录后再操作', 'unauthorized')
+          }
+          challengeVisitorId = senderUser.user.id
+        }
+
+        const parsed = normalizeTarget(provider, input.identifier)
+        plainDeliveryTarget = parsed.normalized
+        identifierHash = parsed.identifierHash
+        maskedTarget = parsed.maskedTarget
+        const existingOwner = await findUserByIdentity(provider, identifierHash)
+
+        if (purpose === 'upgrade') {
+          if (senderUser!.user.is_registered) {
+            throw new DataError('当前已是正式账号', 'conflict')
+          }
+          if (existingOwner) {
+            throw new DataError(
+              provider === 'phone'
+                ? '该手机号已绑定其他账号，可直接登录并合并本机数据'
+                : '该邮箱已绑定其他账号，可直接登录并合并本机数据',
+              'conflict',
+              provider,
+            )
+          }
+        } else if (purpose === 'bind') {
+          if (!senderUser!.user.is_registered) {
+            throw new DataError('请先升级为正式账号', 'forbidden')
+          }
+          if (senderUser!.user.status === 'pending_deletion') {
+            throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+          }
+          if (senderUser!.identities.some((item) => item.provider === provider)) {
+            throw new DataError('已绑定该类型登录方式，请使用换绑', 'conflict')
+          }
+          if (existingOwner) {
+            throw new DataError(
+              provider === 'phone' ? '该手机号已被其他账号绑定' : '该邮箱已被其他账号绑定',
+              'conflict',
+              provider,
+            )
+          }
+        } else if (purpose === 'rebind_bind_new') {
+          if (!senderUser!.user.is_registered) {
+            throw new DataError('请先升级为正式账号', 'forbidden')
+          }
+          if (senderUser!.user.status === 'pending_deletion') {
+            throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+          }
+          if (existingOwner && existingOwner.user.id === senderUser!.user.id) {
+            throw new DataError(
+              provider === 'phone' ? '新号码不能与当前绑定相同' : '新邮箱不能与当前绑定相同',
+              'conflict',
+              provider,
+            )
+          }
+          if (existingOwner) {
+            throw new DataError(
+              provider === 'phone' ? '该手机号已被其他账号绑定' : '该邮箱已被其他账号绑定',
+              'conflict',
+              provider,
+            )
+          }
+        }
+      }
+
+      if (provider === 'phone' && !otpObserver) {
+        throw new DataError('短信验证码通道将在后续版本开通，请先使用邮箱登录', 'not_implemented')
+      }
+
+      const nowMs = now()
+      const expiresAtMs = nowMs + AUTH_CODE_TTL_MS
+      const expiresAt = new Date(expiresAtMs).toISOString()
+      const code = generateSixDigitCode()
+      const codeHash = otpDigestHash(config.otpPepper, purpose, provider, identifierHash, code)
+      const targetKey = identityTargetKey(provider, identifierHash)
+      const challengeRedisKey = otpKey(provider, identifierHash, purpose)
+
+      const status = await redis.gsIssueOtp(
+        otpCoolUnconsumedKey(targetKey),
+        otpCoolPurposeKey(provider, identifierHash, purpose),
+        otpHourlyKey(targetKey),
+        challengeRedisKey,
+        pwOtpIdxKey(challengeVisitorId || '_'),
+        String(nowMs),
+        String(AUTH_CODE_COOLDOWN_SECONDS * 1000),
+        String(60 * 60 * 1000),
+        String(AUTH_CODE_HOURLY_LIMIT),
+        String(AUTH_CODE_TTL_MS),
+        String(expiresAtMs),
+        codeHash,
+        challengeVisitorId,
+        `${nowMs}:${generateOpaqueToken()}`,
+        purpose === 'password_login' ? '1' : '0',
+        challengeRedisKey,
+      )
+
+      if (status === 'RATE_LIMITED') {
+        throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
+      }
+
+      await dispatchOtp({
+        purpose,
+        provider,
+        target: plainDeliveryTarget,
+        maskedTarget,
+        code,
+        expiresAt,
+      })
+
+      return {
+        maskedTarget,
+        expiresAt,
+        cooldownSeconds: AUTH_CODE_COOLDOWN_SECONDS,
+      }
+    },
+
+    async authenticateWithCode(input: AuthenticateWithCodeInput): Promise<AuthenticateResult> {
+      await settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      if (input.adminReservedSliceId !== undefined && input.adminReservedSliceId !== null && input.adminReservedSliceId !== '') {
+        throw new DataError('无管理员权限', 'forbidden', 'sliceId')
+      }
+      const provider = requireActiveProvider(input.provider)
+      const { normalized, identifierHash, maskedTarget } = normalizeTarget(provider, input.identifier)
+      validateCodeFormat(input.code)
+
+      const existingOwner = await findUserByIdentity(provider, identifierHash)
+      if (existingOwner) {
+        await verifyAndConsumeOtp(provider, identifierHash, 'login_or_register', input.code)
+        return loginExistingAccountTx(existingOwner.user.id, {
+          ageConfirmed: input.ageConfirmed,
+          guestVisitorId: input.guestVisitorId,
+          mergeGuestData: input.mergeGuestData,
+        })
+      }
+
+      const guestId = typeof input.guestVisitorId === 'string' && input.guestVisitorId ? input.guestVisitorId : null
+      const guestCandidate = guestId && input.mergeGuestData !== false ? await getUserAndIdentities(guestId) : null
+      const upgradableGuest =
+        guestCandidate && !guestCandidate.user.is_demo && !guestCandidate.user.is_registered ? guestCandidate.user : null
+
+      const isAdult = input.ageConfirmed === true || Boolean(upgradableGuest?.age_confirmed_at)
+      if (!isAdult) {
+        throw new DataError('请先确认年满 18 岁', 'invalid_input')
+      }
+
+      await verifyAndConsumeOtp(provider, identifierHash, 'login_or_register', input.code)
+
+      const nowIso = iso()
+      const encrypted = encryptText(config.encKeyHex, normalized)
+
+      return withTransaction(pool, async (client) => {
+        // 并发兜底：事务内复核是否刚被并发请求注册
+        const raceOwner = await findUserByIdentity(provider, identifierHash, client)
+        if (raceOwner) {
+          throw new DataError(
+            provider === 'phone' ? '该手机号已被其他账号绑定' : '该邮箱已被其他账号绑定',
+            'conflict',
+            provider,
+          )
+        }
+
+        const allocatedSliceId = await allocateRandomSliceId(client)
+        let targetUserId: string
+        let migratedFromVisitorId: string | null = null
+
+        if (upgradableGuest) {
+          const lockedGuest = await getUserAndIdentities(upgradableGuest.id, client, true)
+          if (lockedGuest && !lockedGuest.user.is_registered) {
+            targetUserId = lockedGuest.user.id
+            migratedFromVisitorId = lockedGuest.user.id
+            await client.query(
+              `UPDATE users
+               SET is_registered = true,
+                   status = 'active',
+                   slice_id = $2,
+                   age_confirmed_at = COALESCE(age_confirmed_at, $3::timestamptz),
+                   deletion_requested_at = NULL,
+                   deletion_scheduled_at = NULL,
+                   updated_at = $3::timestamptz
+               WHERE id = $1`,
+              [targetUserId, allocatedSliceId, nowIso],
+            )
+          } else {
+            targetUserId = crypto.randomUUID()
+            await client.query(
+              `INSERT INTO users (
+                 id, is_registered, status, slice_id, name, avatar_seed, avatar_url, bio,
+                 age_confirmed_at, is_demo, created_at, updated_at
+               ) VALUES ($1, true, 'active', $2, $3, $4, NULL, '', $5::timestamptz, false, $5::timestamptz, $5::timestamptz)`,
+              [targetUserId, allocatedSliceId, pickRandomName(), newAvatarSeed(), nowIso],
+            )
+          }
+        } else {
+          targetUserId = crypto.randomUUID()
+          await client.query(
+            `INSERT INTO users (
+               id, is_registered, status, slice_id, name, avatar_seed, avatar_url, bio,
+               age_confirmed_at, is_demo, created_at, updated_at
+             ) VALUES ($1, true, 'active', $2, $3, $4, NULL, '', $5::timestamptz, false, $5::timestamptz, $5::timestamptz)`,
+            [targetUserId, allocatedSliceId, pickRandomName(), newAvatarSeed(), nowIso],
+          )
+        }
+
+        await client.query(
+          `INSERT INTO user_auth_identities (
+             id, user_id, provider, identifier_hash, masked_identifier, identifier_enc, verified_at, created_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $7::timestamptz)`,
+          [crypto.randomUUID(), targetUserId, provider, identifierHash, maskedTarget, encrypted, nowIso],
+        )
+
+        const created = (await getUserAndIdentities(targetUserId, client))!
+        return {
+          account: toAccountView(created.user, created.identities, now()),
+          isNewAccount: true,
+          restoredFromDeletion: false,
+          migratedFromVisitorId,
+        }
+      })
+    },
+
+    async upgradeGuestAccount(visitorId: string, input: UpgradeGuestInput): Promise<AccountView> {
+      await settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      if (input.adminReservedSliceId !== undefined && input.adminReservedSliceId !== null && input.adminReservedSliceId !== '') {
+        throw new DataError('无管理员权限', 'forbidden', 'sliceId')
+      }
+      const existing = await getUserAndIdentities(visitorId)
+      if (!existing) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+      if (existing.user.is_registered) throw new DataError('当前已是正式账号', 'conflict')
+      if (!existing.user.age_confirmed_at) throw new DataError('请先确认年满 18 岁', 'forbidden')
+
+      const provider = requireActiveProvider(input.provider)
+      const { normalized, identifierHash, maskedTarget } = normalizeTarget(provider, input.identifier)
+      if (await findUserByIdentity(provider, identifierHash)) {
+        throw new DataError(
+          provider === 'phone'
+            ? '该手机号已绑定其他账号，可直接登录并合并本机数据'
+            : '该邮箱已绑定其他账号，可直接登录并合并本机数据',
+          'conflict',
+          provider,
+        )
+      }
+      const nextNickname = input.nickname !== undefined ? normalizeNicknameField(input.nickname) : undefined
+      validateCodeFormat(input.code)
+      await verifyAndConsumeOtp(provider, identifierHash, 'upgrade', input.code, visitorId)
+
+      const nowIso = iso()
+      const encrypted = encryptText(config.encKeyHex, normalized)
+      return withTransaction(pool, async (client) => {
+        const locked = await getUserAndIdentities(visitorId, client, true)
+        if (!locked) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+        if (locked.user.is_registered) throw new DataError('当前已是正式账号', 'conflict')
+        if (await findUserByIdentity(provider, identifierHash, client)) {
+          throw new DataError(
+            provider === 'phone'
+              ? '该手机号已绑定其他账号，可直接登录并合并本机数据'
+              : '该邮箱已绑定其他账号，可直接登录并合并本机数据',
+            'conflict',
+            provider,
+          )
+        }
+        const allocatedSliceId = await allocateRandomSliceId(client)
+        await client.query(
+          `UPDATE users
+           SET is_registered = true,
+               status = 'active',
+               slice_id = $2,
+               name = COALESCE($3, name),
+               deletion_requested_at = NULL,
+               deletion_scheduled_at = NULL,
+               updated_at = $4::timestamptz
+           WHERE id = $1`,
+          [visitorId, allocatedSliceId, nextNickname ?? null, nowIso],
+        )
+        await client.query(
+          `INSERT INTO user_auth_identities (
+             id, user_id, provider, identifier_hash, masked_identifier, identifier_enc, verified_at, created_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $7::timestamptz)`,
+          [crypto.randomUUID(), visitorId, provider, identifierHash, maskedTarget, encrypted, nowIso],
+        )
+        const updated = (await getUserAndIdentities(visitorId, client))!
+        return toAccountView(updated.user, updated.identities, now())
+      })
+    },
+
+    async bindIdentity(visitorId: string, input: BindIdentityInput): Promise<AccountView> {
+      await settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const current = await getUserAndIdentities(visitorId)
+      if (!current) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+      if (!current.user.is_registered) throw new DataError('请先升级为正式账号', 'forbidden')
+      if (current.user.status === 'pending_deletion') throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+
+      const provider = requireActiveProvider(input.provider)
+      const { normalized, identifierHash, maskedTarget } = normalizeTarget(provider, input.identifier)
+      if (current.identities.some((item) => item.provider === provider)) {
+        throw new DataError('已绑定该类型登录方式，请使用换绑', 'conflict')
+      }
+      if (await findUserByIdentity(provider, identifierHash)) {
+        throw new DataError(
+          provider === 'phone' ? '该手机号已被其他账号绑定' : '该邮箱已被其他账号绑定',
+          'conflict',
+          provider,
+        )
+      }
+      validateCodeFormat(input.code)
+      await verifyAndConsumeOtp(provider, identifierHash, 'bind', input.code, visitorId)
+
+      const nowIso = iso()
+      const encrypted = encryptText(config.encKeyHex, normalized)
+      return withTransaction(pool, async (client) => {
+        const locked = await getUserAndIdentities(visitorId, client, true)
+        if (!locked || !locked.user.is_registered) throw new DataError('请先升级为正式账号', 'forbidden')
+        if (locked.identities.some((item) => item.provider === provider)) {
+          throw new DataError('已绑定该类型登录方式，请使用换绑', 'conflict')
+        }
+        if (await findUserByIdentity(provider, identifierHash, client)) {
+          throw new DataError(
+            provider === 'phone' ? '该手机号已被其他账号绑定' : '该邮箱已被其他账号绑定',
+            'conflict',
+            provider,
+          )
+        }
+        await client.query(
+          `INSERT INTO user_auth_identities (
+             id, user_id, provider, identifier_hash, masked_identifier, identifier_enc, verified_at, created_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $7::timestamptz)`,
+          [crypto.randomUUID(), visitorId, provider, identifierHash, maskedTarget, encrypted, nowIso],
+        )
+        const updated = (await getUserAndIdentities(visitorId, client))!
+        return toAccountView(updated.user, updated.identities, now())
+      })
+    },
+
+    async verifyOldIdentityForRebind(visitorId: string, input: VerifyOldIdentityInput): Promise<VerifyOldIdentityResult> {
+      await settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const current = await getUserAndIdentities(visitorId)
+      if (!current) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+      if (!current.user.is_registered) throw new DataError('请先升级为正式账号', 'forbidden')
+      if (current.user.status === 'pending_deletion') throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+
+      const bound = current.identities.find((item) => item.id === input.identityId)
+      if (!bound) throw new DataError('未找到对应的绑定方式', 'not_found')
+      if (!isActiveAuthProvider(bound.provider)) {
+        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      }
+      validateCodeFormat(input.code)
+      await verifyAndConsumeOtp(bound.provider, bound.identifier_hash, 'rebind_verify_old', input.code, visitorId)
+
+      await revokeRebindTicketsForIdentity(visitorId, bound.id)
+      const rebindTicket = generateOpaqueToken()
+      const ticketHash = sha256HexNode(rebindTicket)
+      const expiresAtMs = now() + REBIND_TICKET_TTL_MS
+      const record: RebindTicketData = {
+        userId: visitorId,
+        identityId: bound.id,
+        provider: bound.provider,
+        expiresAtMs,
+      }
+      await redis
+        .multi()
+        .set(rebindTicketKey(ticketHash), JSON.stringify(record), 'PX', REBIND_TICKET_TTL_MS)
+        .set(rebindTicketIdxKey(visitorId, bound.id), ticketHash, 'PX', REBIND_TICKET_TTL_MS)
+        .exec()
+      return {
+        rebindTicket,
+        expiresAt: new Date(expiresAtMs).toISOString(),
+      }
+    },
+
+    async rebindIdentity(visitorId: string, input: RebindIdentityInput): Promise<AccountView> {
+      await settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const current = await getUserAndIdentities(visitorId)
+      if (!current) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+      if (!current.user.is_registered) throw new DataError('请先升级为正式账号', 'forbidden')
+      if (current.user.status === 'pending_deletion') throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+
+      const bound = current.identities.find((item) => item.id === input.identityId)
+      if (!bound) throw new DataError('未找到对应的绑定方式', 'not_found')
+      if (!isActiveAuthProvider(bound.provider)) {
+        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      }
+
+      const rawTicket = typeof input.rebindTicket === 'string' ? input.rebindTicket : ''
+      const ticketHash = rawTicket ? sha256HexNode(rawTicket) : ''
+      const ticketRaw = ticketHash ? await redis.get(rebindTicketKey(ticketHash)) : null
+      let ticketData: RebindTicketData | null = null
+      if (ticketRaw) {
+        try {
+          ticketData = JSON.parse(ticketRaw) as RebindTicketData
+        } catch {
+          ticketData = null
+        }
+      }
+      if (
+        !ticketData ||
+        ticketData.userId !== visitorId ||
+        ticketData.identityId !== bound.id ||
+        now() >= ticketData.expiresAtMs
+      ) {
+        if (ticketHash && ticketData && now() >= ticketData.expiresAtMs) {
+          await redis.del(rebindTicketKey(ticketHash))
+        }
+        throw new DataError('换绑验证已过期，请重新验证原账号', 'unauthorized')
+      }
+
+      const activeProvider: ActiveAuthProvider = bound.provider
+      const { normalized, identifierHash: newHash, maskedTarget: newMasked } = normalizeTarget(
+        activeProvider,
+        input.newIdentifier,
+      )
+      if (newHash === bound.identifier_hash) {
+        throw new DataError(
+          activeProvider === 'phone' ? '新号码不能与当前绑定相同' : '新邮箱不能与当前绑定相同',
+          'conflict',
+          activeProvider,
+        )
+      }
+      if (await findUserByIdentity(activeProvider, newHash)) {
+        throw new DataError(
+          activeProvider === 'phone' ? '该手机号已被其他账号绑定' : '该邮箱已被其他账号绑定',
+          'conflict',
+          activeProvider,
+        )
+      }
+      validateCodeFormat(input.code)
+      await verifyAndConsumeOtp(activeProvider, newHash, 'rebind_bind_new', input.code, visitorId)
+
+      const nowIso = iso()
+      const encrypted = encryptText(config.encKeyHex, normalized)
+      const result = await withTransaction(pool, async (client) => {
+        const locked = await getUserAndIdentities(visitorId, client, true)
+        if (!locked) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+        if (await findUserByIdentity(activeProvider, newHash, client)) {
+          throw new DataError(
+            activeProvider === 'phone' ? '该手机号已被其他账号绑定' : '该邮箱已被其他账号绑定',
+            'conflict',
+            activeProvider,
+          )
+        }
+        await client.query(
+          `UPDATE user_auth_identities
+           SET identifier_hash = $2, masked_identifier = $3, identifier_enc = $4, verified_at = $5::timestamptz
+           WHERE id = $1 AND user_id = $6`,
+          [bound.id, newHash, newMasked, encrypted, nowIso, visitorId],
+        )
+        const updated = (await getUserAndIdentities(visitorId, client))!
+        return toAccountView(updated.user, updated.identities, now())
+      })
+      await revokeRebindTicketsForIdentity(visitorId, bound.id)
+      return result
+    },
+
+    async unbindIdentity(visitorId: string, input: UnbindIdentityInput): Promise<AccountView> {
+      await settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const current = await getUserAndIdentities(visitorId)
+      if (!current) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+      if (!current.user.is_registered) throw new DataError('请先升级为正式账号', 'forbidden')
+      if (current.user.status === 'pending_deletion') throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+
+      const bound = current.identities.find((item) => item.id === input.identityId)
+      if (!bound) throw new DataError('未找到对应的绑定方式', 'not_found')
+      if (current.identities.length <= 1) {
+        throw new DataError('至少保留一种登录方式，无法解绑', 'conflict')
+      }
+      if (!isActiveAuthProvider(bound.provider)) {
+        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      }
+      validateCodeFormat(input.code)
+      await verifyAndConsumeOtp(bound.provider, bound.identifier_hash, 'unbind', input.code, visitorId)
+
+      const view = await withTransaction(pool, async (client) => {
+        const locked = await getUserAndIdentities(visitorId, client, true)
+        if (!locked) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+        if (locked.identities.length <= 1) {
+          throw new DataError('至少保留一种登录方式，无法解绑', 'conflict')
+        }
+        await client.query(`DELETE FROM user_auth_identities WHERE id = $1 AND user_id = $2`, [bound.id, visitorId])
+        const updated = (await getUserAndIdentities(visitorId, client))!
+        return toAccountView(updated.user, updated.identities, now())
+      })
+      await revokeRebindTicketsForIdentity(visitorId, bound.id)
+      return view
+    },
+
+    async updateProfile(visitorId: string, input: UpdateProfileInput): Promise<AccountView> {
+      await settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const nowMs = now()
+      const nowIso = new Date(nowMs).toISOString()
+
+      return withTransaction(pool, async (client) => {
+        const found = await getUserAndIdentities(visitorId, client, true)
+        if (!found) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+        const { user } = found
+        if (user.status === 'pending_deletion') {
+          throw new DataError('账号正在注销冷静期，撤销注销后才能修改资料', 'forbidden')
+        }
+        const currentSliceId = user.slice_id ?? null
+        if ('sliceId' in input) {
+          const rawSlice = (input as { sliceId?: unknown }).sliceId
+          if (rawSlice !== undefined && rawSlice !== currentSliceId) {
+            throw new DataError('引力号一经生成永久不可修改', 'forbidden', 'sliceId')
+          }
+        }
+
+        const changedAt = parseNicknameChangedAt(user.nickname_changed_at)
+        let nextName = user.name
+        if (input.name !== undefined) {
+          const checkedName = normalizeNicknameField(input.name)
+          if (checkedName !== user.name) {
+            if (user.is_registered) {
+              const quota = computeNicknameQuota(true, changedAt, nowMs)
+              if (quota.remaining <= 0) {
+                throw new DataError('昵称 30 天内最多修改 2 次，请稍后再试', 'rate_limited', 'name')
+              }
+              changedAt.push(nowIso)
+            }
+            nextName = checkedName
+          }
+        }
+
+        const nextBio = input.bio !== undefined ? normalizeBioField(input.bio) : user.bio
+        let nextAvatarUrl = user.avatar_url
+        if (input.avatarUrl !== undefined) {
+          if (input.avatarUrl !== null && !isAvatarUrl(input.avatarUrl)) {
+            throw new DataError('头像地址无效，请重新上传', 'invalid_input', 'avatar')
+          }
+          nextAvatarUrl = input.avatarUrl
+        }
+        let nextAvatarSeed = user.avatar_seed
+        if (input.avatarSeed !== undefined) {
+          if (typeof input.avatarSeed !== 'string' || !AVATAR_SEED_SAFE.test(input.avatarSeed)) {
+            throw new DataError('头像地址无效，请重新上传', 'invalid_input', 'avatar')
+          }
+          nextAvatarSeed = input.avatarSeed
+        }
+
+        await client.query(
+          `UPDATE users
+           SET name = $2, bio = $3, avatar_url = $4, avatar_seed = $5, nickname_changed_at = $6::jsonb, updated_at = $7::timestamptz
+           WHERE id = $1`,
+          [user.id, nextName, nextBio, nextAvatarUrl, nextAvatarSeed, JSON.stringify(changedAt), nowIso],
+        )
+        const updated = (await getUserAndIdentities(user.id, client))!
+        return toAccountView(updated.user, updated.identities, nowMs)
+      })
+    },
+
+    async checkSliceIdAvailability(sliceId: string): Promise<SliceIdCheckResult> {
+      await settleOverdueDeletions()
+      const info = inspectSliceId(typeof sliceId === 'string' ? sliceId : '')
+      if (!info.valid) {
+        return { ...info, available: false }
+      }
+      const res = await pool.query<{ id: string }>('SELECT id FROM users WHERE slice_id = $1', [info.normalized])
+      return { ...info, available: res.rows.length === 0 }
+    },
+
+    async adminAssignSliceId(input: AdminAssignSliceIdInput, source = 'http'): Promise<AccountView> {
+      await settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const info = inspectSliceId(input.sliceId)
+      if (!info.valid) {
+        throw new DataError('引力号格式无效，需为 XL 或 GS 加 8 位数字', 'invalid_input', 'sliceId')
+      }
+      if (typeof input.targetVisitorId !== 'string' || !UUID_PATTERN.test(input.targetVisitorId)) {
+        throw new DataError('目标账号不存在', 'not_found')
+      }
+
+      const nowIso = iso()
+      return withTransaction(pool, async (client) => {
+        const found = await getUserAndIdentities(input.targetVisitorId, client, true)
+        if (!found) throw new DataError('目标账号不存在', 'not_found')
+        if (!found.user.is_registered) throw new DataError('请先升级为正式账号', 'forbidden')
+
+        const taken = await client.query<{ id: string }>('SELECT id FROM users WHERE slice_id = $1', [info.normalized])
+        if (taken.rows[0] && taken.rows[0].id !== found.user.id) {
+          throw new DataError('该引力号已被占用', 'conflict', 'sliceId')
+        }
+
+        await client.query(`SET LOCAL app.allow_admin_slice_id = 'true'`)
+        await client.query(
+          `UPDATE users SET slice_id = $2, updated_at = $3::timestamptz WHERE id = $1`,
+          [found.user.id, info.normalized, nowIso],
+        )
+        await client.query(
+          `INSERT INTO admin_audit_logs (id, action, target_user_id, slice_id, meta, created_at)
+           VALUES ($1, 'assign_slice_id', $2, $3, $4::jsonb, $5::timestamptz)`,
+          [
+            crypto.randomUUID(),
+            found.user.id,
+            info.normalized,
+            JSON.stringify({ previousSliceId: found.user.slice_id, reserved: info.reserved, source }),
+            nowIso,
+          ],
+        )
+        const updated = (await getUserAndIdentities(found.user.id, client))!
+        return toAccountView(updated.user, updated.identities, now())
+      })
+    },
+
+    async requestAccountDeletion(visitorId: string, input: RequestAccountDeletionInput): Promise<AccountView> {
+      await settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      if (input.reason !== undefined) {
+        if (typeof input.reason !== 'string') throw new DataError('请求内容无效', 'invalid_input')
+        if ([...input.reason].length > REPORT_REASON_MAX) {
+          throw new DataError(`注销原因不能超过 ${REPORT_REASON_MAX} 字`, 'invalid_input')
+        }
+      }
+      const current = await getUserAndIdentities(visitorId)
+      if (!current) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+      if (!current.user.is_registered) throw new DataError('当前为游客身份，无需注销正式账号', 'invalid_input')
+      if (current.user.status === 'pending_deletion') throw new DataError('账号已处于注销冷静期', 'conflict')
+
+      const bound = current.identities.find((item) => item.id === input.identityId)
+      if (!bound) throw new DataError('未找到对应的绑定方式', 'not_found')
+      if (!isActiveAuthProvider(bound.provider)) {
+        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      }
+      validateCodeFormat(input.code)
+      await verifyAndConsumeOtp(bound.provider, bound.identifier_hash, 'delete_account', input.code, visitorId)
+
+      const nowMs = now()
+      const nowIso = new Date(nowMs).toISOString()
+      const scheduledIso = new Date(nowMs + ACCOUNT_DELETION_COOLING_MS).toISOString()
+      return withTransaction(pool, async (client) => {
+        const locked = await getUserAndIdentities(visitorId, client, true)
+        if (!locked) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+        await client.query(
+          `UPDATE users
+           SET status = 'pending_deletion',
+               deletion_requested_at = $2::timestamptz,
+               deletion_scheduled_at = $3::timestamptz,
+               updated_at = $2::timestamptz
+           WHERE id = $1`,
+          [visitorId, nowIso, scheduledIso],
+        )
+        const updated = (await getUserAndIdentities(visitorId, client))!
+        return toAccountView(updated.user, updated.identities, nowMs)
+      })
+    },
+
+    async cancelAccountDeletion(visitorId: string): Promise<AccountView> {
+      await settleOverdueDeletions()
+      const nowIso = iso()
+      return withTransaction(pool, async (client) => {
+        const locked = await getUserAndIdentities(visitorId, client, true)
+        if (!locked) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+        if (!locked.user.is_registered || locked.user.status !== 'pending_deletion') {
+          throw new DataError('当前账号不在注销冷静期', 'conflict')
+        }
+        await client.query(
+          `UPDATE users
+           SET status = 'active',
+               deletion_requested_at = NULL,
+               deletion_scheduled_at = NULL,
+               updated_at = $2::timestamptz
+           WHERE id = $1`,
+          [visitorId, nowIso],
+        )
+        const updated = (await getUserAndIdentities(visitorId, client))!
+        return toAccountView(updated.user, updated.identities, now())
+      })
+    },
+
+    async setPassword(
+      visitorId: string,
+      input: SetPasswordInput,
+      currentSessionTokenHash?: string,
+    ): Promise<AccountView> {
+      await settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const current = await getUserAndIdentities(visitorId)
+      if (!current) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+      if (!current.user.is_registered) throw new DataError('请先升级为正式账号', 'forbidden')
+      if (current.user.status === 'pending_deletion') {
+        throw new DataError('账号正在注销冷静期，撤销注销后才能修改密码', 'forbidden')
+      }
+      // 先校验密码规则（不消耗验证码次数）
+      validatePassword(input.password, current.user.slice_id)
+
+      const bound =
+        typeof input.identityId === 'string'
+          ? current.identities.find((item) => item.id === input.identityId)
+          : undefined
+      if (!bound) throw new DataError('未找到对应的绑定方式', 'not_found')
+      if (!isActiveAuthProvider(bound.provider)) {
+        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      }
+
+      validateCodeFormat(input.code)
+      await verifyAndConsumeOtp(bound.provider, bound.identifier_hash, 'set_password', input.code, visitorId)
+
+      const passwordHash = await hashPasswordArgon2(input.password)
+      const nowIso = iso()
+      const view = await withTransaction(pool, async (client) => {
+        await client.query(
+          `UPDATE users
+           SET password_hash = $2, password_updated_at = $3::timestamptz, updated_at = $3::timestamptz
+           WHERE id = $1`,
+          [visitorId, passwordHash, nowIso],
+        )
+        const updated = (await getUserAndIdentities(visitorId, client))!
+        return toAccountView(updated.user, updated.identities, now())
+      })
+
+      await revokePasswordLoginTickets(visitorId)
+      if (current.user.slice_id) {
+        await redis.del(pwSliceFailKey(current.user.slice_id))
+      }
+      await revokeUserSessions(redis, visitorId, currentSessionTokenHash)
+      return view
+    },
+
+    async startPasswordLogin(input: StartPasswordLoginInput, clientIp: string): Promise<StartPasswordLoginResult> {
+      await settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const sliceId = normalizeSliceId(typeof input.sliceId === 'string' ? input.sliceId : '')
+      if (!isValidSliceId(sliceId)) {
+        throw new DataError('引力号格式无效，需为 XL 或 GS 加 8 位数字', 'invalid_input', 'sliceId')
+      }
+
+      const nowMs = now()
+      const ipKey = pwIpFailKey(clientIp || 'unknown')
+      const sliceKey = pwSliceFailKey(sliceId)
+
+      const [sliceFails, ipFails] = await Promise.all([
+        redis.gsSlidingWindow(sliceKey, String(nowMs), String(PASSWORD_LOGIN_LOCK_MS), String(PASSWORD_LOGIN_MAX_FAILURES), 'check', ''),
+        redis.gsSlidingWindow(ipKey, String(nowMs), String(PASSWORD_LOGIN_LOCK_MS), String(PASSWORD_LOGIN_IP_MAX_FAILURES), 'check', ''),
+      ])
+      if (sliceFails >= PASSWORD_LOGIN_MAX_FAILURES || ipFails >= PASSWORD_LOGIN_IP_MAX_FAILURES) {
+        throw new DataError('密码错误次数过多，请 15 分钟后再试，或改用验证码登录', 'rate_limited', 'password')
+      }
+
+      const password = typeof input.password === 'string' ? input.password : ''
+      const userRes = await pool.query<UserRow>(
+        `SELECT * FROM users WHERE slice_id = $1 AND is_registered = true AND is_demo = false`,
+        [sliceId],
+      )
+      const user = userRes.rows[0]
+      const storedHash = user?.password_hash ?? null
+      const { matched, needsRehash } = await verifyPasswordWithUpgrade(password, storedHash)
+
+      if (!user || !storedHash || !matched) {
+        const member = `${nowMs}:${generateOpaqueToken()}`
+        await Promise.all([
+          redis.gsSlidingWindow(sliceKey, String(nowMs), String(PASSWORD_LOGIN_LOCK_MS), String(PASSWORD_LOGIN_MAX_FAILURES), 'record', member),
+          redis.gsSlidingWindow(ipKey, String(nowMs), String(PASSWORD_LOGIN_LOCK_MS), String(PASSWORD_LOGIN_IP_MAX_FAILURES), 'record', member),
+        ])
+        throw new DataError('引力号或密码错误', 'unauthorized', 'password')
+      }
+
+      if (needsRehash) {
+        const upgradedHash = await hashPasswordArgon2(password)
+        await pool.query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [user.id, upgradedHash])
+      }
+
+      await redis.del(sliceKey)
+      await revokePasswordLoginTickets(user.id)
+
+      const found = (await getUserAndIdentities(user.id))!
+      const loginTicket = generateOpaqueToken()
+      const ticketHash = sha256HexNode(loginTicket)
+      const expiresAtMs = nowMs + PASSWORD_LOGIN_TICKET_TTL_MS
+      const record: PasswordLoginTicketData = { userId: user.id, expiresAtMs }
+
+      await redis
+        .multi()
+        .set(pwTicketKey(ticketHash), JSON.stringify(record), 'PX', PASSWORD_LOGIN_TICKET_TTL_MS)
+        .set(pwTicketUserIdxKey(user.id), ticketHash, 'PX', PASSWORD_LOGIN_TICKET_TTL_MS)
+        .exec()
+
+      return {
+        loginTicket,
+        ticketExpiresAt: new Date(expiresAtMs).toISOString(),
+        identities: found.identities.map(toIdentityView),
+      }
+    },
+
+    async completePasswordLogin(input: CompletePasswordLoginInput): Promise<AuthenticateResult> {
+      await settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const ticket = await requireActivePasswordTicket(input.loginTicket)
+      const bound =
+        typeof input.identityId === 'string' && input.identityId
+          ? ticket.identities.find((item) => item.id === input.identityId)
+          : undefined
+      if (!bound) {
+        throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+      }
+      if (!isActiveAuthProvider(bound.provider)) {
+        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      }
+
+      await verifyAndConsumeOtp(bound.provider, bound.identifier_hash, 'password_login', input.code, ticket.user.id)
+      const result = await loginExistingAccountTx(ticket.user.id, {
+        guestVisitorId: input.guestVisitorId,
+        mergeGuestData: input.mergeGuestData,
+      })
+      await revokePasswordLoginTickets(ticket.user.id)
+      return result
+    },
+  }
+}
+
+export type AccountService = ReturnType<typeof createAccountService>

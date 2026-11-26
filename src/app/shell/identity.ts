@@ -8,7 +8,7 @@ import {
   type AccountView,
 } from '@/data'
 import { newId, newVisitorKey } from '@/lib/id'
-import { getDataMode } from '@/app/dataMode'
+import { getDataMode, logoutApiSession } from '@/app/dataMode'
 import { emitLocalWrite } from '@/app/shell/localWrites'
 import { purgeDeletedVisitorLocalData } from '@/app/plaza/localPosts'
 import { storage, type StoredProfile } from '@/app/storage'
@@ -40,8 +40,8 @@ export interface RestoredIdentity {
 export const DELETED_ACCOUNT_NOTICE = '原账号已完成注销，你可以重新进入或注册新账号'
 
 export class DeletedAccountError extends Error {
-  constructor() {
-    super(DELETED_ACCOUNT_NOTICE)
+  constructor(message = DELETED_ACCOUNT_NOTICE) {
+    super(message)
     this.name = 'DeletedAccountError'
   }
 }
@@ -51,9 +51,11 @@ let accountsBootstrapped = false
 /**
  * 启动时在 local / fallback 模式下同步将 gs.accounts 恢复进内存 store（DATA §32.5）。
  * 若站点模式后续因网络退回 fallback，再次调用时也会立即补做一次。
+ * api 模式与 site 模式不读写本机账号注册表与关注边。
  */
 export function bootstrapLocalAccounts(): void {
-  if (getDataMode() === 'site' || accountsBootstrapped) return
+  const mode = getDataMode()
+  if (mode === 'site' || mode === 'api' || accountsBootstrapped) return
   accountsBootstrapped = true
   const stored = storage.getAccounts()
   const nowMs = Date.now()
@@ -132,9 +134,11 @@ function saveProfile(name: string, avatarSeed: string, ageConfirmedAt: string) {
 
 /**
  * 账号注册/升级/绑定/换绑/改资料/申请或撤销注销后同步落盘 gs.accounts，并同步当前会话的 gs.profile。
+ * api 模式不读写 gs.accounts，但仍同步更新 gs.profile 缓存以匹配回访显示。
  */
 export function persistLocalAccounts(activeAccount?: AccountView | null): void {
-  if (getDataMode() !== 'site') {
+  const mode = getDataMode()
+  if (mode !== 'site' && mode !== 'api') {
     bootstrapLocalAccounts()
     storage.setAccounts(exportLocalAccounts())
   }
@@ -151,7 +155,8 @@ export function persistLocalAccounts(activeAccount?: AccountView | null): void {
 export function persistLocalFollows(): void {
   // 关注 / 取关 / 拉黑之后都会调到这里：顺手告诉外壳「本机刚写过」，红点立即刷新（DATA §34.6）
   emitLocalWrite()
-  if (getDataMode() === 'site') return
+  const mode = getDataMode()
+  if (mode === 'site' || mode === 'api') return
   bootstrapLocalAccounts()
   storage.setFollows(exportLocalFollows())
 }
@@ -160,14 +165,16 @@ export function persistLocalFollows(): void {
  * 清理已完成 7 天永久注销的账号在本机的全部痕迹（保留其余未注销的 gs.accounts 记录）。
  */
 export function cleanupCompletedAccountDeletion(visitorId: string, oldAvatarUrl?: string | null): void {
+  const mode = getDataMode()
   const avatarToClean =
-    oldAvatarUrl ?? storage.getAccounts().find((item) => item.id === visitorId)?.avatarUrl ?? null
+    oldAvatarUrl ??
+    (mode === 'api' ? null : (storage.getAccounts().find((item) => item.id === visitorId)?.avatarUrl ?? null))
   if (avatarToClean) void deleteAvatarMediaLater(avatarToClean)
   void purgeDeletedVisitorLocalData(visitorId)
   if (storage.getVisitorId() === visitorId) {
     storage.clearIdentity()
   }
-  if (getDataMode() !== 'site') {
+  if (mode !== 'site' && mode !== 'api') {
     storage.setAccounts(exportLocalAccounts())
     persistLocalFollows()
   }
@@ -175,23 +182,46 @@ export function cleanupCompletedAccountDeletion(visitorId: string, oldAvatarUrl?
 
 /**
  * 回访者幂等重建：
- * - 若本机 id 曾是 gs.accounts 中的正式账号，先查 data.getAccount(id)：返回 null 说明 7 天注销冷静期已满并彻底清理，
- *   立即清掉本机身份与残留并抛 DeletedAccountError 回到首屏提示，绝不误调 ensureVisitor 重建成新游客！
+ * - api 模式先查 data.getAccount(id)：若返回已注册账号直接同步 gs.profile 返回；
+ *   若返回 null 且本地存在 priorRegistered 标记则清理本机身份并抛 DeletedAccountError；
+ *   普通游客或无 priorRegistered 时走 data.ensureVisitor 逻辑重建/刷新会话 Cookie。
+ * - local / site / fallback 模式：若本机 id 曾是 gs.accounts 中的正式账号，先查 data.getAccount(id)：
+ *   返回 null 说明 7 天注销冷静期已满并彻底清理，立即清掉本机身份与残留并抛 DeletedAccountError 回到首屏提示，绝不误调 ensureVisitor 重建成新游客！
  * - 普通游客按缓存的代号与头像种子幂等重建。
  */
 export async function restoreVisitor({ id, profile }: ReturningVisitor): Promise<RestoredIdentity> {
-  bootstrapLocalAccounts()
-  const priorRegistered = storage.getAccounts().find((acc) => acc.id === id && acc.isRegistered) ?? null
-
-  if (priorRegistered) {
+  const mode = getDataMode()
+  if (mode === 'api') {
     const existingAccount = await data.getAccount(id)
-    if (!existingAccount) {
-      cleanupCompletedAccountDeletion(id, priorRegistered.avatarUrl)
-      throw new DeletedAccountError()
+    if (existingAccount?.isRegistered) {
+      if (storage.getVisitorId() !== existingAccount.id) {
+        storage.setVisitorId(existingAccount.id)
+      }
+      ensureVisitorKey()
+      persistLocalAccounts(existingAccount)
+      return { me: meFromAccount(existingAccount), account: existingAccount }
     }
-    ensureVisitorKey()
-    persistLocalAccounts(existingAccount)
-    return { me: meFromAccount(existingAccount), account: existingAccount }
+    if (!existingAccount) {
+      const priorRegistered = storage.getAccounts().find((acc) => acc.id === id && acc.isRegistered) ?? null
+      if (priorRegistered) {
+        cleanupCompletedAccountDeletion(id, priorRegistered.avatarUrl)
+        throw new DeletedAccountError()
+      }
+    }
+  } else {
+    bootstrapLocalAccounts()
+    const priorRegistered = storage.getAccounts().find((acc) => acc.id === id && acc.isRegistered) ?? null
+
+    if (priorRegistered) {
+      const existingAccount = await data.getAccount(id)
+      if (!existingAccount) {
+        cleanupCompletedAccountDeletion(id, priorRegistered.avatarUrl)
+        throw new DeletedAccountError()
+      }
+      ensureVisitorKey()
+      persistLocalAccounts(existingAccount)
+      return { me: meFromAccount(existingAccount), account: existingAccount }
+    }
   }
 
   ensureVisitorKey()
@@ -269,10 +299,14 @@ export function activateAccountSession(account: AccountView): Me {
 }
 
 /**
- * 退出当前正式账号：清除 gs.visitorId / gs.visitorKey / gs.profile，保留 gs.accounts 以便重新验证码登录找回。
+ * 退出当前正式账号：清除 gs.visitorId / gs.visitorKey / gs.profile；
+ * local / fallback 保留 gs.accounts 以便重新验证码登录找回；api 模式同时吊销服务端会话 Cookie。
  */
 export function logoutCurrentIdentity(): void {
-  if (getDataMode() !== 'site') {
+  const mode = getDataMode()
+  if (mode === 'api') {
+    void logoutApiSession()
+  } else if (mode !== 'site') {
     bootstrapLocalAccounts()
     storage.setAccounts(exportLocalAccounts())
   }

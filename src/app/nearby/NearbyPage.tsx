@@ -36,6 +36,7 @@ import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { SafetyDrawer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
+import { useIdlePreload } from '@/components/lazyLoad'
 
 const PANEL_ID = 'nearby-panel'
 const PENDING_HINT_DELAY_MS = 800
@@ -88,10 +89,14 @@ function waitAtMost(promise: Promise<void>, ms: number): Promise<boolean> {
  * 电脑宽度下右栏已有位置卡和演示说明，这里的位置按钮与顶部演示提示条只在 <1024 显示。
  */
 export function NearbyPage() {
+  useIdlePreload(SafetyDrawer.preload)
   const { visitorId, location, radius, setRadius, slice, setSlice, openPlacePicker } = useShell()
   const { origin, locating, notice, locate } = location
-  const isFallback = useDataMode() === 'fallback'
+  const mode = useDataMode()
+  const isFallback = mode === 'fallback'
+  const isApi = mode === 'api'
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
+  const effectiveDemoHidden = isApi ? false : demoHidden
   const [bannerClosed, setBannerClosed] = useState(storage.getDemoBannerClosed)
   // 档内关键词筛选（DATA §37.3）：只在组件状态里，不落盘、不进搜索历史、不进地址；离开页面即丢弃
   const [filterOpen, setFilterOpen] = useState(false)
@@ -165,8 +170,8 @@ export function NearbyPage() {
   }, [feed, blockTick])
   useEffect(() => {
     const point = originLat === undefined || originLng === undefined ? null : { lat: originLat, lng: originLng }
-    feed.update({ visitorId, origin: point, slice, radius, demoHidden })
-  }, [feed, visitorId, originLat, originLng, slice, radius, demoHidden])
+    feed.update({ visitorId, origin: point, slice, radius, demoHidden: effectiveDemoHidden })
+  }, [feed, visitorId, originLat, originLng, slice, radius, effectiveDemoHidden])
 
   function changeDemoShown(shown: boolean) {
     setDemoHidden(!shown)
@@ -179,7 +184,7 @@ export function NearbyPage() {
   }
 
   const locationLabel = locationLabelOf(location)
-  const showDemoBanner = !bannerClosed && !isFallback
+  const showDemoBanner = !bannerClosed && !isFallback && !isApi
   const locateBar = awaitingFirstFix ? (
     pendingHint ? (
       <LocateNoticeBar kind="pending" fallbackLabel={placeDisplayName(DEFAULT_PLACE)} onPickPlace={openPlacePicker} />
@@ -235,7 +240,7 @@ export function NearbyPage() {
         slice={slice}
         radius={radius}
         scope={scopeLabelOf(radius, location)}
-        demoHidden={demoHidden}
+        demoHidden={effectiveDemoHidden}
         onRadiusChange={setRadius}
         filterOpen={filterOpen}
         filterText={filterText}
@@ -268,14 +273,16 @@ export function NearbyPage() {
         {announcement}
       </p>
 
-      <section className="mt-8 px-4">
-        <div className="overflow-hidden rounded-card bg-surface">
-          <SwitchRow label="显示演示信号" checked={!demoHidden} onChange={changeDemoShown} />
-        </div>
-        <p className="mt-2 px-4 text-xs text-text-secondary text-pretty lg:hidden">
-          演示信号只在这台设备上生成，别人看不到。
-        </p>
-      </section>
+      {isApi ? null : (
+        <section className="mt-8 px-4">
+          <div className="overflow-hidden rounded-card bg-surface">
+            <SwitchRow label="显示演示信号" checked={!demoHidden} onChange={changeDemoShown} />
+          </div>
+          <p className="mt-2 px-4 text-xs text-text-secondary text-pretty lg:hidden">
+            演示信号只在这台设备上生成，别人看不到。
+          </p>
+        </section>
+      )}
     </div>
   )
 }

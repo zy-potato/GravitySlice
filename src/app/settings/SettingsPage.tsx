@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ChevronRight, Eraser, FilePen, Gauge, Info, LogOut, Shield, UserX } from 'lucide-react'
 import { toast } from 'sonner'
+import { useDataMode } from '@/app/dataMode'
 import { AccountSecuritySection } from '@/app/me/AccountSecuritySection'
 import type { AuthDrawerTarget } from '@/app/me/AuthDrawer'
 import { DeletionCoolingBanner } from '@/app/me/DeletionCoolingBanner'
@@ -46,6 +47,7 @@ export function SettingsPage() {
   const navigate = useNavigate()
   const { visitorId, me, account, refreshAccount, applyAccount, switchAccountSession, logoutAccount, refreshMySignals } =
     useShell()
+  const apiMode = useDataMode() === 'api'
   const isRegistered = Boolean(account?.isRegistered)
   const pendingReservedSliceId = usePendingReservedSliceId()
   const [authTarget, setAuthTarget] = useState<AuthDrawerTarget | null>(null)
@@ -119,7 +121,9 @@ export function SettingsPage() {
               <button type="button" data-testid="security-logout-button" onClick={logoutAccount} className={row}>
                 <LogOut size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
                 <span className="flex-1">退出登录</span>
-                <span className="shrink-0 text-xs text-text-secondary">保留本机账号，可随时找回</span>
+                <span className="shrink-0 text-xs text-text-secondary">
+                  {apiMode ? '退出后可通过登录找回' : '保留本机账号，可随时找回'}
+                </span>
               </button>
             </li>
             <li>
