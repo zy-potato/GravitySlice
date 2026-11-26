@@ -14,8 +14,9 @@
 ## 下一步
 
 1. **启动 `V1.2-1` 后端基座与账号会话**（V1.2 本机 Docker 独立后端）：
-   - **环境前提**：打开 Docker Desktop（建议内存上限设 `4GB`、开启 Resource Saver、关闭开机自启；`V1.2` 起严禁双工具同时操作 `docker compose`）。
-   - **已拍板 10 项技术选型（`docs/DECISIONS.md` 2026-11-26）**：`Fastify 5` + `Zod`（`pino` 日志脱敏）、`pg` + 纯 SQL 迁移、`@node-rs/argon2`（`argon2id` `19MB/t=2/p=1`）、Redis 不透明 Session + HttpOnly Cookie + 自定义头 CSRF（预留 `Authorization: Bearer`）、`arm64+amd64` 双架构镜像（PG16+PostGIS、`redis:7-alpine`、`minio/minio`、`axllent/mailpit`，API 默认 `8787`）、`pnpm-workspace.yaml` 管 `server/` + `pnpm test:api`；以及 `V1.2-3` `@aws-sdk/client-s3` + `sharp`、`V1.2-4` `pg_bigm`、`V1.2-5` `uWebSockets` + `redis-plus-plus`、`V1.2-6` 参数化 `ffmpeg/ffprobe` 子进程并发锁 1。
+   - **环境前提**：打开 Docker Desktop（建议内存上限设 `4GB`、开启 Resource Saver、关闭开机自启；`V1.2` 起严禁双工具同时操作 `docker compose`）。本机 S3 存储改用 `rustfs/rustfs:latest`（MinIO 社区镜像已停发），用户已预拉或将预拉 5 个双架构镜像：`imresamu/postgis:16-3.5`、`redis:7-alpine`、`rustfs/rustfs:latest`、`axllent/mailpit:latest`、`node:22-alpine`，`docker-compose.yml` 优先直接复用。
+   - **已拍板 10 项技术选型（`docs/DECISIONS.md` 2026-11-26）**：`Fastify 5` + `Zod`（`pino` 日志脱敏）、`pg` + 纯 SQL 迁移、`@node-rs/argon2`（`argon2id` `19MB/t=2/p=1`）、Redis 不透明 Session + HttpOnly Cookie + 自定义头 CSRF（预留 `Authorization: Bearer`）、`arm64+amd64` 双架构镜像（PG16+PostGIS、`redis:7-alpine`、`rustfs/rustfs:latest`、`axllent/mailpit:latest`，API 默认 `8787`）、`pnpm-workspace.yaml` 管 `server/` + `pnpm test:api`；以及 `V1.2-3` `@aws-sdk/client-s3` + `sharp`、`V1.2-4` `pg_bigm`、`V1.2-5` `uWebSockets` + `redis-plus-plus`、`V1.2-6` 参数化 `ffmpeg/ffprobe` 子进程并发锁 1。
+   - **秋招学习契约**：自 `V1.2-1` 起严格遵守 `docs/LEARNING.md`，每轮收尾附带「本轮秋招研读卡」（PG / Redis / C++20 / Linux）并归档至 `docs/LEARNING.md §5`。
    - **开工对齐**：先在 `docs/DATA.md` 补 `V1.2-1` 独立后端与会话契约，接入 `HttpApi` 适配器跑通同一组账号/认证契约测试并在 `api` 构建上复测全口径首包 `< 150KB gzip`；顺手收口 `STATUS.md` 标明进 `V1.2-1` 的遗留（`code-v1.0-2` P2-3 禁普通用户自传 `adminReservedSliceId`、`code-v1.1-6b` M-1 按 IP/设备总量限流与 L-1~L-5、`code-v1.1-7` M-4 `SafetyDrawer` 空闲预取）。
 2. 之后：依次推进 `V1.2-2`（含 `S1`–`S3`）→ `V1.2-3`（含 `P1`–`P4` 及 `code-v1.1-7` M-2/M-3/L-1~L-6）→ `V1.2-4`（含 `P5`–`P6`）→ `V1.2-4b`（阶段 1 轻量个性化推荐 `R1`–`R3`）→ `V1.2-5` → `V1.2-6` → `V1.2-7` → `V1.3`。
 

@@ -16,6 +16,7 @@
 - `docs/DESIGN.md`：设计规范与令牌（浅/深色、排版、间距、无障碍、组件规范）
 - `docs/DECISIONS.md`：历次架构与产品决策记录（按时间追加，不删旧账）
 - `docs/COLLABORATION.md`：Claude Code 与 Antigravity 双工具解耦分工、接棒锁与防冲突红线（Antigravity 入口在根目录 `AGENTS.md`）
+- `docs/LEARNING.md`：秋招技术学习与源码研读契约（`V1.2-1` 起每轮收尾附带 PG / Redis / C++20 / Linux 核心研读卡，双工具通用）
 - `docs/archive/`：比赛版历史文档归档（`STATUS-competition.md`、`brief.md`、`CHANGES-2026-11-08.md`、`QODER-VERIFY-*.md`），仅作追溯参考，不再指导当前开发。
 
 代码与文档不一致时以活跃文档为准；改文档与契约由负责人拍板。
@@ -126,3 +127,4 @@
    - **已确认 vs 待用户决定**：如有阻塞决策则列出；无则省略。
    - **下一步应该做什么**：紧接着要推进的里程碑/任务与前提条件。
    - **新开对话提示词（可直接复制）**：分别给出 **Antigravity 新对话提示词** 与 **Claude Code 新对话提示词**（例如 `/continue` 或直接指明读 `docs/HANDOFF.md` / `docs/STATUS.md` 启动下一里程碑），方便用户随时重开干净会话或双工具接力。
+   - **秋招技术研读卡（`V1.2-1` 起涉及 PG / Redis / C++20 / Linux 的里程碑必附）**：按 `docs/LEARNING.md §2` 在收尾汇报末尾追加「本轮秋招研读卡」（必读源码路径 + 原理取舍 + 验证命令 + 面试追问），并同步归档至 `docs/LEARNING.md §5`。
