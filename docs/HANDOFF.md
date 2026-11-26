@@ -13,9 +13,9 @@
 
 ## 下一步
 
-1. **`V1.1-7` 首包瘦身与长列表**（本机）：路由与重组件懒加载（`PostComposer` / `CropEditor` / `VideoEditor` / `PostDetailPage` / `FootprintPage` / `DraftsPage` / `PostEditSheet`，以及本轮新增的 `SettingsPage` / `AboutPage` / `FootprintDetailPage`），首包 < 150KB gzip；广场 / 通知 / 评论长列表虚拟滚动。**V1.1 阶段收口：跑完整全量 `pnpm test:e2e`，开跑前先把 `tests/e2e/site/site-buddy.spec.ts` 的搭子路径改到 `/me/footprint/buddies`。**
+1. **`V1.1-7` 首包瘦身与长列表**（本机）：路由与重组件懒加载（`PostComposer` / `CropEditor` / `VideoEditor` / `PostDetailPage` / `FootprintPage` / `DraftsPage` / `PostEditSheet`，以及本轮新增的 `SettingsPage` / `AboutPage` / `FootprintDetailPage`），首包 < 150KB gzip；广场 / 通知 / 评论长列表虚拟滚动，并顺手预留广场长列表 `nextCursor` 加载更多与下拉刷新钩子（`P0`，`local` 仍返回 `null`）。**V1.1 阶段收口：跑完整全量 `pnpm test:e2e`，开跑前先把 `tests/e2e/site/site-buddy.spec.ts` 的搭子路径改到 `/me/footprint/buddies`。**
    - 顺手：`design-v1.1-6b` M-1/M-2、L-1~L-8，`code-v1.1-6b` L-6；`design-v1.1-6` M-1/M-2、L-1~L-10；V1.1-6 编辑后 `/search` 缓存旧内容；V1.1-5 负责人项（`/search` 导航高亮、「99+」徽标横滚）。
-2. 之后：V1.2 本机 Docker 独立后端（`V1.2-1` 收口 `code-v1.1-6b` M-1 按 IP / 设备总量限流与 L-1~L-5、密码改 argon2id 服务端存储；`V1.2-4` 必修 `code-v1.1-5` M-1 并收口 `code-v1.1-6` L-1~L-5）。
+2. 之后：V1.2 本机 Docker 独立后端（2026-11-26 已落盘广场两阶段推荐演进（新增 `V1.2-4b` / `V2.0-4`）、双向回流与信号实战增强 16 项拆分，详见 `docs/STATUS.md` / `docs/ROADMAP.md` / `docs/DECISIONS.md`；`V1.2-1` 收口 `code-v1.1-6b` M-1 按 IP / 设备总量限流与 L-1~L-5、密码改 argon2id 服务端存储；`V1.2-4` 必修 `code-v1.1-5` M-1 并收口 `code-v1.1-6` L-1~L-5）。
 
 ## 未完成与提醒
 
