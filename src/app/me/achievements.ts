@@ -2,7 +2,7 @@ import { CalendarCheck, CalendarCheck2, Handshake, Newspaper, Shapes, UsersRound
 import type { AchievementKey } from '@/data'
 
 /**
- * 六枚成就的界面文案（DATA §38.1、DESIGN §8 组局足迹）：名字短、说明只讲「做到了什么」，
+ * 六枚成就的界面文案（DATA §38.1、DESIGN §14.3 组局足迹）：名字短、说明只讲「做到了什么」，
  * 不写进度、排名、积分，也不出现「连续」。站内通知行、系统横幅、足迹页共用这一份。
  */
 export const ACHIEVEMENT_META: Readonly<Record<AchievementKey, { name: string; detail: string; icon: LucideIcon }>> = {

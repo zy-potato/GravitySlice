@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { CloudOff, MapPinCheck } from 'lucide-react'
+import { ChevronRight, CloudOff, MapPinCheck } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import {
   ACHIEVEMENT_KEYS,
@@ -32,7 +32,7 @@ function isAchievementKey(value: string | null): value is AchievementKey {
 }
 
 /**
- * 组局足迹（`/me/footprint`，DATA §38.5，DESIGN §8 组局足迹）：只给本人看。
+ * 组局足迹（`/me/footprint`，DATA §38.5，DESIGN §14.3 组局足迹）：只给本人看。
  * 四个数（本月 / 累计 / 切片 k/6 / 搭子）→ 六个切片点亮 → 六枚成就（已解锁 / 未解锁两态）→ 最近碰面（取代原「碰面记录」）。
  * 不做进度条、排名、积分，也不出现「连续」。从成就通知点进来带 ?highlight=<key>：那一枚滚进视野并高亮约 2 秒。
  */
@@ -117,7 +117,11 @@ export function FootprintStats({ view, className }: { view: FootprintView; class
             <span className="text-lg font-semibold text-text tnum" data-testid={cell.testId}>
               {cell.value}
             </span>
-            <span className="text-xs whitespace-nowrap text-text-secondary">{cell.label}</span>
+            {/* 标签后一个 12px 箭头：四格都能点，和纯展示的统计格区分开（design-v1.1-6b M-2） */}
+            <span className="inline-flex items-center gap-0.5 text-xs whitespace-nowrap text-text-secondary">
+              {cell.label}
+              <ChevronRight size={12} strokeWidth={1.5} className="shrink-0" aria-hidden />
+            </span>
           </Link>
         </li>
       ))}
@@ -325,7 +329,7 @@ export function RecentCapNote() {
 
 function FootprintSkeleton() {
   return (
-    <div role="status" aria-label="正在加载组局足迹" className="animate-pulse" data-testid="footprint-skeleton">
+    <div role="status" aria-label="正在加载组局足迹" className="motion-safe:animate-pulse" data-testid="footprint-skeleton">
       <div className="h-[72px] rounded-card bg-surface" />
       <div className="mt-6 h-[86px] rounded-card bg-surface" />
       <div className="mt-6 grid grid-cols-2 gap-2 md:grid-cols-3">

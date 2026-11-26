@@ -94,7 +94,7 @@ export function SafetySheet({
   const [busy, setBusy] = useState<string | null>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const moved = useRef(false)
-  const [wasOpen, setWasOpen] = useState(open)
+  const [wasOpen, setWasOpen] = useState(false)
   if (open !== wasOpen) {
     setWasOpen(open)
     if (open) {

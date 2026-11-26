@@ -15,6 +15,15 @@ function buildId(): string {
   }
 }
 
+const SRC_DIR = fileURLToPath(new URL('./src/', import.meta.url))
+/** local-backend 分块收的目录（绝对路径前缀） */
+const LOCAL_BACKEND_DIRS = [`${SRC_DIR}data/`, `${SRC_DIR}demo/`]
+/**
+ * DataError 类（src/data/errors.ts，零运行时依赖）留在共享侧：src/lib/password.ts 也引用它，
+ * 收进 local-backend 会形成「local-backend ↔ 共享 lib 分块」的循环静态依赖（类有暂时性死区，求值顺序一变就会报错）
+ */
+const SHARED_DATA_ERRORS = `${SRC_DIR}data/errors.ts`
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   define: {
@@ -37,9 +46,17 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         // 首包口径（DATA §40.4）：local 模式的本机内存数据层与演示数据承担「后端」职责，单独成块 local-backend-*，
-        // 守卫单测按它拆分统计（界面 + 框架 < 150KB gzip，全口径 < 210KB）
+        // 守卫单测按它拆分统计（界面 + 框架 < 150KB gzip，全口径 < 210KB）。
+        // 只收项目根下的 src/data、src/demo（不误收 node_modules 里同名目录）；
+        // includeDependenciesRecursively: false —— 不把它们依赖的 src/lib 等模块一起拉进来，界面也在用的工具留在界面侧（code-v1.1-7 M-1）
         codeSplitting: {
-          groups: [{ name: 'local-backend', test: /[\\/]src[\\/](data|demo)[\\/]/ }],
+          groups: [
+            {
+              name: 'local-backend',
+              test: (id) => id !== SHARED_DATA_ERRORS && LOCAL_BACKEND_DIRS.some((dir) => id.startsWith(dir)),
+              includeDependenciesRecursively: false,
+            },
+          ],
         },
       },
     },

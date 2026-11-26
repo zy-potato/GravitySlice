@@ -3152,6 +3152,6 @@ export interface CompletePasswordLoginInput {
 - **首包** = 生产构建 `dist/index.html` 直接引用的入口 JS **加上**它的静态 `import` 链（`modulepreload`）的 gzip 合计，**不含** CSS、字体、图片与动态 `import()` 的分块。预算 **< 150KB gzip**；CSS 另行报告不设预算。
 - 同时报告「打开 `/` 首屏实际下载的 JS 总量」（含首屏立刻触发的动态分块），只作参考，防止把首屏必用代码挪到动态分块里冒充瘦身。
 - **口径拆分（用户 2026-11-26 拍板）**：`local` 模式下本机内存数据层（`src/data/**`）与演示数据（`src/demo/**`）承担「后端」职责，单独打成命名分块 `local-backend-*.js`（`vite.config.ts` 分块配置）。本轮**硬验收** = 首包静态链中**除** `local-backend-*` 以外的 JS gzip **< 150KB**（界面 + 框架）；全口径首包（含 `local-backend`）另设回归上限 **< 210KB** 防反弹，并单独报告 `local-backend` 体积。`V1.2-1` 接入 `HttpApi` 后，在 `api` 构建上按全口径复测 < 150KB。
-- 实现登记（负责人 2026-11-26）：rolldown 分块组把仅被数据层引用的 13 个 `src/lib` 模块（敏感词、地点表、哈希、密码等，约 17KB 未压缩 / 约 6KB gzip）一并收进 `local-backend`；即使把它们算回界面侧仍 < 150KB，接受。T1 交付实测：界面 + 框架 137.8KB、`local-backend` 62.0KB、全口径 199.8KB；首屏不触发任何动态分块。
+- 实现登记（负责人 2026-11-26，R1 M-1 现改后）：`vite.config.ts` 分块组显式设 `includeDependenciesRecursively: false` 且仅收项目根下 `src/data/`、`src/demo/`，避免把界面也在用的 `src/lib` 工具拉进 `local-backend`。现改后实测：界面 + 框架 **147.3KB**（< 150KB 硬预算）、`local-backend` **53.2KB**、全口径 **200.5KB**（< 210KB 回归上限），CSS 另计 13.1KB；首屏不触发任何动态分块。
 - 由 `qa-engineer` 写成单测守卫（构建到系统临时目录后解析 `index.html`，不写仓库 `dist/`），随 `pnpm test` 常跑。
 - 懒加载分块加载失败（如部署后旧分块已删除）必须走 `ErrorBoundary` 给出「刷新重试」，不能白屏。

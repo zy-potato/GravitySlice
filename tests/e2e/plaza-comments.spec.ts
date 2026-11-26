@@ -275,24 +275,79 @@ test('C7. 拉黑评论作者：确认页后该评论消失、数量减少（拉�
 
 test('C8. 加载更多直到「没有更多了」：评论 id 不重复，数量不少于总数的一级部分', async ({ page }) => {
   await openPost(page, HOT)
+  const loadedCount = async () => {
+    const first = threads(page).first()
+    if ((await first.count()) === 0) return 0
+    const setsize = await first.getAttribute('aria-setsize')
+    return setsize ? Number(setsize) : threads(page).count()
+  }
   await expect(threads(page)).toHaveCount(20)
   await expect(page.getByTestId('comments-end')).toHaveCount(0)
   for (let i = 0; i < 20; i += 1) {
     if ((await page.getByTestId('comments-end').count()) > 0) break
     const more = page.getByTestId('comments-more')
     await more.scrollIntoViewIfNeeded()
-    const n = await threads(page).count()
+    const n = await loadedCount()
     await more.click()
-    await expect.poll(() => threads(page).count()).toBeGreaterThan(n)
+    await expect.poll(loadedCount).toBeGreaterThan(n)
   }
   await expect(page.getByTestId('comments-end')).toBeVisible()
   await expect(page.getByTestId('comments-more')).toHaveCount(0)
-  const ids = await threads(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-comment-id')))
-  expect(new Set(ids).size).toBe(ids.length)
-  expect(ids.length).toBeGreaterThan(20)
-  // 一级评论数 + 各组回复数 ≥ 区头数量（预览之外的回复没展开前不在 DOM，但 reply-count 计入）
-  const replySum = await threads(page).evaluateAll((els) => els.reduce((s, e) => s + Number(e.getAttribute('data-reply-count') ?? '0'), 0))
-  expect(ids.length + replySum).toBe(await headCount(page))
+
+  const totalLoaded = await loadedCount()
+  expect(totalLoaded).toBeGreaterThan(20)
+
+  // 超过 40 组启用虚拟滚动：从头到尾扫一遍挂载窗口，收齐全部一级评论 id 与回复数（DATA §40.3）
+  const seen = new Map<string, number>()
+  const collectVisible = async () => {
+    const batch = await threads(page).evaluateAll((els) =>
+      els.map((e) => ({
+        id: e.getAttribute('data-comment-id') ?? '',
+        replyCount: Number(e.getAttribute('data-reply-count') ?? '0'),
+      })),
+    )
+    expect(new Set(batch.map((item) => item.id)).size).toBe(batch.length)
+    for (const item of batch) {
+      if (item.id) seen.set(item.id, item.replyCount)
+    }
+  }
+
+  const scroller = await page.evaluate(() => {
+    const rail = document.querySelector<HTMLElement>('[data-testid="comments-scroll"]')
+    if (rail && rail.scrollHeight > rail.clientHeight) {
+      return { kind: 'rail' as const, max: rail.scrollHeight - rail.clientHeight, step: Math.max(250, Math.floor(rail.clientHeight * 0.6)) }
+    }
+    return {
+      kind: 'window' as const,
+      max: Math.max(0, document.documentElement.scrollHeight - window.innerHeight),
+      step: Math.max(250, Math.floor(window.innerHeight * 0.6)),
+    }
+  })
+
+  for (let pos = 0; ; pos += scroller.step) {
+    const clamped = Math.min(pos, scroller.max)
+    await page.evaluate(
+      ({ kind, y }) => {
+        if (kind === 'rail') {
+          const rail = document.querySelector<HTMLElement>('[data-testid="comments-scroll"]')
+          if (rail) rail.scrollTop = y
+        } else {
+          window.scrollTo(0, y)
+        }
+        return new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
+      },
+      { kind: scroller.kind, y: clamped },
+    )
+    await page.waitForTimeout(80)
+    await collectVisible()
+    if (clamped >= scroller.max) break
+  }
+
+  expect(seen.size).toBe(totalLoaded)
+  expect(seen.size).toBeGreaterThan(20)
+  // 一级评论数 + 各组回复数 === 区头数量（预览之外的回复没展开前不在 DOM，但 reply-count 计入）
+  const replySum = [...seen.values()].reduce((s, n) => s + n, 0)
+  expect(seen.size + replySum).toBe(await headCount(page))
   await noOverflow(page)
 })
 

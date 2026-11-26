@@ -69,10 +69,8 @@ test('两个站点访客互点：单方点击对方界面无变化 → 另一方
     await expect(prompt(page)).toHaveAttribute('data-state', 'buddy', { timeout: 10_000 })
     await shot(page, testInfo, 'site-buddy-a-buddy')
 
-    // 组局足迹：A 与 B 都有搭子（/me/footprint/buddies）与碰面记录（/me/footprint/all）
+    // 组局足迹搭子页：A 与 B 都有搭子（/me/footprint/buddies；site 模式 getMyFootprint 降级返回空，搭子页走 listBuddies 验证碰面次数）
     for (const p of [page, b]) {
-      await p.goto('/me/footprint/all')
-      await expect(p.getByTestId('meet-record')).toHaveCount(1, { timeout: 10_000 })
       await p.goto('/me/footprint/buddies')
       await expect(p.getByTestId('buddy-row')).toHaveCount(1, { timeout: 10_000 })
       await expect(p.getByTestId('buddy-stat').first()).toContainText('碰面 1 次')

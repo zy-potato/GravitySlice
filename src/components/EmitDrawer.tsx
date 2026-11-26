@@ -182,7 +182,7 @@ export function EmitDrawer({
   // 写了一半被下滑 / 点遮罩 / Esc 关掉的，原样留着，回到原来的步骤（design B-3）。渲染期调整，不用 effect
   // 「转成信号」的表单只在再从同一篇帖子打开时原样回来；换一篇、或点普通「发起」，都换成对应的新表单
   const [submitted, setSubmitted] = useState(false)
-  const [wasOpen, setWasOpen] = useState(open)
+  const [wasOpen, setWasOpen] = useState(false)
   if (open !== wasOpen) {
     setWasOpen(open)
     const sameOrigin = (source?.key ?? null) === (prefill?.key ?? null)

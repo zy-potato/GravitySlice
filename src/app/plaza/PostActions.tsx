@@ -125,6 +125,8 @@ export interface PostActionBarProps {
   onMore?: () => void
   /** 分享按钮：手动复制框关掉后把焦点还给它 */
   shareRef?: Ref<HTMLButtonElement>
+  /** 「更多」按钮：编辑抽屉关上后焦点兜底用 */
+  moreRef?: Ref<HTMLButtonElement>
   className?: string
   /** 放在按钮行上方的内容（复制不了时给出的地址） */
   children?: ReactNode
@@ -148,6 +150,7 @@ export function PostActionBar({
   onComment,
   onMore,
   shareRef,
+  moreRef,
   className,
   children,
   composer,
@@ -188,6 +191,7 @@ export function PostActionBar({
         <ActionButton icon={Share} lit={false} label="分享" visible="分享" testId="post-share" onClick={onShare} buttonRef={shareRef} />
         {onMore ? (
           <button
+            ref={moreRef}
             type="button"
             aria-label="更多"
             aria-haspopup="dialog"

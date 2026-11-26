@@ -298,6 +298,12 @@ function PostBody({
   /** 剪贴板用不了时给出的地址，可手动复制 */
   const [manualUrl, setManualUrl] = useState<string | null>(null)
   const shareRef = useRef<HTMLButtonElement>(null)
+  const moreRef = useRef<HTMLButtonElement>(null)
+  /** 编辑抽屉关上后的焦点兜底：「更多」还在就回它，conflict 后「更多」消失则回「分享」（design-v1.1-6 M-1） */
+  const editFocusFallback = useCallback(
+    () => (moreRef.current?.isConnected ? moreRef.current : shareRef.current),
+    [],
+  )
   const caption = post.title ?? firstLine(post.text)
   const target: SafetyTarget = {
     kind: 'post',
@@ -888,6 +894,7 @@ function PostBody({
             : () => setSafetyOpen(true)
         }
         shareRef={shareRef}
+        moreRef={moreRef}
         composer={
           composing && !inRail ? (
             <div
@@ -965,6 +972,7 @@ function PostBody({
               visitorId={visitorId}
               onSaved={applyEdited}
               onConflict={onEditConflict}
+              fallbackFocus={editFocusFallback}
             />
           </LazySheet>
         </>
@@ -1176,8 +1184,13 @@ function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => v
         <div className="flex items-center justify-between gap-3">
           <p className="min-w-0 text-xs text-text-secondary text-pretty">
             {/* 浏览数只给作者（DATA §38.5）：viewCount 不为 null 才显示 */}
+            {/* 0 次时不抬到主文字层级：和说明同级的次级色小字（design-v1.1-6 L-3） */}
             {post.viewCount !== null ? (
-              <span className="mb-0.5 block text-sm text-text tnum" data-testid="post-view-count" data-count={post.viewCount}>
+              <span
+                className={cx('mb-0.5 block tnum', post.viewCount > 0 ? 'text-sm text-text' : 'text-xs text-text-secondary')}
+                data-testid="post-view-count"
+                data-count={post.viewCount}
+              >
                 {post.viewCount} 次浏览
               </span>
             ) : null}
@@ -1201,7 +1214,7 @@ function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => v
 
 function DetailSkeleton() {
   return (
-    <div role="status" aria-label="正在打开帖子" className="animate-pulse">
+    <div role="status" aria-label="正在打开帖子" className="motion-safe:animate-pulse">
       <div className="md:px-4 md:pt-4">
         <div className="mx-auto aspect-[3/4] bg-subtle md:rounded-card" style={{ width: carouselWidth('3:4') }} />
       </div>

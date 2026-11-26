@@ -5,6 +5,7 @@ import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import {
   DataError,
+  POST_EDIT_MAX,
   POST_TEXT_MAX,
   POST_TITLE_MAX,
   data,
@@ -28,8 +29,18 @@ function editWindowNote(post: Pick<PostView, 'editsLeft'>): string {
   return `24 小时内可编辑，还能改 ${post.editsLeft ?? 0} 次`
 }
 
-/** 与 --transition-duration-sheet-out 一致，再留一点余量 */
+/** 与 --transition-duration-sheet-out 一致，再留一点余量（改抽屉退场时长时同步这里） */
 const SHEET_OUT_MS = 240
+
+/**
+ * conflict 的就地说明（design-v1.1-6 L-2）：数据层 reason 是规则口吻（「最多编辑 5 次」），界面上改成结果口吻。
+ * 认不出的原因原样给出。
+ */
+function editConflictText(reason: string): string {
+  if (reason.includes('24 小时')) return '发出超过 24 小时，不能再改了'
+  if (reason.includes('次')) return `这篇已经改过 ${POST_EDIT_MAX} 次，不能再改了`
+  return reason
+}
 
 function clipTitle(value: string) {
   return [...value].slice(0, POST_TITLE_MAX).join('')
@@ -39,6 +50,7 @@ function clipTitle(value: string) {
  * 作者帖子详情的「更多」（DATA §38.5）：只在 editableUntil 不为 null 时出现，目前只有「编辑」一项。
  * 点「编辑」先收起本抽屉，等退场（--transition-duration-sheet-out 220ms）走完再打开编辑抽屉，两个抽屉不同时在屏上滑。
  * （vaul 的 onAnimationEnd 只在它自己关抽屉时触发，受控关闭不触发，所以这里自己计时。）
+ * 收起时照常把焦点还给「更多」（design-v1.1-6 M-1）：编辑抽屉打开那一刻记下的就是它，关上后再还回来。
  */
 export function OwnPostMoreSheet({
   open,
@@ -52,18 +64,13 @@ export function OwnPostMoreSheet({
   onEdit: () => void
 }) {
   const returnFocus = useReturnFocus(open)
-  const pendingEdit = useRef(false)
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
           data-testid="post-own-more-sheet"
-          onCloseAutoFocus={(event) => {
-            // 接着要开编辑抽屉：焦点交给编辑抽屉，不还回「更多」
-            if (pendingEdit.current) event.preventDefault()
-            else returnFocus(event)
-          }}
+          onCloseAutoFocus={returnFocus}
           className={cx(SHEET_POSITION, SHEET_SURFACE)}
         >
           <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
@@ -77,12 +84,8 @@ export function OwnPostMoreSheet({
                 type="button"
                 data-testid="post-more-edit"
                 onClick={() => {
-                  pendingEdit.current = true
                   onOpenChange(false)
-                  setTimeout(() => {
-                    pendingEdit.current = false
-                    onEdit()
-                  }, SHEET_OUT_MS)
+                  setTimeout(onEdit, SHEET_OUT_MS)
                 }}
                 className="focus-ring-inset flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.99]"
               >
@@ -104,11 +107,12 @@ export function OwnPostMoreSheet({
 }
 
 /**
- * 编辑帖子（DATA §38.5，DESIGN §8 编辑态）：与发帖抽屉同一套标题 / 正文 / 话题控件，图片、视频、地点只读展示。
+ * 编辑帖子（DATA §38.5，DESIGN §14.2 编辑态）：与发帖抽屉同一套标题 / 正文 / 话题控件，图片、视频、地点只读展示。
  * 只把真正改过的字段交给 editPost；什么都没改直接收起（数据层也不计次）。
  * - 敏感词：按 field 写在对应输入框下方，焦点放回去改；
  * - conflict（过了 24 小时、5 次用完）：交给页面就地提示并收起；
  * - 其余失败：写在按钮上方，内容留着可以再点「保存」。
+ * 关上时焦点回到打开前的元素（通常是「更多」）；它已不在页面上（conflict 后「更多」消失）就交给 fallbackFocus。
  */
 export function PostEditSheet({
   open,
@@ -117,6 +121,7 @@ export function PostEditSheet({
   visitorId,
   onSaved,
   onConflict,
+  fallbackFocus,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -124,8 +129,10 @@ export function PostEditSheet({
   visitorId: string
   onSaved: (post: PostView) => void
   onConflict: (reason: string) => void
+  /** 打开前的焦点元素已不在页面上（或打开时焦点在 body）时的兜底目标 */
+  fallbackFocus?: () => HTMLElement | null
 }) {
-  const returnFocus = useReturnFocus(open)
+  const returnFocus = useReturnFocus(open, fallbackFocus)
   const ids = { title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), media: useId() }
   const titleInputRef = useRef<HTMLInputElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -205,7 +212,7 @@ export function PostEditSheet({
         requestAnimationFrame(() => (field === 'title' ? titleInputRef.current : textRef.current)?.focus())
       } else if (failure instanceof DataError && failure.code === 'conflict') {
         onOpenChange(false)
-        onConflict(failure.reason)
+        onConflict(editConflictText(failure.reason))
       } else {
         setError(failure instanceof DataError ? failure.reason : '没保存上，请稍后重试')
       }

@@ -337,7 +337,7 @@ const COMMENT_ESTIMATE = 96
 
 function CommentsSkeleton() {
   return (
-    <div role="status" aria-label="正在加载评论" className="animate-pulse" data-testid="comments-skeleton">
+    <div role="status" aria-label="正在加载评论" className="motion-safe:animate-pulse" data-testid="comments-skeleton">
       {[0.8, 0.55, 0.7].map((width, i) => (
         <div key={i} className="flex gap-3 py-3">
           <span className="size-8 shrink-0 rounded-full bg-subtle" />

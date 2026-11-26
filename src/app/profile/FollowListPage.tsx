@@ -565,7 +565,7 @@ function FollowListSkeleton() {
       className="divide-y divide-line overflow-hidden rounded-card bg-surface"
     >
       {[0, 1, 2].map((i) => (
-        <div key={i} className="flex animate-pulse items-center gap-3 px-4 py-3">
+        <div key={i} className="flex motion-safe:animate-pulse items-center gap-3 px-4 py-3">
           <span className="size-10 shrink-0 rounded-full bg-subtle" />
           <div className="flex flex-1 flex-col gap-2">
             <span className="h-3.5 w-24 rounded-full bg-subtle" />

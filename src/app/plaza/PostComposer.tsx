@@ -264,6 +264,10 @@ export function PostComposer({
   const [draftId, setDraftId] = useState<string | null>(null)
   /** 上次存进草稿箱（或刚读出来）时的内容指纹：没改过就不重存、不再提示 */
   const [savedSig, setSavedSig] = useState<string | null>(null)
+  /** 是从草稿列表 / 草稿箱读进来的那篇：标题才写「续写草稿」；新写的内容关抽屉自动存过一次仍叫「发帖」（design-v1.1-6 L-4） */
+  const [resumedDraft, setResumedDraft] = useState(false)
+  /** 「清空」正在先存草稿 */
+  const [clearing, setClearing] = useState(false)
   /** 「草稿」列表视图开着 */
   const [draftList, setDraftList] = useState(false)
   /** 正在读进来的那篇（列表行显示「正在打开…」） */
@@ -646,6 +650,7 @@ export function PostComposer({
         void deleteDraft(visitorId, draftId)
         setDraftId(null)
         setSavedSig(null)
+        setResumedDraft(false)
       }
       return true
     }
@@ -745,6 +750,7 @@ export function PostComposer({
     const lost = record.images.length - loaded.images.length + (record.video && !loaded.video ? 1 : 0)
     setPickNote(lost > 0 ? `有 ${lost} 个文件这台设备上找不到了，没放回来` : null)
     setDraftId(record.id)
+    setResumedDraft(true)
     // 指纹按读进来的内容算（与 signatureOf 同一口径），没再改就关抽屉不会重存
     setSavedSig(
       draftSignature([
@@ -798,13 +804,29 @@ export function PostComposer({
     return () => clearTimeout(timer)
   }, [open, draftToLoad, onDraftLoaded])
 
-  /** 「清空」：抽屉里的内容全部去掉，不存草稿；续写中的那篇在草稿箱里原样留着 */
-  function clearComposer() {
-    if (submitting) return
-    resetDraft()
-    setDraftId(null)
-    setSavedSig(null)
-    requestAnimationFrame(() => titleInputRef.current?.focus())
+  /**
+   * 「清空」（design-v1.1-6 M-2）：先把现在的内容静默存进草稿箱（与上次存的一样就不重存），再清掉抽屉，
+   * 轻提示「已清空，原内容在草稿箱」——误触也找得回来。草稿箱满了 / 写不下：照常提示原因，抽屉不清。
+   * 这个浏览器存不了草稿（无痕窗口等）时直接清，提示里不提草稿箱。
+   */
+  async function clearComposer() {
+    if (submitting || clearing) return
+    setClearing(true)
+    try {
+      const canKeep = drafts.available !== false
+      if (canKeep) {
+        const ok = await autoSaveDraft({ quiet: true, inDrawer: true })
+        if (!ok || !mounted.current) return
+      }
+      resetDraft()
+      setDraftId(null)
+      setSavedSig(null)
+      setResumedDraft(false)
+      toast(canKeep ? '已清空，原内容在草稿箱' : '已清空', { id: 'composer-cleared', duration: 2500, position: 'top-center' })
+      requestAnimationFrame(() => titleInputRef.current?.focus())
+    } finally {
+      if (mounted.current) setClearing(false)
+    }
   }
 
   function resetDraft() {
@@ -841,6 +863,15 @@ export function PostComposer({
     if (draftId) void deleteDraft(visitorId, draftId)
     setDraftId(null)
     setSavedSig(null)
+    setResumedDraft(false)
+  }
+
+  /** 草稿视图里删掉的正好是正在续写的那篇：解除归属，关抽屉时按新内容重新存一篇，不再以为「已存过」（design-v1.1-6 L-5） */
+  function onDraftDeleted(id: string) {
+    if (id !== draftId) return
+    setDraftId(null)
+    setSavedSig(null)
+    setResumedDraft(false)
   }
 
   async function publish({ without, dropImages = false }: { without?: string; dropImages?: boolean } = {}) {
@@ -1163,6 +1194,7 @@ export function PostComposer({
                   visitorId={visitorId}
                   busyId={openingDraft}
                   onPick={(id) => void continueDraft(id)}
+                  onDeleted={onDraftDeleted}
                   emptyHint="写到一半关掉发帖抽屉，会自动存在这里。"
                 />
               </div>
@@ -1375,15 +1407,16 @@ export function PostComposer({
               <header className="shrink-0 px-4 pt-4 pb-3">
                 <div className="flex min-h-6 items-center gap-2">
                   <Drawer.Title ref={titleRef} tabIndex={-1} className="min-w-0 flex-1 text-base font-semibold outline-none">
-                    {draftId ? '发帖 · 续写草稿' : '发帖'}
+                    {draftId && resumedDraft ? '发帖 · 续写草稿' : '发帖'}
                   </Drawer.Title>
-                  {/* 「清空」不存草稿；「草稿 N」N > 0 才出现（DATA §38.4）。两个都是 44 高的命中区，视觉上是一行小字 */}
+                  {/* 「清空」先静默存草稿再清；「草稿 N」N > 0 才出现（DATA §38.4）。两个都是 44 高的命中区，视觉上是一行小字 */}
                   {composerHasContent && !submitting ? (
                     <Button
                       variant="text"
                       className="-my-2.5 px-3 text-xs!"
                       data-testid="composer-clear"
-                      onClick={clearComposer}
+                      aria-disabled={clearing || undefined}
+                      onClick={() => void clearComposer()}
                     >
                       清空
                     </Button>

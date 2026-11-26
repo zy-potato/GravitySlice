@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useNavigationType } from 'react-router-dom'
 import { Award, Bell, CloudOff, Heart, MessageSquare, UserPlus, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { clsx as cx } from 'clsx'
@@ -84,10 +84,17 @@ function mergeFirstPage(fresh: NotificationView[], prev: NotificationView[]): No
  * 从通知点进去（楼层直达、帖子、主页）时记下的列表与位置（只在内存，刷新即清，DATA §40.3）：
  * 返回「消息 → 互动通知」时列表先按它还原（含翻过的页），滚回原处、焦点回到那一行，再在后台合并第一页。
  * 按访客 id 记，换身份不会串号；用掉即清。
+ * 只用于「紧接着返回」（code-v1.1-7 H-1）：必须是浏览器返回（POP）、离开不超过 RETURN_TTL_MS、
+ * 且这期间没有拉黑过任何人（外壳 blockTick 未变）——否则丢弃快照、重新取第一页（replace），
+ * 被拉黑用户的通知不会经快照 + merge 残留在列表里。
  */
 const notificationsReturn: {
   current: {
     visitorId: string
+    /** 拍快照时外壳的拉黑版本号：返回时不一致即作废 */
+    blockTick: number
+    /** 拍快照的时刻（ms） */
+    savedAt: number
     filter: NotificationFilter
     items: NotificationView[]
     nextCursor: string | null
@@ -96,6 +103,9 @@ const notificationsReturn: {
     itemId: string
   } | null
 } = { current: null }
+
+/** 返回快照的有效期：离开超过 30 秒再回来按全新进入处理 */
+const RETURN_TTL_MS = 30_000
 
 /** 通知行估高（头像 44 + 上下 12）：实测到位后以实测为准 */
 const ROW_ESTIMATE = 88
@@ -130,10 +140,18 @@ export function NotificationsPanel({
   const originPoint = location.origin?.point ?? null
   const navigate = useNavigate()
   // 从通知点进去再返回：先用记下的列表（DATA §40.3），用掉即清
+  const navigationType = useNavigationType()
   const [restored] = useState(() => {
     const saved = notificationsReturn.current
     notificationsReturn.current = null
-    return saved && saved.visitorId === visitorId && saved.filter === filter ? saved : null
+    return saved &&
+      navigationType === 'POP' &&
+      saved.visitorId === visitorId &&
+      saved.filter === filter &&
+      saved.blockTick === blockTick &&
+      Date.now() - saved.savedAt <= RETURN_TTL_MS
+      ? saved
+      : null
   })
   const [list, setList] = useState<ListState>(() =>
     restored ? { status: 'ready', items: restored.items, nextCursor: restored.nextCursor } : { status: 'loading' },
@@ -348,6 +366,8 @@ export function NotificationsPanel({
       if (current.status === 'loading') return
       notificationsReturn.current = {
         visitorId,
+        blockTick,
+        savedAt: Date.now(),
         filter,
         items: current.items,
         nextCursor: current.nextCursor,
@@ -356,7 +376,7 @@ export function NotificationsPanel({
         itemId,
       }
     },
-    [visitorId, filter],
+    [visitorId, filter, blockTick],
   )
   let body
   if (list.status === 'loading' || (retrying && items.length === 0)) {
@@ -490,6 +510,8 @@ function FilterTabs({ value, onChange }: { value: NotificationFilter; onChange: 
   const { notificationUnread } = useShell()
   const refs = useRef(new Map<NotificationFilter, HTMLButtonElement>())
   const index = Math.max(0, NOTIFICATION_FILTERS.indexOf(value))
+  const listRef = useRef<HTMLDivElement>(null)
+  const moreRight = useMoreToTheRight(listRef)
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const last = NOTIFICATION_FILTERS.length - 1
@@ -510,8 +532,14 @@ function FilterTabs({ value, onChange }: { value: NotificationFilter; onChange: 
       role="tablist"
       aria-label="通知类型"
       data-testid="notification-filters"
+      ref={listRef}
       onKeyDown={onKeyDown}
-      className="-mx-4 flex overflow-x-auto border-b border-line px-1 [-ms-overflow-style:none] [scrollbar-width:none] md:mx-0 md:px-0 [&::-webkit-scrollbar]:hidden"
+      data-more={moreRight || undefined}
+      className={cx(
+        '-mx-4 flex overflow-x-auto border-b border-line px-1 [-ms-overflow-style:none] [scrollbar-width:none] md:mx-0 md:px-0 [&::-webkit-scrollbar]:hidden',
+        // 放不下（320 宽带未读点等）时右缘 24px 渐隐，提示还能往右滑；滑到底就去掉（design-v1.1-6 L-8）
+        moreRight && '[mask-image:linear-gradient(to_right,#000_calc(100%-24px),transparent)]',
+      )}
     >
       {NOTIFICATION_FILTERS.map((filter) => {
         const active = filter === value
@@ -562,6 +590,26 @@ function FilterTabs({ value, onChange }: { value: NotificationFilter; onChange: 
   )
 }
 
+/** 横向滚动容器右边还有没露出来的内容：放得下或已滑到底时为 false */
+function useMoreToTheRight(ref: { current: HTMLElement | null }): boolean {
+  const [more, setMore] = useState(false)
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const update = () => setMore(node.scrollLeft + node.clientWidth < node.scrollWidth - 1)
+    update()
+    node.addEventListener('scroll', update, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(node)
+    for (const child of Array.from(node.children)) observer?.observe(child)
+    return () => {
+      node.removeEventListener('scroll', update)
+      observer?.disconnect()
+    }
+  }, [ref])
+  return more
+}
+
 /** 与通知行同高同结构的占位 */
 export function NotificationsSkeleton() {
   return (
@@ -572,7 +620,7 @@ export function NotificationsSkeleton() {
       className="divide-y divide-line overflow-hidden rounded-card bg-surface"
     >
       {[0.62, 0.48, 0.7].map((width, i) => (
-        <div key={i} className="flex animate-pulse items-start gap-3 px-4 py-3">
+        <div key={i} className="flex motion-safe:animate-pulse items-start gap-3 px-4 py-3">
           <span className="size-11 shrink-0 rounded-full bg-subtle" />
           <span className="flex min-w-0 flex-1 flex-col gap-2 py-1">
             <span className="h-4 rounded-full bg-subtle" style={{ width: `${width * 100}%` }} />

@@ -63,7 +63,7 @@ export function ResponderList({
       {loading ? (
         <div role="status" aria-label="正在加载想加入的人">
           {Array.from({ length: Math.min(Math.max(skeletonRows, 1), 3) }, (_, i) => (
-            <div key={i} className="flex min-h-14 animate-pulse items-center gap-3 py-2">
+            <div key={i} className="flex min-h-14 motion-safe:animate-pulse items-center gap-3 py-2">
               <span className="size-8 shrink-0 rounded-full bg-subtle" />
               <span className="flex min-w-0 flex-1 flex-col gap-2">
                 <span className="h-4 w-1/3 rounded-full bg-subtle" />

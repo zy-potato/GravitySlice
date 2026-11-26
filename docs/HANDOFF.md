@@ -1,21 +1,23 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**Claude Code（V1.1-7 进行中）**。
-> 新会话只需读：`CLAUDE.md` + `docs/COLLABORATION.md` + 本文件 + `docs/STATUS.md` 中 `V1.1-7` 那一行与「遗留小项」+ `docs/ARCHITECTURE.md` 中前端构建 / 懒加载相关章节。其他文档按需查章节，不要整份通读。
+> 当前接棒：**待新开会话启动 `V1.2-1`（后端基座与账号会话，V1.2 本机 Docker 独立后端第一棒）**。
+> 新会话只需读：`CLAUDE.md` + `docs/COLLABORATION.md` + 本文件 + `docs/STATUS.md` 中 `V1.2-1` 那一行与「遗留小项」+ `docs/ARCHITECTURE.md`（§1–§6）+ `docs/DECISIONS.md` 2026-11-26 `V1.2` 技术选型条目。其他文档按需查章节，不要整份通读。
 
-## 当前位置（2026-11-26，Claude Code 完成插入里程碑 `V1.1-6b` 收尾交付）
+## 当前位置（2026-11-26，Claude Code 开工 + Antigravity 接棒完成 `V1.1-7`，V1.1 本机阶段全量封版收口）
 
-- **已完成**：比赛版（`2a60628`）→ `V1.0-2`（`f3a22f6`）→ `V1.1-1`（`9bdcbad`）→ `V1.1-2`（`0615c0b`）→ `V1.1-3`（`82bf729`）→ `V1.1-4`（`5c606ac`）→ `V1.1-5`（`979ce60`）→ `V1.1-6`（`6169bf4`）→ **`V1.1-6b`「我的」重组、设置中心与引力号密码登录**（用户 2026-11-26 提出六项并拍板，契约 `docs/DATA.md §39`，决策见 `docs/DECISIONS.md` 2026-11-26 两条）：
-  - **数据层**：`src/lib/password.ts`（纯 TS PBKDF2-SHA256 1 万次，本机约 4ms）；`src/data/errors.ts`（`DataError` 迁出防循环引用）；`DataApi` 81 → 84（`setPassword` / `startPasswordLogin` / `completePasswordLogin`）；`AccountView.hasPassword / passwordUpdatedAt`；验证码用途 `set_password` / `password_login`；同引力号 15 分钟 5 次锁定（不存在的号也计数）、统一「引力号或密码错误」；10 分钟单次票据；`authenticateWithCode` 分支①抽成 `loginExistingAccount` 复用；`gs.accounts` 带哈希并校验；`site.ts` 降级。
-  - **界面**：「我的」去掉编辑资料 / 找人 / 搭子 / 提醒 / 账号与安全，加齿轮与设置行；主页就地编辑资料；「我发起的」分「进行中 / 历史信号」（到期自动移入，`gs.meSignalsTab`）；足迹四个数可点 → `/me/footprint/{month,all,slices,buddies}`（搭子搬入）；`/me/settings` 八组 + `/me/settings/about`；外观三态（`gs.settings.theme`，`index.html` 首帧脚本防闪）、减弱动效（`gs.settings.motion` + 统一 `src/components/motionPreference.ts` + `MotionConfig`）；清除搜索历史与最近地点；登录抽屉「引力号密码登录」两步与设置密码抽屉；`vite.config.ts` 注入版本号；`docs/DESIGN.md §15`。
-- **验收**：`pnpm typecheck` / `pnpm lint` 0 错；`pnpm test` 65 组 **2256 过 / 28 跳**（新增 `password.test.ts` 12、`password.contract.test.ts` 26）；新增 E2E `settings.spec.ts` + `me-hub.spec.ts` 24 例；负责人全量 `pnpm test:e2e:local` **581 过 / 10 跳 / 1 败**（`plaza-video` V11 负载约 14 时抖动，单独复跑 28/28）；`pnpm test:e2e:smoke` **58/58**。报告 `reports/test-v1.1-6b.md`。
-- **审查**：`code-reviewer`（数据层 + 前端凭证 UI，`reviews/code-v1.1-6b.md`）0 高 1 中 6 低；`design-reviewer`（`reviews/design-v1.1-6b.md`）0 高 2 中 8 低。均不返工，已记入 `docs/STATUS.md`「遗留小项」。
+- **已完成**：比赛版（`2a60628`）→ `V1.0-2`（`f3a22f6`）→ `V1.1-1`（`9bdcbad`）→ `V1.1-2`（`0615c0b`）→ `V1.1-3`（`82bf729`）→ `V1.1-4`（`5c606ac`）→ `V1.1-5`（`979ce60`）→ `V1.1-6`（`6169bf4`）→ `V1.1-6b`（`fc65968`）→ 文档规划 `179edeb` → **`V1.1-7` 首包瘦身、长列表虚拟滚动与 V1.1 收口**（契约 `docs/DATA.md §40`，决策见 `docs/DECISIONS.md` 2026-11-26）：
+  - **首包与懒加载**：除首屏 `/` 外全部页面（`src/app/lazyPages.ts`）与重抽屉（`src/app/lazySheets.ts` + `LazySheet` + `ChunkErrorBoundary` + `PageSkeleton`）按需加载；生产包移除 `motion` 改 CSS 过渡；`vite.config.ts` 分块组设 `includeDependenciesRecursively: false` 并锚定根下 `src/data/`、`src/demo/`（M-1 收口）；修正 `LazySheet` 首次挂载 `open === true` 导致 `EmitDrawer` / `PlacePickerDrawer` / `SafetySheet` / `PrivacySettingsPage` 内 `useState(open)` 跳过初始化的回归（统一改为 `useState(false)`）。实测首包：界面 + 框架 **147.3KB** gzip（< 150KB 硬预算）、`local-backend` **53.2KB**、全口径 **200.5KB**（< 210KB 回归上限），CSS 13.1KB。
+  - **长列表与设计收口**：`@tanstack/react-virtual`（`VIRTUAL_MIN_ITEMS = 40`）接入广场瀑布流/网格（`VirtualPostFeed` + `usePlazaFeed` 预留 `P0` `loadMore`/`refresh`/哨兵）、互动通知（`NotificationsPanel`，H-1 修复返回快照绑定 `blockTick` + `POP` + 30s 有效期）与评论楼层（`PostComments`）；完成 T3 设计遗留（`design-v1.1-6`、`design-v1.1-6b`、`code-v1.1-6b` L-6、`/search` 高亮与「99+」横滚，`docs/DESIGN.md` 已同步）。
+- **验收**：`pnpm typecheck` / `pnpm lint` 0 错；`pnpm test` 66 组 **2259 过 / 28 跳**（含 `tests/unit/bundle-budget.test.ts` 3/3）；定向 `perf-lists.spec.ts`（含 H-1 拉黑返回快照第 6 条）**12/12**；回归专项 `plaza-convert` + `plaza-comments` **72/72**、`site-buddy` + `site-plaza` **22/22**；V1.1 封版全量 `pnpm test:e2e`（706 例）**694 过 / 10 跳 / 2 败**（`meet.spec.ts:423` 与 `site-meet.spec.ts:13` 并发负载超时，低负载单跑 **35 过 / 1 跳** 与 **4/4** 全过）；`pnpm test:e2e:smoke` **58/58**。报告 `reports/test-v1.1-7.md`。
+- **审查**：`code-reviewer`（`reviews/code-v1.1-7.md`）初审 1 高 4 中 6 低；H-1 与 M-1 修复经独立复审**通过（可合并）**，其余 3 中 6 低记入 `docs/STATUS.md`「遗留小项」。
 
 ## 下一步
 
-1. **`V1.1-7` 首包瘦身与长列表**（本机）：路由与重组件懒加载（`PostComposer` / `CropEditor` / `VideoEditor` / `PostDetailPage` / `FootprintPage` / `DraftsPage` / `PostEditSheet`，以及本轮新增的 `SettingsPage` / `AboutPage` / `FootprintDetailPage`），首包 < 150KB gzip；广场 / 通知 / 评论长列表虚拟滚动，并顺手预留广场长列表 `nextCursor` 加载更多与下拉刷新钩子（`P0`，`local` 仍返回 `null`）。**V1.1 阶段收口：跑完整全量 `pnpm test:e2e`，开跑前先把 `tests/e2e/site/site-buddy.spec.ts` 的搭子路径改到 `/me/footprint/buddies`。**
-   - 顺手：`design-v1.1-6b` M-1/M-2、L-1~L-8，`code-v1.1-6b` L-6；`design-v1.1-6` M-1/M-2、L-1~L-10；V1.1-6 编辑后 `/search` 缓存旧内容；V1.1-5 负责人项（`/search` 导航高亮、「99+」徽标横滚）。
-2. 之后：V1.2 本机 Docker 独立后端（2026-11-26 已落盘广场两阶段推荐演进（新增 `V1.2-4b` / `V2.0-4`）、双向回流与信号实战增强 16 项拆分，详见 `docs/STATUS.md` / `docs/ROADMAP.md` / `docs/DECISIONS.md`；`V1.2-1` 收口 `code-v1.1-6b` M-1 按 IP / 设备总量限流与 L-1~L-5、密码改 argon2id 服务端存储；`V1.2-4` 必修 `code-v1.1-5` M-1 并收口 `code-v1.1-6` L-1~L-5）。
+1. **启动 `V1.2-1` 后端基座与账号会话**（V1.2 本机 Docker 独立后端）：
+   - **环境前提**：打开 Docker Desktop（建议内存上限设 `4GB`、开启 Resource Saver、关闭开机自启；`V1.2` 起严禁双工具同时操作 `docker compose`）。
+   - **已拍板 10 项技术选型（`docs/DECISIONS.md` 2026-11-26）**：`Fastify 5` + `Zod`（`pino` 日志脱敏）、`pg` + 纯 SQL 迁移、`@node-rs/argon2`（`argon2id` `19MB/t=2/p=1`）、Redis 不透明 Session + HttpOnly Cookie + 自定义头 CSRF（预留 `Authorization: Bearer`）、`arm64+amd64` 双架构镜像（PG16+PostGIS、`redis:7-alpine`、`minio/minio`、`axllent/mailpit`，API 默认 `8787`）、`pnpm-workspace.yaml` 管 `server/` + `pnpm test:api`；以及 `V1.2-3` `@aws-sdk/client-s3` + `sharp`、`V1.2-4` `pg_bigm`、`V1.2-5` `uWebSockets` + `redis-plus-plus`、`V1.2-6` 参数化 `ffmpeg/ffprobe` 子进程并发锁 1。
+   - **开工对齐**：先在 `docs/DATA.md` 补 `V1.2-1` 独立后端与会话契约，接入 `HttpApi` 适配器跑通同一组账号/认证契约测试并在 `api` 构建上复测全口径首包 `< 150KB gzip`；顺手收口 `STATUS.md` 标明进 `V1.2-1` 的遗留（`code-v1.0-2` P2-3 禁普通用户自传 `adminReservedSliceId`、`code-v1.1-6b` M-1 按 IP/设备总量限流与 L-1~L-5、`code-v1.1-7` M-4 `SafetyDrawer` 空闲预取）。
+2. 之后：依次推进 `V1.2-2`（含 `S1`–`S3`）→ `V1.2-3`（含 `P1`–`P4` 及 `code-v1.1-7` M-2/M-3/L-1~L-6）→ `V1.2-4`（含 `P5`–`P6`）→ `V1.2-4b`（阶段 1 轻量个性化推荐 `R1`–`R3`）→ `V1.2-5` → `V1.2-6` → `V1.2-7` → `V1.3`。
 
 ## 未完成与提醒
 

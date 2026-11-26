@@ -55,6 +55,8 @@ export function PasswordLogin({
   const [submitting, setSubmitting] = useState(false)
   const [sliceIdError, setSliceIdError] = useState<string | null>(null)
   const [passwordError, setPasswordError] = useState<string | null>(null)
+  /** 第 1 步「引力号或密码错误」：错误下面再给一句下一步（design-v1.1-6b M-1） */
+  const [wrongPassword, setWrongPassword] = useState(false)
   const [codeError, setCodeError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const cooldown = useCodeCooldown(open)
@@ -70,6 +72,7 @@ export function PasswordLogin({
   function clearErrors() {
     setSliceIdError(null)
     setPasswordError(null)
+    setWrongPassword(false)
     setCodeError(null)
     setFormError(null)
   }
@@ -168,6 +171,12 @@ export function PasswordLogin({
     }
     if (err.field === 'password') {
       setPasswordError(err.reason)
+      setWrongPassword(err.code === 'unauthorized')
+      // 被锁定后这次输的密码已经没法再用：清掉，不留在输入框与状态里（code-v1.1-6b L-6）
+      if (err.code === 'rate_limited') {
+        setPassword('')
+        setShowPassword(false)
+      }
       passwordRef.current?.focus()
       return
     }
@@ -204,7 +213,7 @@ export function PasswordLogin({
             data-testid="auth-password-back"
             disabled={submitting || sending}
             onClick={() => backToStepOne(null)}
-            className="focus-ring -ml-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card transition-transform duration-press ease-soft active:scale-[0.97] disabled:opacity-40"
+            className="focus-ring -mt-2 -ml-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card transition-transform duration-press ease-soft active:scale-[0.97] disabled:opacity-40"
           >
             <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
           </button>
@@ -274,10 +283,12 @@ export function PasswordLogin({
                 onChange={(next) => {
                   setPassword(next)
                   if (passwordError) setPasswordError(null)
+                  if (wrongPassword) setWrongPassword(false)
                 }}
                 visible={showPassword}
                 onToggleVisible={() => setShowPassword((v) => !v)}
                 error={passwordError}
+                errorHint={wrongPassword ? '忘了密码？可以改用下方的手机号 / 邮箱验证码登录。' : null}
                 hint="还没设过密码？用验证码登录后，在「设置 → 账号与安全」里设置。"
               />
             </>

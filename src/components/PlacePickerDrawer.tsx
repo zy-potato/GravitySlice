@@ -74,7 +74,7 @@ export function PlacePickerDrawer({
   const locateRef = useRef<HTMLButtonElement>(null)
   // 每次打开都从干净状态开始（清空搜索、城市回到当前原点所在城市）：打开时换一个 key 让主体重挂（渲染期调整，不用 effect）
   const [session, setSession] = useState(0)
-  const [wasOpen, setWasOpen] = useState(open)
+  const [wasOpen, setWasOpen] = useState(false)
   if (open !== wasOpen) {
     setWasOpen(open)
     if (open) setSession((n) => n + 1)

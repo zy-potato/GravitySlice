@@ -214,6 +214,7 @@ export function PasswordField({
   onToggleVisible,
   error,
   hint,
+  errorHint,
   testId,
   toggleTestId,
   placeholder,
@@ -228,6 +229,8 @@ export function PasswordField({
   onToggleVisible?: () => void
   error: string | null
   hint?: string
+  /** 出错时接在错误下面的一行次级色说明（告诉人下一步能怎么办）；没有错误时不显示 */
+  errorHint?: string | null
   testId: string
   toggleTestId?: string
   placeholder?: string
@@ -235,7 +238,11 @@ export function PasswordField({
   const id = useId()
   const errorId = useId()
   const hintId = useId()
-  const describedBy = [error ? errorId : null, hint && !error ? hintId : null].filter(Boolean).join(' ') || undefined
+  const errorHintId = useId()
+  const showErrorHint = Boolean(error && errorHint)
+  const describedBy =
+    [error ? errorId : null, showErrorHint ? errorHintId : null, hint && !error ? hintId : null].filter(Boolean).join(' ') ||
+    undefined
   return (
     <div>
       <label htmlFor={id} className="mb-1.5 block px-1 text-xs text-text-secondary">
@@ -276,6 +283,11 @@ export function PasswordField({
       {error ? (
         <p id={errorId} role="alert" className="mt-1.5 px-1 text-xs text-danger text-pretty">
           {error}
+        </p>
+      ) : null}
+      {showErrorHint ? (
+        <p id={errorHintId} className="mt-1 px-1 text-xs text-text-secondary text-pretty">
+          {errorHint}
         </p>
       ) : null}
       {hint && !error ? (

@@ -120,7 +120,7 @@ export function NotificationSettingsSheet({
                 ))}
               </div>
             ) : (
-              <div role="status" aria-label="正在读取免打扰设置" className="h-[310px] animate-pulse rounded-card bg-surface" />
+              <div role="status" aria-label="正在读取免打扰设置" className="h-[310px] motion-safe:animate-pulse rounded-card bg-surface" />
             )}
             <Button variant="secondary" className="mt-4 w-full" onClick={() => onOpenChange(false)}>
               好了

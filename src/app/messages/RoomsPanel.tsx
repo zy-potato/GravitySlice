@@ -108,7 +108,7 @@ function RoomsSkeleton() {
   return (
     <div role="status" aria-label="正在加载接头房间" className="divide-y divide-line overflow-hidden rounded-card bg-surface">
       {[0, 1].map((i) => (
-        <div key={i} className="flex animate-pulse items-start gap-3 px-4 py-3">
+        <div key={i} className="flex motion-safe:animate-pulse items-start gap-3 px-4 py-3">
           <span className="mt-0.5 size-8 shrink-0 rounded-full bg-subtle" />
           <span className="flex min-w-0 flex-1 flex-col gap-2 py-0.5">
             <span className="h-4 w-1/3 rounded-full bg-subtle" />

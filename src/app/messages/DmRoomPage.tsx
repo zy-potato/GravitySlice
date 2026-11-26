@@ -507,7 +507,7 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
 
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {!peer && state.status === 'loading' ? (
-            <span className="size-8 shrink-0 animate-pulse rounded-full bg-subtle" />
+            <span className="size-8 shrink-0 motion-safe:animate-pulse rounded-full bg-subtle" />
           ) : null}
           <h1
             ref={titleRef}
@@ -1023,7 +1023,7 @@ function DmComposer({
 
 function DmMessagesSkeleton() {
   return (
-    <div role="status" aria-label="正在打开私信" data-testid="dm-room-skeleton" className="flex animate-pulse flex-col gap-3 pt-8">
+    <div role="status" aria-label="正在打开私信" data-testid="dm-room-skeleton" className="flex motion-safe:animate-pulse flex-col gap-3 pt-8">
       <span className="h-10 w-2/5 self-start rounded-card bg-subtle" />
       <span className="h-10 w-1/3 self-end rounded-card bg-subtle" />
       <span className="h-10 w-1/2 self-start rounded-card bg-subtle" />

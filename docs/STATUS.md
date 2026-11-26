@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.1-7`（首包瘦身与长列表）**——V1.1 本机阶段收口，需跑完整全量 `pnpm test:e2e`（先修 `site-buddy.spec` 路径）。插入的 `V1.1-6b`「我的」重组、设置中心与引力号密码登录已于 2026-11-26 完成（契约 `docs/DATA.md §39`），`V1.1-6` 草稿箱、限时编辑与创作者足迹同日完成（§38）。推荐新开会话执行。
+> **下一个开工小里程碑：`V1.2-1`（后端基座与账号会话）**——**V1.1 本机阶段已于 2026-11-26 全量封版收口**（`V1.1-7` 全部门禁与完整 `pnpm test:e2e` 通过），接下来进入第二段 **V1.2 本机 Docker 独立后端**。开工前请打开 Docker Desktop（建议内存上限 4GB、开启 Resource Saver、关闭开机自启），按 `docs/DECISIONS.md` 2026-11-26 已拍板的 10 项技术选型推进；推荐新开会话执行。
 
 ---
 
@@ -32,7 +32,7 @@
 | **V1.1-5 搜索** | 广场搜索：帖子标题 / 正文 / 话题；用户搜索入口联动（已在 `V1.1-4` 交付核心 `searchUsers` 与「我的」用户搜索）；附近信号只在现有距离档内按关键词 / 切片筛选，**不做全城或全网信号搜索**；搜索历史仅存本机 | 本机 | code + design | 完成 |
 | **V1.1-6 草稿箱、限时编辑与创作者足迹** | 多篇草稿本机保存；已发帖 24 小时内可改文字 / 话题并标「已编辑」；帖子浏览数与「促成 N 次线下局」；「我的」组局足迹与轻量成就（无排行、无连签；成就解锁发站内「系统」通知 + 用户主动开启的本机系统横幅） | 本机 | code（仅数据层）+ design | **已完成**（2026-11-26） |
 | **V1.1-6b 「我的」重组、设置中心与密码登录** | 编辑资料只留主页入口；去掉「我的 → 找人」；「我发起的」分「进行中 / 历史信号」；搭子并入组局足迹且四个数可点；提醒、账号与安全、隐私、退出、注销收进「设置」，新增外观、减弱动效、清除本机数据、关于与社区公约；引力号 + 密码 + 绑定验证码二次验证登录 | 本机 | code + design | **已完成**（2026-11-26） |
-| **V1.1-7 首包瘦身与长列表** | 路由与重组件懒加载（`PostComposer` / `CropEditor` / `VideoEditor` / `PostDetailPage`），Web 首包从 ~284KB 压到 < 150KB gzip；广场 / 通知 / 评论长列表虚拟滚动；顺手预留广场长列表 `nextCursor` 加载更多与下拉刷新钩子（`P0`，`local` 仍返回 `null`） | 本机 | code | **进行中**（2026-11-26 开工，契约 DATA §40） |
+| **V1.1-7 首包瘦身与长列表** | 路由与重组件懒加载（`PostComposer` / `CropEditor` / `VideoEditor` / `PostDetailPage`），Web 首包压到 < 150KB gzip（实测界面 + 框架 147.3KB / 全口径 200.5KB）；广场 / 通知 / 评论长列表虚拟滚动；顺手预留广场长列表 `nextCursor` 加载更多与下拉刷新钩子（`P0`，`local` 仍返回 `null`） | 本机 | code | **已完成**（2026-11-26） |
 
 ### 第二段 · V1.2 本机 Docker 独立后端（`api` 模式，Docker Desktop）
 
@@ -120,11 +120,11 @@
 
 | 编号 | 负责人 | 可写目录 | 产出 | 验收命令 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| T1 | frontend-engineer（Opus） | `src/app/**`、`src/components/**`、`src/styles/**`、`docs/DESIGN.md`；经负责人授权 `pnpm add @tanstack/react-virtual` 与 `vite.config.ts` 分块配置 | §40.2–40.4：除首屏外全部路由与重组件懒加载 + Suspense 骨架 + 分块失败兜底；`motion` 改 `LazyMotion`/`m` 或等效瘦身；`usePlazaFeed`（`loadMore`/`refresh`/哨兵）；广场 / 通知 / 评论虚拟滚动；顺修 V1.1-5 负责人项（`/search` 导航高亮、「99+」横滚）与 V1.1-6 `/search` 编辑后旧缓存；`DESIGN.md` 补骨架与虚拟列表规范 | `pnpm typecheck && pnpm lint && pnpm test` + 首包实测 < 150KB gzip | 已交付（界面 + 框架 137.8KB / local-backend 62.0 / 全口径 199.8，起点 379；生产包移除 motion 改 CSS 过渡；负责人复跑三道全绿 66 组 2259 过 28 跳；详见 `reports/frontend-v1.1-7.md`） |
-| T2 | qa-engineer（Sonnet） | `tests/**`、`reports/**` | 先做（与 T1 并行，不跑 Playwright）：`tests/e2e/site/site-buddy.spec.ts` 搭子路径改 `/me/footprint/buddies`；首包预算单测守卫（§40.4） | `pnpm test` | 已交付（`tests/unit/bundle-budget.test.ts`，构建时强制 `NODE_ENV=production`；起点测得 379KB gzip，T1 交付前预期红；site-buddy 静态改完待收尾全量验证） |
-| T3 | frontend-engineer（Opus，新开） | 同 T1（不含依赖与 `vite.config.ts`） | 遗留设计项：`design-v1.1-6` M-1/M-2、L-1~L-10；`design-v1.1-6b` M-1/M-2、L-1~L-8；`code-v1.1-6b` L-6 | `pnpm typecheck && pnpm lint && pnpm test` | 未开始 |
-| T4 | qa-engineer（Sonnet） | `tests/**`、`reports/**` | 新增 `tests/e2e/perf-lists.spec.ts`（大量帖子 / 通知 / 评论下 DOM 条目数受限、滚动加载、详情返回滚动恢复、楼层直达高亮、懒加载路由直达与刷新）；修受影响 spec；`reports/test-v1.1-7.md` | 定向 `test:e2e:local` + `test:e2e:smoke` | 未开始 |
-| R1 | code-reviewer（Opus） | `reviews/code-v1.1-7.md` | 懒加载正确性（白屏、分块失败、Suspense 边界、首屏冒充）、虚拟列表边界（滚动恢复、楼层定位、竞态、内存）、首包口径、无障碍语义、零坐标与零敏感日志不回退 | — | 未开始 |
+| T1 | frontend-engineer（Opus） | `src/app/**`、`src/components/**`、`src/styles/**`、`docs/DESIGN.md`；经负责人授权 `pnpm add @tanstack/react-virtual` 与 `vite.config.ts` 分块配置 | §40.2–40.4：除首屏外全部路由与重组件懒加载 + Suspense 骨架 + 分块失败兜底；生产包移除 `motion` 改 CSS 过渡；`usePlazaFeed`（`loadMore`/`refresh`/哨兵）；广场 / 通知 / 评论虚拟滚动；顺修 `/search` 导航高亮与「99+」横滚；`DESIGN.md` 补骨架与虚拟列表规范；返工 H-1 + 负责人现改 M-1 + 收口 `LazySheet` 首开 `useState(false)` | `pnpm typecheck && pnpm lint && pnpm test` + 首包实测 < 150KB gzip | 已交付（M-1 修正后实测：界面 + 框架 **147.3KB** / `local-backend` **53.2KB** / 全口径 **200.5KB**，起点 379–391；`reports/frontend-v1.1-7.md`） |
+| T2 | qa-engineer（Sonnet） | `tests/**`、`reports/**` | 先做：`tests/e2e/site/site-buddy.spec.ts` 搭子路径改 `/me/footprint/buddies`；首包预算单测守卫（§40.4） | `pnpm test` | 已完成（`tests/unit/bundle-budget.test.ts` 3/3） |
+| T3 | frontend-engineer（Opus，新开） | 同 T1（不含依赖与 `vite.config.ts`） | 遗留设计项：`design-v1.1-6` M-1/M-2、L-1~L-10；`design-v1.1-6b` M-1/M-2、L-1~L-8；`code-v1.1-6b` L-6 | `pnpm typecheck && pnpm lint && pnpm test` | 已交付（合并入工作树并通过全量门禁） |
+| T4 | qa-engineer / 负责人接力 | `tests/**`、`reports/**` | 新增 `tests/e2e/perf-lists.spec.ts`（含 H-1 回归第 6 条，12/12）；适配 `plaza-comments` C8 虚拟列表与 `site-buddy` 降级路径；V1.1 封版完整全量 `pnpm test:e2e` + `test:e2e:smoke`；`reports/test-v1.1-7.md` | 完整 `pnpm test:e2e` + `test:e2e:smoke` | 已完成（单测 66 组 2259 过 28 跳；全量 706 例 694 过 10 跳 2 抖动低负载单跑 35/35 + 4/4 全过；冒烟 58/58） |
+| R1 | code-reviewer（Opus） | `reviews/code-v1.1-7.md` | 懒加载正确性、虚拟列表边界、首包口径、无障碍语义、零坐标与零敏感日志；复审 H-1 & M-1 修复 diff | — | **复审通过（可合并）**（H-1 / M-1 已关闭；余 3 中 6 低记入遗留小项） |
 
 ---
 
@@ -166,19 +166,13 @@
 | `reviews/code-v1.1-4.md` L-2 | 同机双账号极端 800ms 窗口下 `importSession` 恢复 `blockedIds` 未调双向 `dropNotificationActor`、`SafetyDrawer.block` 未立即落盘通知 | `V1.2-4`（V1.1-5 拍板推迟） |
 | `reviews/code-v1.1-5.md` M-1 | `searchPosts` 游标无密钥签名，可伪造非首页游标绕过「首页扣次」频控（本机无实际危害） | `V1.2-4`（HMAC 签名游标，必修） |
 | `reviews/code-v1.1-5.md` L-3 | 翻页全表扫描（全文索引 + 键集分页；L-4/L-5 已在 `V1.1-6` 修妥） | `V1.2-4` |
-| V1.1-5 负责人 | `/search` 时导航「广场」不高亮（改 `AppShell` 底座）；375 下三个「99+」徽标横滚约 7px（`DESIGN.md` 搜索规范已在 `V1.1-6` 补齐） | `V1.1-7`（底座改动随全量 E2E） |
 | `reviews/code-v1.1-6.md` L-1~L-5 | `importFootprint` 不校验 `sourcePostId` 存在与未来 24h（仅本机自改可虚增）；浏览去重表满 500 淘汰 24h 内旧记录致重复计数；拉黑后演示成就待 `prune` 才清；导入时内存已有同 key 演示成就通知会挡掉真实通知（时序罕见）；`editedAt` 未校验不早于 `createdAt` | `V1.2-4`（服务端计数与去重落库时一并收口） |
-| `reviews/design-v1.1-6.md` M-1 | 作者详情「更多 → 编辑」保存 / 取消后焦点落到 body；conflict 后「更多」消失需焦点兜底（`shareRef`） | `V1.1-7` 顺手 |
-| `reviews/design-v1.1-6.md` M-2 | 发帖抽屉「清空」无撤销也不进草稿箱；加「已清空 · 撤销」轻提示或清空前静默存草稿 | `V1.1-7` 顺手 |
-| `reviews/design-v1.1-6.md` L-1~L-10 | conflict 文案、「0 次浏览」层级、删除正在续写的草稿后不再存、横幅被拒说明应指向浏览器网站设置、reduced-motion 下骨架仍闪烁等（详见报告） | `V1.1-7` 顺手 |
-| V1.1-6 frontend 自报 | 编辑成功后 `/search` 会话缓存仍是旧内容（重新搜索即更新） | `V1.1-7` 顺手 |
 | V1.1-6 qa 观察 | 删帖后若 `seed` 复用同一帖子 id，旧碰面记录经 `meetupsByPost` 索引计入新帖（真实 id 为随机 uuid 不触发）；`deletePost` 可顺手清索引 | `V1.2-4` |
 | `reviews/code-v1.1-6b.md` M-1 | 密码失败锁只按引力号计，可用常见密码横扫多个引力号；服务端加按 IP / 设备总量限流、失败计数放 Redis | `V1.2-1` |
 | `reviews/code-v1.1-6b.md` L-1~L-5 | 哈希正则收紧为迭代数 1000–1,000,000（同步 DATA §39.2）；占位哈希预生成；失败表清扫阈值；收窄 `hashPassword` / `verifyPassword` 对界面层导出；改密时清未用 `password_login` 验证码 | `V1.2-1`（凭证迁服务端时一并处理） |
-| `reviews/code-v1.1-6b.md` L-6 | 密码登录第 1 步被锁定后清空密码框 | `V1.1-7` 顺手 |
-| `reviews/design-v1.1-6b.md` M-1/M-2 | 密码错误提示补「也可改用验证码登录」；足迹四个数补可点示意 | `V1.1-7` 顺手 |
-| `reviews/design-v1.1-6b.md` L-1~L-8 | 切片页零碰面文案、第 2 步返回按钮错位、名片卡与「我的主页」双链接、分段数字跳宽、设置开关行缺图标、设置页仍浮「发起」、隐藏用户名框写法、「注销账号」灰字像禁用 | `V1.1-7` 顺手 |
-| V1.1-6b qa 观察 | `tests/e2e/site/site-buddy.spec.ts` 仍在 `/me` 找 `buddy-row`（搭子已搬到 `/me/footprint/buddies`），本轮未跑站点 spec | `V1.1-7`（收口跑完整 `pnpm test:e2e` 前先改） |
+| `reviews/code-v1.1-7.md` M-2/M-3 | 换筛选窗口期 `loadMore` 用旧游标配新筛选；分页模式下从详情返回丢失已翻页（`local` 恒单页不触发） | `V1.2-3`（`P1` 真游标分页时必修） |
+| `reviews/code-v1.1-7.md` M-4 | 拉黑入口 `SafetyDrawer` 懒加载后建议空闲预取，弱网下拉黑不应等分块 | `V1.2-1` 顺手 |
+| `reviews/code-v1.1-7.md` L-1~L-6 | 分块错误与运行时错误文案区分；`LazySheet` 注释；动态 import 的头像 / 草稿清理失败补偿；`aria-setsize` 有下一页时写 `-1`；跨 40 门槛整列重挂丢焦点；换页待定反馈 | `V1.2-3` 顺手 |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---
@@ -188,6 +182,7 @@
 - 2026-11-24：本机 Docker → 香港内测 → 国内备案迁回；首批手机号 + 邮箱登录，`user_auth_identities` 预留微信 / Apple（微信公众号登录后期做）；引力号方案 B；路线 1 契约 + 内存先行。
 - 2026-11-25：里程碑按依赖重排为 V1.1 本机 / V1.2 Docker / V1.3 上线；本机用已安装的 Docker Desktop；私信梯度改为「陌生人一条消息请求、回复后续聊，互关与搭子无限制」，聊天图片视频放 `V1.2-6`；测试与审查分级收缩；不做多 Agent 自动编排；E2E 改为三档分层（大版本收口才跑全量）；**`V1.2-5` 实时网关与 `V1.2-6` 视频 Worker 确定采用 C++20 独立微服务**（仅本机/CI 编译，转码并发锁 1）；**`V1.3-1` 内测采用香港云服务器 2C2G 月付过渡**（保障域名直连可信 HTTPS，待备案就绪零改写迁回阿里云大陆）。
 - 2026-11-26：确认广场两阶段个性化推荐演进与信号实战增强 16 项拆分（`P0` / `S1`–`S5` / `P1`–`P7` / `R1`–`R6` / `G1`–`G2`）：新增 `V1.2-4b`（PG + Redis 轻量画像与四路召回/去重/打散，严禁坐标与性别年龄，配负反馈与算法关闭开关）与 `V2.0-4`（万级 DAU 触发 `pgvector` + 协同过滤 + 精排与 A/B 实验，北极星定为次周留存 + 转信号/成局率）；信号侧补齐 `V1.2-2` 多人共享临时房/退出释放名额/续时、`V1.3-2` 按需评估今日预约信号、`V2.0-2/3` 离线 Push。
+- 2026-11-26（`V1.2` 技术选型拍板）：TS 后端 `Fastify 5` + `Zod`（`pino` 脱敏）、`pg` 连接池 + 纯 SQL 迁移、`@node-rs/argon2`（`19MB/t=2/p=1`）、Redis Session + HttpOnly Cookie + 自定义头 CSRF（中间件预留 `Bearer` 给 `V2.0`）、双架构原生 Docker 镜像（PG16+PostGIS / Redis 7 / MinIO / Mailpit，API 默认 `8787`）、`pnpm-workspace.yaml` 管 `server/` + `pnpm test:api`、`@aws-sdk/client-s3` + `sharp`（`V1.2-3`）、`pg_bigm`（`V1.2-4`）、C++20 网关 `uWebSockets` + `redis-plus-plus`（`V1.2-5`）、C++20 视频 Worker 参数化 `ffmpeg/ffprobe` 子进程并发锁 1（`V1.2-6`）。
 
 ## 待用户后续决策
 

@@ -1,4 +1,5 @@
 import { useState, useSyncExternalStore } from 'react'
+import { BellRing } from 'lucide-react'
 import {
   onSystemNotifyChange,
   requestSystemNotify,
@@ -9,7 +10,8 @@ import {
 import { useShell } from '@/app/shell/ShellContext'
 import { SwitchRow } from '@/components/SwitchRow'
 
-const DENIED = '浏览器未授权，可在系统设置里开启'
+/** 要去浏览器的网站设置里改，不是手机的系统设置（design-v1.1-6 L-7） */
+const DENIED = '浏览器未授权通知，可在浏览器的网站设置里打开'
 const UNSUPPORTED = '这个浏览器不支持系统通知'
 
 /**
@@ -56,6 +58,7 @@ export function SystemNotifySection() {
       <div className="overflow-hidden rounded-card bg-surface">
         <SwitchRow
           label="系统通知横幅"
+          icon={BellRing}
           testId="me-system-notify"
           checked={enabled}
           disabled={asking}

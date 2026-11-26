@@ -693,7 +693,7 @@ function UnblockConfirmSheet({
   const open = target !== null
   const returnFocus = useReturnFocus(open, returnFallback)
   const [displayTarget, setDisplayTarget] = useState<BlockedUserView | null>(target)
-  const [wasOpen, setWasOpen] = useState(open)
+  const [wasOpen, setWasOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const goneAfterClose = useRef(false)
 
@@ -785,7 +785,7 @@ function BlacklistSkeleton() {
       className="divide-y divide-line overflow-hidden rounded-card bg-surface"
     >
       {[0, 1].map((i) => (
-        <div key={i} className="flex animate-pulse items-center gap-3 px-4 py-3">
+        <div key={i} className="flex motion-safe:animate-pulse items-center gap-3 px-4 py-3">
           <span className="size-10 shrink-0 rounded-full bg-subtle" />
           <div className="flex flex-1 flex-col gap-2">
             <span className="h-3.5 w-24 rounded-full bg-subtle" />

@@ -720,7 +720,7 @@ function UsersSkeleton({ rows = 3 }: { rows?: number }) {
       className="divide-y divide-line overflow-hidden rounded-card bg-surface"
     >
       {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="flex animate-pulse items-center gap-3 px-4 py-3">
+        <div key={i} className="flex motion-safe:animate-pulse items-center gap-3 px-4 py-3">
           <span className="size-10 shrink-0 rounded-full bg-subtle" />
           <span className="flex min-w-0 flex-1 flex-col gap-2">
             <span className="h-3.5 w-1/3 rounded-full bg-subtle" />

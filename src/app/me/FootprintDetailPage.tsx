@@ -171,7 +171,9 @@ function SliceCounts({ view }: { view: FootprintView }) {
   return (
     <>
       <p className="mb-4 text-xs text-text-secondary text-pretty tnum">
-        已在 {view.slices.length} / {SLICES.length} 个切片里碰过面。点一个切片，看在那里碰过的每一次。
+        {view.slices.length === 0
+          ? '还没在任何切片里碰过面，碰过之后点那个切片就能看每一次。'
+          : `已在 ${view.slices.length} / ${SLICES.length} 个切片里碰过面。点一个切片，看在那里碰过的每一次。`}
       </p>
       <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface" data-testid="footprint-slice-counts">
         {SLICES.map(({ key }) => {
@@ -235,10 +237,10 @@ function NoMeets({ icon, title }: { icon: typeof MapPinCheck; title: string }) {
 function DetailSkeleton({ rows }: { rows: number }) {
   return (
     <div role="status" aria-label="正在加载组局足迹" data-testid="footprint-skeleton">
-      <div className="mb-4 h-5 w-48 animate-pulse rounded-full bg-surface" />
+      <div className="mb-4 h-5 w-48 motion-safe:animate-pulse rounded-full bg-surface" />
       <div className="divide-y divide-line overflow-hidden rounded-card bg-surface">
         {Array.from({ length: rows }, (_, i) => (
-          <div key={i} className="flex animate-pulse items-center gap-3 px-4 py-3">
+          <div key={i} className="flex motion-safe:animate-pulse items-center gap-3 px-4 py-3">
             <span className="size-8 shrink-0 rounded-full bg-subtle" />
             <span className="flex flex-1 flex-col gap-2">
               <span className="h-3.5 w-24 rounded-full bg-subtle" />

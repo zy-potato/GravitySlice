@@ -146,6 +146,8 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
   // 帖子详情同样收起（DESIGN §4）：手机上贴底的是帖子操作条，不和标签栏叠成两层
   const inPost = /^\/plaza\/[^/]+/.test(pathname)
   const bare = inConversation || inPost
+  // 设置页（含「关于」）是纯设置语境：手机上不浮「发起」，标签栏照常（design-v1.1-6b L-6）；平板、电脑的「发起」在导航栏里，不受影响
+  const inSettings = pathname.startsWith('/me/settings')
 
   // 换页：回到顶部，焦点交给新页面的 h1（读屏会念出页面名）；刚从首屏进入时同样接住焦点。
   // 按「上一次路径」判断而不是「挂载过没有」：StrictMode 下 effect 重跑时路径没变，直接跳过，不会刷新就抢焦点。
@@ -191,7 +193,7 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
         </div>
       </main>
       <RightRail />
-      {bare ? null : <MobileTabBar inRoom={inConversation} />}
+      {bare ? null : <MobileTabBar inRoom={inConversation} showCompose={!inSettings} />}
     </div>
   )
 }
@@ -206,22 +208,24 @@ function ComposeLabel() {
 }
 
 /** 手机：底部标签栏（实底 + 顶部 1px 分隔线，不用毛玻璃）+ 右下角发起按钮 */
-function MobileTabBar({ inRoom }: { inRoom: boolean }) {
+function MobileTabBar({ inRoom, showCompose }: { inRoom: boolean; showCompose: boolean }) {
   const { openCompose } = useShell()
   return (
     <div className="md:hidden">
-      <button
-        type="button"
-        onClick={openCompose}
-        {...composePreload}
-        className={cx(
-          'focus-ring fixed right-4 bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+var(--site-badge-reserve)+16px)] z-30',
-          'inline-flex h-12 cursor-pointer items-center gap-2 rounded-full bg-accent pr-5 pl-4 text-sm font-medium text-on-accent shadow-float select-none',
-          press,
-        )}
-      >
-        <ComposeLabel />
-      </button>
+      {showCompose ? (
+        <button
+          type="button"
+          onClick={openCompose}
+          {...composePreload}
+          className={cx(
+            'focus-ring fixed right-4 bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+var(--site-badge-reserve)+16px)] z-30',
+            'inline-flex h-12 cursor-pointer items-center gap-2 rounded-full bg-accent pr-5 pl-4 text-sm font-medium text-on-accent shadow-float select-none',
+            press,
+          )}
+        >
+          <ComposeLabel />
+        </button>
+      ) : null}
       <nav
         aria-label="主导航"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve))]"

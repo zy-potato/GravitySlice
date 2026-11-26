@@ -692,7 +692,7 @@ export function UserProfilePage() {
 function ProfileSkeleton() {
   return (
     <div role="status" aria-label="正在加载个人主页" data-testid="profile-skeleton" className="px-4 pt-4">
-      <div className="animate-pulse overflow-hidden rounded-card bg-surface">
+      <div className="motion-safe:animate-pulse overflow-hidden rounded-card bg-surface">
         <div className="flex items-start gap-4 px-4 py-4">
           <span className="size-14 shrink-0 rounded-full bg-subtle" />
           <div className="flex flex-1 flex-col gap-2 pt-1">

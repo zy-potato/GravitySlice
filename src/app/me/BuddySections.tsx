@@ -295,7 +295,7 @@ function RowsSkeleton({ label }: { label: string }) {
   return (
     <div role="status" aria-label={label} className="divide-y divide-line overflow-hidden rounded-card bg-surface">
       {[0, 1].map((i) => (
-        <div key={i} className="flex animate-pulse items-center gap-3 px-4 py-3">
+        <div key={i} className="flex motion-safe:animate-pulse items-center gap-3 px-4 py-3">
           <span className="size-8 shrink-0 rounded-full bg-subtle" />
           <span className="flex flex-1 flex-col gap-2">
             <span className="h-3.5 w-24 rounded-full bg-subtle" />

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ChevronRight, Eraser, FilePen, Info, LogOut, Shield, UserX } from 'lucide-react'
+import { ChevronRight, Eraser, FilePen, Gauge, Info, LogOut, Shield, UserX } from 'lucide-react'
 import { toast } from 'sonner'
 import { AccountSecuritySection } from '@/app/me/AccountSecuritySection'
 import type { AuthDrawerTarget } from '@/app/me/AuthDrawer'
@@ -130,7 +130,8 @@ export function SettingsPage() {
                 className={row}
               >
                 <UserX size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
-                <span className="flex-1 text-text-secondary">注销账号</span>
+                {/* 主文字色：这是一行可点的入口，危险程度交给抽屉里的确认去表达（design-v1.1-6b L-8） */}
+                <span className="flex-1">注销账号</span>
                 <span className="shrink-0 text-xs text-text-secondary">
                   {account?.status === 'pending_deletion' ? '冷静期中' : '7 天冷静期'}
                 </span>
@@ -230,6 +231,7 @@ function MotionGroup() {
       <div className="overflow-hidden rounded-card bg-surface">
         <SwitchRow
           label="减弱动效"
+          icon={Gauge}
           testId="settings-motion-reduce"
           checked={preference === 'reduce'}
           onChange={(next) => setMotionPreference(next ? 'reduce' : 'system')}

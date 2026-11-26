@@ -20,7 +20,7 @@ export function FootprintSummary() {
       </h2>
       <div className="overflow-hidden rounded-card bg-surface">
         {state.status === 'loading' ? (
-          <div role="status" aria-label="正在加载组局足迹" className="h-[72px] animate-pulse bg-surface" />
+          <div role="status" aria-label="正在加载组局足迹" className="h-[72px] motion-safe:animate-pulse bg-surface" />
         ) : state.status === 'error' ? (
           <div className="flex items-center gap-3 py-2 pr-2 pl-4">
             <p role="alert" className="min-w-0 flex-1 text-xs text-text-secondary text-pretty">

@@ -340,7 +340,7 @@ function SkeletonCard({ line = 'w-4/5' }: { line?: string }) {
 export function PostFeedSkeleton({ label = '正在加载广场' }: { label?: string }) {
   const wide = useWideLayout()
   return (
-    <div role="status" aria-label={label} data-testid="post-feed-skeleton" className="animate-pulse">
+    <div role="status" aria-label={label} data-testid="post-feed-skeleton" className="motion-safe:animate-pulse">
       {wide ? (
         <div className="grid grid-cols-3 gap-3 lg:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 6 }, (_, i) => (

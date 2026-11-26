@@ -19,7 +19,7 @@ type ListState =
   | { status: 'ready'; items: DraftSummary[] }
 
 /**
- * 草稿列表（DATA §38.4，DESIGN §8 草稿箱）：发帖抽屉里的「草稿」视图与「我的 → 草稿箱」共用。
+ * 草稿列表（DATA §38.4，DESIGN §14.1 草稿箱）：发帖抽屉里的「草稿」视图与「我的 → 草稿箱」共用。
  * 一行 = 44 缩略图（首图 / 视频帧；纯文字放前几个字）+ 标题或正文首行 + 话题 · 多久前改的；右侧「删除」。
  * 点行续写；删除原地展开二次确认（同删帖的做法），焦点先给「先不」。
  */
@@ -28,9 +28,12 @@ export function DraftList({
   onPick,
   emptyHint,
   busyId = null,
+  onDeleted,
 }: {
   visitorId: string
   onPick: (draftId: string) => void
+  /** 删掉一篇之后（发帖抽屉据此解除对正在续写那篇的归属） */
+  onDeleted?: (draftId: string) => void
   /** 空状态下的补充说明（抽屉里与我的页说法不同） */
   emptyHint: string
   /** 正在打开的那篇：行上显示「正在打开…」 */
@@ -53,7 +56,7 @@ export function DraftList({
     return (
       <div role="status" aria-label="正在读取草稿" data-testid="drafts-skeleton" className="divide-y divide-line overflow-hidden rounded-card bg-surface">
         {[0.6, 0.45].map((width, i) => (
-          <div key={i} className="flex animate-pulse items-center gap-3 px-4 py-3">
+          <div key={i} className="flex motion-safe:animate-pulse items-center gap-3 px-4 py-3">
             <span className="size-11 shrink-0 rounded-card bg-subtle" />
             <span className="flex min-w-0 flex-1 flex-col gap-2">
               <span className="h-3.5 rounded-full bg-subtle" style={{ width: `${width * 100}%` }} />
@@ -100,6 +103,7 @@ export function DraftList({
             item={item}
             busy={busyId === item.id}
             onPick={() => onPick(item.id)}
+            onDeleted={onDeleted}
           />
         ))}
       </ul>
@@ -115,11 +119,13 @@ function DraftRow({
   item,
   busy,
   onPick,
+  onDeleted,
 }: {
   visitorId: string
   item: DraftSummary
   busy: boolean
   onPick: () => void
+  onDeleted?: (draftId: string) => void
 }) {
   const now = useMinuteNow()
   const [confirming, setConfirming] = useState(false)
@@ -141,6 +147,7 @@ function DraftRow({
       toast.error('没删掉，请稍后重试', { id: 'draft-delete' })
       return
     }
+    onDeleted?.(item.id)
     toast('草稿已删除', { id: 'draft-delete' })
   }
 

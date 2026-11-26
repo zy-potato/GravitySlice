@@ -522,12 +522,12 @@ function MySignalsSection() {
           {
             value: 'live',
             testId: 'me-signals-tab-live',
-            label: loading ? '进行中' : `进行中 ${live.length}`,
+            label: <SegmentCount label="进行中" count={loading ? null : live.length} />,
           },
           {
             value: 'history',
             testId: 'me-signals-tab-history',
-            label: loading ? '历史信号' : `历史信号 ${history.length}`,
+            label: <SegmentCount label="历史信号" count={loading ? null : history.length} />,
           },
         ]}
       />
@@ -568,5 +568,24 @@ function PastSignalRow({ signal }: { signal: SignalView }) {
       <p className="text-sm text-text-secondary [overflow-wrap:anywhere]">{signal.note || signal.placeLabel}</p>
       {signal.note ? <p className="mt-0.5 text-xs text-text-secondary [overflow-wrap:anywhere]">{signal.placeLabel}</p> : null}
     </article>
+  )
+}
+
+/**
+ * 分段标签「进行中 N」：加载期间先放一个占位短横（读屏不念），数字到了宽度不跳（design-v1.1-6b L-4）。
+ * 文本内容与原来一致（「进行中 2」），既有断言不受影响。
+ */
+function SegmentCount({ label, count }: { label: string; count: number | null }) {
+  return (
+    <>
+      {label}{' '}
+      {count === null ? (
+        <span aria-hidden className="inline-block min-w-[1ch] text-text-secondary">
+          –
+        </span>
+      ) : (
+        <span className="inline-block min-w-[1ch] tnum">{count}</span>
+      )}
+    </>
   )
 }
