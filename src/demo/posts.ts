@@ -47,6 +47,10 @@ interface Draft {
   likeCount: number
   /** 「已促成 N 个信号」的种子（DATA §27.3）：有切片的 0–12，不关联切片的恒 0 */
   signalCount: number
+  /** 作者可见的浏览数种子（DATA §38.1）：几十到几千 */
+  viewCount: number
+  /** 「促成 N 次线下局」的种子（DATA §38.1）：0–3，至少两条非 0 */
+  meetCount: number
 }
 
 /**
@@ -69,6 +73,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 55,
     likeCount: 126,
     signalCount: 6,
+    viewCount: 1840,
+    meetCount: 2,
   },
   {
     title: '糖浆减半真的更好喝',
@@ -81,6 +87,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 210,
     likeCount: 8,
     signalCount: 2,
+    viewCount: 96,
+    meetCount: 0,
   },
   {
     title: '深夜面馆续命',
@@ -93,6 +101,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 600,
     likeCount: 342,
     signalCount: 9,
+    viewCount: 920,
+    meetCount: 3,
   },
   {
     text: '周末想吃火锅，但一个人又点不了几样。有没有人和我一样，宁愿等朋友也不想吃一人份的小锅？',
@@ -104,6 +114,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 330,
     likeCount: 27,
     signalCount: 1,
+    viewCount: 210,
+    meetCount: 0,
   },
   {
     title: '老球场与灯光场',
@@ -116,6 +128,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 2650,
     likeCount: 480,
     signalCount: 12,
+    viewCount: 2630,
+    meetCount: 3,
   },
   {
     text: '新买的拍子穿了 24 磅，第一次打还控不住，十个球有三个出界。下午场的馆便宜不少，上班族可以考虑。',
@@ -127,6 +141,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 780,
     likeCount: 15,
     signalCount: 3,
+    viewCount: 340,
+    meetCount: 0,
   },
   {
     text: '午饭后从老巷子一路走到江边步道，四十分钟，太阳晒得人想睡午觉。',
@@ -138,6 +154,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 95,
     likeCount: 59,
     signalCount: 0,
+    viewCount: 58,
+    meetCount: 0,
   },
   {
     title: '天桥上的银杏',
@@ -150,6 +168,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 1500,
     likeCount: 211,
     signalCount: 4,
+    viewCount: 760,
+    meetCount: 1,
   },
   {
     text: '昨晚连输五把，朋友说我的问题是太想赢。今天换了个稳一点的打法，居然上了一个小段，开心。',
@@ -161,6 +181,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 140,
     likeCount: 3,
     signalCount: 0,
+    viewCount: 410,
+    meetCount: 0,
   },
   {
     title: 'AI 学习第 12 天',
@@ -173,6 +195,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 260,
     likeCount: 93,
     signalCount: 0,
+    viewCount: 135,
+    meetCount: 0,
   },
   {
     title: '十分钟的记账工具',
@@ -185,6 +209,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 4120,
     likeCount: 168,
     signalCount: 0,
+    viewCount: 72,
+    meetCount: 0,
   },
   {
     text: '站在天桥上看下班的车流，太阳刚好落在两栋楼中间。住了几年才发现这个角度，今天特意多站了十分钟。',
@@ -196,6 +222,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 1040,
     likeCount: 41,
     signalCount: 0,
+    viewCount: 980,
+    meetCount: 0,
   },
   {
     text: '出差一周没碰球，回来手感全无。晚上八点后有人在室外场打一局吗？不打也行，我在旁边投篮。',
@@ -207,6 +235,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 620,
     likeCount: 12,
     signalCount: 1,
+    viewCount: 245,
+    meetCount: 0,
   },
   {
     text: '双打老是配合不上，我改成每次发球前先喊一声。试了两周，失误确实少了。',
@@ -218,6 +248,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 2230,
     likeCount: 74,
     signalCount: 0,
+    viewCount: 64,
+    meetCount: 0,
   },
   {
     title: '手柄漂移修好了',
@@ -230,6 +262,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 900,
     likeCount: 307,
     signalCount: 5,
+    viewCount: 1180,
+    meetCount: 1,
   },
   {
     text: '周末清单：咖啡、投篮、羽毛球、约饭、开黑。周六已经勾掉两样，写完才发现全是想约人一起的事。',
@@ -241,6 +275,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 3870,
     likeCount: 36,
     signalCount: 0,
+    viewCount: 190,
+    meetCount: 0,
   },
   {
     title: '傍晚绕了一圈',
@@ -254,6 +290,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 120,
     likeCount: 150,
     signalCount: 7,
+    viewCount: 1520,
+    meetCount: 2,
   },
   {
     title: '手冲的这一杯',
@@ -267,6 +305,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 235,
     likeCount: 82,
     signalCount: 2,
+    viewCount: 480,
+    meetCount: 0,
   },
   {
     title: '这球进得很干净',
@@ -280,6 +320,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 1250,
     likeCount: 190,
     signalCount: 3,
+    viewCount: 620,
+    meetCount: 0,
   },
   {
     title: '看着代码一行行冒出来',
@@ -293,6 +335,8 @@ const DRAFTS: readonly Draft[] = [
     minutesAgo: 3300,
     likeCount: 48,
     signalCount: 0,
+    viewCount: 305,
+    meetCount: 0,
   },
 ]
 
@@ -690,6 +734,8 @@ export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = de
       placeId,
       likeCount: draft.likeCount,
       signalCount: draft.signalCount,
+      viewCount: draft.viewCount,
+      meetCount: draft.meetCount,
       isDemo: true,
       createdAt: new Date(nowMs - draft.minutesAgo * MINUTE_MS).toISOString(),
     }

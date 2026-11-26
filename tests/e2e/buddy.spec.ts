@@ -86,10 +86,15 @@ test.describe('搭子：评委全流程', () => {
     await expect(rows).toHaveCount(1)
     await expect(rows.first()).toContainText('演示')
     await expect(rows.first().getByTestId('buddy-stat')).toContainText('碰面 1 次')
+    await shot(page, testInfo, 'buddy-me')
+    // 碰面记录挪到「我的 → 组局足迹」（V1.1-6）
+    await page.getByTestId('me-footprint-entry').click()
+    await expect(page.getByTestId('footprint-page')).toBeVisible()
     await expect(page.getByTestId('meet-records').getByTestId('meet-record')).toHaveCount(1)
     await expect(page.getByTestId('meet-records-empty')).toHaveCount(0)
     await expect(page.getByTestId('meet-record').first().getByTestId('buddy-badge')).toBeVisible()
-    await shot(page, testInfo, 'buddy-me')
+    await page.getByTestId('footprint-back').click()
+    await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
 
     // 解除：二次确认
     await rows.first().getByTestId('buddy-remove').click()
@@ -101,6 +106,8 @@ test.describe('搭子：评委全流程', () => {
     await expect(page.getByTestId('buddies-empty')).toBeVisible()
     await expect(toasts(page).filter({ hasText: /^已解除和.+的搭子$/ })).toBeVisible()
     // 碰面记录仍在（只是不再是搭子）
+    await page.getByTestId('me-footprint-entry').click()
+    await expect(page.getByTestId('footprint-page')).toBeVisible()
     await expect(page.getByTestId('meet-record')).toHaveCount(1)
     // 回归（design 审查中-1）：解除后碰面记录里的「搭子」徽章立即消失
     await expect(page.getByTestId('meet-record').first().getByTestId('buddy-badge')).toHaveCount(0)
@@ -219,6 +226,8 @@ test.describe('拉黑：房间页', () => {
     await nav(page).getByRole('link', { name: '我的', exact: true }).click()
     await expect(page.getByTestId('buddies-empty')).toBeVisible()
     await expect(page.getByTestId('buddy-row')).toHaveCount(0)
+    await page.getByTestId('me-footprint-entry').click()
+    await expect(page.getByTestId('footprint-page')).toBeVisible()
     await expect(page.getByTestId('meet-record')).toHaveCount(0)
     await assertPrivacy(page)
   })

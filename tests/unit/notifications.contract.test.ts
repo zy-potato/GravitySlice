@@ -321,19 +321,19 @@ describe('3. 免打扰、未读与列表同口径、markNotificationsRead', () =
     return { ...env, me, a, b, p }
   }
 
-  it('未读分组计数；total 为四组之和；默认设置全 false', () => {
+  it('未读分组计数；total 为五组之和；默认设置全 false', () => {
     const { store, me } = seeded()
-    expect(store.getNotificationSettings(me.id)).toEqual({ comments: false, reactions: false, follows: false, conversions: false })
+    expect(store.getNotificationSettings(me.id)).toEqual({ comments: false, reactions: false, follows: false, conversions: false, system: false })
     const u = store.getNotificationUnread(me.id)
-    expect(u).toEqual({ total: 4, comments: 1, reactions: 2, follows: 1, conversions: 0 })
-    expect(u.total).toBe(u.comments + u.reactions + u.follows + u.conversions)
+    expect(u).toEqual({ total: 4, comments: 1, reactions: 2, follows: 1, conversions: 0, system: 0 })
+    expect(u.total).toBe(u.comments + u.reactions + u.follows + u.conversions + u.system)
   })
 
   it('免打扰：只让该分组未读为 0，列表照常出现、muted=true；取消免打扰后恢复计数', () => {
     const { store, me, all } = seeded()
     const s = store.setNotificationSettings(me.id, { reactions: true })
-    expect(s).toEqual({ comments: false, reactions: true, follows: false, conversions: false })
-    expect(store.getNotificationUnread(me.id)).toEqual({ total: 2, comments: 1, reactions: 0, follows: 1, conversions: 0 })
+    expect(s).toEqual({ comments: false, reactions: true, follows: false, conversions: false, system: false })
+    expect(store.getNotificationUnread(me.id)).toEqual({ total: 2, comments: 1, reactions: 0, follows: 1, conversions: 0, system: 0 })
     const reacts = all(me.id, 'reactions')
     expect(reacts).toHaveLength(2)
     expect(reacts.every((x) => x.muted && !x.read)).toBe(true)
@@ -349,13 +349,13 @@ describe('3. 免打扰、未读与列表同口径、markNotificationsRead', () =
     expect(errOf(() => store.setNotificationSettings(me.id, { comments: 'yes' } as never)).code).toBe('invalid_input')
     expect(store.getNotificationSettings(me.id).comments).toBe(false)
     store.setNotificationSettings(me.id, { comments: true })
-    expect(store.setNotificationSettings(me.id, { follows: true })).toEqual({ comments: true, reactions: false, follows: true, conversions: false })
+    expect(store.setNotificationSettings(me.id, { follows: true })).toEqual({ comments: true, reactions: false, follows: true, conversions: false, system: false })
   })
 
   it('markNotificationsRead 按筛选；all 全部；幂等；返回最新未读；不被免打扰影响读状态', () => {
     const { store, me, all } = seeded()
     const u1 = store.markNotificationsRead(me.id, 'reactions')
-    expect(u1).toEqual({ total: 2, comments: 1, reactions: 0, follows: 1, conversions: 0 })
+    expect(u1).toEqual({ total: 2, comments: 1, reactions: 0, follows: 1, conversions: 0, system: 0 })
     expect(all(me.id, 'reactions').every((x) => x.read)).toBe(true)
     expect(all(me.id, 'comments').every((x) => !x.read)).toBe(true)
     expect(store.markNotificationsRead(me.id, 'reactions')).toEqual(u1)
@@ -770,7 +770,7 @@ describe('8. 本机持久化 restoreLocalNotifications / exportLocalNotification
     expect(exportLocalNotifications(r).items).toEqual([])
   })
 
-  it('非法条目逐条丢弃，合法的保留；settings 只取四个布尔键', () => {
+  it('非法条目逐条丢弃，合法的保留；settings 只取五个布尔键', () => {
     const r = recipient()
     const a = recipient()
     const good = stored({ actorIds: [a] })
@@ -795,8 +795,8 @@ describe('8. 本机持久化 restoreLocalNotifications / exportLocalNotification
     restoreLocalNotifications(r, raw)
     const out = exportLocalNotifications(r)
     expect(out.items.map((x) => x.id)).toEqual([good.id])
-    expect(out.settings).toEqual({ comments: true, reactions: false, follows: false, conversions: true })
-    expect(Object.keys(out.settings).sort()).toEqual(['comments', 'conversions', 'follows', 'reactions'])
+    expect(out.settings).toEqual({ comments: true, reactions: false, follows: false, conversions: true, system: false })
+    expect(Object.keys(out.settings).sort()).toEqual(['comments', 'conversions', 'follows', 'reactions', 'system'])
   })
 
   it('条目上限 STORED_NOTIFICATIONS_MAX；重复 id 不重复导入', () => {
@@ -846,10 +846,10 @@ describe('10. 站点适配器降级（DATA §34.4 site.ts）', () => {
     const v = store.ensureVisitor({ id: 'site-v1', ageConfirmedAt: new Date(T0).toISOString() })
     const api = createSiteApi({ getKey: () => 'k', getVisitorId: () => v.id, demo: createLocalApi(store), fetch: (async () => new Response('{}', { status: 500 })) as typeof fetch })
     expect(await api.listNotifications(v.id, 'all')).toEqual({ items: [], nextCursor: null })
-    const zero = { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0 }
+    const zero = { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0, system: 0 }
     expect(await api.getNotificationUnread(v.id)).toEqual(zero)
     expect(await api.markNotificationsRead(v.id, 'all')).toEqual(zero)
-    const off = { comments: false, reactions: false, follows: false, conversions: false }
+    const off = { comments: false, reactions: false, follows: false, conversions: false, system: false }
     expect(await api.getNotificationSettings(v.id)).toEqual(off)
     expect(await api.setNotificationSettings(v.id, { comments: true })).toEqual(off)
     expect(await api.getCommentContext(v.id, 'any')).toBeNull()

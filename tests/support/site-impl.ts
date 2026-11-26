@@ -14,6 +14,7 @@ import { createLocalApi, type DataApi } from '@/data/api'
 import { createSiteApi } from '@/data/site'
 import { inspectSliceId, isValidSliceId, normalizeSliceId } from '@/lib/sliceId'
 import {
+  ACHIEVEMENT_KEYS,
   DataError,
   NICKNAME_CHANGE_LIMIT,
   createMemoryStore,
@@ -21,6 +22,7 @@ import {
   type EmitField,
   type EmitSignalInput,
   type EnsureVisitorInput,
+  type FootprintView,
   type NearbyQuery,
   type PrivacySettings,
   type UserProfileView,
@@ -235,7 +237,8 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
   }
   const asPost = (raw: unknown): never => {
     const pv = raw as { author: object }
-    return { ...pv, isDemo: false, author: { ...pv.author, isDemo: false } } as never
+    // V1.1-6（DATA §38.2）：站点帖子 5 个新视图字段恒为降级值
+    return { ...pv, isDemo: false, author: { ...pv.author, isDemo: false }, editedAt: null, editableUntil: null, editsLeft: null, viewCount: null, meetCount: 0 } as never
   }
   const asComment = (raw: unknown): never => {
     const cv = raw as { author: object; replyTo?: object | null }
@@ -523,10 +526,10 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
 
     // ---- 互动通知（DATA §34.4）：与 src/data/site.ts 对齐的空实现
     async listNotifications() { return { items: [], nextCursor: null } },
-    async getNotificationUnread() { return { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0 } },
-    async markNotificationsRead() { return { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0 } },
-    async getNotificationSettings() { return { comments: false, reactions: false, follows: false, conversions: false } },
-    async setNotificationSettings() { return { comments: false, reactions: false, follows: false, conversions: false } },
+    async getNotificationUnread() { return { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0, system: 0 } },
+    async markNotificationsRead() { return { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0, system: 0 } },
+    async getNotificationSettings() { return { comments: false, reactions: false, follows: false, conversions: false, system: false } },
+    async setNotificationSettings() { return { comments: false, reactions: false, follows: false, conversions: false, system: false } },
     async getCommentContext() { return null },
 
     // ---- 文字私信与消息请求梯度（DATA §35.4）：与 src/data/site.ts 对齐的降级空实现
@@ -570,6 +573,21 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     },
     async searchPosts(): Promise<PostSearchPage> {
       return { items: [], nextCursor: null }
+    },
+    // ---- 限时编辑、浏览数与组局足迹（DATA §38.2）：与 src/data/site.ts 对齐的降级实现
+    async editPost() {
+      throw new DataError('当前站点模式暂不支持编辑帖子', 'not_implemented')
+    },
+    async recordPostView() { /* 静默返回 */ },
+    async getMyFootprint(): Promise<FootprintView> {
+      return {
+        totalMeets: 0,
+        monthMeets: 0,
+        slices: [],
+        buddyCount: 0,
+        recent: [],
+        achievements: ACHIEVEMENT_KEYS.map((key) => ({ key, unlockedAt: null, isDemo: false })),
+      }
     },
   }
 

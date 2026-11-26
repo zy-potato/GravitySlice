@@ -34,6 +34,9 @@ export const ALLOWED_KEYS = [
   'gs.notifications.',
   'gs.privacy.',
   'gs.searchHistory.',
+  'gs.footprint.',
+  'gs.postViews.',
+  'gs.systemNotify.',
   'gs.dm',
 ] as const
 
@@ -290,6 +293,30 @@ export async function assertPrivacy(page: Page, precise: { latitude: number; lon
     ])
     expect(typeof rec.hideFollowLists, `${key}.hideFollowLists 须为布尔值`).toBe('boolean')
     expect(typeof rec.hideFromNicknameSearch, `${key}.hideFromNicknameSearch 须为布尔值`).toBe('boolean')
+  }
+  for (const [key, raw] of Object.entries(ls)) {
+    if (!key.startsWith('gs.footprint.') && !key.startsWith('gs.postViews.') && !key.startsWith('gs.systemNotify.')) continue
+    expect(raw, `${key} 含坐标字段`).not.toMatch(
+      /"(lat|lng|latGrid|lngGrid|latitude|longitude|coordinate|coordinates|origin|place|placeId|placeLabel|landmark|text|message)":/,
+    )
+    expect(raw, `${key} 含明文凭证或验证码字段`).not.toMatch(
+      /"(phone|email|identifier|identifierHash|rawIdentifier|code|demoCode|password|secret|token|visitorKey)":/,
+    )
+    expect(raw, `${key} 含疑似经纬度的高精度数字`).not.toMatch(/(?<![\d.])-?\d{1,3}\.\d{4,}(?![\d.])/)
+    const parsed = JSON.parse(raw) as unknown
+    if (key.startsWith('gs.systemNotify.')) expect(parsed, `${key} 只存布尔`).toBe(true)
+    else if (key.startsWith('gs.postViews.')) {
+      expect(Array.isArray(parsed), `${key} 须为数组`).toBe(true)
+      for (const rec of parsed as Array<Record<string, unknown>>) expect(Object.keys(rec).sort()).toEqual(['at', 'postId'])
+    } else {
+      const state = parsed as { meetups?: Array<Record<string, unknown>>; achievements?: Array<Record<string, unknown>> }
+      for (const m of state.meetups ?? []) {
+        expect(Object.keys(m).sort(), `${key} 碰面记录键`).toEqual(
+          ['id', 'initiatorId', 'metAt', 'responderId', 'signalId', 'slice', 'sourcePostId'],
+        )
+      }
+      for (const a of state.achievements ?? []) expect(Object.keys(a).sort(), `${key} 成就记录键`).toEqual(['key', 'unlockedAt'])
+    }
   }
   for (const value of Object.values(ls)) {
     expect(value).not.toContain(String(precise.latitude))

@@ -270,7 +270,7 @@ describe('1. 个人主页查询、大小写兼容、演示/游客支持与键集
     expect(unauth.reason).toBe('身份校验失败，请重新进入')
   })
 
-  it('VisitorPublic 4 键与 PostView 19 键契约未被破坏；listUserPosts 过滤隐藏帖与分页排序正确', () => {
+  it('VisitorPublic 4 键与 PostView 24 键契约未被破坏；listUserPosts 过滤隐藏帖与分页排序正确', () => {
     const { store, advance, makeGuest, registerWithPhone } = makeEnv()
     const viewer = makeGuest('读者')
     const author = makeGuest('发帖游客')
@@ -281,7 +281,7 @@ describe('1. 个人主页查询、大小写兼容、演示/游客支持与键集
     const p2 = store.createPost(author.id, { text: '游客第二篇', slice: 'meal', cityId: SH_CITY })
     const regPost = store.createPost(regAuthor.id, { text: '正式作者帖子', slice: 'coffee', cityId: SH_CITY })
 
-    // 游客帖子 Author 严格 4 键；PostView 严格 19 键
+    // 游客帖子 Author 严格 4 键；PostView 严格 24 键
     expect(Object.keys(p1.author).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
     expect(Object.keys(p1).sort()).toEqual([
       'aspect',
@@ -289,6 +289,9 @@ describe('1. 个人主页查询、大小写兼容、演示/游客支持与键集
       'cityId',
       'commentCount',
       'createdAt',
+      'editableUntil',
+      'editedAt',
+      'editsLeft',
       'favorited',
       'id',
       'images',
@@ -296,6 +299,7 @@ describe('1. 个人主页查询、大小写兼容、演示/游客支持与键集
       'isMine',
       'likeCount',
       'liked',
+      'meetCount',
       'placeId',
       'placeLabel',
       'signalCount',
@@ -303,8 +307,9 @@ describe('1. 个人主页查询、大小写兼容、演示/游客支持与键集
       'text',
       'title',
       'video',
+      'viewCount',
     ])
-    expect(Object.keys(regPost)).toHaveLength(19)
+    expect(Object.keys(regPost)).toHaveLength(24)
     expect(Object.keys(regPost.author).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name', 'sliceId'])
 
     // 举报隐藏 p2 后，viewer 看到的 postCount 与 listUserPosts 同步减少

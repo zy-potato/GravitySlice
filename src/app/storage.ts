@@ -9,10 +9,12 @@ import {
   type StoredComments,
   type StoredDmState,
   type StoredFollowRecord,
+  type StoredFootprintState,
   type StoredLocalSession,
   type StoredNotificationState,
   type StoredPostConversion,
   type StoredPostMarks,
+  type StoredPostView,
 } from '@/data'
 import { isAvatarSeed, isVisitorId, isVisitorKey } from '@/lib/id'
 import { findPlace } from '@/lib/location'
@@ -69,6 +71,12 @@ const KEYS = {
   privacyPrefix: 'gs.privacy.',
   /** 后接访客 id：/search 页的本机搜索历史（只存规范化搜索词与时间，绝不含坐标、结果或凭证，DATA §37.4） */
   searchHistoryPrefix: 'gs.searchHistory.',
+  /** 后接访客 id：本人参与的真实碰面记录与真实成就（不含地点、坐标、消息文本，DATA §38.5） */
+  footprintPrefix: 'gs.footprint.',
+  /** 后接访客 id：本人 24 小时内的帖子浏览去重记录（只有帖子 id 与时刻，DATA §38.5） */
+  postViewsPrefix: 'gs.postViews.',
+  /** 后接访客 id：「系统通知横幅」开关（只存布尔，DATA §38.5） */
+  systemNotifyPrefix: 'gs.systemNotify.',
 } as const
 
 function readRaw(key: string): string | null {
@@ -465,8 +473,51 @@ export const storage = {
     remove(KEYS.searchHistoryPrefix + visitorId)
   },
 
-  /** 清理单个访客在本机的附表缓存（游客合并登录或账号彻底注销后调用，DATA §32.5） */
+  /**
+   * 本机组局足迹（DATA §38.5）：按访客 id 分开存。只看外层是不是对象，逐条校验交给 restoreLocalFootprint；
+   * 不是对象时视为没有。
+   */
+  getFootprint(visitorId: string): StoredFootprintState | null {
+    const value = read(KEYS.footprintPrefix + visitorId)
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+    return value as StoredFootprintState
+  },
+  /** 空记录时移除键；存不下时静默失败：只是刷新后足迹不保留 */
+  setFootprint(visitorId: string, state: StoredFootprintState) {
+    if (state.meetups.length === 0 && state.achievements.length === 0) {
+      remove(KEYS.footprintPrefix + visitorId)
+      return
+    }
+    write(KEYS.footprintPrefix + visitorId, state)
+  },
+
+  /** 本机浏览去重记录（DATA §38.5）：只看外层是不是数组，逐条校验交给 restoreLocalPostViews */
+  getPostViews(viewerId: string): StoredPostView[] | null {
+    const value = read(KEYS.postViewsPrefix + viewerId)
+    return Array.isArray(value) ? (value as StoredPostView[]) : null
+  },
+  setPostViews(viewerId: string, records: readonly StoredPostView[]) {
+    if (records.length === 0) {
+      remove(KEYS.postViewsPrefix + viewerId)
+      return
+    }
+    write(KEYS.postViewsPrefix + viewerId, records)
+  },
+
+  /** 「系统通知横幅」开关（DATA §38.5）：只认 true，其余（没存过、被改坏）一律按关 */
+  getSystemNotify(visitorId: string): boolean {
+    return read(KEYS.systemNotifyPrefix + visitorId) === true
+  },
+  setSystemNotify(visitorId: string, enabled: boolean) {
+    if (enabled) write(KEYS.systemNotifyPrefix + visitorId, true)
+    else remove(KEYS.systemNotifyPrefix + visitorId)
+  },
+
+  /** 清理单个访客在本机的附表缓存（游客合并登录或账号彻底注销后调用，DATA §32.5）；草稿箱在 IndexedDB，见 drafts.ts */
   clearVisitorArtifacts(visitorId: string) {
+    remove(KEYS.footprintPrefix + visitorId)
+    remove(KEYS.postViewsPrefix + visitorId)
+    remove(KEYS.systemNotifyPrefix + visitorId)
     remove(KEYS.notificationsPrefix + visitorId)
     remove(KEYS.postMarksPrefix + visitorId)
     remove(KEYS.commentsPrefix + visitorId)

@@ -180,7 +180,7 @@ test('T6. 旧本机纯文字帖（记录没有 title）显示为文字封面，�
     () =>
       new Promise<void>((resolve, reject) => {
         const visitorId = localStorage.getItem('gs.visitorId') ?? ''
-        const open = indexedDB.open('gs-plaza', 1)
+        const open = indexedDB.open('gs-plaza')
         open.onupgradeneeded = () => {
           const db = open.result
           if (!db.objectStoreNames.contains('images')) db.createObjectStore('images')

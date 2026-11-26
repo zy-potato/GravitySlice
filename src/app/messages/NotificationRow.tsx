@@ -1,6 +1,6 @@
 import { memo, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Check, Text as TextIcon } from 'lucide-react'
+import { Award, Check, Text as TextIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import {
   COMMENT_TEXT_MAX,
@@ -10,6 +10,7 @@ import {
   type SocialRelation,
   type VisitorPublic,
 } from '@/data'
+import { ACHIEVEMENT_META } from '@/app/me/achievements'
 import { notificationHref } from '@/app/messages/messagesHelpers'
 import { persistComments } from '@/app/plaza/localPosts'
 import { PostPicture } from '@/app/plaza/PostPicture'
@@ -67,6 +68,13 @@ function Sentence({ item }: { item: NotificationView }) {
       return <>{who} 评论了你的帖子</>
     case 'reply':
       return <>{who} 回复了你的评论</>
+    case 'achievement':
+      // 成就（DATA §38.5）：不带人名、帖子与地点
+      return (
+        <>
+          解锁成就「<Name>{item.achievement ? ACHIEVEMENT_META[item.achievement].name : '新成就'}</Name>」
+        </>
+      )
     case 'conversion':
       // 不显示是谁转的（DATA §34 前言 ④）
       return (
@@ -79,6 +87,18 @@ function Sentence({ item }: { item: NotificationView }) {
 
 /** 左侧头像位（44×44）：点进第一位发起人的主页；聚合通知叠两枚；转信号没有发起人，放切片图标 */
 function AvatarSlot({ item }: { item: NotificationView }) {
+  if (item.kind === 'achievement') {
+    const Icon = item.achievement ? ACHIEVEMENT_META[item.achievement].icon : Award
+    return (
+      <span
+        aria-hidden
+        data-testid="notification-achievement-icon"
+        className="relative z-10 flex size-11 shrink-0 items-center justify-center rounded-full bg-subtle text-text"
+      >
+        <Icon size={20} strokeWidth={1.5} />
+      </span>
+    )
+  }
   if (item.kind === 'conversion') {
     return (
       <span
@@ -216,7 +236,7 @@ export const NotificationRow = memo(function NotificationRow({
           {href ? (
             <Link
               to={href}
-              state={item.kind === 'follow' ? undefined : { fromPlaza: true }}
+              state={item.kind === 'follow' || item.kind === 'achievement' ? undefined : { fromPlaza: true }}
               data-testid="notification-link"
               className={cx(
                 'outline-none',

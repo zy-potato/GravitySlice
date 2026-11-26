@@ -2862,3 +2862,163 @@ export interface PostSearchPage {
   - 只存搜索词与时间：**不存坐标、切片 tab 状态、结果或任何凭证**；附近页筛选词与「找人」不写入。
   - 输入框为空时展示历史：点一条直接重新搜索；支持单条删除与「清空」（不弹二次确认）。
   - `clearVisitorArtifacts(visitorId)`（含注销）一并清理；游客登录已有账号时**不**合并游客的历史（直接丢弃）；读到损坏数据按空处理并覆盖。
+
+---
+
+## 38. V1.1-6 草稿箱、限时编辑与创作者足迹契约（2026-11-25，负责人）
+
+> 用户拍板见 `docs/DECISIONS.md` 2026-11-25「V1.1-6 开工对齐」条。范围：本机草稿箱（前端存储，不进 `DataApi`）；`editPost` 限时编辑；`recordPostView` 浏览数（仅作者可见）；`PostView.meetCount`「促成 N 次线下局」（所有人可见）；`getMyFootprint` 组局足迹与 6 枚轻量成就；成就解锁发站内「系统」通知 + 用户主动开启的本机系统横幅。`DataApi` 78 → 81 方法。
+> **不做**：云端草稿（`V1.2-3`）、定时发布、公开编辑历史、编辑图片 / 视频 / 比例 / 地点、「谁看过我」、排行 / 积分 / 连续签到、推荐排序、离线推送（`V1.2-5` / `V2.0-2`）、足迹公开或分享卡；`site.ts` 只做降级。
+> **负责人细化（开工对齐后定，不改用户口径）**：① 足迹列表沿用 §18.8「碰面记录」口径（和谁、哪个切片、哪天，**不显示地标**），由本轮持久化的碰面记录驱动并**取代**原来只靠内存房间算的「碰面记录」区块，不再出现地点名；② 接头房间与消息本身不落盘（§31），所以新增「碰面记录」实体在 `met` 首次成立时写入并持久化；③ 演示碰面（任一方或信号为演示）只在内存、带「演示」，计入足迹与统计、可解锁**演示成就**（带「演示」、不落盘、刷新即消失），真实成就只由真实碰面解锁且持久化；帖子 `meetCount` 只计真实碰面（同 `signalCount` 口径）；④ 自然月按固定 `UTC+8`（中国城市产品，无夏令时）计算，数据层平台无关、与 V1.2 服务端一致。
+
+### 38.1 常量与类型（`src/data/store.ts` 定义，经 `src/data/index.ts` 导出）
+
+```ts
+export const POST_EDIT_WINDOW_MS = 24 * 60 * 60_000   // 发帖后 24 小时内可编辑
+export const POST_EDIT_MAX = 5                         // 窗口内最多编辑 5 次
+export const POST_VIEW_DEDUPE_MS = 24 * 60 * 60_000    // 同人同帖 24 小时内只计 1 次
+export const STORED_POST_VIEWS_MAX = 500               // 每位查看者本机去重记录上限（只需保留 24h 内的）
+export const FOOTPRINT_RECENT_MAX = 50                 // 足迹列表最近 50 次
+export const STORED_MEETUPS_MAX = 200                  // 每位访客本机持久化的真实碰面记录上限
+export const FOOTPRINT_MONTH_OFFSET_MINUTES = 480      // 自然月按 UTC+8 计算
+export const DRAFTS_MAX = 20                           // 每个账号本机草稿上限（frontend 使用，同在 store.ts 导出）
+
+export type AchievementKey =
+  | 'first-meet'    // 首次碰面
+  | 'first-buddy'   // 首个搭子
+  | 'new-slice'     // 解锁新切片：碰面过的不同切片数首次达到 2
+  | 'month-3'       // 首次单月（UTC+8 自然月）组局达到 3 次
+  | 'month-5'       // 首次单月组局达到 5 次
+  | 'post-meet'     // 我的帖子首次促成线下局
+export const ACHIEVEMENT_KEYS: readonly AchievementKey[] = ['first-meet', 'first-buddy', 'new-slice', 'month-3', 'month-5', 'post-meet']
+
+/** editPost 的补丁：只能改这三项；缺省 = 不改。title: null 表示清空标题 */
+export interface EditPostInput {
+  title?: string | null
+  text?: string
+  slice?: SliceKey | null
+}
+
+/** 足迹里的一次碰面（只给本人看）；不含地点、坐标、信号 id */
+export interface FootprintItem {
+  /** 碰面记录 id（= 房间 id，仅作 key） */
+  id: string
+  slice: SliceKey
+  /** met 首次成立的时刻；界面只显示到「天」 */
+  metAt: string
+  /** 对方；对方已注销 / 不可见时为 null（界面写「已不可见的用户」） */
+  peer: VisitorPublic | null
+  isBuddy: boolean
+  isDemo: boolean
+}
+
+export interface AchievementView {
+  key: AchievementKey
+  /** null = 未解锁 */
+  unlockedAt: string | null
+  /** 仅由演示碰面 / 演示搭子解锁（不落盘）；真实解锁后为 false */
+  isDemo: boolean
+}
+
+export interface FootprintView {
+  /** 累计碰面次数（含演示，演示刷新后消失） */
+  totalMeets: number
+  /** 本月（UTC+8 自然月）碰面次数 */
+  monthMeets: number
+  /** 碰面过的切片，按 SLICE 预设顺序；界面显示 k/6 */
+  slices: SliceKey[]
+  /** 当前搭子数（与 listBuddies 一致） */
+  buddyCount: number
+  /** metAt DESC, id ASC，≤ FOOTPRINT_RECENT_MAX */
+  recent: FootprintItem[]
+  /** 恒为 6 项，按 ACHIEVEMENT_KEYS 顺序 */
+  achievements: AchievementView[]
+}
+
+/** 本机持久化的真实碰面记录（`gs.footprint.<visitorId>`）；不含地点、坐标、消息文本 */
+export interface StoredMeetup {
+  id: string            // 房间 id
+  signalId: string
+  slice: SliceKey
+  initiatorId: string
+  responderId: string
+  sourcePostId: string | null
+  metAt: string
+}
+export interface StoredAchievement { key: AchievementKey; unlockedAt: string }
+export interface StoredFootprintState { meetups: StoredMeetup[]; achievements: StoredAchievement[] }
+```
+
+- **`PostView` 新增字段**：
+  - `editedAt: string | null`：最后一次编辑时刻；从未编辑为 `null`。所有查看者可见（界面标「已编辑」）。
+  - `editableUntil: string | null`：**只对作者本人**给出 `createdAt + POST_EDIT_WINDOW_MS`，且仅当仍在窗口内、编辑次数未用完、非演示帖、作者账号状态为 `guest` / `active` 时；其余一律 `null`。
+  - `editsLeft: number | null`：同上条件下给 `POST_EDIT_MAX - editCount`；其余 `null`。
+  - `viewCount: number | null`：**只对作者本人**给出（演示帖为预置值 + 真实浏览）；他人一律 `null`。
+  - `meetCount: number`：预置值（演示帖）+ 经该帖转出的**真实**信号所开房间中真实碰面记录数（按房间去重，信号结束后仍计）；所有人可见。
+- **`StoredPost` 新增可选字段**（旧记录缺省兼容）：`title`（若尚未包含）、`editedAt?: string | null`、`editCount?: number`（0–`POST_EDIT_MAX` 整数）、`viewCount?: number`（非负整数，≤ 10^7）。`restoreLocalPosts` 校验：非法值按缺省处理，不丢整条帖子。
+- **演示帖预置**：`src/demo/posts.ts` 每条新增 `viewCount`（几十到几千）与 `meetCount`（0–3，至少 2 条非 0），与 `signalCount` 同理。
+- **红线编译守卫**：`FootprintView`、`FootprintItem`、`AchievementView`、`StoredMeetup`、`StoredFootprintState`、`EditPostInput` 加入 `ViewsContainNoCoordinates` 与 `ViewsContainNoRawCredentials`。
+
+### 38.2 函数契约（同步进 `DataStore` / `DataApi` / `createLocalApi` / `src/data/index.ts` / `withDemoPartner` / `site.ts`，总方法数 78 → 81）
+
+| 函数 | 行为与权限 | 典型错误 |
+| --- | --- | --- |
+| `editPost(viewerId, postId, patch)` | ① `requirePostVisitor(viewerId)`。② 帖子不存在或 `canSeePost` 为假 → `not_found`（`帖子不存在或已删除`）。③ 不是作者、演示帖、作者账号状态不是 `guest` / `active` → `forbidden`（`只能编辑自己的帖子`）。④ 已超过 `createdAt + POST_EDIT_WINDOW_MS` → `conflict`（`发布超过 24 小时，不能再编辑`）；`editCount >= POST_EDIT_MAX` → `conflict`（`最多编辑 5 次`）。⑤ `patch` 不是对象、含三键以外的键、键值类型不对 → `invalid_input`（`编辑内容不正确`）；三键都缺省或与现值完全相同 → 直接返回当前视图，**不计次、不改 `editedAt`**。⑥ 合并后的帖子按 `createPost` **同一套**结构校验（标题 ≤ `POST_TITLE_MAX`、正文 ≤ `POST_TEXT_MAX`、纯文字帖正文不能为空、`STRIPPED_CHARS` 与规整口径一致）与敏感词校验（命中带 `field: 'title' \| 'text'`），失败不计次。⑦ 成功：写入新值，`editCount += 1`，`editedAt = now`，返回 `postView(post, viewerId)`。⑧ 不改图片 / 视频 / 比例 / 地点 / `createdAt`；同感、收藏、评论、举报计数、转换记录与已发出信号一律不动；**不产生任何通知**；之后 `searchPosts` 立即按新内容匹配。⑨ 不占发帖频控 | `unauthorized`、`not_found`、`forbidden`、`conflict`、`invalid_input` |
+| `recordPostView(viewerId, postId)` | ① `requirePostVisitor(viewerId)`。② 帖子不存在或对 `viewerId` 不可见 → **静默返回**（不抛错、不泄露原因）。③ 查看者是作者本人 → 不计。④ 同一 `(viewerId, postId)` 在 `POST_VIEW_DEDUPE_MS` 内已计过 → 不计。⑤ 否则 `post.viewCount += 1` 并记录 `(viewerId, postId, at)`。返回 `void`。无频控（去重即节流）；不产生通知；**绝不**提供按帖子列出查看者的任何接口或视图 | `unauthorized` |
+| `getMyFootprint(viewerId)` | `requirePostVisitor(viewerId)`；只返回本人数据（不接受他人 id 参数）。`recent` 与统计来自本人参与的碰面记录（真实持久化 + 内存演示），排除与本人任一方向拉黑的对方的记录（拉黑时已删，读时兜底）；`peer` 按 `VisitorPublic` 给出，对方已删除 / 冷静期 / 不可见为 `null`。`achievements` 恒 6 项：真实解锁优先，否则演示解锁（`isDemo: true`），否则 `unlockedAt: null` | `unauthorized` |
+
+- **碰面记录写入（内部，不新增写入 API）**：`sendMeetMessage`（及演示伙伴发消息）成功后，若该房间 `isMet` 由假变真（双方各发过 ≥1 条），写入一条碰面记录（`id` = 房间 id，已存在则跳过）：`slice` 取信号切片，`sourcePostId` 取信号的 `sourcePostId`（只在真实信号、真实双方时保留）。任一方或信号为演示 → 记为演示记录（只在内存）。
+- **成就评估（内部）**：
+  - 写入碰面记录后，对**双方中的真实访客**评估 `first-meet`、`new-slice`、`month-3`、`month-5`（月份按 `UTC+8` 取 `metAt` 所在自然月）；该碰面带真实 `sourcePostId` 且帖子作者是真实访客、帖子未删除 → 对作者评估 `post-meet`（作者是碰面一方时同样适用）。
+  - `wishBuddy` 使搭子成立后，对双方真实访客评估 `first-buddy`。
+  - **真实**碰面 / 真实搭子解锁真实成就；只有演示参与时解锁演示成就（同一 key 已有真实或演示解锁则不再重复）。真实成就一旦解锁**永不撤销**（拉黑、解除搭子、删帖都不撤）；演示成就随 `prune` 与刷新消失。
+- **统计口径**：`totalMeets` / `monthMeets` / `slices` 由当前存在的碰面记录现算（拉黑或对方注销删除记录后数字会降，成就不撤）。
+- **清理联动**：`block(A, B)` 删除 A、B 之间的全部碰面记录（真实与演示）；`purgeDeletedAccount` 删除该账号参与的碰面记录、本人成就与浏览去重记录，其帖子随帖子删除；`deletePost` 不删碰面记录，只让其 `sourcePostId` 读成无效（不再计入任何 `meetCount`）；`mergeGuestIntoAccount` 把游客的碰面记录、成就（同 key 取较早）、浏览去重记录迁到账号（迁移后自己与自己的记录丢弃）；`prune` 删除演示碰面记录与演示成就（及其通知）。
+- **内存实现专属能力**：`MemoryStoreFootprint` → `exportFootprint(visitorId): StoredFootprintState`（本人参与的**真实**碰面记录最新 `STORED_MEETUPS_MAX` 条 + 真实成就）、`importFootprint(visitorId, state)`；`MemoryStorePostViews` → `exportPostViews(viewerId)` / `importPostViews(viewerId, records)`（只导出 24h 内、≤ `STORED_POST_VIEWS_MAX`）。`src/data/index.ts` 导出 `exportLocalFootprint` / `restoreLocalFootprint(visitorId, raw)`、`exportLocalPostViews` / `restoreLocalPostViews(viewerId, raw)`：先截断（最多扫 2000 条）再逐条校验（ID 格式、切片枚举、严格 ISO、不晚于未来 24h、`initiatorId` / `responderId` 必须有一方是该访客、成就 key 枚举且去重），非法条目逐条丢弃，访客不在本机返回 `false`，否则返回 `true`；碰面记录按 `id` 幂等导入（多个本机账号各存一份同一房间时只保留一条）。
+- **`site.ts` 降级**：`editPost` → `DataError('not_implemented')`（界面不显示编辑入口：站点模式 `editableUntil` 恒 `null`）；`recordPostView` 静默返回；`getMyFootprint` 返回全 0、空列表、6 项未解锁；站点帖子 `viewCount: null`、`meetCount: 0`、`editedAt: null`、`editableUntil: null`、`editsLeft: null`。绝不读写 `localStorage`。
+- **`withDemoPartner`**：三个新方法透传；演示伙伴在接头房间里回消息使房间 `met` 时，同样走上述碰面记录与演示成就逻辑（由 store 内部完成，不在 partner 里另写）。
+
+### 38.3 成就通知（扩展 §34，`NotificationKind` 新增 `'achievement'`）
+
+- **类型增量**：
+  - `NotificationKind` 增加 `'achievement'`；`NotificationGroup` 增加 `'system'`；`NOTIFICATION_GROUP_OF.achievement = 'system'`；`NotificationFilter` **增加 `'system'`**（「全部」照常含成就）。
+  - `NotificationUnread` 增加 `system: number`（`total` = 五组之和）；`NotificationSettings` 增加 `system` 键（默认 `false`）；`setNotificationSettings` 的 `patch` 接受五个键。
+  - `NotificationView` 增加 `achievement: AchievementKey | null`（仅 `achievement` 类非 null）；该类 `actors: []`、`actorCount: 0`、`post: null`（`post-meet` 也不带帖子，避免推断是谁促成）、`comment` / `replyTarget` / `signal` / `relation` 为 `null`；`isDemo` = 演示成就。
+  - `StoredNotification` 增加可选 `achievement?: AchievementKey | null`（旧记录缺省为 `null`）；`restoreLocalNotifications` 校验 key 枚举，`kind === 'achievement'` 而 key 非法 → 丢弃该条；旧 `settings` 缺 `system` 键按 `false` 补齐。
+- **产生**：成就解锁（真实或演示）的同一时刻给该访客写一条 `achievement` 通知，`read: false`；同一访客同一 key 的真实通知终生一条，演示通知在内存中同样只一条。收件人为演示访客时不产生。
+- **清理**：`achievement` 不参与按 actor 的 `block` / 注销 / 合并清理（无 actor）；`purgeDeletedAccount` 随收件人清掉；`mergeGuestIntoAccount` 迁移时同 key 去重保留较早；**演示成就通知不导出**（`exportNotifications` 跳过），`prune` 时删除。
+- **读时可见性**：`achievement` 恒可见（不依赖任何帖子、人、信号）。
+- **`site.ts`**：`unread.system = 0`，设置 `system: false`。
+
+### 38.4 草稿箱（frontend，`src/app/`，不进 `DataApi`）
+
+- **存储**：IndexedDB（沿用帖子图片 / 视频的库，新 object store `drafts`），按 `visitorId` 隔离；记录 `{ id, visitorId, title, text, slice, cityId, placeId, aspect, images: 引用 key[], video: 引用 | null, createdAt, updatedAt }`；图片、视频、封面帧用 `ArrayBuffer + mimeType`（WebKit 不存 `Blob`），**只存内置城市 / 地点 id，绝不存坐标**；存前裁剪产物已是去元数据后的压缩文件（与发布同一条管线）。
+- **上限**：每账号 `DRAFTS_MAX = 20`，不自动过期；已满时新存失败并提示「草稿箱满了，先删几篇」；配额写入失败 → 整篇不存（已写部分清掉），提示「本机空间不够，草稿没存下」，发帖抽屉内容保留。IndexedDB 不可用（无痕窗口）→ 不提供草稿箱，入口隐藏并在发帖抽屉给一句说明。
+- **保存时机**：关闭发帖抽屉（下滑 / 遮罩 / 收起）且有内容（标题、正文、图片、视频任一）时自动存为草稿（续写的草稿则覆盖原条），轻提示「已存草稿」；**不弹确认**。发布成功后删除对应草稿；用户在抽屉内主动「清空」不存。
+- **入口**：发帖抽屉顶部「草稿 N」（N > 0 才出现）→ 草稿列表；「我的 → 草稿箱」；列表项显示标题或正文首行、首图缩略、更新时间；点开续写（覆盖当前抽屉内容前若有未存内容先自动存）；单条删除需二次确认。
+- **账号生命周期**：游客升级正式账号时（`visitorId` 不变）保留；`clearVisitorArtifacts(visitorId)`（含注销）删除该账号全部草稿及其媒体；切换账号互相看不到。
+- **单测**：草稿序列化 / 校验逻辑若为纯函数，放 `src/lib/` 或 `src/app/` 的纯模块并由 qa 补单测；`src/lib` 内不得引用 IndexedDB。
+
+### 38.5 本机持久化、浏览上报与界面约定（frontend）
+
+- **持久化**（`src/app/storage.ts`）：新增前缀 `gs.footprint.`（`StoredFootprintState`）与 `gs.postViews.`（浏览去重记录）；与 `gs.notifications.` 一样保存当前访客及 `gs.accounts` 中本机其他账号；恢复顺序在 `localSession` 之后、`notifications` 之前（`restoreLocalFootprint` → `restoreLocalPostViews`）。帖子的 `viewCount` / `editCount` / `editedAt` 随既有 `StoredPost`（IndexedDB）落盘：`editPost` 成功后与 `recordPostView` 后，若帖子作者是本机账号，去抖 ≤ 1s 重写该帖记录。`clearVisitorArtifacts` 清理两个新前缀。
+- **浏览上报**：帖子详情页（`/plaza/:postId`）首次渲染出帖子后调用一次 `recordPostView`（不在列表卡片、不在搜索结果里计）；失败静默。
+- **编辑入口**：仅 `editableUntil !== null` 时在作者的帖子详情「更多」里出现「编辑」，复用发帖抽屉的标题 / 正文 / 切片控件（图片、视频、地点只读展示），顶部说明「24 小时内可编辑，还能改 N 次」；保存成功轻提示「已更新」；`conflict` 就地提示文案并收起编辑；敏感词按 `field` 内联提示。帖子卡片与详情在 `editedAt !== null` 时于时间旁标「已编辑」（低调文字，不加图标抢层级）。
+- **作者数据**：作者本人在帖子详情与「我的帖子」卡片看到「N 次浏览」（`viewCount !== null` 才显示）；所有人在帖子详情看到「促成 N 次线下局」（`meetCount > 0` 才显示，与「已促成 N 个信号」同一行或相邻，层级由 design 定）。
+- **「我的 → 组局足迹」**：本月 / 累计组局、已解锁切片 k/6（六个切片图标点亮）、搭子数；6 枚成就（已解锁 / 未解锁两态，演示解锁带「演示」，不显示进度条与排名，不出现「连续」字样）；最近碰面列表取代原「碰面记录」（和谁、哪个切片、哪天，演示带「演示」，不显示地标）。空态说明怎样完成第一次碰面。
+- **成就通知行文**：「互动通知」增加第五个筛选「系统」（带未读数）；行文示例「解锁成就「首次碰面」」，点击 → 「我的 → 组局足迹」并高亮对应成就约 2s（`prefers-reduced-motion` 时静态高亮）；免打扰抽屉增加「系统通知」开关。
+- **本机系统横幅**（独立适配文件 `src/app/notify/systemNotify.ts`，浏览器专属 API 只出现在这里）：
+  - 「我的」里新增「系统通知横幅」开关，默认关；用户点开关时才调用 `Notification.requestPermission()`（必须在用户手势内，Safari 要求）；拒绝或不支持（`'Notification' in window` 为假）→ 开关回落关闭并说明「浏览器未授权，可在系统设置里开启」。
+  - 偏好存 `gs.systemNotify.<visitorId>`（只存布尔），`clearVisitorArtifacts` 清理。
+  - 开启且已授权时：外壳轮询发现**新的未读 `achievement` 通知**（且 `system` 未免打扰）→ 弹一条系统通知（标题「引力切片」，正文「解锁成就「首次碰面」」，`tag` = 通知 id 防重复，点击聚焦窗口并进入足迹页）；页面可见时**不弹**系统横幅，改用站内轻提示。只覆盖 App 打开或位于后台标签页的情形；不注册 Push、不做离线推送。
+  - **首次绝不自动弹授权框**；横幅正文不含任何人名、地点、坐标。
+- **`docs/DESIGN.md`**：frontend 补「草稿箱」「编辑态与已编辑标记」「组局足迹与成就」「系统通知横幅开关」规范，并顺带补齐 `V1.1-5` 搜索页与附近筛选规范。
+
+### 38.6 实现登记（backend 交付后补，2026-11-26）
+
+- **新增导出**：常量 `POST_VIEW_COUNT_MAX = 10_000_000`；类型 `StoredPostView { postId, at }`；内存实现专属接口 `MemoryStoreFootprint`、`MemoryStorePostViews`，以及 `exportStoredPost(postId)` / `src/data/index.ts` 的 `exportLocalPost(postId): StoredPost | null`（返回完整可持久化字段含 `editCount` / `viewCount` / `editedAt`；演示帖、已删、不存在为 `null`；不进 `DataApi`）。前端持久化帖子一律走 `exportLocalPost`，不再从 `PostView` 拼。`SeedPostInput` 同步支持预置 `viewCount` / `meetCount`。
+- **`editPost` 口径**：空判断沿用 `createPost`——标题与正文同时为空且无图无视频才拒绝（只有标题的纯文字帖允许）；敏感词只检查本次真正改动的字段；`now >= createdAt + POST_EDIT_WINDOW_MS` 即过期；`restoreLocalPosts` 中 `editedAt` 须严格 ISO 且不晚于未来 24h、`editCount` 0–5、`viewCount` 0–`POST_VIEW_COUNT_MAX`，否则取缺省。
+- **碰面与成就**：信号为演示即视为演示碰面，此时不保留 `sourcePostId`；真实碰面只解锁真实成就，演示成就由「真实 + 演示」全部记录评估；演示成就被真实解锁取代时同步替换演示通知（真实通知终生一条）；`prune` 删掉任一演示碰面时清空所有访客的全部演示成就及其通知；`buddyCount` 上限同 `listBuddies`；`peer` 在对方不存在或冷静期时为 `null`。
+- **游客合并**：碰面记录改挂账号，自己对自己、与账号存在拉黑的丢弃；同信号同一对人的重复记录保留较早一条；成就同 key 取较早、真实优先；浏览去重记录取较晚时间，游客对自己帖子的去重记录丢弃；各通知合并分支跳过 `achievement`（无 actor）。
+- **顺修**：`dmFilter` 数字号尾部改为 `(?!\d)(?!\s*量词)`（`qq 12345 6个` 重新拦截，`100000粉丝` 仍放行）、纯字母词只对未 trim 原串判断（`qq 2026-11-25 coffee` 放行）；`searchTerms` 与 `matchesAllTerms` 两侧都去 `EMOJI_GLUE`。
+- **草稿存储（frontend 登记）**：`gs-plaza` IndexedDB 升到 v2，新增 `drafts`（记录）与 `draftMedia`（草稿文件，ArrayBuffer + 类型）两张表；草稿文件与帖子图片分表，避免续写后发布沿用同一 key 时被「删草稿」或帖子孤儿清理误删。游客合并账号时草稿迁到账号名下（超 20 篇留最新）。纯函数在 `src/app/plaza/draftRecord.ts`。

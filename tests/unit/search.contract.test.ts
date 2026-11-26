@@ -133,6 +133,17 @@ describe('2. searchText 文本工具', () => {
     expect(matchesAllTerms('Café au lait ☕ ひるごはん', searchTerms('CAFÉ ☕ ひる'))).toBe(true)
     expect(matchesAllTerms('مقهى لطيف', searchTerms('مقهى'))).toBe(true)
   })
+
+  it('L-4：EMOJI_GLUE（ZWJ、变体选择符、旗帜标签）在搜索词与被搜文本两侧一致去掉', () => {
+    const zwj = '\u{1F468}\u200D\u{1F4BB}' // 程序员 emoji（带 ZWJ）
+    expect(matchesAllTerms(`今晚 ${zwj} 开黑`, searchTerms(zwj))).toBe(true)
+    expect(matchesAllTerms('今晚 \u{1F468}\u{1F4BB} 开黑', searchTerms(zwj))).toBe(true) // 文本没有 ZWJ、词有
+    expect(matchesAllTerms(`今晚 ${zwj} 开黑`, searchTerms('\u{1F468}\u{1F4BB}'))).toBe(true) // 词没有 ZWJ、文本有
+    expect(matchesAllTerms('心 \u2764\uFE0F 动', searchTerms('\u2764'))).toBe(true)
+    expect(matchesAllTerms('心 \u2764 动', searchTerms('\u2764\uFE0F'))).toBe(true)
+    expect(searchTerms('\u200D \uFE0F')).toEqual([]) // 纯粘合符的词丢弃
+    expect(searchTerms('\u2764\uFE0F \u2764')).toEqual(['\u2764']) // 去粘合符后重复的词去重
+  })
 })
 
 describe('3. searchPosts 校验与错误文案（§37.2 ①②）', () => {

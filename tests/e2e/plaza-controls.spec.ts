@@ -72,7 +72,7 @@ test('半径切换：500m 每切片至少 1 条；5km 每切片恰好 5 条；�
     await expectOnlySlice(page, slice.key)
     const n = await rows(page).count()
     expect(n, `${slice.name} 500m`).toBeGreaterThanOrEqual(1)
-    await expect(page.getByText(`500m 内 · ${n} 条`)).toBeVisible()
+    await expect(page.getByTestId('nearby-count').filter({ hasText: `500m 内 · ${n} 条` })).toBeVisible()
     for (const text of await rows(page).allInnerTexts()) {
       expect(text, '500m 半径内不应出现 1km 以上档位').not.toMatch(/约 1km|1–2km|2km 外/)
     }
@@ -84,7 +84,7 @@ test('半径切换：500m 每切片至少 1 条；5km 每切片恰好 5 条；�
     await selectTab(page, slice.name)
     await expectOnlySlice(page, slice.key)
     await expect(rows(page)).toHaveCount(5)
-    await expect(page.getByText('5km 内 · 5 条')).toBeVisible()
+    await expect(page.getByTestId('nearby-count').filter({ hasText: '5km 内 · 5 条' })).toBeVisible()
   }
 
   // 2km 介于两者之间（单调包含）
@@ -120,7 +120,7 @@ test('隐藏演示 → 空状态 → 恢复；隐藏状态刷新后保持', asyn
   await expect(demoSwitch(page)).toHaveAttribute('aria-checked', 'false')
   await expect(rows(page)).toHaveCount(0)
   await expect(page.getByText('附近还没有真实的「下楼放风」信号')).toBeVisible()
-  await expect(page.getByText('· 0 条')).toBeVisible()
+  await expect(page.getByTestId('nearby-count').filter({ hasText: '· 0 条' })).toBeVisible()
   await shot(page, testInfo, 'plaza-demo-hidden-empty')
 
   // 换切片仍为空

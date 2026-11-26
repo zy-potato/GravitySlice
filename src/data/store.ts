@@ -330,6 +330,16 @@ export interface PostView {
    * 演示信号的引用不计入；只是总数，不暴露是谁转的
    */
   signalCount: number
+  /** 最后一次编辑时刻（DATA §38.1）；从未编辑为 null。所有查看者可见 */
+  editedAt: string | null
+  /** 只对作者本人：createdAt + POST_EDIT_WINDOW_MS；窗口外、次数用完、演示帖、账号非 guest / active 时为 null */
+  editableUntil: string | null
+  /** 只对作者本人：剩余可编辑次数；条件同 editableUntil，否则 null */
+  editsLeft: number | null
+  /** 只对作者本人：浏览数（预置值 + 真实浏览）；他人恒 null。绝不提供查看者列表 */
+  viewCount: number | null
+  /** 「促成 N 次线下局」：预置值 + 经该帖转出的真实信号所开房间中的真实碰面记录数；所有人可见 */
+  meetCount: number
 }
 
 /** 评论视图（DATA §26.1）：红线——不含坐标，也不含举报数、是否被隐藏、谁举报过 */
@@ -455,6 +465,95 @@ export type StoredPost = Pick<PostView, 'id' | 'text' | 'images' | 'slice' | 'ci
   title?: string | null
   aspect?: PostAspect
   video?: PostVideo | null
+  /** DATA §38.1：旧记录缺省兼容；恢复时非法值按缺省处理，不丢整条帖子 */
+  editedAt?: string | null
+  editCount?: number
+  viewCount?: number
+}
+
+// ---- V1.1-6 草稿箱、限时编辑与创作者足迹（DATA §38）
+
+export const POST_EDIT_WINDOW_MS = 24 * 60 * 60_000
+export const POST_EDIT_MAX = 5
+export const POST_VIEW_DEDUPE_MS = 24 * 60 * 60_000
+export const STORED_POST_VIEWS_MAX = 500
+export const FOOTPRINT_RECENT_MAX = 50
+export const STORED_MEETUPS_MAX = 200
+export const FOOTPRINT_MONTH_OFFSET_MINUTES = 480
+/** 每个账号本机草稿上限（frontend 使用） */
+export const DRAFTS_MAX = 20
+/** 浏览数的上限（防写坏的记录撑爆） */
+export const POST_VIEW_COUNT_MAX = 10_000_000
+
+export type AchievementKey = 'first-meet' | 'first-buddy' | 'new-slice' | 'month-3' | 'month-5' | 'post-meet'
+export const ACHIEVEMENT_KEYS: readonly AchievementKey[] = [
+  'first-meet',
+  'first-buddy',
+  'new-slice',
+  'month-3',
+  'month-5',
+  'post-meet',
+]
+
+/** editPost 的补丁：只能改这三项；缺省 = 不改。title: null 表示清空标题 */
+export interface EditPostInput {
+  title?: string | null
+  text?: string
+  slice?: SliceKey | null
+}
+
+/** 足迹里的一次碰面（只给本人看）；不含地点、坐标、信号 id */
+export interface FootprintItem {
+  id: string
+  slice: SliceKey
+  metAt: string
+  /** 对方；对方已注销 / 不可见时为 null */
+  peer: VisitorPublic | null
+  isBuddy: boolean
+  isDemo: boolean
+}
+
+export interface AchievementView {
+  key: AchievementKey
+  /** null = 未解锁 */
+  unlockedAt: string | null
+  /** 仅由演示碰面 / 演示搭子解锁（不落盘）；真实解锁后为 false */
+  isDemo: boolean
+}
+
+export interface FootprintView {
+  totalMeets: number
+  monthMeets: number
+  slices: SliceKey[]
+  buddyCount: number
+  recent: FootprintItem[]
+  /** 恒为 6 项，按 ACHIEVEMENT_KEYS 顺序 */
+  achievements: AchievementView[]
+}
+
+/** 本机持久化的真实碰面记录（`gs.footprint.<visitorId>`）；不含地点、坐标、消息文本 */
+export interface StoredMeetup {
+  id: string
+  signalId: string
+  slice: SliceKey
+  initiatorId: string
+  responderId: string
+  sourcePostId: string | null
+  metAt: string
+}
+export interface StoredAchievement {
+  key: AchievementKey
+  unlockedAt: string
+}
+export interface StoredFootprintState {
+  meetups: StoredMeetup[]
+  achievements: StoredAchievement[]
+}
+
+/** 浏览去重记录（`gs.postViews.<viewerId>`）：只给本人去重用，没有任何按帖子列出查看者的接口 */
+export interface StoredPostView {
+  postId: string
+  at: string
 }
 
 /** 本机保留的本人信号（DATA §31）：lat/lng 为 200m 网格吸附值，恢复时再吸附兜底，绝不存精确坐标 */
@@ -748,14 +847,22 @@ export const NOTIFICATION_RETENTION_DAYS = 90
 /** 摘要截断长度（帖子与评论摘要，按字符计、不切代理对与组合表情） */
 export const NOTIFICATION_EXCERPT_MAX = 40
 
-export type NotificationKind = 'follow' | 'like' | 'favorite' | 'comment' | 'reply' | 'conversion'
-export const NOTIFICATION_KINDS: readonly NotificationKind[] = ['follow', 'like', 'favorite', 'comment', 'reply', 'conversion']
-/** 列表筛选：comments = comment + reply；reactions = like + favorite；follows = follow；all = 全部（含 conversion） */
-export type NotificationFilter = 'all' | 'comments' | 'reactions' | 'follows'
-export const NOTIFICATION_FILTERS: readonly NotificationFilter[] = ['all', 'comments', 'reactions', 'follows']
-/** 免打扰分组：comments = comment + reply；reactions = like + favorite；follows；conversions */
-export type NotificationGroup = 'comments' | 'reactions' | 'follows' | 'conversions'
-export const NOTIFICATION_GROUPS: readonly NotificationGroup[] = ['comments', 'reactions', 'follows', 'conversions']
+export type NotificationKind = 'follow' | 'like' | 'favorite' | 'comment' | 'reply' | 'conversion' | 'achievement'
+export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
+  'follow',
+  'like',
+  'favorite',
+  'comment',
+  'reply',
+  'conversion',
+  'achievement',
+]
+/** 列表筛选：comments = comment + reply；reactions = like + favorite；follows = follow；system = achievement；all = 全部（含 conversion） */
+export type NotificationFilter = 'all' | 'comments' | 'reactions' | 'follows' | 'system'
+export const NOTIFICATION_FILTERS: readonly NotificationFilter[] = ['all', 'comments', 'reactions', 'follows', 'system']
+/** 免打扰分组：comments = comment + reply；reactions = like + favorite；follows；conversions；system = achievement */
+export type NotificationGroup = 'comments' | 'reactions' | 'follows' | 'conversions' | 'system'
+export const NOTIFICATION_GROUPS: readonly NotificationGroup[] = ['comments', 'reactions', 'follows', 'conversions', 'system']
 /** 每类通知所属的免打扰分组 */
 export const NOTIFICATION_GROUP_OF: Readonly<Record<NotificationKind, NotificationGroup>> = Object.freeze({
   follow: 'follows',
@@ -764,6 +871,7 @@ export const NOTIFICATION_GROUP_OF: Readonly<Record<NotificationKind, Notificati
   comment: 'comments',
   reply: 'comments',
   conversion: 'conversions',
+  achievement: 'system',
 })
 
 export interface NotificationPostRef {
@@ -800,7 +908,9 @@ export interface NotificationView {
   signal: { slice: SliceKey; status: 'active' | 'ended' } | null
   /** follow：收件人视角与 actors[0] 的关系（回关按钮用）；其余 null */
   relation: SocialRelation | null
-  /** 任一发起人是演示访客，或帖子是演示帖 */
+  /** achievement：解锁的成就 key；其余 null（DATA §38.3）。achievement 类 actors 恒 []、post 恒 null */
+  achievement: AchievementKey | null
+  /** 任一发起人是演示访客，或帖子是演示帖；achievement 为演示成就 */
   isDemo: boolean
   read: boolean
   /** 所属分组此刻处于免打扰（只影响未读计数，不影响是否出现在列表） */
@@ -815,13 +925,14 @@ export interface NotificationPage {
   nextCursor: string | null
 }
 
-/** 未读数：只统计未读、未免打扰、此刻可见的通知；total = 四组之和 */
+/** 未读数：只统计未读、未免打扰、此刻可见的通知；total = 五组之和 */
 export interface NotificationUnread {
   total: number
   comments: number
   reactions: number
   follows: number
   conversions: number
+  system: number
 }
 
 /** true = 该分组免打扰。默认全 false */
@@ -846,6 +957,8 @@ export interface StoredNotification {
   commentId: string | null
   replyTargetId: string | null
   signalId: string | null
+  /** achievement 类的成就 key（DATA §38.3）；旧记录缺省为 null */
+  achievement?: AchievementKey | null
   read: boolean
   createdAt: string
   updatedAt: string
@@ -1120,7 +1233,15 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof UserSearchHit
     | keyof UserSearchPage
     | keyof PostSearchOptions
-    | keyof PostSearchPage,
+    | keyof PostSearchPage
+    | keyof EditPostInput
+    | keyof FootprintItem
+    | keyof AchievementView
+    | keyof FootprintView
+    | keyof StoredMeetup
+    | keyof StoredAchievement
+    | keyof StoredFootprintState
+    | keyof StoredPostView,
     CoordinateField
   > extends never
     ? true
@@ -1179,7 +1300,15 @@ export type ViewsContainNoRawCredentials = AssertTrue<
     | keyof UserSearchHit
     | keyof UserSearchPage
     | keyof PostSearchOptions
-    | keyof PostSearchPage,
+    | keyof PostSearchPage
+    | keyof EditPostInput
+    | keyof FootprintItem
+    | keyof AchievementView
+    | keyof FootprintView
+    | keyof StoredMeetup
+    | keyof StoredAchievement
+    | keyof StoredFootprintState
+    | keyof StoredPostView,
     RawCredentialField
   > extends never
     ? true
@@ -1356,6 +1485,13 @@ export interface SeedPostInput {
   likeCount?: number
   /** 「已促成 N 个信号」的预置值（DATA §27.3）；缺省 0 */
   signalCount?: number
+  /** 浏览数的预置值（DATA §38.1）；缺省 0 */
+  viewCount?: number
+  /** 「促成 N 次线下局」的预置值（DATA §38.1）；缺省 0 */
+  meetCount?: number
+  /** 恢复用：最后编辑时刻与已编辑次数（DATA §38.1） */
+  editedAt?: string | null
+  editCount?: number
   isDemo?: boolean
   createdAt?: string
 }
@@ -1497,6 +1633,11 @@ export interface DataStore {
   /** 广场帖子搜索（DATA §37.2） */
   searchPosts(viewerId: string, query: string, options?: PostSearchOptions): PostSearchPage
 
+  /** 限时编辑、浏览数与组局足迹（DATA §38.2） */
+  editPost(viewerId: string, postId: string, patch: EditPostInput): PostView
+  recordPostView(viewerId: string, postId: string): void
+  getMyFootprint(viewerId: string): FootprintView
+
   /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
   seed(input: SeedInput): SeedResult
 }
@@ -1568,6 +1709,27 @@ export interface MemoryStorePrivacy {
   importPrivacySettings(visitorId: string, raw: unknown): boolean
 }
 
+/** 内存实现专属能力：本机碰面记录与真实成就的导出与导入（DATA §38.2）。入参由 restoreLocalFootprint 先校验 */
+export interface MemoryStoreFootprint {
+  /** 本人参与的真实碰面记录（最新 STORED_MEETUPS_MAX 条）与真实成就；演示一律不导出 */
+  exportFootprint(visitorId: string): StoredFootprintState
+  /** 碰面记录按 id 幂等；成就同 key 取较早；访客不存在时什么都不做；返回实际导入的碰面条数 */
+  importFootprint(visitorId: string, state: StoredFootprintState): number
+}
+
+/** 内存实现专属能力：按帖子 id 导出完整可持久化字段（DATA §38.5）；演示帖、已删帖、不存在返回 null */
+export interface MemoryStorePostRecord {
+  exportStoredPost(postId: string): StoredPost | null
+}
+
+/** 内存实现专属能力：本机浏览去重记录的导出与导入（DATA §38.2） */
+export interface MemoryStorePostViews {
+  /** 只导出 POST_VIEW_DEDUPE_MS 内、≤ STORED_POST_VIEWS_MAX 条 */
+  exportPostViews(viewerId: string): StoredPostView[]
+  /** 同帖保留较晚的一条；访客不存在时什么都不做；返回实际写入条数 */
+  importPostViews(viewerId: string, records: StoredPostView[]): number
+}
+
 interface DirectMessageRecord {
   id: string
   senderId: string
@@ -1614,6 +1776,10 @@ interface NotificationRecord {
   commentId: string | null
   replyTargetId: string | null
   signalId: string | null
+  /** achievement 类的成就 key（DATA §38.3）；其余 null */
+  achievement: AchievementKey | null
+  /** 演示成就通知：只在内存，不导出，prune 时删除 */
+  demoAchievement: boolean
   read: boolean
   createdAt: string
   updatedAt: string
@@ -1631,10 +1797,11 @@ const NOTIFICATION_FILTER_KINDS: Readonly<Record<NotificationFilter, readonly No
   comments: ['comment', 'reply'],
   reactions: ['like', 'favorite'],
   follows: ['follow'],
+  system: ['achievement'],
 }
 
 function defaultNotificationSettings(): NotificationSettings {
-  return { comments: false, reactions: false, follows: false, conversions: false }
+  return { comments: false, reactions: false, follows: false, conversions: false, system: false }
 }
 
 function isNotificationFilter(value: unknown): value is NotificationFilter {
@@ -1671,9 +1838,34 @@ interface Post {
   likeCount: number
   /** 「已促成 N 个信号」的预置值（演示帖的种子值，自己发的为 0） */
   signalCount: number
+  /** 浏览数（预置值 + 真实浏览，DATA §38.1） */
+  viewCount: number
+  /** 「促成 N 次线下局」的预置值（演示帖的种子值，自己发的为 0） */
+  meetCount: number
+  /** 最后编辑时刻与已编辑次数（DATA §38.1） */
+  editedAt: string | null
+  editCount: number
   isDemo: boolean
   createdAt: string
   aspect: PostAspect
+}
+
+/** 碰面记录（DATA §38.2）：met 首次成立时写入；isDemo 的只在内存。不含地点、坐标、消息文本 */
+interface MeetupRecord {
+  id: string
+  signalId: string
+  slice: SliceKey
+  initiatorId: string
+  responderId: string
+  sourcePostId: string | null
+  metAt: string
+  metAtMs: number
+  isDemo: boolean
+}
+
+interface AchievementRecord {
+  unlockedAt: string
+  isDemo: boolean
 }
 
 /** 转换记录（DATA §27.1）：哪位访客把哪篇帖子转成了哪条信号；按 signalId 唯一 */
@@ -2298,7 +2490,10 @@ export function createMemoryStore(
   MemoryStoreFollows &
   MemoryStoreNotifications &
   MemoryStoreDirectMessages &
-  MemoryStorePrivacy {
+  MemoryStorePrivacy &
+  MemoryStoreFootprint &
+  MemoryStorePostViews &
+  MemoryStorePostRecord {
   const now = options.now ?? ((): number => Date.now())
   const iso = (): string => new Date(now()).toISOString()
 
@@ -2344,6 +2539,13 @@ export function createMemoryStore(
   /** 互动通知（DATA §34）：收件人 id → 通知 id → 记录；免打扰设置按收件人记，缺省全 false */
   const notifications = new Map<string, Map<string, NotificationRecord>>()
   const notificationSettings = new Map<string, NotificationSettings>()
+  /** 碰面记录（DATA §38.2），按房间 id 唯一；meetupsByPost 只索引真实记录（帖子 id → 房间 id 集合），供 meetCount O(1) 读取 */
+  const meetups = new Map<string, MeetupRecord>()
+  const meetupsByPost = new Map<string, Set<string>>()
+  /** 成就（DATA §38.2）：访客 id → key → 记录；演示成就只在内存，不导出 */
+  const achievements = new Map<string, Map<AchievementKey, AchievementRecord>>()
+  /** 浏览去重（DATA §38.2）：查看者 id → 帖子 id → 最近计入的毫秒；只给查看者本人去重，没有按帖子列出的接口 */
+  const postViewRecords = new Map<string, Map<string, number>>()
   /** 文字私信与消息请求梯度（DATA §35） */
   const dmConversations = new Map<string, DirectConversationRecord>()
   const dmConversationsByPair = new Map<string, string>()
@@ -2586,6 +2788,10 @@ export function createMemoryStore(
     notifications.delete(targetId)
     notificationSettings.delete(targetId)
     dropNotificationActorEverywhere(targetId)
+    // 碰面记录、本人成就与浏览去重记录（DATA §38.2）；其帖子已在第 1 步随帖子删除
+    dropMeetupsWhere((record) => record.initiatorId === targetId || record.responderId === targetId)
+    achievements.delete(targetId)
+    postViewRecords.delete(targetId)
     // conversion 按信号清：其信号已随账号删除（不按 actor 清，DATA §34.3）
     dropNotificationsWhere((record) => record.signalId !== null && removedSignalIds.has(record.signalId))
     for (const [key, blk] of blocks) {
@@ -3108,6 +3314,56 @@ export function createMemoryStore(
       if (byReporter.size === 0) commentReports.delete(commentId)
     }
 
+    // 9.4 碰面记录、成就与浏览去重迁移（DATA §38.2）：自己与自己、拉黑冲突的碰面丢弃；成就同 key 取较早（真实优先于演示）
+    for (const record of [...meetups.values()]) {
+      if (record.initiatorId !== guestId && record.responderId !== guestId) continue
+      const initiatorId = record.initiatorId === guestId ? targetId : record.initiatorId
+      const responderId = record.responderId === guestId ? targetId : record.responderId
+      if (initiatorId === responderId || isBlocked(initiatorId, responderId)) {
+        dropMeetup(record.id)
+        continue
+      }
+      record.initiatorId = initiatorId
+      record.responderId = responderId
+    }
+    // 同信号同一对人的重复碰面（两间房被合并成一间时）只留较早的一条
+    const meetupByPair = new Map<string, MeetupRecord>()
+    for (const record of [...meetups.values()].sort((a, b) => a.metAtMs - b.metAtMs || (a.id < b.id ? -1 : 1))) {
+      const pairId = `${record.signalId}|${record.initiatorId}|${record.responderId}`
+      if (meetupByPair.has(pairId)) dropMeetup(record.id)
+      else meetupByPair.set(pairId, record)
+    }
+    const guestAchievements = achievements.get(guestId)
+    achievements.delete(guestId)
+    if (guestAchievements && isRealVisitor(targetId)) {
+      let targetAchievements = achievements.get(targetId)
+      if (!targetAchievements) {
+        targetAchievements = new Map()
+        achievements.set(targetId, targetAchievements)
+      }
+      for (const [key, record] of guestAchievements) {
+        const existing = targetAchievements.get(key)
+        const better =
+          !existing ||
+          (existing.isDemo && !record.isDemo) ||
+          (existing.isDemo === record.isDemo && Date.parse(record.unlockedAt) < Date.parse(existing.unlockedAt))
+        if (better) targetAchievements.set(key, record)
+      }
+    }
+    const guestViews = postViewRecords.get(guestId)
+    postViewRecords.delete(guestId)
+    if (guestViews) {
+      let targetViews = postViewRecords.get(targetId)
+      if (!targetViews) {
+        targetViews = new Map()
+        postViewRecords.set(targetId, targetViews)
+      }
+      for (const [postId, atMs] of guestViews) {
+        if (posts.get(postId)?.authorId === targetId) continue
+        if ((targetViews.get(postId) ?? 0) < atMs) targetViews.set(postId, atMs)
+      }
+    }
+
     // 9.5 互动通知迁移（DATA §34.3）：拉黑已在第 1 步合并，读时可见性会再挡一次
     mergeGuestNotifications(guestId, targetId)
 
@@ -3384,6 +3640,193 @@ export function createMemoryStore(
     return post && canSeePost(post, viewerId) ? post.id : null
   }
 
+  // ---- 碰面记录、成就与浏览去重（DATA §38.2）
+
+  const isRealVisitor = (visitorId: string): boolean => visitors.get(visitorId)?.isDemo === false
+
+  /** 自然月序号，按固定 UTC+8（FOOTPRINT_MONTH_OFFSET_MINUTES）；数据层平台无关，不用本机时区 */
+  function monthIndexOf(ms: number): number {
+    const shifted = new Date(ms + FOOTPRINT_MONTH_OFFSET_MINUTES * 60_000)
+    return shifted.getUTCFullYear() * 12 + shifted.getUTCMonth()
+  }
+
+  /** 登记一条碰面记录；同房间 id 已有的保持原样（幂等）。真实记录同时进入按帖子的索引 */
+  function addMeetup(record: MeetupRecord): boolean {
+    if (meetups.has(record.id)) return false
+    meetups.set(record.id, record)
+    if (!record.isDemo && record.sourcePostId !== null) {
+      const byPost = meetupsByPost.get(record.sourcePostId)
+      if (byPost) byPost.add(record.id)
+      else meetupsByPost.set(record.sourcePostId, new Set([record.id]))
+    }
+    return true
+  }
+
+  function dropMeetup(roomId: string): void {
+    const record = meetups.get(roomId)
+    if (!record) return
+    meetups.delete(roomId)
+    if (record.sourcePostId !== null) {
+      const byPost = meetupsByPost.get(record.sourcePostId)
+      byPost?.delete(roomId)
+      if (byPost?.size === 0) meetupsByPost.delete(record.sourcePostId)
+    }
+  }
+
+  function dropMeetupsWhere(match: (record: MeetupRecord) => boolean): number {
+    let dropped = 0
+    for (const record of [...meetups.values()]) {
+      if (!match(record)) continue
+      dropMeetup(record.id)
+      dropped += 1
+    }
+    return dropped
+  }
+
+  /** 「促成 N 次线下局」（DATA §38.1）：预置值 + 经该帖转出的真实信号所开房间中的真实碰面记录数（按房间去重，信号结束后仍计） */
+  function meetCountOf(post: Post): number {
+    return post.meetCount + (meetupsByPost.get(post.id)?.size ?? 0)
+  }
+
+  function meetupsOf(visitorId: string, includeDemo: boolean): MeetupRecord[] {
+    const result: MeetupRecord[] = []
+    for (const record of meetups.values()) {
+      if (record.initiatorId !== visitorId && record.responderId !== visitorId) continue
+      if (record.isDemo && !includeDemo) continue
+      result.push(record)
+    }
+    return result
+  }
+
+  function dropAchievementNotifications(recipientId: string, key: AchievementKey, demoOnly: boolean): void {
+    const box = notifications.get(recipientId)
+    if (!box) return
+    for (const [id, record] of box) {
+      if (record.kind !== 'achievement' || record.achievement !== key) continue
+      if (demoOnly && !record.demoAchievement) continue
+      box.delete(id)
+    }
+    if (box.size === 0) notifications.delete(recipientId)
+  }
+
+  /** 成就解锁时给本人写一条 achievement 通知（DATA §38.3）：同 key 真实通知终生一条，演示通知内存中一条；演示访客不收 */
+  function addAchievementNotification(recipientId: string, key: AchievementKey, demo: boolean): void {
+    const recipient = visitors.get(recipientId)
+    if (!recipient || recipient.isDemo) return
+    let box = notifications.get(recipientId)
+    for (const existing of box?.values() ?? []) {
+      if (existing.kind === 'achievement' && existing.achievement === key) return
+    }
+    const nowMs = now()
+    const at = new Date(nowMs).toISOString()
+    const record: NotificationRecord = {
+      id: newId(),
+      kind: 'achievement',
+      actorIds: [],
+      postId: null,
+      commentId: null,
+      replyTargetId: null,
+      signalId: null,
+      achievement: key,
+      demoAchievement: demo,
+      read: false,
+      createdAt: at,
+      updatedAt: at,
+      updatedAtMs: nowMs,
+    }
+    if (!box) {
+      box = new Map()
+      notifications.set(recipientId, box)
+    }
+    box.set(record.id, record)
+    trimNotifications(recipientId)
+  }
+
+  /** 解锁成就：真实成就永不撤销；同 key 已有真实解锁则不再重复；演示解锁被随后的真实解锁取代（并换掉通知） */
+  function unlockAchievement(visitorId: string, key: AchievementKey, demo: boolean): void {
+    if (!isRealVisitor(visitorId)) return
+    const existing = achievements.get(visitorId)?.get(key)
+    if (existing && (!existing.isDemo || demo)) return
+    if (existing) dropAchievementNotifications(visitorId, key, true)
+    let byKey = achievements.get(visitorId)
+    if (!byKey) {
+      byKey = new Map()
+      achievements.set(visitorId, byKey)
+    }
+    byKey.set(key, { unlockedAt: iso(), isDemo: demo })
+    addAchievementNotification(visitorId, key, demo)
+  }
+
+  /**
+   * 新碰面写入后评估（DATA §38.2）：真实碰面只用真实记录给双方解锁真实成就；演示碰面用全部记录给真实一方解锁演示成就。
+   * 月份按 UTC+8 取该碰面 metAt 所在自然月
+   */
+  function evaluateMeetupAchievements(record: MeetupRecord): void {
+    const month = monthIndexOf(record.metAtMs)
+    for (const visitorId of [record.initiatorId, record.responderId]) {
+      if (!isRealVisitor(visitorId)) continue
+      const mine = meetupsOf(visitorId, record.isDemo)
+      if (mine.length >= 1) unlockAchievement(visitorId, 'first-meet', record.isDemo)
+      if (new Set(mine.map((item) => item.slice)).size >= 2) unlockAchievement(visitorId, 'new-slice', record.isDemo)
+      const inMonth = mine.filter((item) => monthIndexOf(item.metAtMs) === month).length
+      if (inMonth >= 3) unlockAchievement(visitorId, 'month-3', record.isDemo)
+      if (inMonth >= 5) unlockAchievement(visitorId, 'month-5', record.isDemo)
+    }
+    if (!record.isDemo && record.sourcePostId !== null) {
+      const post = posts.get(record.sourcePostId)
+      if (post && isRealVisitor(post.authorId)) unlockAchievement(post.authorId, 'post-meet', false)
+    }
+  }
+
+  /** 接头房间 met 首次成立时写入一条碰面记录（不存地点、坐标、消息）；任一方或信号为演示 → 演示记录，只在内存 */
+  function recordMeetup(room: MeetRoom): void {
+    if (meetups.has(room.id)) return
+    const signal = signals.get(room.signalId)
+    const initiator = visitors.get(room.initiatorId)
+    const responder = visitors.get(room.responderId)
+    if (!signal || !initiator || !responder) return
+    const demo = signal.isDemo || initiator.isDemo || responder.isDemo
+    const metAtMs = now()
+    const record: MeetupRecord = {
+      id: room.id,
+      signalId: signal.id,
+      slice: signal.slice,
+      initiatorId: room.initiatorId,
+      responderId: room.responderId,
+      sourcePostId: demo ? null : signal.sourcePostId,
+      metAt: new Date(metAtMs).toISOString(),
+      metAtMs,
+      isDemo: demo,
+    }
+    addMeetup(record)
+    evaluateMeetupAchievements(record)
+  }
+
+  /** 搭子成立后对双方真实访客评估 first-buddy；对方是演示访客时只解锁演示成就 */
+  function evaluateBuddyAchievement(aId: string, bId: string): void {
+    unlockAchievement(aId, 'first-buddy', !isRealVisitor(bId))
+    unlockAchievement(bId, 'first-buddy', !isRealVisitor(aId))
+  }
+
+  /** 清掉这对人之间的全部碰面记录（真实与演示，block 用） */
+  function dropMeetupsBetween(a: string, b: string): void {
+    dropMeetupsWhere(
+      (record) =>
+        (record.initiatorId === a && record.responderId === b) || (record.initiatorId === b && record.responderId === a),
+    )
+  }
+
+  /** 编辑窗口内且仍可编辑时给出截止时刻与剩余次数；否则 null（DATA §38.1，只对作者本人） */
+  function editWindowOf(post: Post, viewerId: string): { until: string; left: number } | null {
+    if (post.authorId !== viewerId || post.isDemo) return null
+    const status = accounts.get(post.authorId)?.status ?? 'guest'
+    if (status !== 'guest' && status !== 'active') return null
+    const untilMs = Date.parse(post.createdAt) + POST_EDIT_WINDOW_MS
+    if (Number.isNaN(untilMs) || now() >= untilMs) return null
+    if (post.editCount >= POST_EDIT_MAX) return null
+    return { until: new Date(untilMs).toISOString(), left: POST_EDIT_MAX - post.editCount }
+  }
+
   /** 同感、收藏共用：on 为真时记下（已有则保留原时刻），为假时删掉；返回是否由未点变为已点（通知用） */
   function setMark(marks: Map<string, Map<string, string>>, postId: string, visitorId: string, on: boolean): boolean {
     const byVisitor = marks.get(postId)
@@ -3607,6 +4050,7 @@ export function createMemoryStore(
           : city.name
         : null
     const likers = postLikes.get(post.id)
+    const editWindow = editWindowOf(post, viewerId)
     return {
       id: post.id,
       author: author ? publicOf(author) : fallbackPublic(post.authorId),
@@ -3628,6 +4072,11 @@ export function createMemoryStore(
       aspect: post.aspect,
       commentCount: commentCountOf(post, viewerId),
       signalCount: signalCountOf(post),
+      editedAt: post.editedAt,
+      editableUntil: editWindow?.until ?? null,
+      editsLeft: editWindow?.left ?? null,
+      viewCount: post.authorId === viewerId ? post.viewCount : null,
+      meetCount: meetCountOf(post),
     }
   }
 
@@ -3708,6 +4157,8 @@ export function createMemoryStore(
       commentId: refs.commentId ?? null,
       replyTargetId: refs.replyTargetId ?? null,
       signalId: refs.signalId ?? null,
+      achievement: null,
+      demoAchievement: false,
       read: false,
       createdAt: at,
       updatedAt: at,
@@ -3770,6 +4221,8 @@ export function createMemoryStore(
    * actor 须在内存、不是收件人本人、与收件人无任一方向拉黑；帖子、评论、被回复的评论须对收件人可见；conversion 的信号须仍存在
    */
   function visibleNotificationActors(record: NotificationRecord, recipientId: string): string[] | null {
+    // achievement 恒可见（DATA §38.3）：不依赖任何帖子、人、信号
+    if (record.kind === 'achievement') return record.achievement === null ? null : []
     // conversion 不看 actor 可见性（DATA §34.3）：只看帖子对收件人可见、信号仍存在；视图本就不给出 actor
     if (record.kind === 'conversion') {
       const post = record.postId === null ? undefined : posts.get(record.postId)
@@ -3850,8 +4303,10 @@ export function createMemoryStore(
         signal = { slice: source.slice, status: ongoing ? 'active' : 'ended' }
       }
     }
-    const isDemo =
-      (post?.isDemo ?? false) || (!isConversion && actorIds.some((id) => visitors.get(id)?.isDemo === true))
+    const isAchievement = record.kind === 'achievement'
+    const isDemo = isAchievement
+      ? record.demoAchievement
+      : (post?.isDemo ?? false) || (!isConversion && actorIds.some((id) => visitors.get(id)?.isDemo === true))
     return {
       id: record.id,
       kind: record.kind,
@@ -3862,6 +4317,7 @@ export function createMemoryStore(
       replyTarget: record.kind === 'reply' ? notificationCommentRef(record.replyTargetId) : null,
       signal,
       relation: record.kind === 'follow' && actorIds[0] ? computeSocialRelation(recipientId, actorIds[0]) : null,
+      achievement: isAchievement ? record.achievement : null,
       isDemo,
       read: record.read,
       muted: settings[NOTIFICATION_GROUP_OF[record.kind]],
@@ -3873,7 +4329,7 @@ export function createMemoryStore(
   /** 未读数（DATA §34.4）：只数此刻可见、未读、未免打扰的；与 listNotifications 同一可见性口径 */
   function computeNotificationUnread(recipientId: string): NotificationUnread {
     const settings = settingsOf(recipientId)
-    const unread: NotificationUnread = { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0 }
+    const unread: NotificationUnread = { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0, system: 0 }
     for (const record of notifications.get(recipientId)?.values() ?? []) {
       if (record.read) continue
       const group = NOTIFICATION_GROUP_OF[record.kind]
@@ -3894,8 +4350,11 @@ export function createMemoryStore(
   }
 
   /** 合并与导入去重用的「同键」：follow 按发起人；其余按类型与引用 */
-  function notificationKey(record: Pick<NotificationRecord, 'kind' | 'actorIds' | 'postId' | 'commentId' | 'replyTargetId' | 'signalId'>): string {
+  function notificationKey(
+    record: Pick<NotificationRecord, 'kind' | 'actorIds' | 'postId' | 'commentId' | 'replyTargetId' | 'signalId' | 'achievement'>,
+  ): string {
     if (record.kind === 'follow') return `follow|${record.actorIds[0] ?? ''}`
+    if (record.kind === 'achievement') return `achievement|${record.achievement ?? ''}`
     return [record.kind, record.postId, record.commentId, record.replyTargetId, record.signalId].join('|')
   }
 
@@ -3919,6 +4378,7 @@ export function createMemoryStore(
       const followByActor = new Map<string, NotificationRecord>()
       const ordered = [...box.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
       for (const record of ordered) {
+        if (record.kind === 'achievement') continue
         if (record.kind === 'conversion') {
           if (record.actorIds.includes(guestId)) {
             record.actorIds = [...new Set(record.actorIds.map((id) => (id === guestId ? targetId : id)))]
@@ -3968,7 +4428,9 @@ export function createMemoryStore(
     if (guestBox && visitors.get(targetId)?.isDemo !== true) {
       let targetBox = notifications.get(targetId)
       for (const record of guestBox.values()) {
-        if (record.kind === 'conversion') {
+        if (record.kind === 'achievement') {
+          // 成就通知（DATA §38.3）：同 key 去重，保留较早的一条
+        } else if (record.kind === 'conversion') {
           record.actorIds = [...new Set(record.actorIds.map((id) => (id === guestId ? targetId : id)))]
           if (record.actorIds.length === 0 || record.actorIds.includes(targetId)) continue
         } else {
@@ -3987,6 +4449,7 @@ export function createMemoryStore(
         }
         if (same) {
           mergeNotificationInto(same, record)
+          if (record.kind === 'achievement' && !record.demoAchievement) same.demoAchievement = false
           continue
         }
         if (!targetBox) {
@@ -4896,7 +5359,10 @@ export function createMemoryStore(
         text: trimmed,
         createdAt: iso(),
       }
+      const wasMet = isMet(room)
       messages.set(message.id, message)
+      // met 首次成立：写碰面记录并评估成就（DATA §38.2）；已成立的房间不重复
+      if (!wasMet && isMet(room)) recordMeetup(room)
       return { ...message }
     },
 
@@ -4970,6 +5436,8 @@ export function createMemoryStore(
       // 拉黑双向清理通知（DATA §34.3）：双方收件箱里对方作为发起人的部分移除
       dropNotificationActor(visitorId, targetVisitorId)
       dropNotificationActor(targetVisitorId, visitorId)
+      // 拉黑清掉双方之间的全部碰面记录（真实与演示）；真实成就不撤（DATA §38.2）
+      dropMeetupsBetween(visitorId, targetVisitorId)
       if (existing) {
         dropBuddyPair(visitorId, targetVisitorId)
         dropFollowPair(visitorId, targetVisitorId)
@@ -5000,6 +5468,7 @@ export function createMemoryStore(
       const [aId, bId] = orderedPair(visitorId, peerId)
       buddies.set(pairKey(aId, bId), { aId, bId, roomId, createdAt: iso() })
       promoteTrustedDmBetween(visitorId, peerId)
+      evaluateBuddyAchievement(visitorId, peerId)
       return { wished: true, isBuddy: true }
     },
 
@@ -5081,6 +5550,10 @@ export function createMemoryStore(
         ...fields,
         likeCount: 0,
         signalCount: 0,
+        viewCount: 0,
+        meetCount: 0,
+        editedAt: null,
+        editCount: 0,
         isDemo: false,
         createdAt: iso(),
       }
@@ -7459,7 +7932,9 @@ export function createMemoryStore(
         return { items: [], settings: defaultNotificationSettings() }
       }
       trimNotifications(recipientId)
+      // 演示成就通知不导出（DATA §38.3）：刷新即消失
       const items = [...(notifications.get(recipientId)?.values() ?? [])]
+        .filter((record) => !record.demoAchievement)
         .sort(compareNotificationRecord)
         .slice(0, STORED_NOTIFICATIONS_MAX)
         .map(
@@ -7471,6 +7946,7 @@ export function createMemoryStore(
             commentId: record.commentId,
             replyTargetId: record.replyTargetId,
             signalId: record.signalId,
+            achievement: record.achievement,
             read: record.read,
             createdAt: record.createdAt,
             updatedAt: record.updatedAt,
@@ -7500,10 +7976,15 @@ export function createMemoryStore(
         if (typeof raw !== 'object' || raw === null) continue
         if (box?.has(raw.id)) continue
         if (!(NOTIFICATION_KINDS as readonly string[]).includes(raw.kind) || !Array.isArray(raw.actorIds)) continue
-        const actorIds = [...new Set(raw.actorIds)].filter(
-          (id) => typeof id === 'string' && id !== recipientId && (raw.kind === 'conversion' || !isBlocked(recipientId, id)),
-        )
-        if (actorIds.length === 0) continue
+        const isAchievement = raw.kind === 'achievement'
+        const achievementKey = isAchievement ? (raw.achievement ?? null) : null
+        if (isAchievement && (achievementKey === null || !(ACHIEVEMENT_KEYS as readonly string[]).includes(achievementKey))) continue
+        const actorIds = isAchievement
+          ? []
+          : [...new Set(raw.actorIds)].filter(
+              (id) => typeof id === 'string' && id !== recipientId && (raw.kind === 'conversion' || !isBlocked(recipientId, id)),
+            )
+        if (!isAchievement && actorIds.length === 0) continue
         const updatedAtMs = Date.parse(raw.updatedAt)
         if (Number.isNaN(updatedAtMs) || Number.isNaN(Date.parse(raw.createdAt))) continue
         const record: NotificationRecord = {
@@ -7514,14 +7995,16 @@ export function createMemoryStore(
           commentId: raw.commentId,
           replyTargetId: raw.replyTargetId,
           signalId: raw.signalId,
+          achievement: achievementKey,
+          demoAchievement: false,
           read: raw.read === true,
           createdAt: raw.createdAt,
           updatedAt: raw.updatedAt,
           updatedAtMs,
         }
-        // follow 终生一次：同一发起人已有通知时不再导入（其余类型按 id 幂等）
+        // follow 终生一次：同一发起人已有通知时不再导入；achievement 同 key 终生一条（其余类型按 id 幂等）
         const key = notificationKey(record)
-        if (record.kind === 'follow' && keys.has(key)) continue
+        if ((record.kind === 'follow' || record.kind === 'achievement') && keys.has(key)) continue
         keys.add(key)
         if (!box) {
           box = new Map()
@@ -7531,6 +8014,261 @@ export function createMemoryStore(
         imported += 1
       }
       trimNotifications(recipientId)
+      return imported
+    },
+
+    editPost(viewerId: string, postId: string, patch: EditPostInput): PostView {
+      // 校验顺序（DATA §38.2）：访客 → 帖子可见 → 作者与状态 → 窗口与次数 → 补丁结构 → 合并后的结构与敏感词
+      requirePostVisitor(viewerId)
+      const post = typeof postId === 'string' ? posts.get(postId) : undefined
+      if (!post || !canSeePost(post, viewerId)) throw new DataError('帖子不存在或已删除', 'not_found')
+      const authorStatus = accounts.get(post.authorId)?.status ?? 'guest'
+      if (post.authorId !== viewerId || post.isDemo || (authorStatus !== 'guest' && authorStatus !== 'active')) {
+        throw new DataError('只能编辑自己的帖子', 'forbidden')
+      }
+      if (now() >= Date.parse(post.createdAt) + POST_EDIT_WINDOW_MS) {
+        throw new DataError('发布超过 24 小时，不能再编辑', 'conflict')
+      }
+      if (post.editCount >= POST_EDIT_MAX) throw new DataError(`最多编辑 ${POST_EDIT_MAX} 次`, 'conflict')
+      const invalid = (): DataError => new DataError('编辑内容不正确', 'invalid_input')
+      if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) throw invalid()
+      const raw = patch as Record<string, unknown>
+      if (Object.keys(raw).some((key) => key !== 'title' && key !== 'text' && key !== 'slice')) throw invalid()
+      const hasTitle = raw.title !== undefined
+      const hasText = raw.text !== undefined
+      const hasSlice = raw.slice !== undefined
+      if (hasTitle && raw.title !== null && typeof raw.title !== 'string') throw invalid()
+      if (hasText && typeof raw.text !== 'string') throw invalid()
+      if (hasSlice && raw.slice !== null && !SLICES.some((item) => item.key === raw.slice)) throw invalid()
+      const nextSlice = hasSlice ? (raw.slice as SliceKey | null) : post.slice
+      const normalized = normalizePostText({
+        title: hasTitle ? raw.title : post.title,
+        text: hasText ? raw.text : post.text,
+      })
+      if (normalized.titleLength > POST_TITLE_MAX) throw new DataError(`标题最多 ${POST_TITLE_MAX} 字`, 'invalid_input')
+      if (normalized.textLength > POST_TEXT_MAX) throw new DataError(`最多 ${POST_TEXT_MAX} 字`, 'invalid_input')
+      if (
+        normalized.title === '' &&
+        normalized.text === '' &&
+        post.images.length === 0 &&
+        post.video === null
+      ) {
+        throw new DataError('写点什么，或者加一张图、一段视频', 'invalid_input')
+      }
+      const nextTitle = normalized.title === '' ? null : normalized.title
+      const titleChanged = nextTitle !== post.title
+      const textChanged = normalized.text !== post.text
+      // 三键都缺省或与现值完全相同：直接返回当前视图，不计次、不改 editedAt
+      if (!titleChanged && !textChanged && nextSlice === post.slice) return postView(post, viewerId)
+      const titleHit = titleChanged && nextTitle !== null ? containsSensitive(sensitiveText(nextTitle)) : null
+      if (titleHit) throw new DataError(`标题包含敏感词「${titleHit}」，请修改后重试`, 'invalid_input', 'title')
+      const textHit = textChanged ? containsSensitive(sensitiveText(normalized.text)) : null
+      if (textHit) throw new DataError(`正文包含敏感词「${textHit}」，请修改后重试`, 'invalid_input', 'text')
+      post.title = nextTitle
+      post.text = normalized.text
+      post.slice = nextSlice
+      post.editCount += 1
+      post.editedAt = iso()
+      return postView(post, viewerId)
+    },
+
+    recordPostView(viewerId: string, postId: string): void {
+      requirePostVisitor(viewerId)
+      const post = typeof postId === 'string' ? posts.get(postId) : undefined
+      // 不存在或不可见：静默返回，不泄露原因；作者本人不计
+      if (!post || !canSeePost(post, viewerId) || post.authorId === viewerId) return
+      const nowMs = now()
+      let byPost = postViewRecords.get(viewerId)
+      const last = byPost?.get(post.id)
+      if (last !== undefined && nowMs - last < POST_VIEW_DEDUPE_MS) return
+      if (!byPost) {
+        byPost = new Map()
+        postViewRecords.set(viewerId, byPost)
+      }
+      if (byPost.size >= STORED_POST_VIEWS_MAX) {
+        for (const [id, at] of byPost) {
+          if (nowMs - at >= POST_VIEW_DEDUPE_MS) byPost.delete(id)
+        }
+        if (byPost.size >= STORED_POST_VIEWS_MAX) {
+          const oldest = [...byPost].sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1))[0]
+          if (oldest) byPost.delete(oldest[0])
+        }
+      }
+      byPost.set(post.id, nowMs)
+      post.viewCount = Math.min(post.viewCount + 1, POST_VIEW_COUNT_MAX)
+    },
+
+    getMyFootprint(viewerId: string): FootprintView {
+      requirePostVisitor(viewerId)
+      const mine = meetupsOf(viewerId, true).filter((record) => {
+        const peerId = record.initiatorId === viewerId ? record.responderId : record.initiatorId
+        return !isBlocked(viewerId, peerId)
+      })
+      mine.sort((a, b) => b.metAtMs - a.metAtMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      const month = monthIndexOf(now())
+      const sliceSet = new Set(mine.map((record) => record.slice))
+      let buddyCount = 0
+      for (const pair of buddies.values()) {
+        if (pair.aId !== viewerId && pair.bId !== viewerId) continue
+        if (isBlocked(pair.aId, pair.bId)) continue
+        buddyCount += 1
+      }
+      const recent = mine.slice(0, FOOTPRINT_RECENT_MAX).map((record): FootprintItem => {
+        const peerId = record.initiatorId === viewerId ? record.responderId : record.initiatorId
+        const peer = visitors.get(peerId)
+        const hidden = !peer || accounts.get(peerId)?.status === 'pending_deletion'
+        return {
+          id: record.id,
+          slice: record.slice,
+          metAt: record.metAt,
+          peer: hidden ? null : publicOf(peer),
+          isBuddy: areBuddies(viewerId, peerId),
+          isDemo: record.isDemo,
+        }
+      })
+      const unlocked = achievements.get(viewerId)
+      return {
+        totalMeets: mine.length,
+        monthMeets: mine.filter((record) => monthIndexOf(record.metAtMs) === month).length,
+        slices: SLICES.map((item) => item.key).filter((key) => sliceSet.has(key)),
+        buddyCount: Math.min(buddyCount, BUDDIES_LIMIT),
+        recent,
+        achievements: ACHIEVEMENT_KEYS.map((key): AchievementView => {
+          const record = unlocked?.get(key)
+          return record
+            ? { key, unlockedAt: record.unlockedAt, isDemo: record.isDemo }
+            : { key, unlockedAt: null, isDemo: false }
+        }),
+      }
+    },
+
+    exportFootprint(visitorId: string): StoredFootprintState {
+      settleOverdueDeletions()
+      if (typeof visitorId !== 'string' || !visitors.has(visitorId)) return { meetups: [], achievements: [] }
+      const real = meetupsOf(visitorId, false)
+      real.sort((a, b) => b.metAtMs - a.metAtMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      const unlocked = achievements.get(visitorId)
+      const stored: StoredAchievement[] = []
+      for (const key of ACHIEVEMENT_KEYS) {
+        const record = unlocked?.get(key)
+        if (record && !record.isDemo) stored.push({ key, unlockedAt: record.unlockedAt })
+      }
+      return {
+        meetups: real.slice(0, STORED_MEETUPS_MAX).map(
+          (record): StoredMeetup => ({
+            id: record.id,
+            signalId: record.signalId,
+            slice: record.slice,
+            initiatorId: record.initiatorId,
+            responderId: record.responderId,
+            sourcePostId: record.sourcePostId,
+            metAt: record.metAt,
+          }),
+        ),
+        achievements: stored,
+      }
+    },
+
+    importFootprint(visitorId: string, state: StoredFootprintState): number {
+      settleOverdueDeletions()
+      const visitor = typeof visitorId === 'string' ? visitors.get(visitorId) : undefined
+      if (!visitor || visitor.isDemo || typeof state !== 'object' || state === null) return 0
+      let imported = 0
+      if (Array.isArray(state.meetups)) {
+        for (const raw of state.meetups.slice(0, STORED_MEETUPS_MAX)) {
+          if (typeof raw !== 'object' || raw === null) continue
+          if (typeof raw.id !== 'string' || raw.id === '' || meetups.has(raw.id)) continue
+          if (typeof raw.signalId !== 'string' || typeof raw.initiatorId !== 'string' || typeof raw.responderId !== 'string') continue
+          if (raw.initiatorId === raw.responderId) continue
+          if (raw.initiatorId !== visitorId && raw.responderId !== visitorId) continue
+          if (!SLICES.some((item) => item.key === raw.slice) || !isStrictIsoString(raw.metAt)) continue
+          if (raw.sourcePostId !== null && typeof raw.sourcePostId !== 'string') continue
+          if (raw.initiatorId.startsWith('demo-') || raw.responderId.startsWith('demo-')) continue
+          if (isBlocked(raw.initiatorId, raw.responderId)) continue
+          const added = addMeetup({
+            id: raw.id,
+            signalId: raw.signalId,
+            slice: raw.slice,
+            initiatorId: raw.initiatorId,
+            responderId: raw.responderId,
+            sourcePostId: raw.sourcePostId,
+            metAt: raw.metAt,
+            metAtMs: Date.parse(raw.metAt),
+            isDemo: false,
+          })
+          if (added) imported += 1
+        }
+      }
+      if (Array.isArray(state.achievements)) {
+        let byKey = achievements.get(visitorId)
+        for (const raw of state.achievements.slice(0, ACHIEVEMENT_KEYS.length * 2)) {
+          if (typeof raw !== 'object' || raw === null) continue
+          if (!(ACHIEVEMENT_KEYS as readonly string[]).includes(raw.key) || !isStrictIsoString(raw.unlockedAt)) continue
+          const existing = byKey?.get(raw.key)
+          if (existing && !existing.isDemo && Date.parse(existing.unlockedAt) <= Date.parse(raw.unlockedAt)) continue
+          if (existing?.isDemo) dropAchievementNotifications(visitorId, raw.key, true)
+          if (!byKey) {
+            byKey = new Map()
+            achievements.set(visitorId, byKey)
+          }
+          byKey.set(raw.key, { unlockedAt: raw.unlockedAt, isDemo: false })
+        }
+      }
+      return imported
+    },
+
+    exportStoredPost(postId: string): StoredPost | null {
+      settleOverdueDeletions()
+      const post = typeof postId === 'string' ? posts.get(postId) : undefined
+      if (!post || post.isDemo) return null
+      return {
+        id: post.id,
+        title: post.title,
+        text: post.text,
+        images: post.images.map((image) => ({ ...image })),
+        video: post.video ? { ...post.video } : null,
+        slice: post.slice,
+        cityId: post.cityId,
+        placeId: post.placeId,
+        createdAt: post.createdAt,
+        aspect: post.aspect,
+        editedAt: post.editedAt,
+        editCount: post.editCount,
+        viewCount: post.viewCount,
+      }
+    },
+
+    exportPostViews(viewerId: string): StoredPostView[] {
+      settleOverdueDeletions()
+      const byPost = typeof viewerId === 'string' && visitors.has(viewerId) ? postViewRecords.get(viewerId) : undefined
+      if (!byPost) return []
+      const cutoff = now() - POST_VIEW_DEDUPE_MS
+      return [...byPost]
+        .filter(([, at]) => at > cutoff)
+        .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+        .slice(0, STORED_POST_VIEWS_MAX)
+        .map(([postId, at]): StoredPostView => ({ postId, at: new Date(at).toISOString() }))
+    },
+
+    importPostViews(viewerId: string, records: StoredPostView[]): number {
+      settleOverdueDeletions()
+      if (typeof viewerId !== 'string' || !visitors.has(viewerId) || !Array.isArray(records)) return 0
+      const nowMs = now()
+      let byPost = postViewRecords.get(viewerId)
+      let imported = 0
+      for (const raw of records.slice(0, STORED_POST_VIEWS_MAX)) {
+        if (typeof raw !== 'object' || raw === null) continue
+        if (typeof raw.postId !== 'string' || raw.postId === '' || !isStrictIsoString(raw.at)) continue
+        const atMs = Date.parse(raw.at)
+        if (nowMs - atMs >= POST_VIEW_DEDUPE_MS || atMs > nowMs + POST_VIEW_DEDUPE_MS) continue
+        if ((byPost?.get(raw.postId) ?? 0) >= atMs) continue
+        if (!byPost) {
+          byPost = new Map()
+          postViewRecords.set(viewerId, byPost)
+        }
+        byPost.set(raw.postId, atMs)
+        imported += 1
+      }
       return imported
     },
 
@@ -7856,6 +8594,25 @@ export function createMemoryStore(
         notifications.delete(id)
         notificationSettings.delete(id)
         dropNotificationActorEverywhere(id)
+        achievements.delete(id)
+        postViewRecords.delete(id)
+      }
+      // 碰面记录与成就（DATA §38.2）：被清理的演示访客 / 信号相关的碰面记录删除；演示碰面一消失，演示成就（及其通知）随之清掉。
+      // 真实成就与真实碰面记录不动
+      const removedDemoMeetups = dropMeetupsWhere(
+        (record) =>
+          record.isDemo &&
+          (signalIds.has(record.signalId) || visitorIds.has(record.initiatorId) || visitorIds.has(record.responderId)),
+      )
+      if (removedDemoMeetups > 0) {
+        for (const [recipientId, byKey] of [...achievements]) {
+          for (const [key, record] of [...byKey]) {
+            if (!record.isDemo) continue
+            byKey.delete(key)
+            dropAchievementNotifications(recipientId, key, true)
+          }
+          if (byKey.size === 0) achievements.delete(recipientId)
+        }
       }
       dropNotificationsWhere(
         (record) =>
@@ -7954,12 +8711,27 @@ export function createMemoryStore(
         if (!Number.isInteger(likeCount) || likeCount < 0) throw new DataError(POST_INVALID, 'invalid_input')
         const signalCount = seedPost.signalCount ?? 0
         if (!Number.isInteger(signalCount) || signalCount < 0) throw new DataError(POST_INVALID, 'invalid_input')
+        // 浏览数、碰面数、编辑信息（DATA §38.1）：非法值按缺省处理，不拒绝整条帖子（恢复入口不丢帖）
+        const viewCount =
+          Number.isInteger(seedPost.viewCount) && seedPost.viewCount! >= 0 ? Math.min(seedPost.viewCount!, POST_VIEW_COUNT_MAX) : 0
+        const meetCount = Number.isInteger(seedPost.meetCount) && seedPost.meetCount! >= 0 ? seedPost.meetCount! : 0
+        const editCount =
+          Number.isInteger(seedPost.editCount) && seedPost.editCount! >= 0 ? Math.min(seedPost.editCount!, POST_EDIT_MAX) : 0
+        const rawEditedAt = seedPost.editedAt
+        const editedAt =
+          typeof rawEditedAt === 'string' && !Number.isNaN(Date.parse(rawEditedAt)) && new Date(Date.parse(rawEditedAt)).toISOString() === rawEditedAt
+            ? rawEditedAt
+            : null
         const post: Post = {
           id: seedPost.id ?? newId(),
           authorId: seedPost.visitorId,
           ...fields,
           likeCount,
           signalCount,
+          viewCount,
+          meetCount,
+          editedAt,
+          editCount,
           isDemo: seedPost.isDemo ?? false,
           createdAt,
         }

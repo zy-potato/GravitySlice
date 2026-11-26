@@ -322,8 +322,9 @@ describe('2. 解除拉黑与黑名单（unblock / listBlockedUsers）', () => {
     expect(store.getDirectConversation(b.id, dm.conversation.id)).toBeNull()
     expect(store.listDirectConversations(a.id, 'inbox')).toEqual({ items: [], nextCursor: null })
     expect(store.listDirectConversations(b.id, 'inbox')).toEqual({ items: [], nextCursor: null })
-    expect(store.listNotifications(a.id, 'all').items).toEqual([])
-    expect(store.listNotifications(b.id, 'all').items).toEqual([])
+    // 互约搭子会产生 first-buddy 成就通知，拉黑不撤成就（DATA §38.2）：只断言非成就通知清零
+    expect(store.listNotifications(a.id, 'all').items.filter((n) => n.kind !== 'achievement')).toEqual([])
+    expect(store.listNotifications(b.id, 'all').items.filter((n) => n.kind !== 'achievement')).toEqual([])
   })
 
   it('listBlockedUsers 仅含本人拉黑、按 blockedAt DESC + blockedId ASC 游标分页、拒绝非法分页参数并支持被 prune 演示访客兜底解除', () => {
@@ -1021,7 +1022,7 @@ describe('6. 遗留数据层回归（code-v1.1-2 L-2 & code-v1.1-3 L-4）', () =
 
     const ts = new Date(T0).toISOString()
     const state: StoredNotificationState = {
-      settings: { comments: false, reactions: false, follows: false, conversions: false },
+      settings: { comments: false, reactions: false, follows: false, conversions: false, system: false },
       items: [
         {
           id: 'n-mixed-like',
@@ -1130,7 +1131,7 @@ describe('6. 遗留数据层回归（code-v1.1-2 L-2 & code-v1.1-3 L-4）', () =
               updatedAt: nowIso,
             },
           ],
-          settings: { comments: false, reactions: false, follows: false, conversions: false },
+          settings: { comments: false, reactions: false, follows: false, conversions: false, system: false },
         }),
       ).toBe(true)
       expect(globalStore.exportNotifications(gRecId).items.map((i) => i.id)).toEqual(['global-keep-follow'])

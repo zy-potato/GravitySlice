@@ -12,6 +12,9 @@
 export const STRIPPED_CHARS =
   /\u034F|\u17B4|\u17B5|[\u00AD\u061C\u115F\u1160\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u2800\u3164\uFEFF\uFFA0\u{E0000}-\u{E001F}]/gu
 
+/** 组成表情的字符（零宽连接符、变体选择符、旗帜标签字符）：搜索词与被搜文本两边都去掉，才对得上（code-v1.1-5 L-4） */
+const EMOJI_GLUE = /\u200D|[\uFE00-\uFE0F]|[\u{E0020}-\u{E007F}]/gu
+
 /** 空格分出的关键词最多取前 5 个（去重后），其余忽略 */
 export const POST_SEARCH_TERMS_MAX = 5
 
@@ -27,8 +30,8 @@ export function searchTerms(normalized: string): string[] {
   const out: string[] = []
   for (const part of normalized.split(/\s+/)) {
     if (part === '') continue
-    const term = part.toLowerCase()
-    if (out.includes(term)) continue
+    const term = part.replace(EMOJI_GLUE, '').toLowerCase()
+    if (term === '' || out.includes(term)) continue
     out.push(term)
     if (out.length >= POST_SEARCH_TERMS_MAX) break
   }
@@ -38,6 +41,6 @@ export function searchTerms(normalized: string): string[] {
 /** haystack 去 STRIPPED_CHARS 并小写后，每个词都是子串才算命中（AND）；terms 为空返回 true */
 export function matchesAllTerms(haystack: string, terms: string[]): boolean {
   if (terms.length === 0) return true
-  const text = (typeof haystack === 'string' ? haystack : '').replace(STRIPPED_CHARS, '').toLowerCase()
+  const text = (typeof haystack === 'string' ? haystack : '').replace(STRIPPED_CHARS, '').replace(EMOJI_GLUE, '').toLowerCase()
   return terms.every((term) => text.includes(term))
 }

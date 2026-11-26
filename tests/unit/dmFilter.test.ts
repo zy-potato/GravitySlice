@@ -238,3 +238,17 @@ describe('code-v1.1-4 L-1 回归：NUMERIC_ID_RE 与前导日期的微边界', (
     }
   })
 })
+
+describe('V1.1-5 顺修回归（code-v1.1-5 L-1 / L-2）', () => {
+  it('L-1：数字号后面隔着空格再跟数字 + 量词（「qq 12345 6个」）仍拦截；「100000粉丝」仍放行', () => {
+    expect(containsLinkOrContact('qq 12345 6个')).toBe(true)
+    for (const text of ['小红书 100000粉丝', '微博 100000 粉丝']) {
+      expect(containsLinkOrContact(text), text).toBe(false)
+    }
+  })
+
+  it('L-2：带日期的正常句子（「qq 2026-11-25 coffee」）放行；日期后的数字串仍拦截', () => {
+    expect(containsLinkOrContact('qq 2026-11-25 coffee')).toBe(false)
+    expect(containsLinkOrContact('微信 2026-11-25 123456')).toBe(true)
+  })
+})

@@ -730,12 +730,12 @@ for (const impl of [memoryImpl(), siteImpl()]) {
           for (const k of COORD_KEYS) expect(keys.has(k), `出现字段 ${k}`).toBe(false)
         }
         expect(Object.keys(created).sort()).toEqual(
-          ['aspect', 'author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'liked', 'favorited', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text', 'title', 'video', 'commentCount', 'signalCount'].sort(),
+          ['aspect', 'author', 'cityId', 'createdAt', 'id', 'images', 'isDemo', 'isMine', 'liked', 'favorited', 'likeCount', 'placeId', 'placeLabel', 'slice', 'text', 'title', 'video', 'commentCount', 'signalCount', 'editedAt', 'editableUntil', 'editsLeft', 'viewCount', 'meetCount'].sort(),
         )
         expect(Object.keys(page).sort()).toEqual(['items', 'nextCursor'])
         expect(Object.keys(created.author).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
         // 任何数字都不是浮点坐标：除宽高与 likeCount 外没有数值字段
-        const { createdAt: _t, ...rest } = created
+        const { createdAt: _t, editedAt: _e, editableUntil: _u, ...rest } = created // ISO 时间串带 .000Z，不是坐标
         expect(JSON.stringify(rest).match(/-?\d+\.\d{3,}/g)).toBeNull()
       })
     })

@@ -119,7 +119,7 @@ test('超过上限（120 条注入 + 5 条演示）：列表截断为 NEARBY_LIM
   await page.getByRole('radiogroup', { name: '搜索半径' }).getByRole('radio', { name: '5km' }).click()
   await page.getByRole('tab', { name: '咖啡' }).click()
   await expect(rows(page)).toHaveCount(NEARBY_LIMIT)
-  await expect(page.getByText(`5km 内 · ${NEARBY_LIMIT} 条`)).toBeVisible()
+  await expect(page.getByTestId('nearby-count').filter({ hasText: `5km 内 · ${NEARBY_LIMIT} 条` })).toBeVisible()
   await expectListLayoutIntact(page)
   expect(await page.locator('body').innerText()).not.toMatch(/还剩 -/)
 })
@@ -134,7 +134,7 @@ test('95 条最坏情况信号（未触顶）：列表不撑破、无横向滚�
   await page.getByRole('radiogroup', { name: '搜索半径' }).getByRole('radio', { name: '5km' }).click()
   await page.getByRole('tab', { name: '咖啡' }).click()
   await expect(rows(page)).toHaveCount(100)
-  await expect(page.getByText('5km 内 · 100 条')).toBeVisible()
+  await expect(page.getByTestId('nearby-count').filter({ hasText: '5km 内 · 100 条' })).toBeVisible()
 
   // 倒计时格式（设计审查 A-4）：<10 分钟 m:ss；10–59 分钟「N 分钟」；≥1 小时「H 小时 M 分」或「H 小时」
   const countdowns = await rows(page).evaluateAll((items) =>
@@ -161,7 +161,7 @@ test('95 条最坏情况信号（未触顶）：列表不撑破、无横向滚�
   recordTiming(testInfo, 'expired-row-removal-lag', lagMs)
   expect(lagMs, '到期行移除延迟').toBeLessThanOrEqual(2000)
   expect(lagMs, '到期前被提前移除').toBeGreaterThanOrEqual(-50)
-  await expect(page.getByText(`5km 内 · ${remaining} 条`)).toBeVisible()
+  await expect(page.getByTestId('nearby-count').filter({ hasText: `5km 内 · ${remaining} 条` })).toBeVisible()
   await expect(page.getByText('已到期')).toHaveCount(0)
 
   await shot(page, testInfo, 'plaza-worst-case', true)
@@ -215,5 +215,5 @@ test('当前切片唯一一条信号到期：≤2 秒移除并进入空状态', 
   expect(lag).toBeLessThanOrEqual(2000)
   expect(lag).toBeGreaterThanOrEqual(-50)
   await expect(page.getByText('附近还没有真实的「开黑」信号')).toBeVisible()
-  await expect(page.getByText('500m 内 · 0 条')).toBeVisible()
+  await expect(page.getByTestId('nearby-count').filter({ hasText: '500m 内 · 0 条' })).toBeVisible()
 })

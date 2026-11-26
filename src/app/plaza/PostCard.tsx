@@ -55,9 +55,12 @@ export const PostCard = memo(function PostCard({
   relation,
   onOpen,
   onToggleLike,
+  showViews = false,
 }: {
   post: PostView
   layout: FeedLayout
+  /** 作者在「我的帖子」里看浏览数（DATA §38.5）：只有 viewCount 不为 null（作者本人）时才有数 */
+  showViews?: boolean
   /** 刚发出的那一张：挂上时 200ms 淡入放大 */
   fresh?: boolean
   /** 首屏的封面：不懒加载 */
@@ -87,6 +90,8 @@ export const PostCard = memo(function PostCard({
     post.images.length > 1 ? `共 ${post.images.length} 张图` : null,
     // 有同感按钮时数量由按钮念，链接里不重复
     !onToggleLike && post.likeCount > 0 ? `${post.likeCount} 人有同感` : null,
+    post.editedAt ? '已编辑' : null,
+    showViews && post.viewCount !== null ? `${post.viewCount} 次浏览` : null,
   ]
     .filter(Boolean)
     .join('，')
@@ -151,6 +156,11 @@ export const PostCard = memo(function PostCard({
             </span>
           ) : null}
           <span className={cx('flex flex-col', grid ? 'mt-auto pt-2' : 'mt-2')}>
+            {showViews && post.viewCount !== null ? (
+              <span aria-hidden className="mb-1.5 text-xs text-text-secondary tnum" data-testid="post-card-views">
+                {post.viewCount} 次浏览
+              </span>
+            ) : null}
             {hasBadges ? (
               <span className="mb-2 flex min-w-0 flex-wrap items-center gap-1">
                 <RelationBadges isBuddy={relation?.isBuddy} isMutual={relation?.isMutual} />
@@ -158,7 +168,15 @@ export const PostCard = memo(function PostCard({
             ) : null}
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary">
               <VisitorAvatar seed={post.author.avatarSeed} avatarUrl={post.author.avatarUrl} size={20} />
-              <span className="min-w-0 flex-1 truncate">{post.author.name}</span>
+              <span className="min-w-0 flex-1 truncate">
+                {post.author.name}
+                {/* 已编辑（DATA §38.5）：跟在名字后面的一个低调的词，名字太长时一起截断 */}
+                {post.editedAt ? (
+                  <span aria-hidden data-testid="post-card-edited">
+                    {' '}· 已编辑
+                  </span>
+                ) : null}
+              </span>
               {onToggleLike ? (
                 // 给盖在上面的同感按钮让位：与按钮里的心形 + 数量同宽
                 <span aria-hidden className="invisible flex shrink-0 items-center gap-1">
@@ -208,7 +226,7 @@ function fitCells(bodies: readonly Element[]) {
   })
 }
 
-function MasonryFeed({ posts, freshId, relations, onOpen, onToggleLike }: FeedProps) {
+function MasonryFeed({ posts, freshId, relations, onOpen, onToggleLike, showViews }: FeedProps) {
   const listRef = useRef<HTMLUListElement>(null)
   useLayoutEffect(() => {
     const list = listRef.current
@@ -237,6 +255,7 @@ function MasonryFeed({ posts, freshId, relations, onOpen, onToggleLike }: FeedPr
               relation={relations?.get(post.author.id)}
               onOpen={onOpen}
               onToggleLike={onToggleLike}
+              showViews={showViews}
             />
           </div>
         </li>
@@ -253,6 +272,8 @@ interface FeedProps {
   onOpen?: (postId: string) => void
   /** 同上，也要稳定 */
   onToggleLike?: (post: PostView) => void
+  /** 作者自己的主页：卡片上显示浏览数 */
+  showViews?: boolean
 }
 
 /**
@@ -260,7 +281,7 @@ interface FeedProps {
  * - 手机 <768：双列瀑布流（小红书式），列间距 8，DOM 顺序 = 列表顺序（读屏与 Tab 顺序同排序）
  * - ≥768：卡片网格，平板 3 列、电脑 1024–1279 2 列、≥1280 3 列，封面统一 3:4，同一行底边对齐
  */
-export function PostFeed({ posts, freshId, relations, onOpen, onToggleLike }: FeedProps) {
+export function PostFeed({ posts, freshId, relations, onOpen, onToggleLike, showViews }: FeedProps) {
   const wide = useWideLayout()
   if (!wide) {
     return (
@@ -270,6 +291,7 @@ export function PostFeed({ posts, freshId, relations, onOpen, onToggleLike }: Fe
         relations={relations}
         onOpen={onOpen}
         onToggleLike={onToggleLike}
+        showViews={showViews}
       />
     )
   }
@@ -285,6 +307,7 @@ export function PostFeed({ posts, freshId, relations, onOpen, onToggleLike }: Fe
             relation={relations?.get(post.author.id)}
             onOpen={onOpen}
             onToggleLike={onToggleLike}
+            showViews={showViews}
           />
         </li>
       ))}

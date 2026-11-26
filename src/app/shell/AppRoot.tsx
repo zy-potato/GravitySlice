@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { CloudOff } from 'lucide-react'
 import { toast } from 'sonner'
 import {
+  type AchievementKey,
   DataError,
   data,
   type AccountView,
@@ -48,6 +49,8 @@ import { hasResponders, revealResponders } from '@/app/shell/reveal'
 import type { PostSource } from '@/app/shell/postSignal'
 import { ShellContext, type ShellValue } from '@/app/shell/ShellContext'
 import { useDmUnread } from '@/app/shell/useDmUnread'
+import { footprintPath } from '@/app/me/achievements'
+import { useSystemNotifyWatcher } from '@/app/notify/useSystemNotifyWatcher'
 import { useJoinWatch } from '@/app/shell/useJoinWatch'
 import { useMeetRooms } from '@/app/shell/useMeetRooms'
 import { useMySignals } from '@/app/shell/useMySignals'
@@ -190,6 +193,11 @@ export function AppRoot() {
     apply: applyDmUnread,
   } = useDmUnread(visitorId)
   const navigate = useNavigate()
+  // 系统通知横幅（DATA §38.5）：开着且已授权时，新的成就在后台弹横幅、在前台轻提示；点了进足迹页并高亮
+  useSystemNotifyWatcher(
+    visitorId,
+    useCallback((key: AchievementKey | null) => navigate(footprintPath(key)), [navigate]),
+  )
   const { pathname } = useLocation()
   const pathnameRef = useRef(pathname)
   useEffect(() => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertCircle, ChevronRight, CloudOff, Copy, Heart, Radar, Star, type LucideIcon } from 'lucide-react'
+import { AlertCircle, ChevronRight, CloudOff, Copy, FilePen, Heart, Radar, Star, type LucideIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import { DataError, MAX_ACTIVE_SIGNALS, data, type AccountView, type PostMarkKind, type SignalView, type SocialCounts } from '@/data'
@@ -10,6 +10,9 @@ import { AuthDrawer, type AuthDrawerTarget } from '@/app/me/AuthDrawer'
 import { BuddySections } from '@/app/me/BuddySections'
 import { DeleteAccountSheet } from '@/app/me/DeleteAccountSheet'
 import { FindBySliceId } from '@/app/me/FindBySliceId'
+import { FootprintSummary } from '@/app/me/FootprintSummary'
+import { SystemNotifySection } from '@/app/me/SystemNotifySection'
+import { useDraftCount } from '@/app/plaza/drafts'
 import type { MarkedRouteState } from '@/app/me/MarkedPostsPage'
 import { ProfileEditSheet } from '@/app/me/ProfileEditSheet'
 import { demoPostCityOf } from '@/app/plaza/plazaSession'
@@ -43,7 +46,7 @@ function formatScheduledDeletion(iso: string | null): string {
 
 /**
  * 我的（`/me`）：注销冷静期横幅（若有）→ 个人名片卡（头像、昵称、不可改引力号、简介、三项社交计数、主页入口、升级引导、编辑资料）
- * → 广场同感/收藏 → 我发起的信号 → 搭子 → 碰面记录 → 账号与安全。
+ * → 广场同感/收藏/草稿箱 → 我发起的信号 → 搭子 → 组局足迹（取代原碰面记录）→ 提醒（系统通知横幅）→ 账号与安全。
  */
 export function MePage() {
   const {
@@ -128,6 +131,8 @@ export function MePage() {
         <PlazaMarksSection />
         <MySignalsSection />
         <BuddySections />
+        <FootprintSummary />
+        <SystemNotifySection />
 
         <AccountSecuritySection
           account={account}
@@ -441,6 +446,7 @@ function PlazaMarksSection() {
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
   const originPoint = location.origin?.point ?? null
   const [counts, setCounts] = useState<Partial<Record<PostMarkKind, number>>>({})
+  const drafts = useDraftCount(visitorId)
 
   useEffect(() => {
     let alive = true
@@ -486,6 +492,27 @@ function PlazaMarksSection() {
             </li>
           )
         })}
+        {/* 草稿箱（DATA §38.4）：本机库用不了时不提供，入口隐藏（发帖抽屉里有一句说明） */}
+        {drafts.available ? (
+          <li>
+            <Link
+              to="/me/drafts"
+              state={{ fromMe: true }}
+              data-testid="me-drafts-entry"
+              className="focus-ring-inset flex min-h-11 w-full items-center gap-3 px-4 py-3 text-sm transition-[transform] duration-press ease-soft active:scale-[0.99]"
+            >
+              <FilePen size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+              <span className="flex-1">草稿箱</span>
+              {drafts.count ? (
+                <span className="shrink-0 text-text-secondary tnum">
+                  {drafts.count}
+                  <span className="sr-only"> 篇</span>
+                </span>
+              ) : null}
+              <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+            </Link>
+          </li>
+        ) : null}
       </ul>
     </section>
   )

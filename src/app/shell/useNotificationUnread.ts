@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { data, type NotificationFilter, type NotificationUnread } from '@/data'
 import { getDataMode } from '@/app/dataMode'
 import type { GridPoint } from '@/app/nearby/useOrigin'
-import { scheduleNotificationsPersist } from '@/app/plaza/localPosts'
+import { scheduleFootprintPersist, scheduleNotificationsPersist } from '@/app/plaza/localPosts'
 import { demoPostCityOf } from '@/app/plaza/plazaSession'
 import { prepareLocalSocialData } from '@/app/profile/profileHelpers'
 import { onLocalWrite } from '@/app/shell/localWrites'
@@ -22,6 +22,7 @@ export const EMPTY_UNREAD: NotificationUnread = Object.freeze({
   reactions: 0,
   follows: 0,
   conversions: 0,
+  system: 0,
 })
 
 /**
@@ -45,7 +46,8 @@ function sameUnread(a: NotificationUnread, b: NotificationUnread): boolean {
     a.comments === b.comments &&
     a.reactions === b.reactions &&
     a.follows === b.follows &&
-    a.conversions === b.conversions
+    a.conversions === b.conversions &&
+    a.system === b.system
   )
 }
 
@@ -80,6 +82,8 @@ export function useNotificationUnread(visitorId: string | null, originPoint: Gri
         !sameUnread(appliedRef.current.unread, unread)
       const shouldPersist = ticket === undefined || changed || hasLocalWriteRef.current
       appliedRef.current = { owner: visitorId, unread }
+      // 组局足迹与浏览记录（DATA §38.5）：碰面可能由演示伙伴稍后回话促成、不改未读数，每次刷新都对比一次（内容没变不写）
+      scheduleFootprintPersist(visitorId)
       if (shouldPersist) {
         hasLocalWriteRef.current = false
         scheduleNotificationsPersist(visitorId)

@@ -3,16 +3,21 @@ import {
   exportLocalAccounts,
   exportLocalComments,
   exportLocalDirectMessages,
+  exportLocalFootprint,
   exportLocalNotifications,
+  exportLocalPost,
   exportLocalPostConversions,
   exportLocalPostMarks,
+  exportLocalPostViews,
   exportLocalPrivacySettings,
   exportLocalSession,
   restoreLocalComments,
   restoreLocalDirectMessages,
+  restoreLocalFootprint,
   restoreLocalNotifications,
   restoreLocalPostConversions,
   restoreLocalPostMarks,
+  restoreLocalPostViews,
   restoreLocalPosts,
   restoreLocalPrivacySettings,
   restoreLocalSession,
@@ -23,6 +28,7 @@ import { getDataMode, resumeLocalDemoPartner } from '@/app/dataMode'
 import { bootstrapLocalAccounts, persistLocalFollows } from '@/app/shell/identity'
 import { emitLocalWrite } from '@/app/shell/localWrites'
 import { storage } from '@/app/storage'
+import { deleteAllDrafts, moveDrafts } from '@/app/plaza/drafts'
 import { forgetImages, idbKeyOf, rememberImages, toStoredImage } from '@/app/plaza/localMedia'
 import { BY_VISITOR, IMAGES, POSTS, openPlazaDb, openPlazaDbStatus, runTx } from '@/app/plaza/plazaDb'
 
@@ -44,11 +50,6 @@ interface PostRecord {
   id: string
   visitorId: string
   post: StoredPost
-}
-
-function toStoredPost(post: PostView): StoredPost {
-  const { id, title, text, images, video, slice, cityId, placeId, createdAt, aspect } = post
-  return { id, title, text, images, video, slice, cityId, placeId, createdAt, aspect }
 }
 
 /** 帖子在本机库里占的所有 key：图片、视频文件、视频封面帧 */
@@ -87,14 +88,17 @@ export async function commitLocalPost(
   rememberImages(media)
   const db = await openPlazaDb()
   if (!db) return 'unavailable'
-  const record: PostRecord = { id: post.id, visitorId, post: toStoredPost(post) }
+  // 持久化字段一律以数据层导出为准（DATA §38.6）：含 editCount / viewCount / editedAt，不再从 PostView 拼
+  const stored = exportLocalPost(post.id)
+  if (!stored) return 'failed'
+  const record: PostRecord = { id: post.id, visitorId, post: stored }
   const abort = simulateQuota()
   try {
     // 事务里不能等别的异步操作，先把文件都转成可存的形式
-    const stored = await Promise.all(media.map(async ({ key, blob }) => ({ key, value: await toStoredImage(blob) })))
+    const files = await Promise.all(media.map(async ({ key, blob }) => ({ key, value: await toStoredImage(blob) })))
     await runTx(db, [IMAGES, POSTS], 'readwrite', (tx) => {
       const table = tx.objectStore(IMAGES)
-      for (const { key, value } of stored) table.put(value, key)
+      for (const { key, value } of files) table.put(value, key)
       tx.objectStore(POSTS).put(record)
       if (abort) tx.abort()
     })
@@ -244,6 +248,25 @@ const notificationsReady = new Set<string>()
 /** 上一次写进本机的内容：没变就不再写（轮询每 15 秒一次，不必每次都写 localStorage） */
 const notificationsWritten = new Map<string, string>()
 
+/**
+ * 本机组局足迹与浏览去重记录（DATA §38.5）：与通知同一套规矩，当前访客与本机其他账号各一份；
+ * 恢复生效（访客在本机 store 里）之后才往本机写，内容没变不写。
+ */
+const footprintReady = new Set<string>()
+const footprintWritten = new Map<string, string>()
+const postViewsReady = new Set<string>()
+const postViewsWritten = new Map<string, string>()
+
+function restoreFootprintFor(id: string): void {
+  if (footprintReady.has(id)) return
+  if (restoreLocalFootprint(id, storage.getFootprint(id))) footprintReady.add(id)
+}
+
+function restorePostViewsFor(id: string): void {
+  if (postViewsReady.has(id)) return
+  if (restoreLocalPostViews(id, storage.getPostViews(id))) postViewsReady.add(id)
+}
+
 /** 本机私信（DATA §35.5）：全局键 gs.dm，在 accounts 与 follows 恢复之后只恢复一次；未恢复完不写入 */
 let dmRestored = false
 let dmReady = false
@@ -371,6 +394,13 @@ async function restore(visitorId: string): Promise<void> {
       if (acc.id !== visitorId) restorePrivacyFor(acc.id)
     }
   }
+  // 组局足迹 → 浏览去重记录（DATA §38.5）：在本机会话之后、互动通知之前；当前访客与本机其他账号各一份
+  if (!isSite) {
+    restoreFootprintFor(visitorId)
+    for (const acc of storage.getAccounts()) restoreFootprintFor(acc.id)
+    restorePostViewsFor(visitorId)
+    for (const acc of storage.getAccounts()) restorePostViewsFor(acc.id)
+  }
   // 互动通知最后恢复（DATA §34.6：在 follows / comments / session 之后）：当前访客与本机其他账号各一份，同机切换账号时互相产生的通知不丢
   if (!isSite) {
     restoreNotificationsFor(visitorId)
@@ -462,6 +492,83 @@ export async function persistLocalNotifications(visitorId: string): Promise<void
     notificationsWritten.set(id, serialized)
     storage.setNotifications(id, state)
   }
+}
+
+/**
+ * 组局足迹与浏览去重记录落盘（DATA §38.5）：仅 local / fallback。当前访客与 gs.accounts 里本机其他账号各存一份；
+ * 先等当前访客的恢复做完，恢复没成的不写；内容没变就跳过；存不下时静默失败。
+ */
+export async function persistLocalFootprint(visitorId: string): Promise<void> {
+  if (getDataMode() === 'site') return
+  await restoreLocalPostsOnce(visitorId)
+  const ids = new Set<string>([visitorId])
+  for (const acc of storage.getAccounts()) ids.add(acc.id)
+  for (const id of ids) {
+    restoreFootprintFor(id)
+    if (footprintReady.has(id)) {
+      const state = exportLocalFootprint(id)
+      const serialized = JSON.stringify(state)
+      if (footprintWritten.get(id) !== serialized) {
+        footprintWritten.set(id, serialized)
+        storage.setFootprint(id, state)
+      }
+    }
+    restorePostViewsFor(id)
+    if (postViewsReady.has(id)) {
+      const views = exportLocalPostViews(id)
+      const serialized = JSON.stringify(views)
+      if (postViewsWritten.get(id) !== serialized) {
+        postViewsWritten.set(id, serialized)
+        storage.setPostViews(id, views)
+      }
+    }
+  }
+}
+
+let footprintTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 去抖落盘足迹与浏览记录（≤ 1s）：通知轮询每次刷新、浏览上报之后调；导出是内存操作，内容没变不写 */
+export function scheduleFootprintPersist(visitorId: string): void {
+  if (getDataMode() === 'site') return
+  if (footprintTimer) clearTimeout(footprintTimer)
+  footprintTimer = setTimeout(() => {
+    footprintTimer = null
+    void persistLocalFootprint(visitorId).catch(() => undefined)
+  }, 800)
+}
+
+/**
+ * 重写一篇本机帖子的记录（DATA §38.5）：editPost 成功、recordPostView 之后调，去抖 ≤ 1s。
+ * 只改库里已有的记录（作者是本机账号的帖子才在库里），文件不动；演示帖、站点帖、库里没有的跳过。
+ */
+const rewriteTimers = new Map<string, ReturnType<typeof setTimeout>>()
+export function scheduleLocalPostRewrite(postId: string): void {
+  if (getDataMode() === 'site') return
+  const pending = rewriteTimers.get(postId)
+  if (pending) clearTimeout(pending)
+  rewriteTimers.set(
+    postId,
+    setTimeout(() => {
+      rewriteTimers.delete(postId)
+      void rewriteLocalPost(postId).catch(() => undefined)
+    }, 600),
+  )
+}
+
+async function rewriteLocalPost(postId: string): Promise<void> {
+  const stored = exportLocalPost(postId)
+  if (!stored) return
+  const db = await openPlazaDb()
+  if (!db) return
+  await runTx(db, POSTS, 'readwrite', (tx) => {
+    const table = tx.objectStore(POSTS)
+    const request = table.get(postId)
+    request.onsuccess = () => {
+      const record = request.result as Partial<PostRecord> | undefined
+      if (!record || record.id !== postId || typeof record.visitorId !== 'string') return
+      table.put({ id: postId, visitorId: record.visitorId, post: stored } satisfies PostRecord)
+    }
+  })
 }
 
 let notificationsTimer: ReturnType<typeof setTimeout> | null = null
@@ -588,9 +695,24 @@ export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId
     const notifications = exportLocalNotifications(toVisitorId)
     notificationsWritten.set(toVisitorId, JSON.stringify(notifications))
     storage.setNotifications(toVisitorId, notifications)
+    // 碰面记录、成就、浏览去重记录已由数据层迁到账号名下（DATA §38.2）：账号那份整份落盘
+    footprintReady.add(toVisitorId)
+    postViewsReady.add(toVisitorId)
+    const footprint = exportLocalFootprint(toVisitorId)
+    footprintWritten.set(toVisitorId, JSON.stringify(footprint))
+    storage.setFootprint(toVisitorId, footprint)
+    const views = exportLocalPostViews(toVisitorId)
+    postViewsWritten.set(toVisitorId, JSON.stringify(views))
+    storage.setPostViews(toVisitorId, views)
   }
+  // 草稿箱（DATA §38.4）：游客的草稿改挂到账号名下（超过上限只留最新的）
+  await moveDrafts(fromVisitorId, toVisitorId)
 
   storage.clearVisitorArtifacts(fromVisitorId)
+  footprintReady.delete(fromVisitorId)
+  footprintWritten.delete(fromVisitorId)
+  postViewsReady.delete(fromVisitorId)
+  postViewsWritten.delete(fromVisitorId)
   notificationsAttempted.delete(fromVisitorId)
   notificationsReady.delete(fromVisitorId)
   notificationsWritten.delete(fromVisitorId)
@@ -609,6 +731,12 @@ export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId
  */
 export async function purgeDeletedVisitorLocalData(visitorId: string): Promise<void> {
   storage.clearVisitorArtifacts(visitorId)
+  footprintReady.delete(visitorId)
+  footprintWritten.delete(visitorId)
+  postViewsReady.delete(visitorId)
+  postViewsWritten.delete(visitorId)
+  // 草稿箱在 IndexedDB（DATA §38.4）：该账号的全部草稿及其文件
+  await deleteAllDrafts(visitorId)
   notificationsReady.delete(visitorId)
   notificationsWritten.delete(visitorId)
   marksReady.delete(visitorId)

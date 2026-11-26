@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { CloudOff, ImagePlus, Images, Search, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, MAX_ACTIVE_SIGNALS, data, type PostView, type SliceKey } from '@/data'
@@ -99,6 +99,24 @@ export function PlazaPage() {
   const [reloadTick, setReloadTick] = useState(0)
   const [freshId, setFreshId] = useState<string | null>(null)
   const [composeOpen, setComposeOpen] = useState(false)
+  /**
+   * 从「我的 → 草稿箱」点一篇续写（DATA §38.4）：带着 { openDraft } 来到广场，进页即打开发帖抽屉并读进那一篇。
+   * 用渲染期对比路由 state 接住（不在 effect 里 setState），读完把 state 清掉，刷新或返回不会再打开一次。
+   */
+  const routeLocation = useLocation()
+  const routeDraft = (routeLocation.state as { openDraft?: unknown } | null)?.openDraft
+  const [draftToLoad, setDraftToLoad] = useState<string | null>(null)
+  const [seenRouteKey, setSeenRouteKey] = useState<string | null>(null)
+  if (typeof routeDraft === 'string' && seenRouteKey !== routeLocation.key) {
+    setSeenRouteKey(routeLocation.key)
+    setDraftToLoad(routeDraft)
+    setComposeOpen(true)
+  }
+  const { pathname: routePath, search: routeSearch } = routeLocation
+  const onDraftLoaded = useCallback(() => {
+    setDraftToLoad(null)
+    navigate({ pathname: routePath, search: routeSearch }, { replace: true, state: null })
+  }, [navigate, routePath, routeSearch])
   /** 打开发帖抽屉的时刻：「同时发起信号」按它判断哪些信号还在进行中（同发起抽屉，不订阅秒级时钟） */
   const [composeOpenedAt, setComposeOpenedAt] = useState(0)
   /** 发布成功后关抽屉，焦点交给新帖子的卡片 */
@@ -450,6 +468,8 @@ export function PlazaPage() {
       </section>
 
       <PostComposer
+        draftToLoad={draftToLoad}
+        onDraftLoaded={onDraftLoaded}
         open={composeOpen}
         onOpenChange={setComposeOpen}
         visitorId={visitorId}

@@ -571,7 +571,7 @@ async function injectLegacyPost(page: import('@playwright/test').Page, id: strin
     ({ id: postId, bytes: raw, width, height }) =>
       new Promise<void>((resolve, reject) => {
         const visitorId = localStorage.getItem('gs.visitorId') ?? ''
-        const open = indexedDB.open('gs-plaza', 1)
+        const open = indexedDB.open('gs-plaza')
         open.onupgradeneeded = () => {
           const db = open.result
           if (!db.objectStoreNames.contains('images')) db.createObjectStore('images')

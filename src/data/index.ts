@@ -1,6 +1,11 @@
 import { createLocalApi, type DataApi } from './api'
 import {
+  ACHIEVEMENT_KEYS,
   COMMENT_TEXT_MAX,
+  POST_EDIT_MAX,
+  POST_VIEW_COUNT_MAX,
+  STORED_MEETUPS_MAX,
+  STORED_POST_VIEWS_MAX,
   createMemoryStore,
   DM_REQUEST_TEXT_MAX,
   DM_TEXT_MAX,
@@ -25,6 +30,7 @@ import {
   STORED_FOLLOWS_MAX,
   STORED_NOTIFICATIONS_MAX,
   TTL_MINUTES,
+  type AchievementKey,
   type DmRequestPolicy,
   type PostVideo,
   type PostView,
@@ -33,12 +39,16 @@ import {
   type ResponseStatus,
   type SliceKey,
   type StoredAccountRecord,
+  type StoredAchievement,
   type StoredComment,
   type StoredComments,
   type StoredDirectConversation,
   type StoredDirectMessage,
   type StoredDmState,
   type StoredFollowRecord,
+  type StoredFootprintState,
+  type StoredMeetup,
+  type StoredPostView,
   type StoredLocalResponse,
   type StoredLocalSession,
   type StoredLocalSignal,
@@ -149,6 +159,9 @@ export const data: DataApi = {
   setPrivacySettings: (...a) => current.setPrivacySettings(...a),
   searchUsers: (...a) => current.searchUsers(...a),
   searchPosts: (...a) => current.searchPosts(...a),
+  editPost: (...a) => current.editPost(...a),
+  recordPostView: (...a) => current.recordPostView(...a),
+  getMyFootprint: (...a) => current.getMyFootprint(...a),
 }
 
 /**
@@ -213,8 +226,21 @@ export function restoreLocalPosts(visitorId: string, records: StoredPost[]): Pos
       // 视频不合规或与图片并存：整条丢弃（DATA §23.1）；旧记录没有该字段
       const video = (record as { video?: PostVideo | null }).video ?? null
       if (video !== null && Array.isArray(images) && images.length > 0) continue
+      // 编辑与浏览信息（DATA §38.1）：旧记录没有；非法值按缺省处理，不丢整条帖子
+      const extra = record as { editedAt?: unknown; editCount?: unknown; viewCount?: unknown }
+      const editedAt = isRestorableCreatedAt(extra.editedAt) ? extra.editedAt : null
+      const editCount =
+        typeof extra.editCount === 'number' && Number.isInteger(extra.editCount) && extra.editCount >= 0 && extra.editCount <= POST_EDIT_MAX
+          ? extra.editCount
+          : 0
+      const viewCount =
+        typeof extra.viewCount === 'number' && Number.isInteger(extra.viewCount) && extra.viewCount >= 0 && extra.viewCount <= POST_VIEW_COUNT_MAX
+          ? extra.viewCount
+          : 0
       const result = store.seed({
-        posts: [{ id, visitorId, title, text, images, video, slice, cityId, placeId, createdAt, aspect, isDemo: false }],
+        posts: [
+          { id, visitorId, title, text, images, video, slice, cityId, placeId, createdAt, aspect, editedAt, editCount, viewCount, isDemo: false },
+        ],
       })
       restored.push(...result.posts)
     } catch {
@@ -572,21 +598,30 @@ const NOTIFICATION_REF_SHAPE: Readonly<
   comment: { post: true, comment: true, replyTarget: false, signal: false, aggregated: false },
   reply: { post: true, comment: true, replyTarget: true, signal: false, aggregated: false },
   conversion: { post: true, comment: false, replyTarget: false, signal: true, aggregated: false },
+  achievement: { post: false, comment: false, replyTarget: false, signal: false, aggregated: false },
 }
 
 function restorableNotification(entry: unknown, recipientId: string, retentionCutoffMs: number): StoredNotification | null {
   if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null
-  const { id, kind, actorIds, postId, commentId, replyTargetId, signalId, read, createdAt, updatedAt } = entry as Record<
-    string,
-    unknown
-  >
+  const { id, kind, actorIds, postId, commentId, replyTargetId, signalId, achievement, read, createdAt, updatedAt } =
+    entry as Record<string, unknown>
   if (!isNotificationId(id)) return null
   if (typeof kind !== 'string' || !(NOTIFICATION_KINDS as readonly string[]).includes(kind)) return null
   const shape = NOTIFICATION_REF_SHAPE[kind as NotificationKind]
-  if (!Array.isArray(actorIds) || actorIds.length < 1 || actorIds.length > NOTIFICATION_ACTORS_MAX) return null
-  if (!shape.aggregated && actorIds.length !== 1) return null
-  if (!actorIds.every((actor) => isNotificationId(actor) && actor !== recipientId)) return null
-  if (new Set(actorIds).size !== actorIds.length) return null
+  // achievement 无发起人（DATA §38.3）：actorIds 必须为空，且带合法的成就 key；其余类型 achievement 必须缺省或 null
+  const isAchievement = kind === 'achievement'
+  if (isAchievement) {
+    if (!Array.isArray(actorIds) || actorIds.length !== 0) return null
+    if (typeof achievement !== 'string' || !(ACHIEVEMENT_KEYS as readonly string[]).includes(achievement)) return null
+  } else if (achievement !== undefined && achievement !== null) {
+    return null
+  }
+  if (!isAchievement) {
+    if (!Array.isArray(actorIds) || actorIds.length < 1 || actorIds.length > NOTIFICATION_ACTORS_MAX) return null
+    if (!shape.aggregated && actorIds.length !== 1) return null
+  }
+  if (!(actorIds as unknown[]).every((actor) => isNotificationId(actor) && actor !== recipientId)) return null
+  if (new Set(actorIds as unknown[]).size !== (actorIds as unknown[]).length) return null
   if (!isNotificationRef(postId) || !isNotificationRef(commentId)) return null
   if (!isNotificationRef(replyTargetId) || !isNotificationRef(signalId)) return null
   if ((postId !== null) !== shape.post || (commentId !== null) !== shape.comment) return null
@@ -603,6 +638,7 @@ function restorableNotification(entry: unknown, recipientId: string, retentionCu
     commentId,
     replyTargetId,
     signalId,
+    achievement: isAchievement ? (achievement as AchievementKey) : null,
     read,
     createdAt,
     updatedAt,
@@ -618,7 +654,7 @@ export function exportLocalNotifications(recipientId: string): StoredNotificatio
  * 刷新后把本机保留的通知恢复进本机 store（DATA §34.4），在 follows / comments 恢复之后调。
  * 先截断输入再逐条校验：kind 枚举、ID 格式、各类型的引用结构、严格 ISO 时间且不晚于未来 24h、updatedAt 不早于 createdAt、
  * actorIds 无重复且 1–NOTIFICATION_ACTORS_MAX 个且不含收件人本人、超过保留期的丢弃；同 id 只收第一条，最多 STORED_NOTIFICATIONS_MAX 条。
- * settings 只取四个分组键的布尔值。非法条目逐条丢弃，不整体失败。
+ * settings 只取五个分组键的布尔值（旧记录缺 system 键时沿用本机当前设置，缺省 false）。非法条目逐条丢弃，不整体失败。
  * 访客在本机 store 里不存在时返回 false，否则返回 true（含输入为空或全部不合规）。
  */
 export function restoreLocalNotifications(recipientId: string, raw: unknown): boolean {
@@ -794,4 +830,89 @@ export function restoreLocalPrivacySettings(visitorId: string, raw: unknown): bo
   if (typeof input.hideFollowLists === 'boolean') patch.hideFollowLists = input.hideFollowLists
   if (typeof input.hideFromNicknameSearch === 'boolean') patch.hideFromNicknameSearch = input.hideFromNicknameSearch
   return store.importPrivacySettings(visitorId, patch)
+}
+
+/**
+ * 导出本人的碰面记录（真实，最新 STORED_MEETUPS_MAX 条）与真实成就（DATA §38.2）；演示一律不导出。
+ * 不含地点、坐标、消息文本；访客不存在时为空。
+ */
+export function exportLocalFootprint(visitorId: string): StoredFootprintState {
+  if (typeof visitorId !== 'string') return { meetups: [], achievements: [] }
+  return store.exportFootprint(visitorId)
+}
+
+/**
+ * 刷新后把本机保留的碰面记录与真实成就恢复进本机 store（DATA §38.2），在 localSession 之后、notifications 之前调。
+ * 先截断（最多扫 RESTORED_RAW_MAX 条）再逐条校验：ID 格式（不冒充演示）、切片枚举、严格 ISO 且不晚于未来 24h、
+ * initiatorId / responderId 必须有一方是该访客且互不相同、成就 key 枚举且去重；非法条目逐条丢弃。
+ * 碰面记录按 id 幂等（多个本机账号各存一份同一房间时只保留一条）。访客不在本机返回 false，否则返回 true。
+ */
+export function restoreLocalFootprint(visitorId: string, raw: unknown): boolean {
+  if (typeof visitorId !== 'string' || store.getVisitor(visitorId) === null) return false
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return true
+  const input = raw as { meetups?: unknown; achievements?: unknown }
+  const sliceKeys = new Set<string>(SLICES.map((item) => item.key))
+  const meetups: StoredMeetup[] = []
+  if (Array.isArray(input.meetups)) {
+    const seen = new Set<string>()
+    for (const entry of (input.meetups as unknown[]).slice(0, RESTORED_RAW_MAX)) {
+      if (meetups.length >= STORED_MEETUPS_MAX) break
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue
+      const { id, signalId, slice, initiatorId, responderId, sourcePostId, metAt } = entry as Record<string, unknown>
+      if (!isRestorableId(id) || seen.has(id) || !isRestorableId(signalId)) continue
+      if (!isRestorableId(initiatorId) || !isRestorableId(responderId) || initiatorId === responderId) continue
+      if (initiatorId !== visitorId && responderId !== visitorId) continue
+      if (typeof slice !== 'string' || !sliceKeys.has(slice)) continue
+      if (sourcePostId !== null && !isMarkedPostId(sourcePostId)) continue
+      if (!isRestorableCreatedAt(metAt)) continue
+      seen.add(id)
+      meetups.push({ id, signalId, slice: slice as SliceKey, initiatorId, responderId, sourcePostId, metAt })
+    }
+  }
+  const achievements: StoredAchievement[] = []
+  if (Array.isArray(input.achievements)) {
+    const seen = new Set<string>()
+    for (const entry of (input.achievements as unknown[]).slice(0, RESTORED_RAW_MAX)) {
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue
+      const { key, unlockedAt } = entry as Record<string, unknown>
+      if (typeof key !== 'string' || !(ACHIEVEMENT_KEYS as readonly string[]).includes(key) || seen.has(key)) continue
+      if (!isRestorableCreatedAt(unlockedAt)) continue
+      seen.add(key)
+      achievements.push({ key: key as StoredAchievement['key'], unlockedAt })
+    }
+  }
+  store.importFootprint(visitorId, { meetups, achievements })
+  return true
+}
+
+/** 导出本人 24 小时内的浏览去重记录（DATA §38.2）；只给本人去重用，访客不存在时为空 */
+export function exportLocalPostViews(viewerId: string): StoredPostView[] {
+  if (typeof viewerId !== 'string') return []
+  return store.exportPostViews(viewerId)
+}
+
+/**
+ * 刷新后把本机保留的浏览去重记录恢复进本机 store（DATA §38.2），在 footprint 之后调。
+ * 先截断再逐条校验（帖子 id 格式、严格 ISO 且不晚于未来 24h），同帖只收一条，超过去重窗口的丢弃；访客不在本机返回 false。
+ */
+export function restoreLocalPostViews(viewerId: string, raw: unknown): boolean {
+  if (typeof viewerId !== 'string' || store.getVisitor(viewerId) === null) return false
+  if (!Array.isArray(raw)) return true
+  const seen = new Set<string>()
+  const records: StoredPostView[] = []
+  for (const entry of (raw as unknown[]).slice(0, RESTORED_RAW_MAX)) {
+    if (records.length >= STORED_POST_VIEWS_MAX) break
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue
+    const { postId, at } = entry as Record<string, unknown>
+    if (!isMarkedPostId(postId) || seen.has(postId) || !isRestorableCreatedAt(at)) continue
+    seen.add(postId)
+    records.push({ postId, at })
+  }
+  store.importPostViews(viewerId, records)
+  return true
+}
+
+/** 导出一篇本机帖子的完整可持久化字段（含 editedAt / editCount / viewCount，DATA §38.5）；演示帖、已删帖、不存在返回 null */
+export function exportLocalPost(postId: string): StoredPost | null {
+  return store.exportStoredPost(postId)
 }

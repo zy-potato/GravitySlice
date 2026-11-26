@@ -203,7 +203,7 @@ test('5. 分享：轻提示「链接已复制」，剪贴板是 <origin>/plaza/<
   await publish(page, { text: '分享自己的帖子' })
   await mineCards(page).first().click()
   await expect(page.getByTestId('post-detail')).toBeVisible()
-  await expect(page.getByTestId('post-more')).toHaveCount(0)
+  await expect(page.getByTestId('post-more')).toHaveCount(1) // V1.1-6：作者的「更多」只有编辑
   await page.getByTestId('post-share').click()
   const toast = toasts(page).filter({ hasText: '链接已复制' }).last()
   await expect(toast).toContainText('这条帖子只存在这台设备上，别人暂时打不开')
@@ -270,11 +270,17 @@ test('7. 拉黑作者：确认页含「你们互相看不到对方的信号、�
   await expect(cards(page)).toHaveCount(remaining)
 })
 
-test('8. 自己的帖子没有 post-more（只有删除）', async ({ page }) => {
+test('8. 自己的帖子的「更多」只有编辑、没有举报；删除仍在', async ({ page }) => {
   await publish(page, { text: '我的帖子，没有举报入口' })
   await mineCards(page).first().click()
   await expect(page.getByTestId('post-detail')).toBeVisible()
-  await expect(page.getByTestId('post-more')).toHaveCount(0)
+  // V1.1-6：24 小时内可编辑 → 作者的「更多」是自己的菜单（只有编辑），不是举报 / 拉黑
+  await page.getByTestId('post-more').click()
+  await expect(page.getByTestId('post-own-more-sheet')).toBeVisible()
+  await expect(page.getByTestId('post-more-edit')).toBeVisible()
+  await expect(page.getByRole('button', { name: /举报|拉黑/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('post-own-more-sheet')).toHaveCount(0)
   await expect(page.getByTestId('post-delete')).toBeVisible()
   // 同感、收藏、分享照常可用
   await page.getByTestId('post-like').click()

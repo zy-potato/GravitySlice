@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CloudOff, Handshake, MapPinCheck } from 'lucide-react'
+import { CloudOff, Handshake } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, type BuddyView, type MeetRoomView } from '@/data'
@@ -9,7 +9,6 @@ import { userProfilePath } from '@/app/profile/profilePath'
 import { useSocialRelations } from '@/app/profile/useSocialRelations'
 import { useShell } from '@/app/shell/ShellContext'
 import { roomsOf } from '@/app/shell/useMeetRooms'
-import { BuddyBadge } from '@/components/BuddyBadge'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
 import { formatMeetDay } from '@/components/format'
@@ -42,8 +41,8 @@ function statsByPeer(rooms: readonly MeetRoomView[]): ReadonlyMap<string, MeetSt
 }
 
 /**
- * 「我的」页的「搭子」与「碰面记录」（DATA §18.8）。碰面次数、最近一次都由外壳「我的房间」里 met 的房间算，
- * 不另调接口；打开本页时补拉一次房间。碰面记录只写和谁、哪个切片、哪天，不显示地标。
+ * 「我的」页的「搭子」（DATA §18.8）。碰面次数、最近一次都由外壳「我的房间」里 met 的房间算，
+ * 不另调接口；打开本页时补拉一次房间。原「碰面记录」已由「组局足迹」的最近碰面取代（DATA §38.5）。
  */
 export function BuddySections() {
   const { refreshMeetRooms } = useShell()
@@ -53,7 +52,6 @@ export function BuddySections() {
   return (
     <>
       <BuddiesSection />
-      <MeetRecordsSection />
     </>
   )
 }
@@ -251,72 +249,6 @@ function BuddyRow({ buddy, stat, isMutual = false, onRemove }: BuddyRowProps) {
         </div>
       ) : null}
     </li>
-  )
-}
-
-/** 碰面记录：和谁、哪个切片、哪天（不显示地标），最近的在前 */
-function MeetRecordsSection() {
-  const { meetRooms, refreshMeetRooms } = useShell()
-  const now = useNow()
-  const rooms = useMemo(() => metRooms(roomsOf(meetRooms)), [meetRooms])
-  const [retrying, setRetrying] = useState(false)
-
-  async function retry() {
-    if (retrying) return
-    setRetrying(true)
-    await refreshMeetRooms()
-    setRetrying(false)
-  }
-
-  let body
-  if (meetRooms.status === 'loading' || (retrying && rooms.length === 0)) {
-    body = <RowsSkeleton label="正在加载碰面记录" />
-  } else if (meetRooms.status === 'error' && rooms.length === 0) {
-    body = <LoadFailed reason={meetRooms.reason} retrying={retrying} onRetry={() => void retry()} />
-  } else if (rooms.length === 0) {
-    body = (
-      <Hint
-        icon={MapPinCheck}
-        testId="meet-records-empty"
-        title="还没有碰面记录"
-        detail="约上之后，在接头房间里你们两个都说过话，就会记在这里。"
-      />
-    )
-  } else {
-    body = (
-      <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface" data-testid="meet-records">
-        {rooms.map((room) => (
-          <li key={room.id} className="flex min-h-11 items-center gap-3 px-4 py-3" data-testid="meet-record">
-            <VisitorAvatar seed={room.peer.avatarSeed} avatarUrl={room.peer.avatarUrl} size={32} />
-            <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 items-center gap-2">
-                <p className="min-w-0 truncate text-sm font-medium">{room.peer.name}</p>
-                {room.isBuddy ? <BuddyBadge /> : null}
-                {room.isDemo ? <DemoBadge /> : null}
-              </div>
-              <p className="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary">
-                <SliceIcon slice={room.slice} size={16} />
-                <span className="shrink-0">{sliceMeta(room.slice).name}</span>
-              </p>
-            </div>
-            <span className="shrink-0 text-xs text-text-secondary tnum">{formatMeetDay(room.createdAt, now)}</span>
-          </li>
-        ))}
-      </ul>
-    )
-  }
-
-  return (
-    <section aria-labelledby="me-meets" className="mt-8">
-      <h2 id="me-meets" className="mb-2 px-4 text-xs text-text-secondary">
-        碰面记录
-      </h2>
-      {body}
-      {meetRooms.status === 'error' && rooms.length > 0 ? (
-        <RetryLine reason={meetRooms.reason} retrying={retrying} onRetry={() => void retry()} />
-      ) : null}
-      <p className="mt-2 px-4 text-xs text-text-secondary text-pretty">搭子和碰面记录只有你自己看得到。</p>
-    </section>
   )
 }
 

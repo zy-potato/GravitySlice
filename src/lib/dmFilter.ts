@@ -29,7 +29,7 @@ const EXPLICIT_CONNECTOR_RE = /[:：=＝]|(?:号|id|账号|账户|搜)/i
 const AT_HANDLE_RE = /^@[a-z0-9_.\-\u4e00-\u9fa5]{2,}/i
 /** 尾部先行断言先排除「后面隔着分隔符还有数字」，防贪婪回溯截短数量词（code-v1.1-4 L-1①：「100000粉丝」） */
 const NUMERIC_ID_RE =
-  /^(?:\d[ \t\-—–−·•.]*){4,}\d(?![ \t\-—–−·•.]*\d|\s*(?:粉丝|粉|赞|阅读|播放|收藏|评论|转发|浏览|万|千|百|十|w|k|元|块|毛|分|米|公里|km|m|步|天|年|月|日|小时|分钟|秒|点|次|楼|岁|人|位|条|篇|张|个))/i
+  /^(?:\d[ \t\-—–−·•.]*){4,}\d(?!\d)(?!\s*(?:粉丝|粉|赞|阅读|播放|收藏|评论|转发|浏览|万|千|百|十|w|k|元|块|毛|分|米|公里|km|m|步|天|年|月|日|小时|分钟|秒|点|次|楼|岁|人|位|条|篇|张|个))/i
 const EXPLICIT_ASCII_HANDLE_RE = /^[a-z0-9][a-z0-9_.-]{2,}/i
 const EXPLICIT_SPACED_HANDLE_RE = /^(?=(?:[a-z0-9_.-][ \t]*){4,}[a-z0-9_.-])(?=[a-z0-9_.\- \t]*[\d_-])(?:[a-z0-9_.-][ \t]*){5,}/i
 const STRUCTURED_ASCII_HANDLE_RE = /^(?=[a-z0-9_.-]*[a-z])(?=[a-z0-9_.-]*[\d_.-])[a-z0-9][a-z0-9_.-]{3,}/i
@@ -99,10 +99,12 @@ function hasPlatformContactPattern(normalized: string): boolean {
       continue
     }
 
-    // 日期在开头时替换成的空格要去掉，否则会绕过下面各正则的 ^ 锚定（code-v1.1-4 L-1②）
-    const withoutDates = rest.replace(STANDALONE_DATE_RE, ' ').trimStart()
-    if (NUMERIC_ID_RE.test(withoutDates)) return true
-    if (STRUCTURED_ASCII_HANDLE_RE.test(withoutDates)) return true
+    // 日期在开头时替换成的空格要去掉，否则会绕过数字号与带数字 / 符号的账号串的 ^ 锚定（code-v1.1-4 L-1②）；
+    // 纯字母词只看没去空格的原串：「qq 2026-11-25 coffee」这类带日期的正常句子不再被误判（code-v1.1-5 L-2）
+    const withoutDates = rest.replace(STANDALONE_DATE_RE, ' ')
+    const trimmed = withoutDates.trimStart()
+    if (NUMERIC_ID_RE.test(trimmed)) return true
+    if (STRUCTURED_ASCII_HANDLE_RE.test(trimmed)) return true
     const plainMatch = PLAIN_ASCII_HANDLE_RE.exec(withoutDates)
     if (plainMatch && !NON_HANDLE_WORDS.has(plainMatch[0].toLowerCase())) {
       return true

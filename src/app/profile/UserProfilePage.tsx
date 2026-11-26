@@ -593,7 +593,7 @@ export function UserProfilePage() {
               </div>
             ) : (
               <>
-                <PostFeed posts={state.posts} relations={relationsMap} onToggleLike={toggleLike} />
+                <PostFeed posts={state.posts} relations={relationsMap} onToggleLike={toggleLike} showViews={Boolean(profile?.isMe)} />
                 {state.postsNextCursor ? (
                   <div className="mt-4">
                     {state.moreError ? (

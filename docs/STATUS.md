@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.1-6`（草稿箱、限时编辑与创作者足迹）**——推荐新开会话执行。`V1.1-5` 搜索已于 2026-11-25 完成（契约 `docs/DATA.md §37`）。
+> **下一个开工小里程碑：`V1.1-7`（首包瘦身与长列表）**——推荐新开会话执行；它是 V1.1 本机阶段收口，**需跑完整全量 `pnpm test:e2e`**。`V1.1-6` 草稿箱、限时编辑与创作者足迹已于 2026-11-26 完成（契约 `docs/DATA.md §38`）。
 
 ---
 
@@ -30,7 +30,7 @@
 | **V1.1-3 文字私信（消息请求梯度）** | `/messages` 新增「私信」：陌生人只能发一条纯文字消息请求（进对方「消息请求」分组），对方回复即转为正常会话；互关与搭子直接无限制私信；忽略 / 删除 / 举报 / 拉黑；敏感词与频控；本机轮询刷新（实时推送在 `V1.2-5`，图片视频在 `V1.2-6`） | 本机 | code + design | **已完成**（2026-11-25） |
 | **V1.1-4 隐私与安全中心** | 「我的 → 隐私与安全」：黑名单查看与解除拉黑（解除后可见性恢复、关系不自动恢复）；「谁能给我发消息请求」（所有人 / 仅我关注的人 / 关闭）；隐藏我的关注与粉丝列表；不允许通过昵称搜到我；同步前置「通过昵称搜索用户」（「我的 → 找人」升级）并收口 `V1.1-2`/`V1.1-3` 遗留 | 本机 | code + design | **已完成**（2026-11-25） |
 | **V1.1-5 搜索** | 广场搜索：帖子标题 / 正文 / 话题；用户搜索入口联动（已在 `V1.1-4` 交付核心 `searchUsers` 与「我的」用户搜索）；附近信号只在现有距离档内按关键词 / 切片筛选，**不做全城或全网信号搜索**；搜索历史仅存本机 | 本机 | code + design | 完成 |
-| **V1.1-6 草稿箱、限时编辑与创作者足迹** | 多篇草稿本机保存；已发帖 24 小时内可改文字 / 话题并标「已编辑」；帖子浏览数与「促成 N 次线下局」；「我的」组局足迹与轻量成就（无排行、无连签） | 本机 | design | 未开始 |
+| **V1.1-6 草稿箱、限时编辑与创作者足迹** | 多篇草稿本机保存；已发帖 24 小时内可改文字 / 话题并标「已编辑」；帖子浏览数与「促成 N 次线下局」；「我的」组局足迹与轻量成就（无排行、无连签；成就解锁发站内「系统」通知 + 用户主动开启的本机系统横幅） | 本机 | code（仅数据层）+ design | **已完成**（2026-11-26） |
 | **V1.1-7 首包瘦身与长列表** | 路由与重组件懒加载（`PostComposer` / `CropEditor` / `VideoEditor` / `PostDetailPage`），Web 首包从 ~284KB 压到 < 150KB gzip；广场 / 通知 / 评论长列表虚拟滚动 | 本机 | code | 未开始 |
 
 ### 第二段 · V1.2 本机 Docker 独立后端（`api` 模式，Docker Desktop）
@@ -111,6 +111,19 @@
 
 ---
 
+#### V1.1-6 任务表（2026-11-25 开工；契约 `docs/DATA.md §38`；档位：**常规**——数据层 + 界面都改，不碰坐标 / 凭证 / 私信拉黑主链路 → 用户定方案 A：`design-reviewer`（Opus）主审 + `code-reviewer`（Sonnet）仅审数据层；E2E 只跑新增与受影响 `test:e2e:local` + `test:e2e:smoke`）
+
+| 编号 | 负责人 | 可写目录 | 产出 | 验收命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T1 | backend-engineer（Sonnet） | `src/data/**`、`src/lib/**`、`src/demo/**` | §38.1–38.3：常量类型与红线守卫；`PostView` 5 个新字段与 `StoredPost` 扩展；`editPost` / `recordPostView` / `getMyFootprint`；碰面记录与成就评估、清理联动；`achievement` 通知（kind / group / filter / unread / settings 扩展）；导出导入；`site.ts` 降级；`withDemoPartner` 透传；演示帖预置 `viewCount` / `meetCount`；顺修 `code-v1.1-5` L-1/L-2（`dmFilter`）、L-4（`searchTerms` 去 `EMOJI_GLUE`）；补 `exportLocalPost` | `pnpm typecheck && pnpm lint && pnpm test` | 已交付（src 侧 typecheck/lint 净；13 条过时断言交 qa） |
+| T2 | qa-engineer（Sonnet） | `tests/unit/**`、`tests/support/**` | `creator.contract.test.ts`（编辑窗口与次数、校验不计次、浏览去重与仅作者可见、meetCount 只计真实、足迹统计与 UTC+8 月份、成就解锁一次永不撤销、演示成就不落盘、拉黑 / 注销 / 合并 / prune 联动、导出导入校验、无坐标）；通知单测补 `achievement`；`site-impl` / `identity` 方法数 81；`dmFilter` / `searchText` 回归 | `pnpm test` | 已完成（63 组 2218 过 28 跳；新增 72 条） |
+| T3 | frontend-engineer（Opus） | `src/app/**`、`src/components/**`、`src/styles/**`、`docs/DESIGN.md` | §38.4–38.5：草稿箱（IndexedDB）与入口；编辑态与「已编辑」；浏览数 / 线下局展示与浏览上报；「我的 → 组局足迹」与成就；通知「系统」筛选与免打扰；`src/app/notify/systemNotify.ts` 系统横幅开关；`gs.footprint.` / `gs.postViews.` / `gs.systemNotify.` 持久化与清理；顺修 `code-v1.1-5` L-5、`design-v1.1-5` M-1/L-1/L-2；`DESIGN.md` 补搜索页、附近筛选与本轮规范 | `pnpm typecheck && pnpm lint && pnpm test` | 已交付（负责人复跑三道全绿：2218 过 28 跳） |
+| T4 | qa-engineer（Sonnet） | `tests/e2e/**`、`reports/**` | 新增 `tests/e2e/creator.spec.ts`（草稿存取与续写、24h 编辑与「已编辑」、作者浏览数、演示碰面 → 足迹与演示成就 → 系统通知直达）；`helpers.ts` 新前缀隐私守卫；受影响 spec（plaza / plaza-entry / search / notifications / buddy / respond）修断言；`reports/test-v1.1-6.md` | 定向 `test:e2e:local` + `test:e2e:smoke` | 已完成（creator 10/10；受影响 spec 首轮 5 败为休眠/高负载抖动，负责人低负载复跑 122 条 120 过 2 跳 0 败；冒烟 58/58） |
+| R1 | code-reviewer（Sonnet） | `reviews/code-v1.1-6.md` | 仅数据层 diff：编辑权限与窗口、浏览数只给作者、meetCount / 成就口径、清理联动、成就通知不泄露 actor、导出导入校验、零坐标 | — | 通过（0 高 0 中 5 低） |
+| R2 | design-reviewer（Opus） | `reviews/design-v1.1-6.md` | 草稿箱、编辑态、作者数据、足迹与成就、系统横幅授权流程 375/1280 浅深色实测；遗留修复复核 | — | 通过（0 高 2 中 10 低；v1.1-5 M-1/L-1/L-2 与 code L-5 复核通过） |
+
+---
+
 ## 遗留小项（审查中 / 低问题，攒到合适里程碑顺手修）
 
 | 来源 | 内容 | 建议放进 |
@@ -123,11 +136,14 @@
 | `reviews/code-v1.1-3.md` L-4（余项） | 导入后同毫秒 `seq` 归零与启动期过期注销 `persistDirectMessages()` 时序（`isRequest` 强校验与 `promoteTrustedDmBetween` 已在 `V1.1-4` 修妥） | `V1.2-4` |
 | `reviews/code-v1.1-4.md` L-2 | 同机双账号极端 800ms 窗口下 `importSession` 恢复 `blockedIds` 未调双向 `dropNotificationActor`、`SafetyDrawer.block` 未立即落盘通知 | `V1.2-4`（V1.1-5 拍板推迟） |
 | `reviews/code-v1.1-5.md` M-1 | `searchPosts` 游标无密钥签名，可伪造非首页游标绕过「首页扣次」频控（本机无实际危害） | `V1.2-4`（HMAC 签名游标，必修） |
-| `reviews/code-v1.1-5.md` L-1/L-2 | `dmFilter` 新尾部断言放过 `qq 12345 6个`；`trimStart` 让 `qq 2026-11-25 coffee` 偏严误伤 | `V1.1-6` 顺手 |
-| `reviews/code-v1.1-5.md` L-3/L-4/L-5 | 翻页全表扫描（`V1.2-4` 全文索引 + 键集分页）；`searchTerms` 未去 `EMOJI_GLUE`；附近筛选 Esc 用 `querySelector` 找回焦点 | `V1.2-4` / `V1.1-6` 顺手 |
-| `reviews/design-v1.1-5.md` M-1 | 搜索框 `maxLength=40` 而上限 20 字，提交后才报错且旧结果残留；应超 20 字即时提示 | `V1.1-6` 顺手 |
-| `reviews/design-v1.1-5.md` L-1/L-2 | 附近筛选计数 `aria-live` 每键播报（防抖）；占位未说明只匹配「一句话」 | `V1.1-6` 顺手 |
-| V1.1-5 负责人 | `/search` 时导航「广场」不高亮（改 `AppShell` 底座）；375 下三个「99+」徽标横滚约 7px；`docs/DESIGN.md` 未补搜索页与附近筛选规范 | `V1.1-7`（底座改动随全量 E2E）/ `V1.1-6` 顺手 |
+| `reviews/code-v1.1-5.md` L-3 | 翻页全表扫描（全文索引 + 键集分页；L-4/L-5 已在 `V1.1-6` 修妥） | `V1.2-4` |
+| V1.1-5 负责人 | `/search` 时导航「广场」不高亮（改 `AppShell` 底座）；375 下三个「99+」徽标横滚约 7px（`DESIGN.md` 搜索规范已在 `V1.1-6` 补齐） | `V1.1-7`（底座改动随全量 E2E） |
+| `reviews/code-v1.1-6.md` L-1~L-5 | `importFootprint` 不校验 `sourcePostId` 存在与未来 24h（仅本机自改可虚增）；浏览去重表满 500 淘汰 24h 内旧记录致重复计数；拉黑后演示成就待 `prune` 才清；导入时内存已有同 key 演示成就通知会挡掉真实通知（时序罕见）；`editedAt` 未校验不早于 `createdAt` | `V1.2-4`（服务端计数与去重落库时一并收口） |
+| `reviews/design-v1.1-6.md` M-1 | 作者详情「更多 → 编辑」保存 / 取消后焦点落到 body；conflict 后「更多」消失需焦点兜底（`shareRef`） | `V1.1-7` 顺手 |
+| `reviews/design-v1.1-6.md` M-2 | 发帖抽屉「清空」无撤销也不进草稿箱；加「已清空 · 撤销」轻提示或清空前静默存草稿 | `V1.1-7` 顺手 |
+| `reviews/design-v1.1-6.md` L-1~L-10 | conflict 文案、「0 次浏览」层级、删除正在续写的草稿后不再存、横幅被拒说明应指向浏览器网站设置、reduced-motion 下骨架仍闪烁等（详见报告） | `V1.1-7` 顺手 |
+| V1.1-6 frontend 自报 | 编辑成功后 `/search` 会话缓存仍是旧内容（重新搜索即更新） | `V1.1-7` 顺手 |
+| V1.1-6 qa 观察 | 删帖后若 `seed` 复用同一帖子 id，旧碰面记录经 `meetupsByPost` 索引计入新帖（真实 id 为随机 uuid 不触发）；`deletePost` 可顺手清索引 | `V1.2-4` |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

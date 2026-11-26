@@ -1,17 +1,22 @@
 /**
- * 广场本机库（DATA §20.2）：浏览器专属适配文件，以后做 App 时整个替换。
- * IndexedDB 库 gs-plaza，两张表：
+ * 广场本机库（DATA §20.2、§38.4）：浏览器专属适配文件，以后做 App 时整个替换。
+ * IndexedDB 库 gs-plaza，四张表：
  * - images：压缩后的图片 { bytes: ArrayBuffer, type }（不存 Blob，见 localMedia.ts），键 = ref 里 'idb:' 之后那段
  * - posts：自己发的帖子记录 { id, visitorId, post: StoredPost }，按 visitorId 建索引（同一台设备换过身份时互不相干）
+ * - drafts（v2）：草稿记录（不含文件本身），按 visitorId 建索引，见 drafts.ts
+ * - draftMedia（v2）：草稿里的图片、缩略图、视频与封面帧 { bytes, type }。与 images 分开放：
+ *   草稿续写后发布时帖子图片沿用同一个 key，分表才不会被「删草稿」或帖子孤儿清理误伤
  * 打不开（无痕窗口、被禁用、超时）时一律返回 null，调用方照常可用，只是刷新后不保留。
  */
 const DB_NAME = 'gs-plaza'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const OPEN_TIMEOUT_MS = 3000
 
 export const IMAGES = 'images'
 export const POSTS = 'posts'
 export const BY_VISITOR = 'visitorId'
+export const DRAFTS = 'drafts'
+export const DRAFT_MEDIA = 'draftMedia'
 
 export interface PlazaDbStatus {
   db: IDBDatabase | null
@@ -52,6 +57,10 @@ export function openPlazaDbStatus(): Promise<PlazaDbStatus> {
         if (!db.objectStoreNames.contains(POSTS)) {
           db.createObjectStore(POSTS, { keyPath: 'id' }).createIndex(BY_VISITOR, BY_VISITOR)
         }
+        if (!db.objectStoreNames.contains(DRAFTS)) {
+          db.createObjectStore(DRAFTS, { keyPath: 'id' }).createIndex(BY_VISITOR, BY_VISITOR)
+        }
+        if (!db.objectStoreNames.contains(DRAFT_MEDIA)) db.createObjectStore(DRAFT_MEDIA)
       }
       request.onsuccess = () => {
         clearTimeout(timer)

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { ChevronDown, CloudOff, MapPin, Radar, Search, SearchX, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -385,6 +385,10 @@ function LiveFeed({
   const count = live.status === 'ready' ? live.signals.length : null
   const matched = filtered.status === 'ready' ? filtered.signals.length : null
   const filtering = terms.length > 0
+  const filterToggleRef = useRef<HTMLButtonElement>(null)
+  /** 读屏播报的计数（design-v1.1-5 L-1）：可见文字随打随变，播报约 400ms 防抖，不必每敲一个字念一遍 */
+  const countText = `${scope}${count === null ? '' : filtering && matched !== null ? ` · 匹配 ${matched} 条（共 ${count} 条）` : ` · ${count} 条`}`
+  const spokenCount = useDebouncedValue(countText, filtering ? 400 : 0)
 
   return (
     <>
@@ -392,11 +396,14 @@ function LiveFeed({
       <div className="flex flex-col gap-2 px-4 pt-6 pb-2 sm:flex-row-reverse sm:items-center sm:justify-between sm:gap-3">
         <RadiusSwitch value={radius} onChange={onRadiusChange} className="w-full shrink-0 sm:w-[232px]" />
         <div className="flex min-w-0 items-center justify-between gap-2 sm:flex-1">
-          <p aria-live="polite" data-testid="nearby-count" className="min-w-0 pl-4 text-xs text-text-secondary tnum">
-            {scope}
-            {count === null ? '' : filtering && matched !== null ? ` · 匹配 ${matched} 条（共 ${count} 条）` : ` · ${count} 条`}
+          <p aria-hidden data-testid="nearby-count" className="min-w-0 pl-4 text-xs text-text-secondary tnum">
+            {countText}
+          </p>
+          <p className="sr-only" aria-live="polite" data-testid="nearby-count-live">
+            {spokenCount}
           </p>
           <Button
+            ref={filterToggleRef}
             variant="text"
             aria-expanded={filterOpen}
             aria-controls={filterOpen ? NEARBY_FILTER_ID : undefined}
@@ -420,6 +427,7 @@ function LiveFeed({
           value={filterText}
           onChange={onFilterTextChange}
           onCancel={() => onFilterOpenChange(false)}
+          returnFocusRef={filterToggleRef}
         />
       ) : null}
 
@@ -472,10 +480,13 @@ function NearbyFilterInput({
   value,
   onChange,
   onCancel,
+  returnFocusRef,
 }: {
   value: string
   onChange: (text: string) => void
   onCancel: () => void
+  /** Esc 收起后焦点回到「筛选」按钮（code-v1.1-5 L-5：用 ref，不查 DOM） */
+  returnFocusRef: RefObject<HTMLButtonElement | null>
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const hintId = useId()
@@ -487,9 +498,7 @@ function NearbyFilterInput({
     if (event.key !== 'Escape') return
     event.preventDefault()
     onCancel()
-    requestAnimationFrame(() =>
-      document.querySelector<HTMLElement>('[data-testid="nearby-filter-toggle"]')?.focus({ preventScroll: true }),
-    )
+    requestAnimationFrame(() => returnFocusRef.current?.focus({ preventScroll: true }))
   }
 
   return (
@@ -511,7 +520,7 @@ function NearbyFilterInput({
           maxLength={20}
           aria-label="筛选当前列表里的信号"
           aria-describedby={hintId}
-          placeholder="筛选这里的信号，如 拼单"
+          placeholder="按一句话筛选，如 拼单"
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={onKeyDown}
@@ -888,4 +897,14 @@ function useJoin(visitorId: string, feed: NearbyFeed, feedState: FeedState) {
   )
 
   return { marks, joining, join, announcement }
+}
+
+/** 值稳定 delay 毫秒后才跟上：只用于读屏播报，不影响可见文字 */
+function useDebouncedValue<T>(value: T, delay: number): T {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delay)
+    return () => clearTimeout(timer)
+  }, [value, delay])
+  return settled
 }

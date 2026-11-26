@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bell, CloudOff, Heart, MessageSquare, UserPlus, type LucideIcon } from 'lucide-react'
+import { Award, Bell, CloudOff, Heart, MessageSquare, UserPlus, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { clsx as cx } from 'clsx'
 import {
@@ -12,6 +12,7 @@ import {
   type NotificationView,
   type SocialRelation,
 } from '@/data'
+import { footprintPath } from '@/app/me/achievements'
 import { NotificationRow } from '@/app/messages/NotificationRow'
 import { invalidateFollowingCache } from '@/app/plaza/plazaSession'
 import { persistLocalFollows } from '@/app/shell/identity'
@@ -27,6 +28,7 @@ const FILTER_LABEL: Record<NotificationFilter, string> = {
   comments: '评论与回复',
   reactions: '同感与收藏',
   follows: '新增关注',
+  system: '系统',
 }
 
 const EMPTY: Record<NotificationFilter, { icon: LucideIcon; title: string; description: string }> = {
@@ -49,6 +51,11 @@ const EMPTY: Record<NotificationFilter, { icon: LucideIcon; title: string; descr
     icon: UserPlus,
     title: '还没有人关注你',
     description: '在广场发帖、在评论里聊上几句，喜欢的人会来关注你。',
+  },
+  system: {
+    icon: Award,
+    title: '还没有系统通知',
+    description: '第一次碰面、结成搭子这些时刻解锁成就，会在这里告诉你。',
   },
 }
 
@@ -76,7 +83,7 @@ const tabId = (filter: NotificationFilter) => `notification-filter-${filter}`
 const PANEL_ID = 'notification-list-panel'
 
 /**
- * 「互动通知」（DATA §34.7）：四个筛选（tablist，带未读数）+ 列表。
+ * 「互动通知」（DATA §34.7、§38.5）：五个筛选（tablist，带未读数）+ 列表。
  * 进入某个筛选：先取第一页（行上的「新」以取到时的已读状态为准，这次访问内不消失）→ 再 markNotificationsRead(该筛选)，
  * 外壳红点立刻跟着清；离开不回滚。停在这页时外壳轮询发现该筛选又有未读，就补拉第一页并再次标记已读。
  * 状态：加载 = 同结构骨架；空 = 按筛选的 EmptyState；首次失败 = 空态 +「重试」；刷新失败保留列表，下方一行原因 +「重试」。
@@ -291,9 +298,15 @@ export function NotificationsPanel({
             description={empty.description}
             titleClassName="break-keep"
             action={
-              <Button variant="secondary" className="px-6" onClick={() => navigate('/plaza')}>
-                去广场发一篇
-              </Button>
+              filter === 'system' ? (
+                <Button variant="secondary" className="px-6" onClick={() => navigate(footprintPath())}>
+                  看看组局足迹
+                </Button>
+              ) : (
+                <Button variant="secondary" className="px-6" onClick={() => navigate('/plaza')}>
+                  去广场发一篇
+                </Button>
+              )
             }
           />
         </div>
@@ -374,7 +387,7 @@ export function NotificationsPanel({
 }
 
 /**
- * 四个筛选（WAI-ARIA tablist，DATA §34.7）：下划线式，按字宽分配（「评论与回复」比「全部」宽），每项 44 高；
+ * 五个筛选（WAI-ARIA tablist，DATA §34.7、§38.5）：下划线式，按字宽分配（「评论与回复」比「全部」宽），每项 44 高；
  * 有未读时标签后跟一个中性徽标。←/→/Home/End 切换并聚焦，只有当前项在 Tab 序列里。
  */
 function FilterTabs({ value, onChange }: { value: NotificationFilter; onChange: (filter: NotificationFilter) => void }) {

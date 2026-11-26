@@ -19,10 +19,15 @@ const GROUP_LABEL: Record<NotificationGroup, string> = {
   reactions: '同感与收藏',
   follows: '新增关注',
   conversions: '转成信号',
+  system: '系统通知',
+}
+
+const GROUP_HINT: Partial<Record<NotificationGroup, string>> = {
+  system: '成就解锁等，开了不提醒、不弹横幅',
 }
 
 /**
- * 免打扰（DATA §34.7）：四个开关，开 = 这一类照常收到、照常出现在列表里，只是不计入未读、不亮红点。
+ * 免打扰（DATA §34.7、§38.5）：五个开关（含「系统通知」），开 = 这一类照常收到、照常出现在列表里，只是不计入未读、不亮红点。
  * 拨一下就保存（先改界面，失败回滚并轻提示）；保存成功后外壳立即重拉未读数。
  * 抽屉规格同站内其他抽屉：实底、对齐中栏、autoFocus、关闭后焦点回到「免打扰」。
  */
@@ -106,7 +111,7 @@ export function NotificationSettingsSheet({
                   <SwitchRow
                     key={group}
                     label={GROUP_LABEL[group]}
-                    hint="开了不提醒、不算红点"
+                    hint={GROUP_HINT[group] ?? '开了不提醒、不算红点'}
                     checked={settings[group]}
                     disabled={savingGroups.has(group)}
                     onChange={(next) => void toggle(group, next)}
@@ -115,7 +120,7 @@ export function NotificationSettingsSheet({
                 ))}
               </div>
             ) : (
-              <div role="status" aria-label="正在读取免打扰设置" className="h-[188px] animate-pulse rounded-card bg-surface" />
+              <div role="status" aria-label="正在读取免打扰设置" className="h-[310px] animate-pulse rounded-card bg-surface" />
             )}
             <Button variant="secondary" className="mt-4 w-full" onClick={() => onOpenChange(false)}>
               好了

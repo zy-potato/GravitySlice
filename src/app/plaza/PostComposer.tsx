@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode, type Ref } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode, type Ref } from 'react'
 import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   CloudOff,
+  FilePen,
   ImageOff,
   ImagePlus,
   LoaderCircle,
@@ -39,6 +40,9 @@ import { CROP_DEFAULT, isDefaultCrop, sameCrop, type Crop } from '@/app/plaza/cr
 import { AspectSwitch, CropEditor, CroppedImage } from '@/app/plaza/CropEditor'
 import { ASPECT_CSS, canPanVideo, focalPosition, formatDuration, spokenDuration } from '@/app/plaza/postLayout'
 import { canPersistLocally, forgetImages, idbRef } from '@/app/plaza/localMedia'
+import { DraftList } from '@/app/plaza/DraftList'
+import { draftHasContent } from '@/app/plaza/draftRecord'
+import { deleteDraft, loadDraft, saveDraft, useDraftCount, type DraftInput, type LoadedDraft } from '@/app/plaza/drafts'
 import { commitLocalPost } from '@/app/plaza/localPosts'
 import {
   freshUpload,
@@ -80,7 +84,7 @@ import { useReturnFocus } from '@/components/useReturnFocus'
  */
 type DraftImage =
   | { key: string; status: 'processing' }
-  | { key: string; status: 'ready'; blob: Blob; width: number; height: number; url: string; thumbUrl: string }
+  | { key: string; status: 'ready'; blob: Blob; thumb: Blob; width: number; height: number; url: string; thumbUrl: string }
 type ReadyImage = Extract<DraftImage, { status: 'ready' }>
 
 function revokeDraft(image: DraftImage) {
@@ -105,7 +109,7 @@ type DraftVideo =
       durationMs: number
       posterMs: number
       focal: Focal
-      thumb: { url: string; ms: number }
+      thumb: { url: string; ms: number; blob: Blob }
     }
 type ReadyVideo = Extract<DraftVideo, { status: 'ready' }>
 
@@ -146,6 +150,11 @@ function clipTitle(value: string) {
   return [...value].slice(0, POST_TITLE_MAX).join('')
 }
 
+/** 草稿内容指纹（见 PostComposer.signatureOf） */
+function draftSignature(parts: readonly unknown[]): string {
+  return JSON.stringify(parts)
+}
+
 function reasonOf(error: unknown, fallback: string): string {
   if (error instanceof DataError) return error.reason
   if (error instanceof ImagePickError) return error.reason
@@ -163,7 +172,8 @@ function smoothScroll(): ScrollBehavior {
  * 发帖抽屉（DATA §20.5，DESIGN §8 发帖）：点「发帖」→ 加图 → 发布，三步上墙；纯文字也能发。
  * 图片在浏览器里压缩（compress.ts），点缩略图进单张视图调整顺序或删除；配文、话题、地点都在同一屏。
  * 视频（DATA §23.2）与图片二选一：选了一种，另一种的入口变灰并说明；点视频进单个视频视图调展示框、选封面帧或删除。
- * 写了一半被下滑 / 点遮罩 / 点「收起」关掉的，草稿留着（本页面挂着期间），再打开原样回来；发布成功才清空。
+ * 写了一半被下滑 / 点遮罩 / 点「收起」关掉的：内容留在抽屉里（本页面挂着期间），同时自动存进本机草稿箱（DATA §38.4），
+ * 轻提示「已存草稿」、不弹确认；续写的草稿覆盖原条。顶部「草稿 N」进列表续写；「清空」不存。发布成功删掉对应草稿。
  * 发布中整张表单上锁（内容区 inert + 各处理函数提前返回）：发出去的就是点「发布」那一刻看到的。
  */
 export function PostComposer({
@@ -175,6 +185,8 @@ export function PostComposer({
   closeFocusTarget,
   signalGate,
   signalPreview,
+  draftToLoad = null,
+  onDraftLoaded,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -193,6 +205,9 @@ export function PostComposer({
     note: string
     placeLabel: string
   }
+  /** 从「我的 → 草稿箱」点进来续写的那篇：抽屉打开后读进来，读完调 onDraftLoaded */
+  draftToLoad?: string | null
+  onDraftLoaded?: () => void
 }) {
   const returnFocus = useReturnFocus(open)
   /** site 模式（DATA §29.5）：没有视频入口、图片压小并逐张上传、地点可以搜索；fallback 按本机走 */
@@ -242,6 +257,18 @@ export function PostComposer({
   const [aspectChoice, setAspectChoice] = useState<PostAspect | null>(null)
   /** 每张图在各个比例下的裁剪：换比例不清空，切回原比例时先前调好的裁剪自动回来 */
   const [crops, setCrops] = useState<Record<string, Partial<Record<PostAspect, Crop>>>>({})
+
+  // —— 草稿箱（DATA §38.4）——————————————————————————————————————————————
+  /** 正在续写的那篇草稿：关抽屉时覆盖它；null = 还没存过 */
+  const [draftId, setDraftId] = useState<string | null>(null)
+  /** 上次存进草稿箱（或刚读出来）时的内容指纹：没改过就不重存、不再提示 */
+  const [savedSig, setSavedSig] = useState<string | null>(null)
+  /** 「草稿」列表视图开着 */
+  const [draftList, setDraftList] = useState(false)
+  /** 正在读进来的那篇（列表行显示「正在打开…」） */
+  const [openingDraft, setOpeningDraft] = useState<string | null>(null)
+  const drafts = useDraftCount(visitorId)
+  const draftEntryRef = useRef<HTMLButtonElement>(null)
 
   const cityId = placeChoice ? placeChoice.cityId : defaultCityId
   const placeId = placeChoice ? placeChoice.placeId : null
@@ -349,6 +376,7 @@ export function PostComposer({
           key: slot.key,
           status: 'ready',
           blob: prepared.blob,
+          thumb: prepared.thumb,
           width: prepared.width,
           height: prepared.height,
           url: URL.createObjectURL(prepared.blob),
@@ -423,7 +451,7 @@ export function PostComposer({
         durationMs: prepared.durationMs,
         posterMs,
         focal: FOCAL_CENTER,
-        thumb: { url: URL.createObjectURL(thumb.blob), ms: posterMs },
+        thumb: { url: URL.createObjectURL(thumb.blob), ms: posterMs, blob: thumb.blob },
       })
     } catch (failure) {
       if (url) URL.revokeObjectURL(url)
@@ -468,7 +496,7 @@ export function PostComposer({
       const latest = videoRef.current
       if (!mounted.current || latest?.status !== 'ready' || latest.key !== current.key || latest.posterMs !== ms) return
       URL.revokeObjectURL(latest.thumb.url)
-      setDraftVideo({ ...latest, thumb: { url: URL.createObjectURL(frame.blob), ms } })
+      setDraftVideo({ ...latest, thumb: { url: URL.createObjectURL(frame.blob), ms, blob: frame.blob } })
     } catch {
       // 网格里还是上一帧
     }
@@ -557,6 +585,227 @@ export function PostComposer({
     requestAnimationFrame(() => (placeEntryRef.current ?? titleRef.current)?.focus())
   }
 
+  /** 内容指纹：文字、话题、地点、比例、裁剪、每张图与视频（key + 焦点 + 封面时刻）；处理中的不算 */
+  function signatureOf(): string {
+    const ready = imagesRef.current.filter((image): image is ReadyImage => image.status === 'ready').map((image) => image.key)
+    const current = videoRef.current
+    const clip = current?.status === 'ready' ? [current.key, current.focal.x, current.focal.y, current.posterMs] : null
+    return draftSignature([postTitle, text, slice, cityId, placeId, aspectChoice, crops, ready, clip])
+  }
+
+  /** 此刻能存进草稿的内容：只收处理好的图与视频；搜到的地点（站点模式）不进草稿，只留内置城市 / 地点 id */
+  function draftInput(): DraftInput {
+    const current = videoRef.current
+    return {
+      id: draftId,
+      title: postTitle,
+      text,
+      slice,
+      cityId: searched ? null : cityId,
+      placeId: searched ? null : placeId,
+      aspect: aspectChoice,
+      crops,
+      images: imagesRef.current
+        .filter((image): image is ReadyImage => image.status === 'ready')
+        .map(({ key, width, height, blob, thumb }) => ({ key, width, height, blob, thumb })),
+      video:
+        current?.status === 'ready'
+          ? {
+              key: current.key,
+              width: current.width,
+              height: current.height,
+              durationMs: current.durationMs,
+              posterMs: current.posterMs,
+              focalX: current.focal.x,
+              focalY: current.focal.y,
+              blob: current.blob,
+              thumb: current.thumb.blob,
+            }
+          : null,
+    }
+  }
+
+  function hasDraftContent(): boolean {
+    return draftHasContent({
+      title: postTitle,
+      text,
+      imageCount: imagesRef.current.filter((image) => image.status === 'ready').length,
+      hasVideo: videoRef.current?.status === 'ready',
+    })
+  }
+
+  /**
+   * 自动存草稿（关抽屉、续写别的草稿之前）：有内容且和上次存的不一样才存。返回 false = 没存下（满了、写不下），
+   * 原因已轻提示，抽屉里的内容原样留着。续写的草稿被删空了：把那篇也删掉，免得旧内容下次又回来。
+   */
+  async function autoSaveDraft({ quiet = false, inDrawer = false }: { quiet?: boolean; inDrawer?: boolean } = {}): Promise<boolean> {
+    if (drafts.available === false || submitting) return true
+    if (!hasDraftContent()) {
+      if (draftId) {
+        void deleteDraft(visitorId, draftId)
+        setDraftId(null)
+        setSavedSig(null)
+      }
+      return true
+    }
+    const sig = signatureOf()
+    if (draftId && sig === savedSig) return true
+    const result = await saveDraft(visitorId, draftInput())
+    if (result.status === 'saved') {
+      if (mounted.current) {
+        setDraftId(result.id)
+        setSavedSig(sig)
+      }
+      if (!quiet) toast('已存草稿', { id: 'draft-saved', duration: 2000 })
+      return true
+    }
+    if (result.status === 'full') {
+      toast.error('草稿箱满了，先删几篇', { id: 'draft-saved', position: inDrawer ? 'top-center' : undefined })
+      return false
+    }
+    if (result.status === 'quota') {
+      toast.error('本机空间不够，草稿没存下', { id: 'draft-saved', position: inDrawer ? 'top-center' : undefined })
+      return false
+    }
+    return true
+  }
+
+  /** 用户关抽屉（下滑、点遮罩、Esc、「收起」）：先关，再在后台存草稿 */
+  function handleOpenChange(next: boolean) {
+    if (!next && !submitting) {
+      setDraftList(false)
+      void autoSaveDraft()
+    }
+    onOpenChange(next)
+  }
+
+  // 页面被卸载（抽屉开着时直接后退等）：没存的内容也补存一次，静默
+  const autoSaveRef = useRef(autoSaveDraft)
+  useLayoutEffect(() => {
+    autoSaveRef.current = autoSaveDraft
+  })
+  const openRef = useRef(open)
+  useLayoutEffect(() => {
+    openRef.current = open
+  }, [open])
+  useEffect(
+    () => () => {
+      if (openRef.current) void autoSaveRef.current({ quiet: true })
+    },
+    [],
+  )
+
+  /** 把读出来的草稿放进抽屉：先释放现在的预览地址，再给每个文件生成新的 */
+  function applyLoadedDraft(loaded: LoadedDraft) {
+    for (const image of imagesRef.current) revokeDraft(image)
+    revokeVideo(videoRef.current)
+    const nextImages: DraftImage[] = loaded.images.map((image) => ({
+      key: image.key,
+      status: 'ready',
+      blob: image.blob,
+      thumb: image.thumb,
+      width: image.width,
+      height: image.height,
+      url: URL.createObjectURL(image.blob),
+      thumbUrl: URL.createObjectURL(image.thumb),
+    }))
+    imagesRef.current = nextImages
+    setImages(nextImages)
+    setDraftVideo(
+      loaded.video
+        ? {
+            key: loaded.video.key,
+            status: 'ready',
+            blob: loaded.video.blob,
+            url: URL.createObjectURL(loaded.video.blob),
+            width: loaded.video.width,
+            height: loaded.video.height,
+            durationMs: loaded.video.durationMs,
+            posterMs: loaded.video.posterMs,
+            focal: { x: loaded.video.focalX, y: loaded.video.focalY },
+            thumb: { url: URL.createObjectURL(loaded.video.thumb), ms: loaded.video.posterMs, blob: loaded.video.thumb },
+          }
+        : null,
+    )
+    const { record } = loaded
+    setPostTitle(record.title)
+    setText(record.text)
+    setSlice(record.slice)
+    setWithSignal(false)
+    setPlaceChoice({ cityId: record.cityId, placeId: record.placeId })
+    setSearched(null)
+    setAspectChoice(record.aspect)
+    setCrops(record.crops)
+    setUpload({ phase: 'idle' })
+    uploadedRef.current.clear()
+    setViewing(null)
+    setError(null)
+    setFieldError(null)
+    const lost = record.images.length - loaded.images.length + (record.video && !loaded.video ? 1 : 0)
+    setPickNote(lost > 0 ? `有 ${lost} 个文件这台设备上找不到了，没放回来` : null)
+    setDraftId(record.id)
+    // 指纹按读进来的内容算（与 signatureOf 同一口径），没再改就关抽屉不会重存
+    setSavedSig(
+      draftSignature([
+        record.title,
+        record.text,
+        record.slice,
+        record.cityId,
+        record.placeId,
+        record.aspect,
+        record.crops,
+        loaded.images.map((image) => image.key),
+        loaded.video ? [loaded.video.key, loaded.video.focalX, loaded.video.focalY, loaded.video.posterMs] : null,
+      ]),
+    )
+  }
+
+  /** 续写一篇：当前有没存的内容先自动存（存不下就不换，免得丢），再读进来 */
+  async function continueDraft(id: string) {
+    if (submitting || openingDraft) return
+    setOpeningDraft(id)
+    try {
+      if (id !== draftId) {
+        const ok = await autoSaveDraft({ quiet: true, inDrawer: true })
+        if (!ok) return
+      }
+      const loaded = await loadDraft(visitorId, id)
+      if (!mounted.current) return
+      if (!loaded) {
+        toast.error('这篇草稿打不开了，可能已经被删掉', { id: 'draft-open', position: 'top-center' })
+        return
+      }
+      applyLoadedDraft(loaded)
+      setDraftList(false)
+      requestAnimationFrame(() => titleRef.current?.focus())
+    } finally {
+      if (mounted.current) setOpeningDraft(null)
+    }
+  }
+
+  // 从「我的 → 草稿箱」点进来：抽屉开着时读进那一篇
+  const continueRef = useRef(continueDraft)
+  useLayoutEffect(() => {
+    continueRef.current = continueDraft
+  })
+  useEffect(() => {
+    if (!open || !draftToLoad) return
+    // 放到下一拍：抽屉先挂好，读文件不挡开场
+    const timer = setTimeout(() => {
+      void continueRef.current(draftToLoad).finally(() => onDraftLoaded?.())
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [open, draftToLoad, onDraftLoaded])
+
+  /** 「清空」：抽屉里的内容全部去掉，不存草稿；续写中的那篇在草稿箱里原样留着 */
+  function clearComposer() {
+    if (submitting) return
+    resetDraft()
+    setDraftId(null)
+    setSavedSig(null)
+    requestAnimationFrame(() => titleInputRef.current?.focus())
+  }
+
   function resetDraft() {
     // 用 ref 里最新的那份：闭包里的 images 是点「发布」那一刻的，之后进来的图也要释放
     for (const image of imagesRef.current) revokeDraft(image)
@@ -586,6 +835,13 @@ export function PostComposer({
    * without：上传失败时点了「去掉这张」，这一次就按去掉它之后的图发（state 要到下一次渲染才更新）。
    * dropImages：图片空间满了，点了「去掉图片，只发文字」。
    */
+  /** 发布成功：对应的草稿删掉（DATA §38.4） */
+  function dropPublishedDraft() {
+    if (draftId) void deleteDraft(visitorId, draftId)
+    setDraftId(null)
+    setSavedSig(null)
+  }
+
   async function publish({ without, dropImages = false }: { without?: string; dropImages?: boolean } = {}) {
     if (submitting) return
     const list = dropImages ? [] : without ? images.filter((image) => image.key !== without) : images
@@ -656,6 +912,7 @@ export function PostComposer({
           ...placeInput,
         })
         resetDraft()
+        dropPublishedDraft()
         onPublished(post, { savedLocally: true, withSignal: alsoSignal })
         return
       }
@@ -694,6 +951,7 @@ export function PostComposer({
           return
         }
         resetDraft()
+        dropPublishedDraft()
         onPublished(post, { savedLocally: result === 'saved' || persist === false, withSignal: alsoSignal })
         return
       }
@@ -722,6 +980,7 @@ export function PostComposer({
         rendered.map(({ key, blob }) => ({ key, blob })),
       )
       resetDraft()
+      dropPublishedDraft()
       // 抽屉里已经说过「存不下来」的（persist === false）不再提示第二遍
       onPublished(post, { savedLocally: result === 'saved' || persist === false, withSignal: alsoSignal })
     } catch (failure) {
@@ -784,11 +1043,14 @@ export function PostComposer({
   })()
 
   const note =
-    siteMode
+    (siteMode
       ? '发出后，广场上的人都能看到。图片会压缩后上传。'
       : persist === false
       ? '图片、视频和文字只存在这台设备上，只有你自己看得到。这个浏览器存不下来，刷新后这篇帖子就没了。'
-      : '图片、视频和文字只存在这台设备上，只有你自己看得到。'
+      : '图片、视频和文字只存在这台设备上，只有你自己看得到。') +
+    // IndexedDB 用不了（无痕窗口）：没有草稿箱，说一句（DATA §38.4）
+    (drafts.available === false ? '这个浏览器也存不了草稿，关掉抽屉写的内容不会留到下次。' : '')
+  const composerHasContent = draftHasContent({ title: postTitle, text, imageCount: images.length, hasVideo: video !== null })
   const mediaLocked = images.length > 0 || video !== null
 
   // 「同时发起信号」（DATA §27.5）：没选切片、该切片已有进行中信号、或已满 3 条时置灰并说明原因
@@ -804,7 +1066,7 @@ export function PostComposer({
       : null
 
   return (
-    <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
+    <Drawer.Root open={open} onOpenChange={handleOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
@@ -865,6 +1127,42 @@ export function PostComposer({
                   }}
                   onPickHit={pickSearchedPlace}
                   currentSearchedLabel={searched ? searchedLabel(searched) : undefined}
+                />
+              </div>
+            </>
+          ) : draftList ? (
+            <>
+              <header className="flex shrink-0 items-start gap-1 px-2 pt-2 pb-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftList(false)
+                    requestAnimationFrame(() => (draftEntryRef.current ?? titleRef.current)?.focus())
+                  }}
+                  aria-label="返回发帖"
+                  data-testid="composer-drafts-back"
+                  className={cx(
+                    'focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary',
+                    press,
+                  )}
+                >
+                  <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
+                </button>
+                <div className="min-w-0 pt-2.5 pr-2">
+                  <Drawer.Title ref={titleRef} tabIndex={-1} className="text-base font-semibold outline-none">
+                    草稿
+                  </Drawer.Title>
+                  <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty">
+                    点一篇接着写。{composerHasContent ? '现在写的这篇会先自动存起来。' : ''}
+                  </Drawer.Description>
+                </div>
+              </header>
+              <div data-testid="composer-drafts-view" className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-[max(16px,env(safe-area-inset-bottom))]">
+                <DraftList
+                  visitorId={visitorId}
+                  busyId={openingDraft}
+                  onPick={(id) => void continueDraft(id)}
+                  emptyHint="写到一半关掉发帖抽屉，会自动存在这里。"
                 />
               </div>
             </>
@@ -1074,9 +1372,38 @@ export function PostComposer({
           ) : (
             <>
               <header className="shrink-0 px-4 pt-4 pb-3">
-                <Drawer.Title ref={titleRef} tabIndex={-1} className="text-base font-semibold outline-none">
-                  发帖
-                </Drawer.Title>
+                <div className="flex min-h-6 items-center gap-2">
+                  <Drawer.Title ref={titleRef} tabIndex={-1} className="min-w-0 flex-1 text-base font-semibold outline-none">
+                    {draftId ? '发帖 · 续写草稿' : '发帖'}
+                  </Drawer.Title>
+                  {/* 「清空」不存草稿；「草稿 N」N > 0 才出现（DATA §38.4）。两个都是 44 高的命中区，视觉上是一行小字 */}
+                  {composerHasContent && !submitting ? (
+                    <Button
+                      variant="text"
+                      className="-my-2.5 px-3 text-xs!"
+                      data-testid="composer-clear"
+                      onClick={clearComposer}
+                    >
+                      清空
+                    </Button>
+                  ) : null}
+                  {drafts.available && drafts.count > 0 ? (
+                    <Button
+                      ref={draftEntryRef}
+                      variant="secondary"
+                      className="relative -my-1.5 h-9! gap-1 rounded-full! px-3 text-xs! after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']"
+                      data-testid="composer-drafts"
+                      aria-label={`草稿，${drafts.count} 篇`}
+                      onClick={() => {
+                        if (submitting) return
+                        setDraftList(true)
+                      }}
+                    >
+                      <FilePen size={14} strokeWidth={1.5} aria-hidden />
+                      草稿 <span className="tnum">{drafts.count}</span>
+                    </Button>
+                  ) : null}
+                </div>
                 <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty" data-testid="composer-note">
                   {note}
                 </Drawer.Description>
@@ -1635,7 +1962,7 @@ export function PostComposer({
                 ) : null}
 
                 <footer className="flex items-center justify-between gap-3 px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
-                  <Button variant="text" onClick={() => onOpenChange(false)}>
+                  <Button variant="text" data-testid="composer-close" onClick={() => handleOpenChange(false)}>
                     收起
                   </Button>
                   <Button
@@ -1699,7 +2026,7 @@ function EntryTile({
   )
 }
 
-function FieldLabel({
+export function FieldLabel({
   id,
   htmlFor,
   aside,
@@ -1820,7 +2147,7 @@ function UploadFailedNotice({
 }
 
 /** 字段下方的内联错误（敏感词）：13px 危险色，与发起抽屉的字段错误同一写法 */
-function FieldError({ id, testId, children }: { id: string; testId: string; children: ReactNode }) {
+export function FieldError({ id, testId, children }: { id: string; testId: string; children: ReactNode }) {
   return (
     <p id={id} role="alert" data-testid={testId} className="state-in mt-2 px-1 text-xs text-danger text-pretty">
       {children}

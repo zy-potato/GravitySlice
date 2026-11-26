@@ -21,7 +21,10 @@ import {
   persistPostMarks,
   removeLocalPost,
   restoreLocalPostsOnce,
+  scheduleFootprintPersist,
+  scheduleLocalPostRewrite,
 } from '@/app/plaza/localPosts'
+import { OwnPostMoreSheet, PostEditSheet } from '@/app/plaza/PostEditSheet'
 import { PostActionBar } from '@/app/plaza/PostActions'
 import { PostCarousel } from '@/app/plaza/PostCarousel'
 import { PostComments, type CommentHandlers } from '@/app/plaza/PostComments'
@@ -278,6 +281,11 @@ function PostBody({
   const { visitorId, blockTick, socialTick, notifySocialChanged } = useShell()
   const { toggleLike, toggleFavorite } = usePostToggles(visitorId, onPatch)
   const [safetyOpen, setSafetyOpen] = useState(false)
+  /** 作者自己的「更多」→「编辑」（DATA §38.5）：仅 editableUntil 不为 null 时有入口 */
+  const [ownMoreOpen, setOwnMoreOpen] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  /** 编辑被拒（过了 24 小时、次数用完）：就地写在元信息下面 */
+  const [editNotice, setEditNotice] = useState<string | null>(null)
   const [followBusy, setFollowBusy] = useState(false)
   const [followOverride, setFollowOverride] = useState<{ tick: number; relation: SocialRelation } | null>(null)
   /** 剪贴板用不了时给出的地址，可手动复制 */
@@ -306,6 +314,43 @@ function PostBody({
     [onPatch, postKey],
   )
   const comments = useComments(visitorId, post.id, onCount, focusCommentId)
+
+  // 浏览上报（DATA §38.5）：详情首次渲染出帖子后报一次（列表卡片、搜索结果不计）；失败静默。
+  // 本机去重记录与作者是本机账号时的帖子记录随后去抖落盘
+  const viewedPostId = post.id
+  useEffect(() => {
+    data.recordPostView(visitorId, viewedPostId).then(
+      () => {
+        scheduleFootprintPersist(visitorId)
+        scheduleLocalPostRewrite(viewedPostId)
+      },
+      () => undefined,
+    )
+  }, [visitorId, viewedPostId])
+
+  /** 编辑成功：就地换成新内容，本机帖子记录去抖重写（editCount / editedAt 随记录落盘） */
+  const applyEdited = useCallback(
+    (updated: PostView) => {
+      setEditNotice(null)
+      onPatch(updated.id, () => updated)
+      scheduleLocalPostRewrite(updated.id)
+    },
+    [onPatch],
+  )
+
+  /** 编辑被拒（conflict）：写在元信息下面，并重取一次，让「更多」里的编辑入口跟着消失 */
+  const onEditConflict = useCallback(
+    (reason: string) => {
+      setEditNotice(reason)
+      data.getPost(visitorId, viewedPostId).then(
+        (fresh) => {
+          if (fresh) onPatch(fresh.id, () => fresh)
+        },
+        () => undefined,
+      )
+    },
+    [visitorId, viewedPostId, onPatch],
+  )
   const { focus } = comments
   // 楼层直达（DATA §34.7）：找到 → 那组已置顶，滚到目标楼层并交焦点（高亮在行里，约 2 秒后淡出）；
   // 看不到了 → 轻提示一次，评论区照常显示
@@ -774,8 +819,24 @@ function PostBody({
             </span>
           ) : null}
           <PostTime iso={post.createdAt} />
+          {/* 已编辑（DATA §38.5）：时间旁一个低调的词，不加图标；所有人可见 */}
+          {post.editedAt ? (
+            <span data-testid="post-edited" title={`最后编辑于 ${formatRecordTime(post.editedAt)}`}>
+              已编辑
+            </span>
+          ) : null}
           {post.signalCount > 0 ? <SignalCount post={post} /> : null}
+          {post.meetCount > 0 ? (
+            <span className="tnum" data-testid="post-meet-count" data-count={post.meetCount}>
+              促成 {post.meetCount} 次线下局
+            </span>
+          ) : null}
         </p>
+        {editNotice ? (
+          <p role="status" data-testid="post-edit-notice" className="state-in mt-2 text-xs text-text-secondary text-pretty">
+            {editNotice}
+          </p>
+        ) : null}
         {post.isMine ? <DeleteSection post={post} onDeleted={onDeleted} /> : null}
       </div>
 
@@ -793,7 +854,13 @@ function PostBody({
         onShare={() => void share()}
         commentCount={post.commentCount}
         onComment={onCommentButton}
-        onMore={post.isMine ? undefined : () => setSafetyOpen(true)}
+        onMore={
+          post.isMine
+            ? post.editableUntil !== null
+              ? () => setOwnMoreOpen(true)
+              : undefined
+            : () => setSafetyOpen(true)
+        }
         shareRef={shareRef}
         composer={
           composing && !inRail ? (
@@ -851,6 +918,25 @@ function PostBody({
           }
         }}
       />
+
+      {post.isMine ? (
+        <>
+          <OwnPostMoreSheet
+            open={ownMoreOpen}
+            onOpenChange={setOwnMoreOpen}
+            post={post}
+            onEdit={() => setEditOpen(true)}
+          />
+          <PostEditSheet
+            open={editOpen}
+            onOpenChange={setEditOpen}
+            post={post}
+            visitorId={visitorId}
+            onSaved={applyEdited}
+            onConflict={onEditConflict}
+          />
+        </>
+      ) : null}
 
       <SafetyDrawer
         open={safetyOpen}
@@ -1054,7 +1140,16 @@ function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => v
         </div>
       ) : (
         <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-text-secondary">{onDevice ? '这篇是你发的，只存在这台设备上。' : '这篇是你发的。'}</p>
+          <p className="min-w-0 text-xs text-text-secondary text-pretty">
+            {/* 浏览数只给作者（DATA §38.5）：viewCount 不为 null 才显示 */}
+            {post.viewCount !== null ? (
+              <span className="mb-0.5 block text-sm text-text tnum" data-testid="post-view-count" data-count={post.viewCount}>
+                {post.viewCount} 次浏览
+              </span>
+            ) : null}
+            {onDevice ? '这篇是你发的，只存在这台设备上。' : '这篇是你发的。'}
+            {post.viewCount !== null ? '浏览数只有你看得到。' : ''}
+          </p>
           <Button
             ref={deleteRef}
             variant="text"

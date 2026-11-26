@@ -4,6 +4,7 @@ import { ChevronLeft, CloudOff, Search, SearchX, Users, X } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import {
   DataError,
+  POST_SEARCH_QUERY_MAX,
   data,
   type PostSearchSort,
   type PostView,
@@ -294,6 +295,12 @@ export function SearchPage() {
   function submit(event?: FormEvent, raw = draft) {
     event?.preventDefault()
     const query = normalizeSearchQuery(raw)
+    if ([...query].length > POST_SEARCH_QUERY_MAX) {
+      seq.current += 1
+      setPending(false)
+      inputRef.current?.focus()
+      return
+    }
     if (!query) {
       seq.current += 1
       setPending(false)
@@ -427,7 +434,13 @@ export function SearchPage() {
 
   const hasResults = shown !== null || users.status !== 'idle' || posts.status !== 'idle'
   const showHistory = draft.trim() === '' || !hasResults
-  const invalid = note?.kind === 'invalid'
+  /**
+   * 超过 20 字即时提示（design-v1.1-5 M-1）：不等提交，也不在下面留着上一个词的结果，免得提示与结果标题对不上。
+   * 只看规范化后的码点数，与数据层同一口径；提交按钮不变，点了只是聚焦回输入框。
+   */
+  const overLimit = [...normalizeSearchQuery(draft)].length > POST_SEARCH_QUERY_MAX
+  const shownNote: InlineNote = overLimit ? { kind: 'invalid', text: `搜索词最多 ${POST_SEARCH_QUERY_MAX} 字` } : note
+  const invalid = shownNote?.kind === 'invalid'
 
   return (
     <div data-testid="search-page">
@@ -480,7 +493,7 @@ export function SearchPage() {
                 if (invalid) setNote(null)
               }}
               aria-invalid={invalid || undefined}
-              aria-describedby={note ? noteId : undefined}
+              aria-describedby={shownNote ? noteId : undefined}
               data-testid="search-input"
               className={cx(
                 'focus-ring h-11 w-full rounded-card bg-subtle pr-11 pl-10 text-base outline-none placeholder:text-text-secondary',
@@ -514,20 +527,27 @@ export function SearchPage() {
       </header>
 
       <div className="px-4 pt-3">
-        {note ? (
+        {shownNote ? (
           <p
             id={noteId}
             role="alert"
             data-testid={
-              note.kind === 'invalid' ? 'search-error' : note.kind === 'rate' ? 'search-rate-limited' : 'search-stale'
+              shownNote.kind === 'invalid'
+                ? 'search-error'
+                : shownNote.kind === 'rate'
+                  ? 'search-rate-limited'
+                  : 'search-stale'
             }
-            className={cx('mb-3 px-4 text-xs text-pretty', note.kind === 'invalid' ? 'text-danger' : 'text-text-secondary')}
+            className={cx(
+              'mb-3 px-4 text-xs text-pretty',
+              shownNote.kind === 'invalid' ? 'text-danger' : 'text-text-secondary',
+            )}
           >
-            {note.text}
+            {shownNote.text}
           </p>
         ) : null}
 
-        {showHistory ? (
+        {overLimit ? null : showHistory ? (
           <SearchHistory
             entries={history}
             onPick={pickHistory}

@@ -3,6 +3,7 @@ import { isAvatarSeed } from '@/lib/id'
 import { inspectSliceId, isValidSliceId, normalizeSliceId } from '@/lib/sliceId'
 import type { DataApi } from './api'
 import {
+  ACHIEVEMENT_KEYS,
   DataError,
   NEARBY_LIMIT,
   NICKNAME_CHANGE_LIMIT,
@@ -28,6 +29,7 @@ import {
   type DmRequestPolicy,
   type DmUnread,
   type EnsureVisitorInput,
+  type FootprintView,
   type MeetMessage,
   type MeetRoom,
   type MeetRoomSnapshot,
@@ -380,6 +382,12 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     isDemo: false,
     commentCount: typeof post.commentCount === 'number' ? post.commentCount : 0,
     signalCount: typeof post.signalCount === 'number' ? post.signalCount : 0,
+    // V1.1-6（DATA §38.2）：站点模式不提供编辑与浏览数，恒为降级值
+    editedAt: null,
+    editableUntil: null,
+    editsLeft: null,
+    viewCount: null,
+    meetCount: 0,
   })
 
   /** 发帖请求体：只挑契约里的字段；搜到的地点只发名字与城市（多出的字段丢弃，不发坐标） */
@@ -1009,19 +1017,19 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     },
 
     async getNotificationUnread(): Promise<NotificationUnread> {
-      return { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0 }
+      return { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0, system: 0 }
     },
 
     async markNotificationsRead(): Promise<NotificationUnread> {
-      return { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0 }
+      return { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0, system: 0 }
     },
 
     async getNotificationSettings(): Promise<NotificationSettings> {
-      return { comments: false, reactions: false, follows: false, conversions: false }
+      return { comments: false, reactions: false, follows: false, conversions: false, system: false }
     },
 
     async setNotificationSettings(): Promise<NotificationSettings> {
-      return { comments: false, reactions: false, follows: false, conversions: false }
+      return { comments: false, reactions: false, follows: false, conversions: false, system: false }
     },
 
     async getCommentContext(): Promise<CommentContext | null> {
@@ -1097,6 +1105,26 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     // 帖子搜索（DATA §37.2）：站点模式只做空结果降级，不发请求、不读写 localStorage
     async searchPosts(): Promise<PostSearchPage> {
       return { items: [], nextCursor: null }
+    },
+
+    // 限时编辑、浏览数与组局足迹（DATA §38.2）：站点模式降级，不发请求、不读写 localStorage
+    async editPost(): Promise<PostView> {
+      throw new DataError('当前站点模式暂不支持编辑帖子', 'not_implemented')
+    },
+
+    async recordPostView(): Promise<void> {
+      // 静默返回
+    },
+
+    async getMyFootprint(): Promise<FootprintView> {
+      return {
+        totalMeets: 0,
+        monthMeets: 0,
+        slices: [],
+        buddyCount: 0,
+        recent: [],
+        achievements: ACHIEVEMENT_KEYS.map((key) => ({ key, unlockedAt: null, isDemo: false })),
+      }
     },
   }
   return api
