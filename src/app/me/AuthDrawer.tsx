@@ -13,6 +13,7 @@ import {
   type AuthenticateResult,
   type AuthIdentityView,
 } from '@/data'
+import { PasswordLogin } from '@/app/me/PasswordLogin'
 import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { Button } from '@/components/Button'
 import { InlineButton } from '@/components/InlineButton'
@@ -118,6 +119,8 @@ export function AuthDrawer({
   const [ageConfirmed, setAgeConfirmed] = useState(initialAgeConfirmed)
 
   const [rebindStep, setRebindStep] = useState<RebindStep>('verify_old')
+  /** login 模式下的登录方式：验证码（默认）或引力号 + 密码（DATA §39.3） */
+  const [loginMethod, setLoginMethod] = useState<'code' | 'password'>('code')
   const [rebindTicket, setRebindTicket] = useState<string | null>(null)
 
   const [demoCode, setDemoCode] = useState<string | null>(null)
@@ -163,6 +166,7 @@ export function AuthDrawer({
       setAgeConfirmed(initialAgeConfirmed)
       setRebindStep('verify_old')
       setRebindTicket(null)
+      setLoginMethod('code')
       setDemoCode(null)
       setMaskedSentTo(null)
       setCooldownStartedAt(0)
@@ -441,6 +445,20 @@ export function AuthDrawer({
     }
   }
 
+  function switchLoginMethod(next: 'code' | 'password') {
+    setLoginMethod(next)
+    setCode('')
+    setDemoCode(null)
+    setMaskedSentTo(null)
+    setCooldownStartedAt(0)
+    setCooldownUntil(0)
+    setCooldownSec(AUTH_CODE_COOLDOWN_SECONDS)
+    setSentOnce(false)
+    clearErrors()
+    // 换回验证码登录：焦点给标题，读屏念出新标题
+    if (next === 'code') requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true }))
+  }
+
   function switchUpgradeToLogin() {
     setOverrideTarget({ mode: 'login', context: 'guest' })
     setCode('')
@@ -518,350 +536,328 @@ export function AuthDrawer({
           onCloseAutoFocus={returnFocus}
           data-testid="auth-drawer"
           data-mode={mode}
+          data-login-method={mode === 'login' ? loginMethod : undefined}
           className={cx(SHEET_POSITION, SHEET_SURFACE)}
         >
           <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
-          <header className="flex shrink-0 items-start gap-2 px-4 pt-3 pb-3">
-            {mode === 'rebind' && rebindStep === 'bind_new' ? (
-              <button
-                type="button"
-                aria-label="返回上一步"
-                disabled={submitting || sending}
-                onClick={() => {
-                  setRebindStep('verify_old')
-                  setRebindTicket(null)
-                  setCode('')
-                  setDemoCode(null)
-                  setMaskedSentTo(null)
-                  setCooldownStartedAt(0)
-                  setCooldownUntil(0)
-                  setCooldownSec(AUTH_CODE_COOLDOWN_SECONDS)
-                  clearErrors()
-                  requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true }))
-                }}
-                className="focus-ring -ml-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card transition-transform duration-press ease-soft active:scale-[0.97] disabled:opacity-40"
-              >
-                <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
-              </button>
-            ) : null}
-            <div className="min-w-0 flex-1">
-              <Drawer.Title asChild>
-                <h2 ref={titleRef} tabIndex={-1} className="text-base font-semibold break-words outline-none">
-                  {title}
-                </h2>
-              </Drawer.Title>
-              <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty tnum">
-                {descriptionHint ? `${descriptionHint}${description}` : description}
-              </Drawer.Description>
-            </div>
-          </header>
-
-          <form
-            onSubmit={(event) => void handleSubmit(event)}
-            className="flex min-h-0 flex-1 flex-col"
-            noValidate
-          >
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-1">
-              {showReservedChip ? (
-                <div
-                  data-testid="auth-reserved-slice-id"
-                  className="flex items-center justify-between gap-2 rounded-card border border-line-strong bg-surface px-3 py-2"
+          {activeTarget?.mode === 'login' && loginMethod === 'password' ? (
+            <PasswordLogin
+              open={open}
+              context={activeTarget.context}
+              visitorId={visitorId}
+              onAuthenticated={onAuthenticated}
+              onClose={() => onOpenChange(false)}
+              onSwitchToCode={() => switchLoginMethod('code')}
+            />
+          ) : (
+            <>
+            <header className="flex shrink-0 items-start gap-2 px-4 pt-3 pb-3">
+              {mode === 'rebind' && rebindStep === 'bind_new' ? (
+                <button
+                  type="button"
+                  aria-label="返回上一步"
+                  disabled={submitting || sending}
+                  onClick={() => {
+                    setRebindStep('verify_old')
+                    setRebindTicket(null)
+                    setCode('')
+                    setDemoCode(null)
+                    setMaskedSentTo(null)
+                    setCooldownStartedAt(0)
+                    setCooldownUntil(0)
+                    setCooldownSec(AUTH_CODE_COOLDOWN_SECONDS)
+                    clearErrors()
+                    requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true }))
+                  }}
+                  className="focus-ring -ml-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card transition-transform duration-press ease-soft active:scale-[0.97] disabled:opacity-40"
                 >
-                  <div className="flex min-w-0 items-center gap-2 text-xs">
-                    <Hash size={16} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
-                    <span className="truncate">
-                      已选预留引力号：<span className="font-semibold tnum">{reservedSliceId}</span>
-                    </span>
+                  <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
+                </button>
+              ) : null}
+              <div className="min-w-0 flex-1">
+                <Drawer.Title asChild>
+                  <h2 ref={titleRef} tabIndex={-1} className="text-base font-semibold break-words outline-none">
+                    {title}
+                  </h2>
+                </Drawer.Title>
+                <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty tnum">
+                  {descriptionHint ? `${descriptionHint}${description}` : description}
+                </Drawer.Description>
+              </div>
+            </header>
+
+            <form
+              onSubmit={(event) => void handleSubmit(event)}
+              className="flex min-h-0 flex-1 flex-col"
+              noValidate
+            >
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-1">
+                {showReservedChip ? (
+                  <div
+                    data-testid="auth-reserved-slice-id"
+                    className="flex items-center justify-between gap-2 rounded-card border border-line-strong bg-surface px-3 py-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2 text-xs">
+                      <Hash size={16} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+                      <span className="truncate">
+                        已选预留引力号：<span className="font-semibold tnum">{reservedSliceId}</span>
+                      </span>
+                    </div>
+                    {onClearReservedSliceId ? (
+                      <button
+                        type="button"
+                        aria-label="取消预留靓号，恢复随机分配"
+                        data-testid="auth-clear-reserved-slice-id"
+                        onClick={onClearReservedSliceId}
+                        className="focus-ring -my-2 -mr-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary hover:text-text"
+                      >
+                        <X size={16} strokeWidth={1.5} aria-hidden />
+                      </button>
+                    ) : null}
                   </div>
-                  {onClearReservedSliceId ? (
+                ) : null}
+
+                {showTabs ? (
+                  <div
+                    role="tablist"
+                    aria-label="验证方式"
+                    className="grid grid-cols-2 gap-1 rounded-card bg-subtle p-1"
+                  >
                     <button
+                      ref={phoneTabRef}
+                      id={phoneTabId}
                       type="button"
-                      aria-label="取消预留靓号，恢复随机分配"
-                      data-testid="auth-clear-reserved-slice-id"
-                      onClick={onClearReservedSliceId}
-                      className="focus-ring -my-2 -mr-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary hover:text-text"
+                      role="tab"
+                      aria-selected={effectiveProvider === 'phone'}
+                      aria-controls={panelId}
+                      tabIndex={effectiveProvider === 'phone' ? 0 : -1}
+                      data-testid="auth-tab-phone"
+                      onClick={() => switchProvider('phone')}
+                      onKeyDown={handleTabKeyDown}
+                      className={cx(
+                        'focus-ring flex min-h-11 cursor-pointer items-center justify-center rounded-[9px] text-sm transition-colors duration-micro',
+                        effectiveProvider === 'phone'
+                          ? 'border border-line-strong bg-surface font-medium text-text'
+                          : 'text-text-secondary hover:text-text',
+                      )}
                     >
-                      <X size={16} strokeWidth={1.5} aria-hidden />
+                      手机号
                     </button>
-                  ) : null}
-                </div>
-              ) : null}
+                    <button
+                      ref={emailTabRef}
+                      id={emailTabId}
+                      type="button"
+                      role="tab"
+                      aria-selected={effectiveProvider === 'email'}
+                      aria-controls={panelId}
+                      tabIndex={effectiveProvider === 'email' ? 0 : -1}
+                      data-testid="auth-tab-email"
+                      onClick={() => switchProvider('email')}
+                      onKeyDown={handleTabKeyDown}
+                      className={cx(
+                        'focus-ring flex min-h-11 cursor-pointer items-center justify-center rounded-[9px] text-sm transition-colors duration-micro',
+                        effectiveProvider === 'email'
+                          ? 'border border-line-strong bg-surface font-medium text-text'
+                          : 'text-text-secondary hover:text-text',
+                      )}
+                    >
+                      邮箱
+                    </button>
+                  </div>
+                ) : null}
 
-              {showTabs ? (
                 <div
-                  role="tablist"
-                  aria-label="验证方式"
-                  className="grid grid-cols-2 gap-1 rounded-card bg-subtle p-1"
+                  id={panelId}
+                  role={showTabs ? 'tabpanel' : undefined}
+                  aria-labelledby={showTabs ? (effectiveProvider === 'phone' ? phoneTabId : emailTabId) : undefined}
+                  className="space-y-4"
                 >
-                  <button
-                    ref={phoneTabRef}
-                    id={phoneTabId}
-                    type="button"
-                    role="tab"
-                    aria-selected={effectiveProvider === 'phone'}
-                    aria-controls={panelId}
-                    tabIndex={effectiveProvider === 'phone' ? 0 : -1}
-                    data-testid="auth-tab-phone"
-                    onClick={() => switchProvider('phone')}
-                    onKeyDown={handleTabKeyDown}
-                    className={cx(
-                      'focus-ring flex min-h-11 cursor-pointer items-center justify-center rounded-[9px] text-sm transition-colors duration-micro',
-                      effectiveProvider === 'phone'
-                        ? 'border border-line-strong bg-surface font-medium text-text'
-                        : 'text-text-secondary hover:text-text',
-                    )}
-                  >
-                    手机号
-                  </button>
-                  <button
-                    ref={emailTabRef}
-                    id={emailTabId}
-                    type="button"
-                    role="tab"
-                    aria-selected={effectiveProvider === 'email'}
-                    aria-controls={panelId}
-                    tabIndex={effectiveProvider === 'email' ? 0 : -1}
-                    data-testid="auth-tab-email"
-                    onClick={() => switchProvider('email')}
-                    onKeyDown={handleTabKeyDown}
-                    className={cx(
-                      'focus-ring flex min-h-11 cursor-pointer items-center justify-center rounded-[9px] text-sm transition-colors duration-micro',
-                      effectiveProvider === 'email'
-                        ? 'border border-line-strong bg-surface font-medium text-text'
-                        : 'text-text-secondary hover:text-text',
-                    )}
-                  >
-                    邮箱
-                  </button>
-                </div>
-              ) : null}
+                {usesExistingIdentity ? (
+                  <div className="rounded-card bg-surface px-4 py-3">
+                    <p className="text-xs text-text-secondary">当前绑定{labelText}</p>
+                    <p className="mt-0.5 text-base font-medium tnum">
+                      {activeTarget?.mode === 'rebind' || activeTarget?.mode === 'unbind'
+                        ? activeTarget.identity.maskedIdentifier
+                        : ''}
+                    </p>
+                  </div>
+                ) : (
+                  <div>
+                    <label htmlFor={identifierId} className="mb-1.5 block px-1 text-xs text-text-secondary">
+                      {mode === 'rebind' ? `新${labelText}` : labelText}
+                    </label>
+                    <input
+                      ref={identifierRef}
+                      id={identifierId}
+                      data-testid="auth-identifier-input"
+                      type={effectiveProvider === 'phone' ? 'tel' : 'email'}
+                      inputMode={effectiveProvider === 'phone' ? 'tel' : 'email'}
+                      autoComplete={effectiveProvider === 'phone' ? 'tel' : 'email'}
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      placeholder={effectiveProvider === 'phone' ? '输入 11 位大陆手机号' : '输入常用邮箱地址'}
+                      value={identifier}
+                      onChange={(event) => {
+                        const val = event.target.value
+                        if (effectiveProvider === 'phone') setPhoneValue(val)
+                        else setEmailValue(val)
+                        if (identifierError) setIdentifierError(null)
+                        if (conflictCanLogin) setConflictCanLogin(false)
+                      }}
+                      aria-invalid={identifierError ? true : undefined}
+                      aria-describedby={identifierError ? identifierErrorId : undefined}
+                      className={cx(
+                        'focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base outline-none transition-[box-shadow] duration-micro tnum',
+                        identifierError && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
+                      )}
+                    />
+                    {identifierError ? (
+                      <div className="mt-1.5 px-1">
+                        <p id={identifierErrorId} role="alert" className="text-xs text-danger text-pretty">
+                          {identifierError}
+                        </p>
+                        {conflictCanLogin ? (
+                          <button
+                            type="button"
+                            data-testid="auth-switch-to-login"
+                            onClick={switchUpgradeToLogin}
+                            className="focus-ring mt-1 inline-flex min-h-11 cursor-pointer items-center rounded-card px-2 -ml-2 text-xs font-medium text-text underline underline-offset-4"
+                          >
+                            切换到登录并合并本机数据
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                )}
 
-              <div
-                id={panelId}
-                role={showTabs ? 'tabpanel' : undefined}
-                aria-labelledby={showTabs ? (effectiveProvider === 'phone' ? phoneTabId : emailTabId) : undefined}
-                className="space-y-4"
-              >
-              {usesExistingIdentity ? (
-                <div className="rounded-card bg-surface px-4 py-3">
-                  <p className="text-xs text-text-secondary">当前绑定{labelText}</p>
-                  <p className="mt-0.5 text-base font-medium tnum">
-                    {activeTarget?.mode === 'rebind' || activeTarget?.mode === 'unbind'
-                      ? activeTarget.identity.maskedIdentifier
-                      : ''}
-                  </p>
-                </div>
-              ) : (
                 <div>
-                  <label htmlFor={identifierId} className="mb-1.5 block px-1 text-xs text-text-secondary">
-                    {mode === 'rebind' ? `新${labelText}` : labelText}
-                  </label>
-                  <input
-                    ref={identifierRef}
-                    id={identifierId}
-                    data-testid="auth-identifier-input"
-                    type={effectiveProvider === 'phone' ? 'tel' : 'email'}
-                    inputMode={effectiveProvider === 'phone' ? 'tel' : 'email'}
-                    autoComplete={effectiveProvider === 'phone' ? 'tel' : 'email'}
-                    spellCheck={false}
-                    autoCapitalize="none"
-                    placeholder={effectiveProvider === 'phone' ? '输入 11 位大陆手机号' : '输入常用邮箱地址'}
-                    value={identifier}
-                    onChange={(event) => {
-                      const val = event.target.value
-                      if (effectiveProvider === 'phone') setPhoneValue(val)
-                      else setEmailValue(val)
-                      if (identifierError) setIdentifierError(null)
-                      if (conflictCanLogin) setConflictCanLogin(false)
-                    }}
-                    aria-invalid={identifierError ? true : undefined}
-                    aria-describedby={identifierError ? identifierErrorId : undefined}
-                    className={cx(
-                      'focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base outline-none transition-[box-shadow] duration-micro tnum',
-                      identifierError && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
-                    )}
-                  />
-                  {identifierError ? (
-                    <div className="mt-1.5 px-1">
-                      <p id={identifierErrorId} role="alert" className="text-xs text-danger text-pretty">
-                        {identifierError}
-                      </p>
-                      {conflictCanLogin ? (
-                        <button
-                          type="button"
-                          data-testid="auth-switch-to-login"
-                          onClick={switchUpgradeToLogin}
-                          className="focus-ring mt-1 inline-flex min-h-11 cursor-pointer items-center rounded-card px-2 -ml-2 text-xs font-medium text-text underline underline-offset-4"
-                        >
-                          切换到登录并合并本机数据
-                        </button>
-                      ) : null}
+                  <div className="mb-1.5 flex items-baseline justify-between gap-2 px-1">
+                    <label htmlFor={codeId} className="shrink-0 text-xs text-text-secondary">
+                      6 位数字验证码
+                    </label>
+                    {maskedSentTo ? (
+                      <span className="min-w-0 truncate text-xs text-text-secondary tnum">已发至 {maskedSentTo}</span>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={codeRef}
+                      id={codeId}
+                      data-testid="auth-code-input"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      placeholder="输入 6 位验证码"
+                      value={code}
+                      onChange={(event) => {
+                        const digits = event.target.value.replace(/\D+/g, '').slice(0, 6)
+                        setCode(digits)
+                        if (codeError) setCodeError(null)
+                      }}
+                      aria-invalid={codeError ? true : undefined}
+                      aria-describedby={codeError ? codeErrorId : undefined}
+                      className={cx(
+                        'focus-ring h-11 min-w-0 flex-1 rounded-card bg-subtle px-3 text-base outline-none transition-[box-shadow] duration-micro tnum',
+                        codeError && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
+                      )}
+                    />
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      data-testid="auth-send-code"
+                      aria-disabled={sending || secondsLeft > 0 || undefined}
+                      aria-busy={sending || undefined}
+                      onClick={() => void handleSendCode()}
+                      className="min-w-[112px] px-3 tnum"
+                    >
+                      {sending
+                        ? '发送中…'
+                        : secondsLeft > 0
+                          ? `${secondsLeft}s 后重发`
+                          : sentOnce
+                            ? '重新获取'
+                            : '获取验证码'}
+                    </Button>
+                  </div>
+                  {codeError ? (
+                    <p id={codeErrorId} role="alert" className="mt-1.5 px-1 text-xs text-danger text-pretty">
+                      {codeError}
+                    </p>
+                  ) : null}
+                  {demoCode ? (
+                    <div
+                      data-testid="auth-demo-code"
+                      role="status"
+                      className="mt-2 flex items-center justify-between gap-3 rounded-card border border-line bg-surface px-3 py-2"
+                    >
+                      <span className="text-xs text-text-secondary">
+                        本机演示验证码：<span className="font-semibold text-text tnum">{demoCode}</span>
+                      </span>
+                      <InlineButton
+                        type="button"
+                        variant="secondary"
+                        data-testid="auth-fill-demo-code"
+                        onClick={() => {
+                          setCode(demoCode)
+                          setCodeError(null)
+                        }}
+                      >
+                        填入
+                      </InlineButton>
                     </div>
                   ) : null}
                 </div>
-              )}
 
-              <div>
-                <div className="mb-1.5 flex items-baseline justify-between gap-2 px-1">
-                  <label htmlFor={codeId} className="shrink-0 text-xs text-text-secondary">
-                    6 位数字验证码
-                  </label>
-                  {maskedSentTo ? (
-                    <span className="min-w-0 truncate text-xs text-text-secondary tnum">已发至 {maskedSentTo}</span>
-                  ) : null}
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={codeRef}
-                    id={codeId}
-                    data-testid="auth-code-input"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={6}
-                    placeholder="输入 6 位验证码"
-                    value={code}
-                    onChange={(event) => {
-                      const digits = event.target.value.replace(/\D+/g, '').slice(0, 6)
-                      setCode(digits)
-                      if (codeError) setCodeError(null)
-                    }}
-                    aria-invalid={codeError ? true : undefined}
-                    aria-describedby={codeError ? codeErrorId : undefined}
-                    className={cx(
-                      'focus-ring h-11 min-w-0 flex-1 rounded-card bg-subtle px-3 text-base outline-none transition-[box-shadow] duration-micro tnum',
-                      codeError && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
-                    )}
-                  />
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    data-testid="auth-send-code"
-                    aria-disabled={sending || secondsLeft > 0 || undefined}
-                    aria-busy={sending || undefined}
-                    onClick={() => void handleSendCode()}
-                    className="min-w-[112px] px-3 tnum"
-                  >
-                    {sending
-                      ? '发送中…'
-                      : secondsLeft > 0
-                        ? `${secondsLeft}s 后重发`
-                        : sentOnce
-                          ? '重新获取'
-                          : '获取验证码'}
-                  </Button>
-                </div>
-                {codeError ? (
-                  <p id={codeErrorId} role="alert" className="mt-1.5 px-1 text-xs text-danger text-pretty">
-                    {codeError}
-                  </p>
-                ) : null}
-                {demoCode ? (
-                  <div
-                    data-testid="auth-demo-code"
-                    role="status"
-                    className="mt-2 flex items-center justify-between gap-3 rounded-card border border-line bg-surface px-3 py-2"
-                  >
-                    <span className="text-xs text-text-secondary">
-                      本机演示验证码：<span className="font-semibold text-text tnum">{demoCode}</span>
-                    </span>
-                    <InlineButton
-                      type="button"
-                      variant="secondary"
-                      data-testid="auth-fill-demo-code"
-                      onClick={() => {
-                        setCode(demoCode)
-                        setCodeError(null)
+                {mode === 'upgrade' ? (
+                  <div>
+                    <div className="mb-1.5 flex items-baseline justify-between px-1">
+                      <label htmlFor={nicknameId} className="text-xs text-text-secondary">
+                        初始昵称（选填，首次设置不占改名次数）
+                      </label>
+                      <span
+                        aria-hidden
+                        className={cx('text-xs tnum', nicknameLen > NAME_MAX ? 'text-danger' : 'text-text-secondary')}
+                      >
+                        {nicknameLen}/{NAME_MAX}
+                      </span>
+                    </div>
+                    <input
+                      ref={nicknameRef}
+                      id={nicknameId}
+                      data-testid="auth-upgrade-nickname"
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={currentName ? `留空沿用「${currentName}」` : '1–20 字，不用真名'}
+                      value={nickname}
+                      onChange={(event) => {
+                        setNickname(event.target.value)
+                        if (nicknameError) setNicknameError(null)
                       }}
-                    >
-                      填入
-                    </InlineButton>
+                      aria-invalid={nicknameError ? true : undefined}
+                      aria-describedby={nicknameError ? nicknameErrorId : undefined}
+                      className={cx(
+                        'focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base outline-none transition-[box-shadow] duration-micro',
+                        nicknameError && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
+                      )}
+                    />
+                    {nicknameError ? (
+                      <p id={nicknameErrorId} role="alert" className="mt-1.5 px-1 text-xs text-danger text-pretty">
+                        {nicknameError}
+                      </p>
+                    ) : null}
                   </div>
                 ) : null}
-              </div>
 
-              {mode === 'upgrade' ? (
-                <div>
-                  <div className="mb-1.5 flex items-baseline justify-between px-1">
-                    <label htmlFor={nicknameId} className="text-xs text-text-secondary">
-                      初始昵称（选填，首次设置不占改名次数）
-                    </label>
-                    <span
-                      aria-hidden
-                      className={cx('text-xs tnum', nicknameLen > NAME_MAX ? 'text-danger' : 'text-text-secondary')}
-                    >
-                      {nicknameLen}/{NAME_MAX}
-                    </span>
-                  </div>
-                  <input
-                    ref={nicknameRef}
-                    id={nicknameId}
-                    data-testid="auth-upgrade-nickname"
-                    type="text"
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder={currentName ? `留空沿用「${currentName}」` : '1–20 字，不用真名'}
-                    value={nickname}
-                    onChange={(event) => {
-                      setNickname(event.target.value)
-                      if (nicknameError) setNicknameError(null)
-                    }}
-                    aria-invalid={nicknameError ? true : undefined}
-                    aria-describedby={nicknameError ? nicknameErrorId : undefined}
-                    className={cx(
-                      'focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base outline-none transition-[box-shadow] duration-micro',
-                      nicknameError && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
-                    )}
-                  />
-                  {nicknameError ? (
-                    <p id={nicknameErrorId} role="alert" className="mt-1.5 px-1 text-xs text-danger text-pretty">
-                      {nicknameError}
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {activeTarget?.mode === 'login' && activeTarget.context === 'guest' ? (
-                <label className="group relative flex min-h-11 cursor-pointer items-center gap-3 rounded-card bg-surface px-3 py-2.5 select-none">
-                  <input
-                    type="checkbox"
-                    data-testid="auth-merge-guest"
-                    checked={mergeGuest}
-                    onChange={(event) => setMergeGuest(event.target.checked)}
-                    className="peer absolute inset-0 m-0 size-full cursor-pointer appearance-none opacity-0"
-                  />
-                  <span
-                    aria-hidden
-                    className={cx(
-                      'flex size-[22px] shrink-0 items-center justify-center rounded-full border-[1.5px]',
-                      'transition-[background-color,border-color,transform] duration-micro ease-soft group-active:scale-[0.92]',
-                      'peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-surface',
-                      mergeGuest
-                        ? 'border-text bg-text text-bg'
-                        : 'border-text-secondary bg-surface text-transparent group-hover:border-text',
-                    )}
-                  >
-                    <Check size={14} strokeWidth={2.5} />
-                  </span>
-                  <span className="text-sm text-pretty">将当前设备上的信号、搭子与帖子合并到登录账号</span>
-                </label>
-              ) : null}
-
-              {activeTarget?.mode === 'login' && activeTarget.context === 'welcome' ? (
-                <div>
+                {activeTarget?.mode === 'login' && activeTarget.context === 'guest' ? (
                   <label className="group relative flex min-h-11 cursor-pointer items-center gap-3 rounded-card bg-surface px-3 py-2.5 select-none">
                     <input
-                      ref={ageCheckboxRef}
-                      id={ageCheckboxId}
                       type="checkbox"
-                      data-testid="auth-age-checkbox"
-                      checked={ageConfirmed}
-                      onChange={(event) => {
-                        setAgeConfirmed(event.target.checked)
-                        if (event.target.checked) setAgeError(null)
-                      }}
-                      aria-invalid={ageError ? true : undefined}
-                      aria-describedby={ageError ? ageHintId : undefined}
+                      data-testid="auth-merge-guest"
+                      checked={mergeGuest}
+                      onChange={(event) => setMergeGuest(event.target.checked)}
                       className="peer absolute inset-0 m-0 size-full cursor-pointer appearance-none opacity-0"
                     />
                     <span
@@ -870,48 +866,99 @@ export function AuthDrawer({
                         'flex size-[22px] shrink-0 items-center justify-center rounded-full border-[1.5px]',
                         'transition-[background-color,border-color,transform] duration-micro ease-soft group-active:scale-[0.92]',
                         'peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-surface',
-                        ageConfirmed
+                        mergeGuest
                           ? 'border-text bg-text text-bg'
-                          : ageError
-                            ? 'border-danger bg-surface text-transparent'
-                            : 'border-text-secondary bg-surface text-transparent group-hover:border-text',
+                          : 'border-text-secondary bg-surface text-transparent group-hover:border-text',
                       )}
                     >
                       <Check size={14} strokeWidth={2.5} />
                     </span>
-                    <span className="text-sm">我已年满 18 岁（注册新账号必选）</span>
+                    <span className="text-sm text-pretty">将当前设备上的信号、搭子与帖子合并到登录账号</span>
                   </label>
-                  {ageError ? (
-                    <p id={ageHintId} role="alert" className="mt-1.5 px-1 text-xs text-danger">
-                      {ageError}
-                    </p>
-                  ) : null}
+                ) : null}
+
+                {activeTarget?.mode === 'login' && activeTarget.context === 'welcome' ? (
+                  <div>
+                    <label className="group relative flex min-h-11 cursor-pointer items-center gap-3 rounded-card bg-surface px-3 py-2.5 select-none">
+                      <input
+                        ref={ageCheckboxRef}
+                        id={ageCheckboxId}
+                        type="checkbox"
+                        data-testid="auth-age-checkbox"
+                        checked={ageConfirmed}
+                        onChange={(event) => {
+                          setAgeConfirmed(event.target.checked)
+                          if (event.target.checked) setAgeError(null)
+                        }}
+                        aria-invalid={ageError ? true : undefined}
+                        aria-describedby={ageError ? ageHintId : undefined}
+                        className="peer absolute inset-0 m-0 size-full cursor-pointer appearance-none opacity-0"
+                      />
+                      <span
+                        aria-hidden
+                        className={cx(
+                          'flex size-[22px] shrink-0 items-center justify-center rounded-full border-[1.5px]',
+                          'transition-[background-color,border-color,transform] duration-micro ease-soft group-active:scale-[0.92]',
+                          'peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-surface',
+                          ageConfirmed
+                            ? 'border-text bg-text text-bg'
+                            : ageError
+                              ? 'border-danger bg-surface text-transparent'
+                              : 'border-text-secondary bg-surface text-transparent group-hover:border-text',
+                        )}
+                      >
+                        <Check size={14} strokeWidth={2.5} />
+                      </span>
+                      <span className="text-sm">我已年满 18 岁（注册新账号必选）</span>
+                    </label>
+                    {ageError ? (
+                      <p id={ageHintId} role="alert" className="mt-1.5 px-1 text-xs text-danger">
+                        {ageError}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {formError ? (
+                  <p role="alert" className="px-1 text-xs text-danger text-pretty">
+                    {formError}
+                  </p>
+                ) : null}
+
+                {mode === 'login' ? (
+                  <div className="flex justify-center">
+                    <Button
+                      type="button"
+                      variant="text"
+                      data-testid="auth-switch-password"
+                      disabled={submitting}
+                      onClick={() => switchLoginMethod('password')}
+                      className="text-xs"
+                    >
+                      用引力号和密码登录
+                    </Button>
+                  </div>
+                ) : null}
                 </div>
-              ) : null}
-
-              {formError ? (
-                <p role="alert" className="px-1 text-xs text-danger text-pretty">
-                  {formError}
-                </p>
-              ) : null}
               </div>
-            </div>
 
-            <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
-              <Button variant="text" type="button" disabled={submitting} onClick={() => onOpenChange(false)}>
-                取消
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                data-testid="auth-submit-button"
-                disabled={submitting}
-                className="min-w-[120px] px-6"
-              >
-                {submitLabel}
-              </Button>
-            </div>
-          </form>
+              <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
+                <Button variant="text" type="button" disabled={submitting} onClick={() => onOpenChange(false)}>
+                  取消
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  data-testid="auth-submit-button"
+                  disabled={submitting}
+                  className="min-w-[120px] px-6"
+                >
+                  {submitLabel}
+                </Button>
+              </div>
+            </form>
+            </>
+          )}
         </Drawer.Content>
       </Drawer.Portal>
     </Drawer.Root>

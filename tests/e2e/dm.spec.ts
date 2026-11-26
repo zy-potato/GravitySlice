@@ -55,6 +55,9 @@ async function upgradeWithPhone(
 }
 
 async function bindEmail(page: Page, email: string): Promise<void> {
+  // V1.1-6b：账号与安全搬到设置页（/me → 齿轮），绑完回「我的」
+  await page.getByTestId('me-settings-gear').click()
+  await expect(page.getByTestId('settings-page')).toBeVisible()
   await page.getByTestId('security-email-bind').click()
   const drawer = page.getByTestId('auth-drawer')
   await expect(drawer).toBeVisible()
@@ -62,10 +65,14 @@ async function bindEmail(page: Page, email: string): Promise<void> {
   await sendAndFillAuthCode(drawer)
   await drawer.getByTestId('auth-submit-button').click()
   await expect(drawer).toHaveCount(0)
+  await page.getByTestId('settings-back').click()
+  await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
 }
 
 async function logoutFromMe(page: Page): Promise<void> {
   await goMe(page)
+  await page.getByTestId('me-settings-gear').click()
+  await expect(page.getByTestId('settings-page')).toBeVisible()
   await page.getByTestId('security-logout-button').click()
   await expect(page.getByTestId('welcome-login-trigger')).toBeVisible()
 }

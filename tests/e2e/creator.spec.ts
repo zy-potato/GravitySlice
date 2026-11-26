@@ -241,10 +241,13 @@ test.describe('V1.1-6 组局足迹与成就', () => {
     }
   })
 
-  test('5. 「我的 → 提醒」系统通知横幅：拒绝授权时开关回落并给说明', async ({ page }) => {
+  test('5. 「我的 → 设置 → 提醒」系统通知横幅：拒绝授权时开关回落并给说明', async ({ page }) => {
     await enterPlaza(page)
     await meLink(page).click()
     await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
+    await expect(page.getByTestId('me-system-notify')).toHaveCount(0) // 已搬到设置页
+    await page.getByTestId('me-settings-gear').click()
+    await expect(page.getByTestId('settings-page')).toBeVisible()
     const toggle = page.getByTestId('me-system-notify')
     await toggle.scrollIntoViewIfNeeded()
     // 首次进入绝不自动弹授权：默认关、无说明

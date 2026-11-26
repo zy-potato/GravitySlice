@@ -1,6 +1,7 @@
 import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronDown, MapPin } from 'lucide-react'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
+import { useReduceMotion } from '@/components/motionPreference'
 import { clsx as cx } from 'clsx'
 import type { PlazaFeedTab, SliceKey } from '@/data'
 import { CITIES, findCity } from '@/lib/places'
@@ -94,7 +95,7 @@ export function SegmentedTabs<T extends string>({
   testId?: string
   onChange: (value: T) => void
 }) {
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const refs = useRef(new Map<T, HTMLButtonElement>())
   const index = Math.max(0, options.findIndex((option) => option.value === value))
 
@@ -220,7 +221,7 @@ export function SegmentedRadio<T extends string>({
   testId?: string
   onChange: (value: T) => void
 }) {
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const refs = useRef(new Map<T, HTMLButtonElement>())
   const index = Math.max(0, options.findIndex((option) => option.value === value))
 

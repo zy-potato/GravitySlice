@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { ImageOff, LoaderCircle, Pause, Play, Volume2, VolumeX } from 'lucide-react'
-import { useReducedMotion } from 'motion/react'
+import { useReduceMotion } from '@/components/motionPreference'
 import { clsx as cx } from 'clsx'
 import type { PostAspect, PostVideo } from '@/data'
 import { usePostImageSrc, usePostMediaSrc } from '@/app/plaza/localMedia'
@@ -136,7 +136,7 @@ function Player({
   poster: ReactNode
   onError: () => void
 }) {
-  const reduced = useReducedMotion() === true
+  const reduced = useReduceMotion()
   const frameRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const fillRef = useRef<HTMLSpanElement>(null)

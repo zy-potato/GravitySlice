@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.1-7`（首包瘦身与长列表）**——推荐新开会话执行；它是 V1.1 本机阶段收口，**需跑完整全量 `pnpm test:e2e`**。`V1.1-6` 草稿箱、限时编辑与创作者足迹已于 2026-11-26 完成（契约 `docs/DATA.md §38`）。
+> **下一个开工小里程碑：`V1.1-7`（首包瘦身与长列表）**——V1.1 本机阶段收口，需跑完整全量 `pnpm test:e2e`（先修 `site-buddy.spec` 路径）。插入的 `V1.1-6b`「我的」重组、设置中心与引力号密码登录已于 2026-11-26 完成（契约 `docs/DATA.md §39`），`V1.1-6` 草稿箱、限时编辑与创作者足迹同日完成（§38）。推荐新开会话执行。
 
 ---
 
@@ -31,6 +31,7 @@
 | **V1.1-4 隐私与安全中心** | 「我的 → 隐私与安全」：黑名单查看与解除拉黑（解除后可见性恢复、关系不自动恢复）；「谁能给我发消息请求」（所有人 / 仅我关注的人 / 关闭）；隐藏我的关注与粉丝列表；不允许通过昵称搜到我；同步前置「通过昵称搜索用户」（「我的 → 找人」升级）并收口 `V1.1-2`/`V1.1-3` 遗留 | 本机 | code + design | **已完成**（2026-11-25） |
 | **V1.1-5 搜索** | 广场搜索：帖子标题 / 正文 / 话题；用户搜索入口联动（已在 `V1.1-4` 交付核心 `searchUsers` 与「我的」用户搜索）；附近信号只在现有距离档内按关键词 / 切片筛选，**不做全城或全网信号搜索**；搜索历史仅存本机 | 本机 | code + design | 完成 |
 | **V1.1-6 草稿箱、限时编辑与创作者足迹** | 多篇草稿本机保存；已发帖 24 小时内可改文字 / 话题并标「已编辑」；帖子浏览数与「促成 N 次线下局」；「我的」组局足迹与轻量成就（无排行、无连签；成就解锁发站内「系统」通知 + 用户主动开启的本机系统横幅） | 本机 | code（仅数据层）+ design | **已完成**（2026-11-26） |
+| **V1.1-6b 「我的」重组、设置中心与密码登录** | 编辑资料只留主页入口；去掉「我的 → 找人」；「我发起的」分「进行中 / 历史信号」；搭子并入组局足迹且四个数可点；提醒、账号与安全、隐私、退出、注销收进「设置」，新增外观、减弱动效、清除本机数据、关于与社区公约；引力号 + 密码 + 绑定验证码二次验证登录 | 本机 | code + design | **已完成**（2026-11-26） |
 | **V1.1-7 首包瘦身与长列表** | 路由与重组件懒加载（`PostComposer` / `CropEditor` / `VideoEditor` / `PostDetailPage`），Web 首包从 ~284KB 压到 < 150KB gzip；广场 / 通知 / 评论长列表虚拟滚动 | 本机 | code | 未开始 |
 
 ### 第二段 · V1.2 本机 Docker 独立后端（`api` 模式，Docker Desktop）
@@ -111,6 +112,18 @@
 
 ---
 
+#### V1.1-6b 任务表（2026-11-26 开工；契约 `docs/DATA.md §39`；档位：**高风险**（凭证与账号）→ `code-reviewer` 必审 + 界面大改并行 `design-reviewer`；「我的」与登录抽屉被大量 spec 依赖 → 收尾跑全量 `test:e2e:local` + 冒烟）
+
+| 编号 | 负责人 | 可写目录 | 产出 | 验收命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T1 | backend-engineer（Opus） | `src/lib/**`、`src/data/**`、`src/demo/**` | §39.1–39.2：`src/lib/password.ts`；`AccountView.hasPassword/passwordUpdatedAt`；`set_password` / `password_login` 验证码；`setPassword` / `startPasswordLogin` / `completePasswordLogin`；失败锁与票据；导出导入；守卫；`site.ts` 降级；`withDemoPartner` 透传 | `pnpm typecheck && pnpm lint && pnpm test` | 已交付（口径见 DATA §39.4） |
+| T2 | frontend-engineer（Opus） | `src/app/**`、`src/components/**`、`src/styles/**`、`docs/DESIGN.md`；经负责人授权改 `index.html` 主题内联脚本 | §39.3：「我的」重组；主页就地编辑资料；历史信号分段；足迹四入口与搭子页；`/me/settings` 与 `/me/settings/about`；外观 / 减弱动效 / 本机数据；登录抽屉密码登录与设置密码抽屉；`DESIGN.md` 补设置页规范 | `pnpm typecheck && pnpm lint && pnpm test` | 已交付（DESIGN §15；testid 表见 `reports/frontend-v1.1-6b.md`） |
+| T3 | qa-engineer（Sonnet） | `tests/**`、`reports/**` | `password.contract.test.ts` + `password` 单测；`site-impl` / `identity` 方法数 84；新增 `tests/e2e/settings.spec.ts`（设置分组、主题持久化、减弱动效、清除本机数据、设置密码 → 退出 → 引力号密码 + 验证码登录、错误锁定）与 `me-hub.spec.ts`（主页编辑资料、历史信号自动归档、足迹四入口与搭子）；修受影响 spec；`reports/test-v1.1-6b.md` | 全量 `test:e2e:local` + `test:e2e:smoke` | 已完成（单测 65 组 2256 过 28 跳，新增 38 条；新增 settings / me-hub 24 例；负责人全量 `test:e2e:local` 581 过 10 跳 1 败，败例 `plaza-video` V11 高负载抖动，单独复跑 28/28；冒烟 58/58） |
+| R1 | code-reviewer（Opus） | `reviews/code-v1.1-6b.md` | 密码哈希与常量时间比较、防枚举、失败锁、票据单次与过期、验证码绑定账号、合并口径、零明文 / 零日志、本机持久化校验 | — | 通过（0 高 1 中 6 低，含前端凭证 UI） |
+| R2 | design-reviewer（Opus） | `reviews/design-v1.1-6b.md` | 「我的」新信息架构、设置页、主题切换无闪、减弱动效、历史信号、足迹钻取、登录 / 设置密码流程 375/1280 浅深色 | — | 通过（0 高 2 中 8 低） |
+
+---
+
 #### V1.1-6 任务表（2026-11-25 开工；契约 `docs/DATA.md §38`；档位：**常规**——数据层 + 界面都改，不碰坐标 / 凭证 / 私信拉黑主链路 → 用户定方案 A：`design-reviewer`（Opus）主审 + `code-reviewer`（Sonnet）仅审数据层；E2E 只跑新增与受影响 `test:e2e:local` + `test:e2e:smoke`）
 
 | 编号 | 负责人 | 可写目录 | 产出 | 验收命令 | 状态 |
@@ -144,6 +157,12 @@
 | `reviews/design-v1.1-6.md` L-1~L-10 | conflict 文案、「0 次浏览」层级、删除正在续写的草稿后不再存、横幅被拒说明应指向浏览器网站设置、reduced-motion 下骨架仍闪烁等（详见报告） | `V1.1-7` 顺手 |
 | V1.1-6 frontend 自报 | 编辑成功后 `/search` 会话缓存仍是旧内容（重新搜索即更新） | `V1.1-7` 顺手 |
 | V1.1-6 qa 观察 | 删帖后若 `seed` 复用同一帖子 id，旧碰面记录经 `meetupsByPost` 索引计入新帖（真实 id 为随机 uuid 不触发）；`deletePost` 可顺手清索引 | `V1.2-4` |
+| `reviews/code-v1.1-6b.md` M-1 | 密码失败锁只按引力号计，可用常见密码横扫多个引力号；服务端加按 IP / 设备总量限流、失败计数放 Redis | `V1.2-1` |
+| `reviews/code-v1.1-6b.md` L-1~L-5 | 哈希正则收紧为迭代数 1000–1,000,000（同步 DATA §39.2）；占位哈希预生成；失败表清扫阈值；收窄 `hashPassword` / `verifyPassword` 对界面层导出；改密时清未用 `password_login` 验证码 | `V1.2-1`（凭证迁服务端时一并处理） |
+| `reviews/code-v1.1-6b.md` L-6 | 密码登录第 1 步被锁定后清空密码框 | `V1.1-7` 顺手 |
+| `reviews/design-v1.1-6b.md` M-1/M-2 | 密码错误提示补「也可改用验证码登录」；足迹四个数补可点示意 | `V1.1-7` 顺手 |
+| `reviews/design-v1.1-6b.md` L-1~L-8 | 切片页零碰面文案、第 2 步返回按钮错位、名片卡与「我的主页」双链接、分段数字跳宽、设置开关行缺图标、设置页仍浮「发起」、隐藏用户名框写法、「注销账号」灰字像禁用 | `V1.1-7` 顺手 |
+| V1.1-6b qa 观察 | `tests/e2e/site/site-buddy.spec.ts` 仍在 `/me` 找 `buddy-row`（搭子已搬到 `/me/footprint/buddies`），本轮未跑站点 spec | `V1.1-7`（收口跑完整 `pnpm test:e2e` 前先改） |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

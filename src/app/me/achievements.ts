@@ -23,3 +23,11 @@ export function achievementSentence(key: AchievementKey): string {
 export function footprintPath(highlight?: AchievementKey | null): string {
   return highlight ? `/me/footprint?highlight=${encodeURIComponent(highlight)}` : '/me/footprint'
 }
+
+/** 四个数各自的钻取页（DATA §39.3） */
+export const FOOTPRINT_STAT_PATH = {
+  month: '/me/footprint/month',
+  total: '/me/footprint/all',
+  slices: '/me/footprint/slices',
+  buddies: '/me/footprint/buddies',
+} as const

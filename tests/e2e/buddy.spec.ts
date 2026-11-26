@@ -59,6 +59,12 @@ async function becomeBuddy(page: Page, testInfo?: TestInfo): Promise<string> {
   return signalId
 }
 
+/** V1.1-6b：搭子名单搬到 /me/footprint/buddies（「我的」组局足迹第四个数「搭子」） */
+async function openBuddies(page: Page): Promise<void> {
+  await page.getByTestId('footprint-buddies-link').click()
+  await expect(page.getByTestId('footprint-buddies-page')).toBeVisible()
+}
+
 test.describe('搭子：评委全流程', () => {
   test('进入 → 想加入 → 去接头 → 发一句 → 下次还约 → 成为搭子 → 附近标识 → 我的 → 解除', async ({ page }, testInfo) => {
     test.setTimeout(60_000)
@@ -81,13 +87,17 @@ test.describe('搭子：评委全流程', () => {
     // 「我的」：搭子与碰面记录
     await nav(page).getByRole('link', { name: '我的', exact: true }).click()
     await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
+    await expect(page.getByTestId('buddy-row')).toHaveCount(0) // 「我的」页不再摆搭子名单
+    await openBuddies(page)
     await expect(page.getByTestId('buddies-empty')).toHaveCount(0)
     const rows = page.getByTestId('buddy-list').getByTestId('buddy-row')
     await expect(rows).toHaveCount(1)
     await expect(rows.first()).toContainText('演示')
     await expect(rows.first().getByTestId('buddy-stat')).toContainText('碰面 1 次')
     await shot(page, testInfo, 'buddy-me')
-    // 碰面记录挪到「我的 → 组局足迹」（V1.1-6）
+    // 碰面记录在「我的 → 组局足迹」（V1.1-6）
+    await page.getByTestId('footprint-detail-back').click()
+    await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
     await page.getByTestId('me-footprint-entry').click()
     await expect(page.getByTestId('footprint-page')).toBeVisible()
     await expect(page.getByTestId('meet-records').getByTestId('meet-record')).toHaveCount(1)
@@ -97,6 +107,7 @@ test.describe('搭子：评委全流程', () => {
     await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
 
     // 解除：二次确认
+    await openBuddies(page)
     await rows.first().getByTestId('buddy-remove').click()
     await expect(rows.first().getByTestId('buddy-remove-confirm')).toBeVisible()
     await rows.first().getByRole('button', { name: '先不' }).click()
@@ -106,6 +117,8 @@ test.describe('搭子：评委全流程', () => {
     await expect(page.getByTestId('buddies-empty')).toBeVisible()
     await expect(toasts(page).filter({ hasText: /^已解除和.+的搭子$/ })).toBeVisible()
     // 碰面记录仍在（只是不再是搭子）
+    await page.getByTestId('footprint-detail-back').click()
+    await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
     await page.getByTestId('me-footprint-entry').click()
     await expect(page.getByTestId('footprint-page')).toBeVisible()
     await expect(page.getByTestId('meet-record')).toHaveCount(1)
@@ -119,6 +132,7 @@ test.describe('搭子：评委全流程', () => {
     await becomeBuddy(page)
     await page.getByRole('button', { name: '返回' }).click()
     await nav(page).getByRole('link', { name: '我的', exact: true }).click()
+    await openBuddies(page)
     const rows = page.getByTestId('buddy-row')
     await expect(rows).toHaveCount(1)
     await rows.first().getByTestId('buddy-remove').click()
@@ -224,8 +238,11 @@ test.describe('拉黑：房间页', () => {
     await expect(page.locator('a[href^="/meet/"]')).toHaveCount(0)
     await shot(page, testInfo, 'blocked-messages')
     await nav(page).getByRole('link', { name: '我的', exact: true }).click()
+    await openBuddies(page)
     await expect(page.getByTestId('buddies-empty')).toBeVisible()
     await expect(page.getByTestId('buddy-row')).toHaveCount(0)
+    await page.getByTestId('footprint-detail-back').click()
+    await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
     await page.getByTestId('me-footprint-entry').click()
     await expect(page.getByTestId('footprint-page')).toBeVisible()
     await expect(page.getByTestId('meet-record')).toHaveCount(0)

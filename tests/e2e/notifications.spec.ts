@@ -88,22 +88,27 @@ test.describe('V1.1-2 互动通知', () => {
     await assertPrivacy(page)
   })
 
-  test('2. 「我的」页按昵称/引力号找人：空输入就地报错，合法小写引力号跳 /u/ 大写', async ({ page, context }) => {
+  test('2. 「我的」不再有找人入口（V1.1-6b）：搜索页空输入不跳转', async ({ page, context }) => {
     await context.grantPermissions([])
     await enter(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await nav(page).getByRole('link', { name: '我的', exact: true }).first().click()
     await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
 
-    const input = page.getByTestId('me-find-slice-id-input')
-    await input.fill('   ')
-    await page.getByTestId('me-find-slice-id-submit').click()
-    await expect(page.getByTestId('me-find-slice-id-error')).toBeVisible()
-    await expect(page).toHaveURL(/\/me$/)
+    await expect(page.getByTestId('me-find-slice-id-input')).toHaveCount(0)
+    await expect(page.getByTestId('me-find-slice-id-submit')).toHaveCount(0)
 
-    await input.fill('  xl12345678 ')
-    await page.getByTestId('me-find-slice-id-submit').click()
-    await expect(page).toHaveURL(/\/u\/XL12345678$/)
+    // 找人统一在 /search；空白输入不触发搜索
+    await page.evaluate(() => {
+      history.pushState({}, '', '/search')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await expect(page.getByTestId('search-page')).toBeVisible()
+    await page.getByTestId('search-input').fill('   ')
+    await page.getByTestId('search-submit').click()
+    await expect(page).toHaveURL(/\/search/)
+    await expect(page.getByTestId('search-tabs')).toHaveCount(0)
+
     await assertPrivacy(page)
   })
 })

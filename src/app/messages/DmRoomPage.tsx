@@ -11,7 +11,7 @@ import {
   type RefObject,
 } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { useReducedMotion } from 'motion/react'
+import { useReduceMotion } from '@/components/motionPreference'
 import { ChevronLeft, CloudOff, MessageCircleOff, MoreHorizontal } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
@@ -1031,7 +1031,7 @@ function useStickToBottom(
   myId: string,
   ignoreNextRef: RefObject<boolean>,
 ) {
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const nearBottom = useRef(true)
   const lastId = useRef<string | null | undefined>(undefined)
 

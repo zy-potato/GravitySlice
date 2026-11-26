@@ -3022,3 +3022,103 @@ export interface StoredFootprintState { meetups: StoredMeetup[]; achievements: S
 - **游客合并**：碰面记录改挂账号，自己对自己、与账号存在拉黑的丢弃；同信号同一对人的重复记录保留较早一条；成就同 key 取较早、真实优先；浏览去重记录取较晚时间，游客对自己帖子的去重记录丢弃；各通知合并分支跳过 `achievement`（无 actor）。
 - **顺修**：`dmFilter` 数字号尾部改为 `(?!\d)(?!\s*量词)`（`qq 12345 6个` 重新拦截，`100000粉丝` 仍放行）、纯字母词只对未 trim 原串判断（`qq 2026-11-25 coffee` 放行）；`searchTerms` 与 `matchesAllTerms` 两侧都去 `EMOJI_GLUE`。
 - **草稿存储（frontend 登记）**：`gs-plaza` IndexedDB 升到 v2，新增 `drafts`（记录）与 `draftMedia`（草稿文件，ArrayBuffer + 类型）两张表；草稿文件与帖子图片分表，避免续写后发布沿用同一 key 时被「删草稿」或帖子孤儿清理误删。游客合并账号时草稿迁到账号名下（超 20 篇留最新）。纯函数在 `src/app/plaza/draftRecord.ts`。
+
+---
+
+## 39. V1.1-6b 「我的」重组、设置中心与引力号密码登录契约（2026-11-26，负责人）
+
+> 用户 2026-11-26 拍板（插在 `V1.1-7` 之前）：① 编辑资料只留「我的主页 → 编辑资料」一个入口；② 「我的」去掉找人（统一在广场 `/search` 搜昵称 / 引力号）；③ 「我发起的」只显示进行中，到期 / 结束的自动归入并列的「历史信号」；④ 搭子并入组局足迹，四个数（本月 / 累计 / 切片 / 搭子）都能点进去；⑤ 提醒、账号与安全、隐私、退出登录、注销统一收进「设置」，并新增外观（跟随系统 / 浅色 / 深色）、减弱动效、清除本机数据、关于与社区公约；⑥ 正式账号可设置登录密码，**只支持「引力号 + 密码」**，且密码正确后**仍须向已绑定的手机号或邮箱发验证码**才算登录成功；手机号与邮箱**至少绑一个、可两个都绑**（沿用 §32 解绑底线），以后微信登录同样须绑定其一。
+> 档位：**高风险**（凭证与账号）→ `code-reviewer` 必审 + 界面大改并行 `design-reviewer`。
+
+### 39.1 常量与类型（`src/lib/password.ts` 平台无关 + `src/data/store.ts`，经 `src/data/index.ts` 导出）
+
+```ts
+// src/lib/password.ts（纯 TS，只用 src/lib/hash.ts 的 SHA-256 与 globalThis.crypto.getRandomValues；不碰 window / DOM）
+export const PASSWORD_MIN = 8
+export const PASSWORD_MAX = 32
+export const PASSWORD_KDF_ITERATIONS = 10_000          // local 内存实现；V1.2 服务端改 argon2id，按前缀识别并在登录成功后重哈希
+export function validatePassword(raw: string, sliceId?: string | null): void
+//   不 trim；长度 8–32；仅可见 ASCII（0x21–0x7E，不含空格）；必须同时含字母与数字；不得等于本人引力号（不区分大小写）
+//   失败抛 DataError(reason, 'invalid_input', 'password')：
+//   「密码需为 8–32 位」「密码只能包含字母、数字和英文符号，不能有空格」「密码需同时包含字母和数字」「密码不能与引力号相同」
+export function hashPassword(password: string, salt?: Uint8Array): string
+//   PBKDF2-HMAC-SHA256，16 字节随机盐，32 字节输出；格式 `pbkdf2-sha256$<iterations>$<saltHex>$<hashHex>`
+export function verifyPassword(password: string, stored: string): boolean
+//   解析格式，按存储的 iterations 重算，常量时间比较；格式非法返回 false（不抛）
+
+// src/data/store.ts
+export const PASSWORD_LOGIN_MAX_FAILURES = 5                    // 同一（规整后）引力号 15 分钟内最多输错 5 次
+export const PASSWORD_LOGIN_LOCK_MS = 15 * 60 * 1000
+export const PASSWORD_LOGIN_TICKET_TTL_MS = 10 * 60 * 1000      // 密码通过后的第二步票据，单次有效
+
+export type AuthCodePurpose = /* §32 原 7 项 */ | 'set_password' | 'password_login'
+export type DataErrorField = /* 原有 */ | 'password'
+
+export interface AccountView {
+  /* §32.3 原字段不变 */
+  hasPassword: boolean
+  passwordUpdatedAt: string | null
+}
+
+export interface SendAuthCodeInput {
+  /* §32 原字段不变 */
+  loginTicket?: string   // 仅 purpose === 'password_login' 使用
+}
+
+export interface SetPasswordInput { identityId: string; code: string; password: string }
+
+export interface StartPasswordLoginInput { sliceId: string; password: string }
+export interface StartPasswordLoginResult {
+  loginTicket: string
+  ticketExpiresAt: string
+  identities: AuthIdentityView[]   // 只含 id / provider / maskedIdentifier / verifiedAt
+}
+
+export interface CompletePasswordLoginInput {
+  loginTicket: string
+  identityId: string
+  code: string
+  guestVisitorId?: string | null
+  mergeGuestData?: boolean
+}
+// 返回值复用 §32 的 AuthenticateResult
+```
+
+- **红线编译守卫**：`StartPasswordLoginResult`、`AccountView` 继续受 `ViewsContainNoCoordinates` 与 `ViewsContainNoRawCredentials` 约束；`ViewsContainNoRawCredentials` 增加禁用键 `password` 与 `passwordHash`（`StartPasswordLoginResult.loginTicket` 是一次性票据，与 §32 `rebindTicket` 同口径允许出现）。任何视图、错误信息、日志、通知都不得出现明文密码或密码哈希。
+
+### 39.2 函数契约（同步进 `DataStore` / `DataApi` / `createLocalApi` / `src/data/index.ts` / `withDemoPartner` / `site.ts`，总方法数 81 → 84）
+
+| 函数 | 行为、校验与权限 | 典型错误 |
+| --- | --- | --- |
+| `sendAuthCode`（扩展） | `set_password`：须带 `visitorId`（正式、`active`）与本人已绑定的 `identityId`，验证码发往该绑定（同 `rebind_verify_old` 口径，不需要明文）。`password_login`：不带 `visitorId`，须带有效 `loginTicket` 与该票据所属账号的 `identityId`；票据无效 / 过期 / 不属于该账号统一报「登录验证已过期，请重新输入密码」(`unauthorized`)。冷却、每小时上限、6 位 / 5 分钟 / 5 次口径不变；`demoCode` 只在 local 返回 | `unauthorized`、`not_found`、`rate_limited`/`code` |
+| `setPassword(visitorId, input)` | 正式且 `active`（冷静期 `forbidden`：「账号正在注销冷静期，撤销注销后才能修改密码」）；先 `validatePassword(password, sliceId)`（不扣验证码）→ 再校验并消费 `set_password` 验证码 → `hashPassword` 写入 `passwordHash` 与 `passwordUpdatedAt`；同时作废该账号所有未用的 `password_login` 票据并清零该引力号的失败计数。设置与修改是同一个接口（修改也只认验证码，不要求旧密码）。返回 `AccountView` | 「请先升级为正式账号」(`forbidden`)、`invalid_input`/`password`、验证码类 (`code`) |
+| `startPasswordLogin(input)` | `normalizeSliceId` 后格式不合法报「引力号格式无效，需为 XL 或 GS 加 8 位数字」(`invalid_input`/`sliceId`，不扣次)。先查锁：该引力号 15 分钟窗口内失败 ≥ 5 次报「密码错误次数过多，请 15 分钟后再试，或改用验证码登录」(`rate_limited`/`password`)。账号不存在 / 已彻底注销 / 未设置密码 / 密码错误**一律**报「引力号或密码错误」(`unauthorized`/`password`) 并计一次失败（不存在的号也计数，防枚举）；未设置密码时也要跑一次等价耗时的哈希比对。成功：清零失败计数，签发 10 分钟单次 `loginTicket`，返回本账号全部绑定的脱敏视图。**此步不登录、不改任何账号状态** | 见左 |
+| `completePasswordLogin(input)` | 校验 `loginTicket` 有效、`identityId` 属于票据账号，校验并消费 `password_login` 验证码（输错计入该验证码 5 次上限，票据不作废；验证码用尽后需重新发码）；成功后作废票据，其余语义与 `authenticateWithCode` 分支 ①（凭证已绑定正式账号）**完全一致**：冷静期自动恢复（`restoredFromDeletion`）、未注册 `guestVisitorId` 且 `mergeGuestData !== false` 时无损归并游客数据（`migratedFromVisitorId`）。`isNewAccount` 恒 `false` | 「登录验证已过期，请重新输入密码」(`unauthorized`)、验证码类 (`code`) |
+
+- **生命周期**：彻底注销清除 `passwordHash`；游客合并不影响目标账号密码；`unbindIdentity` 底线不变（至少剩 1 个绑定，所以密码登录第二步永远有可发码的对象）；失败计数与票据只在内存，不落盘。
+- **持久化**：`gs.accounts` 单条记录新增 `passwordHash: string | null` 与 `passwordUpdatedAt: string | null`；`restoreLocalAccounts` 校验 `passwordHash` 必须匹配 `^pbkdf2-sha256\$\d{4,7}\$[0-9a-f]{32}\$[0-9a-f]{64}$`，否则置 `null`。（local 模式的哈希存在本机存储，仅用于本机演示闭环；`V1.2-1` 起凭证只存服务端。）
+- **site 适配器**：`setPassword` / `startPasswordLogin` / `completePasswordLogin` 一律 `not_implemented`；`getAccount` 的 `hasPassword` 恒 `false`、`passwordUpdatedAt` 恒 `null`。
+- **日志红线**：密码、哈希、票据、验证码不得进入 `console.*`、错误 `reason`、通知或任何用户可见的数据导出（`gs.accounts` 本机持久化带哈希属例外，见上）。
+
+### 39.3 界面信息架构（frontend）
+
+- **「我的」`/me`**（自上而下）：注销冷静期横幅（若有）→ 名片卡（头像、昵称、引力号复制、简介、三项计数；整卡与「我的主页」入口去 `/u/:sliceId`，游客显示升级 / 登录引导；**不再有「编辑资料」与点头像编辑**）→ 广场（同感 / 收藏 / 草稿箱）→ 我发起的（分段「进行中 N」「历史信号 N」）→ 组局足迹（四个数各自可点）→ 设置入口行（右上角另放齿轮按钮，二者同去 `/me/settings`）。删除「找人」（`FindBySliceId`）、搭子区块、提醒区块与账号与安全区块。
+- **我的主页编辑资料**：`/u/:sliceId` 本人视角「编辑资料」就地打开 `ProfileEditSheet`（不再跳 `/me`），保存后主页即时刷新。
+- **我发起的**：「进行中」只列未到期且 `active` 的信号；到期 / 主动结束 / 被隐藏的自动归入「历史信号」（用 `useNow` 计时，到点无需刷新即移过去）；两个分段各有空态；分段选择记在 `sessionStorage`（`gs.meSignalsTab`）。
+- **组局足迹**：`/me/footprint` 保留；四个数为按钮，分别进 `/me/footprint/month`（本月碰面，UTC+8 自然月）、`/me/footprint/all`（全部碰面）、`/me/footprint/slices`（六个切片各自次数，点某一切片进 `/me/footprint/all?slice=<key>`）、`/me/footprint/buddies`（原「我的」搭子区块整体搬来）。数据取 `getMyFootprint`（`recent` 上限 `FOOTPRINT_RECENT_MAX = 50`，超出时页尾注明「只显示最近 50 次」）；不新增数据接口。
+- **设置 `/me/settings`**（分组）：
+  1. 账号与安全：引力号（只读）、手机号 / 邮箱（绑定 / 换绑 / 解绑，沿用 §32）、登录密码（未设置 / 已设置 · 更新时间 → 设置或修改抽屉：选一个已绑定方式发 `set_password` 验证码 → 新密码 + 确认）、管理员靓号（仅 local）；游客显示升级 / 登录。
+  2. 隐私与安全 → `/me/privacy`（原页面不变）。
+  3. 提醒：系统横幅开关（原 `SystemNotifySection` 搬来）。
+  4. 外观：跟随系统 / 浅色 / 深色（三段），立即生效；键 `gs.settings.theme`（`'system' | 'light' | 'dark'`），写 `<html data-theme>`（`system` 时移除属性）并同步 `meta[name=theme-color]`；`index.html` 内联脚本首帧前应用，避免刷新闪色。
+  5. 减弱动效：跟随系统 / 始终减弱；键 `gs.settings.motion`（`'system' | 'reduce'`），写 `<html data-motion="reduce">`，CSS 与 `motion` 库（`MotionConfig reducedMotion`）及代码里所有 `prefers-reduced-motion` 判断统一走一个前端 helper。
+  6. 本机数据：「清除搜索历史与最近地点」（确认后清当前账号 `gs.searchHistory.<id>` 与 `gs.recentPlaces`）；显示草稿箱篇数并可进入 `/me/drafts`。
+  7. 关于与社区公约：`/me/settings/about`，显示版本号与产品边界（不做颜值打分 / 左滑右滑 / 按性别年龄筛人、陌生人只能发一条消息请求、绝不暴露精确位置、图片视频去位置信息、演示数据只在本机）。
+  8. 退出登录（正式账号）、注销账号（正式账号，沿用 §32 `DeleteAccountSheet`）。
+- **登录抽屉**（`AuthDrawer` 的 `login` 模式，欢迎页与游客登录两种上下文都有）：增加「引力号密码登录」切换。第 1 步：引力号（`autocomplete="username"`）+ 密码（`autocomplete="current-password"`，可切换显示）→ `startPasswordLogin`；第 2 步：列出脱敏绑定供选择 → `sendAuthCode({ purpose: 'password_login', loginTicket, identityId, provider })` → 输验证码 → `completePasswordLogin`，成功后与验证码登录走同一条 `switchAccountSession`（游客合并口径相同）。错误统一就地展示；票据过期回到第 1 步并保留引力号、清空密码。密码登录只能登录已有正式账号，不需要再勾选 18 岁确认。
+- **本机键**：新增 `gs.settings.theme`、`gs.settings.motion`（设备级，不随账号）、`gs.meSignalsTab`（sessionStorage）；均不含坐标与凭证。
+
+### 39.4 实现登记（backend 交付后负责人确认，2026-11-26）
+
+- `src/lib/password.ts` 纯 TS PBKDF2（1 万次本机约 4ms，已与 node:crypto 逐一比对）；`DataError` 移至 `src/data/errors.ts`（`store.ts` 原样再导出，避免 lib ↔ store 循环引用）；`authenticateWithCode` 分支①抽成 `loginExistingAccount`，`completePasswordLogin` 复用。
+- 负责人确认口径：① `identityId` 不属于票据账号与票据过期同报「登录验证已过期，请重新输入密码」(`unauthorized`)，绑定类型不符报 `not_found`；② 同一账号再次通过第一步时作废旧票据，只留最新一张；③ 冷静期发 `set_password` 验证码沿用 §32 `conflict` 文案，`setPassword` 本身 `forbidden`；冷静期账号可密码登录并自动恢复；④ 恢复时 `passwordHash` 合法但 `passwordUpdatedAt` 非严格 ISO 则两者都置 `null`；⑤ 日志红线措辞按上条修订。

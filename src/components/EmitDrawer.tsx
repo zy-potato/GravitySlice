@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { Check, ChevronLeft, ChevronRight, Images, MapPin, Minus, Plus } from 'lucide-react'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
+import { useReduceMotion } from '@/components/motionPreference'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
 import { TTL_MINUTES, type PlaceHit, type SliceKey, type TtlMinutes } from '@/data'
@@ -147,7 +148,7 @@ export function EmitDrawer({
   searchMore,
 }: EmitDrawerProps) {
   const returnFocus = useReturnFocus(open)
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const ids = {
     note: useId(),
     noteHint: useId(),

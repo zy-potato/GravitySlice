@@ -24,6 +24,7 @@ import {
   type UserProfileView,
 } from '@/data'
 import { AuthDrawer } from '@/app/me/AuthDrawer'
+import { ProfileEditSheet } from '@/app/me/ProfileEditSheet'
 import { dmPath, dmPeerPath } from '@/app/messages/messagesHelpers'
 import { PostFeed, PostFeedSkeleton } from '@/app/plaza/PostCard'
 import { demoPostCityOf, invalidateFollowingCache, plazaSession } from '@/app/plaza/plazaSession'
@@ -82,6 +83,7 @@ export function UserProfilePage() {
   const [dmBusy, setDmBusy] = useState(false)
   const [authOpen, setAuthOpen] = useState(false)
   const [safetyOpen, setSafetyOpen] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const canonicalSkipRef = useRef<{
     toHandle: string
@@ -496,8 +498,10 @@ export function UserProfilePage() {
                   <Button
                     type="button"
                     variant="secondary"
+                    data-testid="profile-edit-btn"
+                    aria-haspopup="dialog"
                     className="flex-1 scroll-mt-16"
-                    onClick={() => navigate('/me')}
+                    onClick={() => setEditOpen(true)}
                   >
                     编辑资料
                   </Button>
@@ -650,6 +654,19 @@ export function UserProfilePage() {
             }
           }
           setState({ status: 'missing' })
+        }}
+      />
+
+      {/* 本人「编辑资料」就地打开（DATA §39.3）：保存后同步外壳账号并重取主页，名片即时换新 */}
+      <ProfileEditSheet
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        visitorId={visitorId}
+        me={me}
+        account={account}
+        onSaved={(updated) => {
+          applyAccount(updated)
+          setReloadTick((tick) => tick + 1)
         }}
       />
 

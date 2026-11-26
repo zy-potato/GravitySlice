@@ -1,5 +1,6 @@
 import { useRef, type KeyboardEvent } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
+import { useReduceMotion } from '@/components/motionPreference'
 import { clsx as cx } from 'clsx'
 import { SliceIcon } from '@/components/SliceIcon'
 import { SLICES, sliceTabId, type SliceKey } from '@/components/slices'
@@ -13,7 +14,7 @@ export interface SliceBarProps {
 }
 
 export function SliceBar({ value, onChange, panelId, className }: SliceBarProps) {
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const tabRefs = useRef(new Map<SliceKey, HTMLButtonElement>())
   const spring = reduceMotion
     ? { duration: 0 }

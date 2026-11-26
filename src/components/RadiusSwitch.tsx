@@ -1,5 +1,6 @@
 import { useRef, type KeyboardEvent } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
+import { useReduceMotion } from '@/components/motionPreference'
 import { clsx as cx } from 'clsx'
 import { RADIUS_OPTIONS, type RadiusMeters } from '@/data'
 import { formatRadiusOption } from '@/components/format'
@@ -15,7 +16,7 @@ export interface RadiusSwitchProps {
  * 胶囊相对容器用 x 平移定位（四段等宽），只在 value 变化时滑动；页面上方内容增减导致的位移随容器走，不单独动画。
  */
 export function RadiusSwitch({ value, onChange, className }: RadiusSwitchProps) {
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const refs = useRef(new Map<RadiusMeters, HTMLButtonElement>())
   const spring = reduceMotion
     ? { duration: 0 }

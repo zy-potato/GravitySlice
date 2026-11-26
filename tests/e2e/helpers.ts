@@ -38,7 +38,12 @@ export const ALLOWED_KEYS = [
   'gs.postViews.',
   'gs.systemNotify.',
   'gs.dm',
+  // V1.1-6b 设备级设置（§39.3）：gs.settings.theme（light|dark）、gs.settings.motion（reduce），不含坐标与凭证
+  'gs.settings.',
 ] as const
+
+/** V1.1-6b：sessionStorage 唯一允许的键（「我发起的」分段记忆，值只能是 live | history） */
+export const ALLOWED_SESSION_KEYS = ['gs.meSignalsTab'] as const
 
 /** 每个用例自动收集 console error / pageerror，结束时断言为空 */
 export const test = base.extend<{ consoleErrors: string[] }>({
@@ -160,19 +165,48 @@ export async function rowTexts(page: Page): Promise<{ message: string; landmark:
 
 /**
  * 隐私检查（§9.2 / §9.5）：
- * 1) localStorage 只有 §9.5 的键；sessionStorage 为空；无 cookie；
+ * 1) localStorage 只有 §9.5 的键；sessionStorage 只有 gs.meSignalsTab；无 cookie；
  * 2) gs.origin 是已知 placeId，或带 snapped:true 的 200m 网格不动点；
  * 3) DOM（含属性）与 URL 不出现精确坐标数字串，也不出现网格坐标；
  * 4) 可见文本里没有「像经纬度」的高精度数字。
  */
-export async function assertPrivacy(page: Page, precise: { latitude: number; longitude: number } = PRECISE) {
+export async function assertPrivacy(
+  page: Page,
+  precise: { latitude: number; longitude: number } = PRECISE,
+  /** 本用例输入过的明文口令（登录密码等）：不得出现在任何存储、DOM 或 URL 里 */
+  secrets: readonly string[] = [],
+) {
   const ls = await readLocalStorage(page)
   for (const key of Object.keys(ls)) {
     const allowed = ALLOWED_KEYS.some((k) => key === k || (k.endsWith('.') && key.startsWith(k)))
     expect(allowed, `多余的 localStorage 键 ${key}`).toBe(true)
   }
-  expect(await page.evaluate(() => sessionStorage.length)).toBe(0)
+  const session = await page.evaluate(() => {
+    const out: Record<string, string> = {}
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const key = sessionStorage.key(i)
+      if (key !== null) out[key] = sessionStorage.getItem(key) ?? ''
+    }
+    return out
+  })
+  for (const [key, value] of Object.entries(session)) {
+    expect((ALLOWED_SESSION_KEYS as readonly string[]).includes(key), `多余的 sessionStorage 键 ${key}`).toBe(true)
+    if (key === 'gs.meSignalsTab') expect(['live', 'history'], `${key} 值非法`).toContain(value)
+  }
   expect(await page.context().cookies()).toEqual([])
+
+  // V1.1-6b 设备级设置：值只允许枚举，不含坐标与凭证
+  for (const [key, raw] of Object.entries(ls)) {
+    if (!key.startsWith('gs.settings.')) continue
+    if (key === 'gs.settings.theme') expect(['light', 'dark'], `${key} 值非法`).toContain(raw)
+    else if (key === 'gs.settings.motion') expect(raw, `${key} 值非法`).toBe('reduce')
+    else expect.soft(false, `未登记的设置键 ${key}`).toBe(true)
+  }
+  for (const secret of secrets) {
+    for (const [key, raw] of Object.entries({ ...ls, ...session })) {
+      expect(raw, `${key} 含明文口令`).not.toContain(secret)
+    }
+  }
 
   const forbidden = [String(precise.latitude), String(precise.longitude)]
   const originRaw = ls['gs.origin']
@@ -325,6 +359,10 @@ export async function assertPrivacy(page: Page, precise: { latitude: number; lon
 
   const html = await page.content()
   const url = page.url()
+  for (const secret of secrets) {
+    expect(html, 'DOM 出现明文口令').not.toContain(secret)
+    expect(url, 'URL 出现明文口令').not.toContain(secret)
+  }
   for (const needle of forbidden) {
     expect(html, `DOM 出现坐标 ${needle}`).not.toContain(needle)
     expect(url, `URL 出现坐标 ${needle}`).not.toContain(needle)

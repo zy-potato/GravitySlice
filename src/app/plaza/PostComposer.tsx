@@ -77,6 +77,7 @@ import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
 import { SwitchRow } from '@/components/SwitchRow'
 import { useReturnFocus } from '@/components/useReturnFocus'
+import { scrollBehavior } from '@/components/motionPreference'
 
 /**
  * 草稿里的一张图。ready 后有两份本地地址：url 是工作副本（裁剪框与发布用），
@@ -165,7 +166,7 @@ function reasonOf(error: unknown, fallback: string): string {
 const press = 'transition-transform duration-press ease-soft active:scale-[0.97]'
 
 function smoothScroll(): ScrollBehavior {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+  return scrollBehavior()
 }
 
 /**

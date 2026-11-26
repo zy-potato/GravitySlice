@@ -80,7 +80,7 @@ test('同城列表：档位由近到远，每个切片都出现 5–10km 与 10k
   await radio(page, '同城').click()
   for (const tab of ['下楼放风', '咖啡', '饭搭子', '篮球', '羽毛球', '开黑']) {
     await page.getByRole('tab', { name: tab }).click()
-    await expect(page.getByText(/^同城 · 上海 · \d+ 条$/)).toBeVisible()
+    await expect(page.getByTestId('nearby-count').filter({ hasText: /^同城 · 上海 · \d+ 条$/ })).toBeVisible()
     const bands = await bandsOf(page)
     expect(bands.length, tab).toBeGreaterThan(5)
     expect(bands.every((b) => b >= 0), `${tab} 档位可识别`).toBe(true)
@@ -108,7 +108,7 @@ test('3 步切到内置地点：打开抽屉 → 广州 → 天河体育中心�
   await expect(page.getByText('广州 · 天河体育中心').locator('visible=true').first()).toBeVisible()
   // 同城标签跟着原点所在城市走
   await radio(page, '同城').click()
-  await expect(page.getByText(/^同城 · 广州 · \d+ 条$/)).toBeVisible()
+  await expect(page.getByTestId('nearby-count').filter({ hasText: /^同城 · 广州 · \d+ 条$/ })).toBeVisible()
 
   // 再打开：选中项 aria-current，城市默认展开广州
   await openPicker(page)

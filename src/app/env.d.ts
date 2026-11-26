@@ -8,3 +8,7 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv
 }
+
+/** 由 vite.config.ts 的 define 注入：「设置 → 关于」显示的版本号与构建号 */
+declare const __APP_VERSION__: string
+declare const __APP_BUILD__: string

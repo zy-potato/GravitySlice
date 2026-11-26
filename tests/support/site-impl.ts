@@ -281,6 +281,8 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     nicknameQuota: { limit: NICKNAME_CHANGE_LIMIT, remaining: NICKNAME_CHANGE_LIMIT, nextAvailableAt: null },
     deletionRequestedAt: null,
     deletionScheduledAt: null,
+    hasPassword: false,
+    passwordUpdatedAt: null,
   })
 
   const api: DataApi = {
@@ -460,6 +462,9 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     async verifyOldIdentityForRebind() { return rejectSiteAccountWrite() },
     async rebindIdentity() { return rejectSiteAccountWrite() },
     async unbindIdentity() { return rejectSiteAccountWrite() },
+    async setPassword() { return rejectSiteAccountWrite() },
+    async startPasswordLogin() { return rejectSiteAccountWrite() },
+    async completePasswordLogin() { return rejectSiteAccountWrite() },
     async updateProfile(visitorId, input) {
       if (typeof input !== 'object' || input === null) {
         throw new DataError('请求内容无效', 'invalid_input')

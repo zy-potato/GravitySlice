@@ -1,15 +1,17 @@
 import { useEffect, useRef } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { CloudOff, MapPinCheck } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import {
   ACHIEVEMENT_KEYS,
+  FOOTPRINT_RECENT_MAX,
   SLICES,
   type AchievementKey,
   type AchievementView,
+  type FootprintItem,
   type FootprintView,
 } from '@/data'
-import { ACHIEVEMENT_META } from '@/app/me/achievements'
+import { ACHIEVEMENT_META, FOOTPRINT_STAT_PATH } from '@/app/me/achievements'
 import { useFootprint } from '@/app/me/useFootprint'
 import { useShell } from '@/app/shell/ShellContext'
 import { BackHeader } from '@/components/BackHeader'
@@ -22,6 +24,7 @@ import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
 import { useMoment } from '@/components/useMoment'
 import { useNow } from '@/components/useNow'
+import { scrollBehavior } from '@/components/motionPreference'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
 function isAchievementKey(value: string | null): value is AchievementKey {
@@ -36,7 +39,8 @@ function isAchievementKey(value: string | null): value is AchievementKey {
 export function FootprintPage() {
   const { openCompose } = useShell()
   const navigate = useNavigate()
-  const fromMe = (useLocation().state as { fromMe?: boolean } | null)?.fromMe === true
+  const routeState = useLocation().state as { fromMe?: boolean; fromApp?: boolean } | null
+  const fromMe = routeState?.fromMe === true || routeState?.fromApp === true
   const highlightParam = useSearchParams()[0].get('highlight')
   const highlight = isAchievementKey(highlightParam) ? highlightParam : null
   const { state, reload } = useFootprint()
@@ -88,25 +92,36 @@ export function FootprintPage() {
   )
 }
 
-/** 四个数：本月 / 累计 / 切片 / 搭子。数字 22 半粗等宽，标签 13 次级色；手机一行四格 */
+/**
+ * 四个数：本月 / 累计 / 切片 / 搭子。数字 22 半粗等宽，标签 13 次级色；手机一行四格。
+ * 每格是一条链接，进对应钻取页（DATA §39.3）；数值 testid 不变，链接另带 `-link` 后缀。
+ */
 export function FootprintStats({ view, className }: { view: FootprintView; className?: string }) {
-  const cells: { label: string; value: string; testId: string }[] = [
-    { label: '本月组局', value: String(view.monthMeets), testId: 'footprint-month' },
-    { label: '累计组局', value: String(view.totalMeets), testId: 'footprint-total' },
-    { label: '切片', value: `${view.slices.length}/${SLICES.length}`, testId: 'footprint-slices' },
-    { label: '搭子', value: String(view.buddyCount), testId: 'footprint-buddies' },
-  ]
+  const cells = [
+    { key: 'month', label: '本月组局', value: String(view.monthMeets), unit: '次', testId: 'footprint-month' },
+    { key: 'total', label: '累计组局', value: String(view.totalMeets), unit: '次', testId: 'footprint-total' },
+    { key: 'slices', label: '切片', value: `${view.slices.length}/${SLICES.length}`, unit: '', testId: 'footprint-slices' },
+    { key: 'buddies', label: '搭子', value: String(view.buddyCount), unit: '位', testId: 'footprint-buddies' },
+  ] as const
   return (
-    <dl className={cx('grid grid-cols-4 divide-x divide-line rounded-card bg-surface', className)} data-testid="footprint-stats">
+    <ul className={cx('grid grid-cols-4 divide-x divide-line overflow-hidden rounded-card bg-surface', className)} data-testid="footprint-stats">
       {cells.map((cell) => (
-        <div key={cell.label} className="flex min-w-0 flex-col items-center justify-center gap-0.5 px-1 py-3">
-          <dt className="order-2 text-xs whitespace-nowrap text-text-secondary">{cell.label}</dt>
-          <dd className="order-1 text-lg font-semibold text-text tnum" data-testid={cell.testId}>
-            {cell.value}
-          </dd>
-        </div>
+        <li key={cell.key} className="min-w-0">
+          <Link
+            to={FOOTPRINT_STAT_PATH[cell.key]}
+            state={{ fromApp: true }}
+            data-testid={`${cell.testId}-link`}
+            aria-label={`${cell.label} ${cell.value}${cell.unit}，查看明细`}
+            className="focus-ring-inset flex h-full min-h-16 min-w-0 flex-col items-center justify-center gap-0.5 px-1 py-3 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
+          >
+            <span className="text-lg font-semibold text-text tnum" data-testid={cell.testId}>
+              {cell.value}
+            </span>
+            <span className="text-xs whitespace-nowrap text-text-secondary">{cell.label}</span>
+          </Link>
+        </li>
       ))}
-    </dl>
+    </ul>
   )
 }
 
@@ -198,8 +213,7 @@ function AchievementCell({ item, highlight, now }: { item: AchievementView; high
   useEffect(() => {
     if (!highlight) return
     const frame = requestAnimationFrame(() => {
-      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      ref.current?.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
+      ref.current?.scrollIntoView({ block: 'center', behavior: scrollBehavior() })
     })
     return () => cancelAnimationFrame(frame)
   }, [highlight])
@@ -260,33 +274,52 @@ function RecentMeets({ view, now, onCompose }: { view: FootprintView; now: numbe
           />
         </div>
       ) : (
-        <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface" data-testid="meet-records">
-          {view.recent.map((item) => (
-            <li key={item.id} className="flex min-h-11 items-center gap-3 px-4 py-3" data-testid="meet-record" data-demo={item.isDemo || undefined}>
-              {item.peer ? (
-                <VisitorAvatar seed={item.peer.avatarSeed} avatarUrl={item.peer.avatarUrl} size={32} />
-              ) : (
-                <span aria-hidden className="size-8 shrink-0 rounded-full bg-subtle" />
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-2">
-                  <p className={cx('min-w-0 truncate text-sm', item.peer ? 'font-medium' : 'text-text-secondary')}>
-                    {item.peer ? item.peer.name : '已不可见的用户'}
-                  </p>
-                  {item.isBuddy ? <BuddyBadge /> : null}
-                  {item.isDemo ? <DemoBadge /> : null}
-                </div>
-                <p className="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary">
-                  <SliceIcon slice={item.slice} size={16} />
-                  <span className="shrink-0">{sliceMeta(item.slice).name}</span>
-                </p>
-              </div>
-              <span className="shrink-0 text-xs text-text-secondary tnum">{formatMeetDay(item.metAt, now)}</span>
-            </li>
-          ))}
-        </ul>
+        <>
+          <MeetRows items={view.recent} now={now} />
+          {view.totalMeets > view.recent.length ? <RecentCapNote /> : null}
+        </>
       )}
     </section>
+  )
+}
+
+/** 碰面行列表：32 头像 + 名字 +「搭子」「演示」+ 切片图标与名 + 哪天；不显示地标。足迹页与钻取页共用 */
+export function MeetRows({ items, now }: { items: readonly FootprintItem[]; now: number }) {
+  return (
+    <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface" data-testid="meet-records">
+      {items.map((item) => (
+        <li key={item.id} className="flex min-h-11 items-center gap-3 px-4 py-3" data-testid="meet-record" data-demo={item.isDemo || undefined}>
+          {item.peer ? (
+            <VisitorAvatar seed={item.peer.avatarSeed} avatarUrl={item.peer.avatarUrl} size={32} />
+          ) : (
+            <span aria-hidden className="size-8 shrink-0 rounded-full bg-subtle" />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <p className={cx('min-w-0 truncate text-sm', item.peer ? 'font-medium' : 'text-text-secondary')}>
+                {item.peer ? item.peer.name : '已不可见的用户'}
+              </p>
+              {item.isBuddy ? <BuddyBadge /> : null}
+              {item.isDemo ? <DemoBadge /> : null}
+            </div>
+            <p className="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary">
+              <SliceIcon slice={item.slice} size={16} />
+              <span className="shrink-0">{sliceMeta(item.slice).name}</span>
+            </p>
+          </div>
+          <span className="shrink-0 text-xs text-text-secondary tnum">{formatMeetDay(item.metAt, now)}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** 足迹只带回最近 FOOTPRINT_RECENT_MAX 次（DATA §38.1）：超出时在列表下方注明 */
+export function RecentCapNote() {
+  return (
+    <p className="mt-2 px-4 text-xs text-text-secondary tnum" data-testid="footprint-recent-cap">
+      只显示最近 {FOOTPRINT_RECENT_MAX} 次
+    </p>
   )
 }
 

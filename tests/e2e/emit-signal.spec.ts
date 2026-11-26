@@ -10,6 +10,17 @@ import { assertPrivacy, enter, expect, pickPlace, shot, test, wide } from './hel
 const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
 const drawer = (page: Page) => page.getByRole('dialog')
 const pinned = (page: Page) => page.getByRole('region', { name: /^我发起的「.+」信号$/ })
+const liveTab = (page: Page) => page.getByTestId('me-signals-tab-live')
+
+/** V1.1-6b：编辑资料搬到主页。从「我的」点名片卡下的「我的主页」进 /u/…，再点「编辑资料」 */
+async function openEditSheetFromMe(page: Page): Promise<Locator> {
+  await page.getByTestId('me-open-profile').click()
+  await expect(page.getByTestId('user-profile')).toBeVisible()
+  await page.getByTestId('profile-edit-btn').click()
+  const sheet = page.getByTestId('profile-edit-sheet')
+  await expect(sheet).toBeVisible()
+  return sheet
+}
 
 async function openEmit(page: Page): Promise<Locator> {
   await page.getByRole('button', { name: '发起', exact: true }).click()
@@ -250,14 +261,15 @@ test.describe('我的页', () => {
 
   test('空状态：没有发起过信号', async ({ page }) => {
     await expect(page.getByText('还没有发起过信号')).toBeVisible()
-    await expect(page.getByText('进行中 0 / 3', { exact: true })).toBeVisible()
+    await expect(liveTab(page)).toHaveText('进行中 0')
+    await expect(page.getByTestId('me-signals-tab-history')).toHaveText('历史信号 0')
+    await expect(page.getByTestId('me-signals-live-empty')).toBeVisible()
   })
 
-  test('改代号：敏感词、空、超长内联报错并保留输入框；改名成功后身份卡与存储更新', async ({ page }, testInfo) => {
+  test('改代号：敏感词、空、超长内联报错并保留输入框；改名成功后主页与身份卡更新', async ({ page }, testInfo) => {
     const card = page.getByRole('region', { name: '我的代号' })
-    await card.getByTestId('me-edit-profile').click()
-    const sheet = page.getByTestId('profile-edit-sheet')
-    await expect(sheet).toBeVisible()
+    await expect(card.getByTestId('me-edit-profile')).toHaveCount(0)
+    const sheet = await openEditSheetFromMe(page)
     const input = sheet.getByTestId('profile-name-input')
     const save = sheet.getByTestId('profile-save-button')
 
@@ -278,12 +290,16 @@ test.describe('我的页', () => {
     await input.fill('夜跑的阿鲸')
     await save.click()
     await expect(sheet).toHaveCount(0)
-    await expect(card.getByTestId('me-nickname')).toHaveText('夜跑的阿鲸')
+    await expect(page.getByTestId('profile-name')).toHaveText('夜跑的阿鲸')
     await expect(page.locator('[data-sonner-toast]').filter({ hasText: '资料已保存' })).toBeVisible()
     const profile = await page.evaluate(() => JSON.parse(localStorage.getItem('gs.profile') ?? '{}') as Record<string, unknown>)
     expect(Object.keys(profile).sort()).toEqual(['ageConfirmedAt', 'avatarSeed', 'name'])
     expect(profile.name).toBe('夜跑的阿鲸')
     await shot(page, testInfo, 'me-renamed')
+
+    // 回「我的」：身份卡同步
+    await nav(page).getByRole('link', { name: '我的', exact: true }).click()
+    await expect(card.getByTestId('me-nickname')).toHaveText('夜跑的阿鲸')
 
     // 刷新后代号仍在（只断言代号；local 模式内存 store 刷新即清空，本人信号不保留）
     await page.reload()
@@ -293,27 +309,26 @@ test.describe('我的页', () => {
   test('改代号：取消 / Esc 不改名', async ({ page }) => {
     const card = page.getByRole('region', { name: '我的代号' })
     const before = (await card.getByTestId('me-nickname').innerText()).trim()
-    await card.getByTestId('me-edit-profile').click()
-    const sheet = page.getByTestId('profile-edit-sheet')
-    await expect(sheet).toBeVisible()
+    const sheet = await openEditSheetFromMe(page)
+    const profileName = page.getByTestId('profile-name')
     await sheet.getByTestId('profile-name-input').fill('不会生效')
     await sheet.getByRole('button', { name: '取消' }).click()
     await expect(sheet).toHaveCount(0)
-    await expect(card.getByTestId('me-nickname')).toHaveText(before)
+    await expect(profileName).toHaveText(before)
 
-    await card.getByTestId('me-edit-profile').click()
+    await page.getByTestId('profile-edit-btn').click()
     await expect(sheet).toBeVisible()
     await sheet.getByTestId('profile-name-input').fill('也不会生效')
     await page.keyboard.press('Escape')
     await expect(sheet).toHaveCount(0)
-    await expect(card.getByTestId('me-nickname')).toHaveText(before)
+    await expect(profileName).toHaveText(before)
   })
 
   test('「我发起的」列出进行中信号并可结束，隐私无坐标', async ({ page }, testInfo) => {
     await emit(page, '咖啡', { note: '我的页里看', label: '大厅' })
     await emit(page, '开黑', { note: '来一把', label: '宿舍楼下' })
     await nav(page).getByRole('link', { name: '我的', exact: true }).click()
-    await expect(page.getByText('进行中 2 / 3', { exact: true })).toBeVisible()
+    await expect(liveTab(page)).toHaveText('进行中 2')
     const section = page.getByRole('region', { name: '我发起的' })
     await expect(section.getByText('我的页里看')).toBeVisible()
     await expect(section.getByText('来一把')).toBeVisible()
@@ -322,23 +337,27 @@ test.describe('我的页', () => {
 
     await section.getByRole('button', { name: '结束这条「咖啡」信号' }).click()
     await section.getByRole('button', { name: '确定结束' }).click()
-    await expect(page.getByText('进行中 1 / 3', { exact: true })).toBeVisible()
-    // 已结束的转为只读历史：有「已结束」标记，没有结束按钮
-    const past = section.getByText(/^已结束/)
-    await expect(past).toHaveCount(1)
+    await expect(liveTab(page)).toHaveText('进行中 1')
+    await expect(page.getByTestId('me-signals-tab-history')).toHaveText('历史信号 1')
     await expect(section.getByRole('button', { name: '结束这条「咖啡」信号' })).toHaveCount(0)
     await expect(section.getByRole('button', { name: '结束这条「开黑」信号' })).toBeVisible()
+    // 已结束的转为只读历史（「历史信号」分段）：有「已结束」标记，没有结束按钮
+    await page.getByTestId('me-signals-tab-history').click()
+    const past = section.getByText(/^已结束/)
+    await expect(past).toHaveCount(1)
+    await expect(section.getByTestId('me-history-signal')).toHaveCount(1)
+    await expect(section.getByRole('button', { name: /^结束这条/ })).toHaveCount(0)
   })
 
   test('本机刷新持久化（DATA §31）：发信号后刷新，我的页与附近置顶卡片仍保留，隐私合法', async ({ page }) => {
     await emit(page, '咖啡', { note: '刷新后还在', label: '咖啡馆门口' })
     await nav(page).getByRole('link', { name: '我的', exact: true }).click()
-    await expect(page.getByText('进行中 1 / 3', { exact: true })).toBeVisible()
+    await expect(liveTab(page)).toHaveText('进行中 1')
     await expect(page.getByRole('region', { name: '我发起的' }).getByText('刷新后还在')).toBeVisible()
 
     await page.reload()
     await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
-    await expect(page.getByText('进行中 1 / 3', { exact: true })).toBeVisible()
+    await expect(liveTab(page)).toHaveText('进行中 1')
     await expect(page.getByRole('region', { name: '我发起的' }).getByText('刷新后还在')).toBeVisible()
 
     const sessionKeys = await page.evaluate(() =>

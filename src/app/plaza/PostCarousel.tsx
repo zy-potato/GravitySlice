@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useReducedMotion } from 'motion/react'
+import { useReduceMotion } from '@/components/motionPreference'
 import { clsx as cx } from 'clsx'
 import type { PostAspect, PostImage } from '@/data'
 import { MediaBadge } from '@/app/plaza/PostCard'
@@ -23,7 +23,7 @@ export function PostCarousel({
   aspect: PostAspect
   label: string
 }) {
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const scroller = useRef<HTMLDivElement>(null)
   const [index, setIndex] = useState(0)
   const count = images.length

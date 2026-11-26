@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Bell, BellOff } from 'lucide-react'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
+import { useReduceMotion } from '@/components/motionPreference'
 import { clsx as cx } from 'clsx'
 import { data, type DmBox, type NotificationFilter, type NotificationSettings } from '@/data'
 import { DmListPanel } from '@/app/messages/DmListPanel'
@@ -169,7 +170,7 @@ export function MessagesPage() {
  */
 function SegmentTabs({ value, onChange }: { value: MessagesTab | null; onChange: (tab: MessagesTab) => void }) {
   const { notificationUnread, dmUnread } = useShell()
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const refs = useRef(new Map<MessagesTab, HTMLButtonElement>())
   const index = value === null ? -1 : TABS.findIndex((tab) => tab.value === value)
 

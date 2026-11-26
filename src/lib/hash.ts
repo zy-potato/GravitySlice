@@ -14,7 +14,8 @@ const K = new Uint32Array([
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ])
 
-function utf8Bytes(input: string): Uint8Array {
+/** 字符串 → UTF-8 字节（孤立代理项按 U+FFFD） */
+export function utf8Bytes(input: string): Uint8Array {
   const out: number[] = []
   for (let i = 0; i < input.length; i += 1) {
     let cp = input.charCodeAt(i)
@@ -52,9 +53,65 @@ function rotr(x: number, n: number): number {
   return (x >>> n) | (x << (32 - n))
 }
 
-/** 计算字符串 UTF-8 字节序列的 SHA-256，返回 64 位小写十六进制字符串 */
-export function sha256Hex(input: string): string {
-  const msg = utf8Bytes(input)
+const H0 = new Uint32Array([
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+])
+
+/**
+ * 一次 SHA-256 压缩：state（8 字）就地更新；w 为 64 字工作数组，调用方先填好前 16 字（大端消息块），
+ * 本函数只写 w[16..63]，不改 w[0..15]。
+ */
+function compress(state: Uint32Array, w: Uint32Array): void {
+  for (let i = 16; i < 64; i += 1) {
+    const w15 = w[i - 15]!
+    const w2 = w[i - 2]!
+    const s0 = rotr(w15, 7) ^ rotr(w15, 18) ^ (w15 >>> 3)
+    const s1 = rotr(w2, 17) ^ rotr(w2, 19) ^ (w2 >>> 10)
+    w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) >>> 0
+  }
+
+  let a = state[0]!
+  let b = state[1]!
+  let c = state[2]!
+  let d = state[3]!
+  let e = state[4]!
+  let f = state[5]!
+  let g = state[6]!
+  let h = state[7]!
+
+  for (let i = 0; i < 64; i += 1) {
+    const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)
+    const ch = (e & f) ^ (~e & g)
+    const temp1 = (h + s1 + ch + K[i]! + w[i]!) >>> 0
+    const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)
+    const maj = (a & b) ^ (a & c) ^ (b & c)
+    const temp2 = (s0 + maj) >>> 0
+
+    h = g
+    g = f
+    f = e
+    e = (d + temp1) >>> 0
+    d = c
+    c = b
+    b = a
+    a = (temp1 + temp2) >>> 0
+  }
+
+  state[0] = (state[0]! + a) >>> 0
+  state[1] = (state[1]! + b) >>> 0
+  state[2] = (state[2]! + c) >>> 0
+  state[3] = (state[3]! + d) >>> 0
+  state[4] = (state[4]! + e) >>> 0
+  state[5] = (state[5]! + f) >>> 0
+  state[6] = (state[6]! + g) >>> 0
+  state[7] = (state[7]! + h) >>> 0
+}
+
+/**
+ * 从已压缩过 prefixLen 字节（64 的倍数）的中间状态继续摘要 msg，按总长 prefixLen + msg.length 补位；
+ * 返回新的 8 字状态（不改 initState）。
+ */
+function digestFrom(initState: Uint32Array, prefixLen: number, msg: Uint8Array): Uint32Array {
   const len = msg.length
   const totalLen = (Math.floor((len + 8) / 64) + 1) * 64
   const padded = new Uint8Array(totalLen)
@@ -62,79 +119,134 @@ export function sha256Hex(input: string): string {
   padded[len] = 0x80
 
   const view = new DataView(padded.buffer)
-  const highBits = Math.floor(len / 0x20000000)
-  const lowBits = (len << 3) >>> 0
-  view.setUint32(totalLen - 8, highBits, false)
-  view.setUint32(totalLen - 4, lowBits, false)
+  const bitLen = (prefixLen + len) * 8
+  view.setUint32(totalLen - 8, Math.floor(bitLen / 0x100000000), false)
+  view.setUint32(totalLen - 4, bitLen >>> 0, false)
 
-  let h0 = 0x6a09e667
-  let h1 = 0xbb67ae85
-  let h2 = 0x3c6ef372
-  let h3 = 0xa54ff53a
-  let h4 = 0x510e527f
-  let h5 = 0x9b05688c
-  let h6 = 0x1f83d9ab
-  let h7 = 0x5be0cd19
-
+  const state = new Uint32Array(initState)
   const w = new Uint32Array(64)
-
   for (let offset = 0; offset < totalLen; offset += 64) {
     for (let i = 0; i < 16; i += 1) {
       w[i] = view.getUint32(offset + i * 4, false)
     }
-    for (let i = 16; i < 64; i += 1) {
-      const w15 = w[i - 15]!
-      const w2 = w[i - 2]!
-      const s0 = rotr(w15, 7) ^ rotr(w15, 18) ^ (w15 >>> 3)
-      const s1 = rotr(w2, 17) ^ rotr(w2, 19) ^ (w2 >>> 10)
-      w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) >>> 0
-    }
-
-    let a = h0
-    let b = h1
-    let c = h2
-    let d = h3
-    let e = h4
-    let f = h5
-    let g = h6
-    let h = h7
-
-    for (let i = 0; i < 64; i += 1) {
-      const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)
-      const ch = (e & f) ^ (~e & g)
-      const temp1 = (h + s1 + ch + K[i]! + w[i]!) >>> 0
-      const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)
-      const maj = (a & b) ^ (a & c) ^ (b & c)
-      const temp2 = (s0 + maj) >>> 0
-
-      h = g
-      g = f
-      f = e
-      e = (d + temp1) >>> 0
-      d = c
-      c = b
-      b = a
-      a = (temp1 + temp2) >>> 0
-    }
-
-    h0 = (h0 + a) >>> 0
-    h1 = (h1 + b) >>> 0
-    h2 = (h2 + c) >>> 0
-    h3 = (h3 + d) >>> 0
-    h4 = (h4 + e) >>> 0
-    h5 = (h5 + f) >>> 0
-    h6 = (h6 + g) >>> 0
-    h7 = (h7 + h) >>> 0
+    compress(state, w)
   }
+  return state
+}
 
-  return (
-    h0.toString(16).padStart(8, '0') +
-    h1.toString(16).padStart(8, '0') +
-    h2.toString(16).padStart(8, '0') +
-    h3.toString(16).padStart(8, '0') +
-    h4.toString(16).padStart(8, '0') +
-    h5.toString(16).padStart(8, '0') +
-    h6.toString(16).padStart(8, '0') +
-    h7.toString(16).padStart(8, '0')
-  )
+function stateToBytes(state: Uint32Array): Uint8Array {
+  const out = new Uint8Array(32)
+  for (let i = 0; i < 8; i += 1) {
+    const v = state[i]!
+    out[i * 4] = v >>> 24
+    out[i * 4 + 1] = (v >>> 16) & 0xff
+    out[i * 4 + 2] = (v >>> 8) & 0xff
+    out[i * 4 + 3] = v & 0xff
+  }
+  return out
+}
+
+/** 计算字符串 UTF-8 字节序列的 SHA-256，返回 64 位小写十六进制字符串 */
+export function sha256Hex(input: string): string {
+  const state = digestFrom(H0, 0, utf8Bytes(input))
+  let out = ''
+  for (let i = 0; i < 8; i += 1) out += state[i]!.toString(16).padStart(8, '0')
+  return out
+}
+
+/** 字节级 SHA-256，返回 32 字节摘要 */
+export function sha256Bytes(msg: Uint8Array): Uint8Array {
+  return stateToBytes(digestFrom(H0, 0, msg))
+}
+
+/** 字节转小写十六进制 */
+export function bytesToHex(bytes: Uint8Array): string {
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 1) out += bytes[i]!.toString(16).padStart(2, '0')
+  return out
+}
+
+/** HMAC 预计算：密钥规整后分别压缩 ipad / opad 首块，得到内外两个中间状态（RFC 2104） */
+function hmacStates(key: Uint8Array): { inner: Uint32Array; outer: Uint32Array } {
+  const block = new Uint8Array(64)
+  block.set(key.length > 64 ? sha256Bytes(key) : key)
+  const w = new Uint32Array(64)
+  const inner = new Uint32Array(H0)
+  const outer = new Uint32Array(H0)
+  for (let i = 0; i < 16; i += 1) {
+    const word = ((block[i * 4]! << 24) | (block[i * 4 + 1]! << 16) | (block[i * 4 + 2]! << 8) | block[i * 4 + 3]!) >>> 0
+    w[i] = (word ^ 0x36363636) >>> 0
+  }
+  compress(inner, w)
+  for (let i = 0; i < 16; i += 1) {
+    const word = ((block[i * 4]! << 24) | (block[i * 4 + 1]! << 16) | (block[i * 4 + 2]! << 8) | block[i * 4 + 3]!) >>> 0
+    w[i] = (word ^ 0x5c5c5c5c) >>> 0
+  }
+  compress(outer, w)
+  block.fill(0)
+  return { inner, outer }
+}
+
+/** 字节级 HMAC-SHA256（RFC 2104），返回 32 字节 */
+export function hmacSha256(key: Uint8Array, msg: Uint8Array): Uint8Array {
+  const { inner, outer } = hmacStates(key)
+  const innerDigest = stateToBytes(digestFrom(inner, 64, msg))
+  return stateToBytes(digestFrom(outer, 64, innerDigest))
+}
+
+/**
+ * PBKDF2-HMAC-SHA256（RFC 8018）。
+ * 热循环只在 32 位字数组上做两次压缩（内外各一块，HMAC 首块状态预计算），不分配、不转十六进制。
+ */
+export function pbkdf2HmacSha256(
+  password: Uint8Array,
+  salt: Uint8Array,
+  iterations: number,
+  dkLen: number,
+): Uint8Array {
+  if (!Number.isInteger(iterations) || iterations < 1) throw new RangeError('PBKDF2 iterations must be >= 1')
+  if (!Number.isInteger(dkLen) || dkLen < 1) throw new RangeError('PBKDF2 dkLen must be >= 1')
+  const { inner, outer } = hmacStates(password)
+  const blocks = Math.ceil(dkLen / 32)
+  const out = new Uint8Array(blocks * 32)
+
+  const w = new Uint32Array(64)
+  const st = new Uint32Array(8)
+  const u = new Uint32Array(8)
+  const t = new Uint32Array(8)
+  const saltBlock = new Uint8Array(salt.length + 4)
+  saltBlock.set(salt)
+
+  for (let block = 1; block <= blocks; block += 1) {
+    // U1 = HMAC(P, S || INT(block))
+    const n = salt.length
+    saltBlock[n] = block >>> 24
+    saltBlock[n + 1] = (block >>> 16) & 0xff
+    saltBlock[n + 2] = (block >>> 8) & 0xff
+    saltBlock[n + 3] = block & 0xff
+    const innerFirst = stateToBytes(digestFrom(inner, 64, saltBlock))
+    u.set(digestFrom(outer, 64, innerFirst))
+    t.set(u)
+
+    // U_j = HMAC(P, U_{j-1})：消息恒为 32 字节，内外各正好一块（64 + 32 字节 = 768 位）
+    for (let j = 1; j < iterations; j += 1) {
+      st.set(inner)
+      w.set(u, 0)
+      w[8] = 0x80000000
+      w.fill(0, 9, 15)
+      w[15] = 768
+      compress(st, w)
+
+      u.set(outer)
+      w.set(st, 0)
+      w[8] = 0x80000000
+      w.fill(0, 9, 15)
+      w[15] = 768
+      compress(u, w)
+
+      for (let k = 0; k < 8; k += 1) t[k] = (t[k]! ^ u[k]!) >>> 0
+    }
+    out.set(stateToBytes(t), (block - 1) * 32)
+  }
+  return out.slice(0, dkLen)
 }

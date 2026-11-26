@@ -1,20 +1,15 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertCircle, ChevronRight, CloudOff, Copy, FilePen, Heart, Radar, Star, type LucideIcon } from 'lucide-react'
+import { ChevronRight, CloudOff, Copy, FilePen, Heart, History, Radar, Settings, Star, type LucideIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
-import { DataError, MAX_ACTIVE_SIGNALS, data, type AccountView, type PostMarkKind, type SignalView, type SocialCounts } from '@/data'
-import { AccountSecuritySection } from '@/app/me/AccountSecuritySection'
-import { AdminSliceIdSheet } from '@/app/me/AdminSliceIdSheet'
+import { data, type AccountView, type PostMarkKind, type SignalView, type SocialCounts } from '@/data'
 import { AuthDrawer, type AuthDrawerTarget } from '@/app/me/AuthDrawer'
-import { BuddySections } from '@/app/me/BuddySections'
-import { DeleteAccountSheet } from '@/app/me/DeleteAccountSheet'
-import { FindBySliceId } from '@/app/me/FindBySliceId'
+import { DeletionCoolingBanner } from '@/app/me/DeletionCoolingBanner'
 import { FootprintSummary } from '@/app/me/FootprintSummary'
-import { SystemNotifySection } from '@/app/me/SystemNotifySection'
-import { useDraftCount } from '@/app/plaza/drafts'
 import type { MarkedRouteState } from '@/app/me/MarkedPostsPage'
-import { ProfileEditSheet } from '@/app/me/ProfileEditSheet'
+import { setPendingReservedSliceId, usePendingReservedSliceId } from '@/app/me/reservedSliceId'
+import { useDraftCount } from '@/app/plaza/drafts'
 import { demoPostCityOf } from '@/app/plaza/plazaSession'
 import { prepareLocalSocialData } from '@/app/profile/profileHelpers'
 import { copyText, userProfilePath } from '@/app/profile/profilePath'
@@ -27,41 +22,24 @@ import { EmptyState } from '@/components/EmptyState'
 import { formatRecordTime } from '@/components/format'
 import { MySignalCard } from '@/components/MySignalCard'
 import { PageHeader } from '@/components/PageHeader'
+import { Segmented } from '@/components/Segmented'
 import { SignalListSkeleton } from '@/components/SignalListSkeleton'
 import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
-function formatScheduledDeletion(iso: string | null): string {
-  if (!iso) return '7 天后'
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return '7 天后'
-  const month = date.getMonth() + 1
-  const day = date.getDate()
-  const hh = String(date.getHours()).padStart(2, '0')
-  const mm = String(date.getMinutes()).padStart(2, '0')
-  return `${month}月${day}日 ${hh}:${mm}`
-}
+const row =
+  'focus-ring-inset flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left text-sm transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.99]'
 
 /**
- * 我的（`/me`）：注销冷静期横幅（若有）→ 个人名片卡（头像、昵称、不可改引力号、简介、三项社交计数、主页入口、升级引导、编辑资料）
- * → 广场同感/收藏/草稿箱 → 我发起的信号 → 搭子 → 组局足迹（取代原碰面记录）→ 提醒（系统通知横幅）→ 账号与安全。
+ * 我的（`/me`，DATA §39.3）：注销冷静期横幅（若有）→ 名片卡（整卡去我的主页；游客显示升级 / 登录引导）
+ * → 广场（同感 / 收藏 / 草稿箱）→ 我发起的（进行中 / 历史信号）→ 组局足迹（四个数各自可点）→ 设置入口。
+ * 页头右上角齿轮与底部「设置」行同去 `/me/settings`。编辑资料只在「我的主页」里；找人统一在广场搜索。
  */
 export function MePage() {
-  const {
-    visitorId,
-    me,
-    account,
-    location,
-    refreshAccount,
-    applyAccount,
-    switchAccountSession,
-    logoutAccount,
-    refreshMySignals,
-    socialTick,
-    blockTick,
-  } = useShell()
+  const { visitorId, me, account, location, refreshAccount, applyAccount, switchAccountSession, socialTick, blockTick } =
+    useShell()
 
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
   const originPoint = location.origin?.point ?? null
@@ -70,13 +48,9 @@ export function MePage() {
     followerCount: 0,
     mutualCount: 0,
   })
-  const [profileOpen, setProfileOpen] = useState(false)
   const [authTarget, setAuthTarget] = useState<AuthDrawerTarget | null>(null)
   const [authOpen, setAuthOpen] = useState(false)
-  const [adminSliceOpen, setAdminSliceOpen] = useState(false)
-  const [deleteOpen, setDeleteOpen] = useState(false)
-  const [pendingReservedSliceId, setPendingReservedSliceId] = useState<string | null>(null)
-  const deletionBannerRef = useRef<HTMLDivElement>(null)
+  const pendingReservedSliceId = usePendingReservedSliceId()
 
   // 每次进入「我的」页顺手同步一次账号视图（含冷静期到期检查与改名额度刷新）
   useEffect(() => {
@@ -106,15 +80,20 @@ export function MePage() {
 
   return (
     <div>
-      <PageHeader title="我的" />
-      <div className="px-4 pt-4">
+      <PageHeader title="我的">
+        <Link
+          to="/me/settings"
+          state={{ fromApp: true }}
+          aria-label="设置"
+          data-testid="me-settings-gear"
+          className="focus-ring -mr-2 flex size-11 shrink-0 items-center justify-center rounded-card text-text transition-transform duration-press ease-soft active:scale-[0.97]"
+        >
+          <Settings size={22} strokeWidth={1.5} aria-hidden />
+        </Link>
+      </PageHeader>
+      <div className="px-4 pt-4 pb-8">
         {account?.status === 'pending_deletion' ? (
-          <DeletionCoolingBanner
-            bannerRef={deletionBannerRef}
-            account={account}
-            visitorId={visitorId}
-            onCancelled={applyAccount}
-          />
+          <DeletionCoolingBanner account={account} visitorId={visitorId} onCancelled={applyAccount} />
         ) : null}
 
         <IdentityCard
@@ -122,36 +101,25 @@ export function MePage() {
           account={account}
           socialCounts={socialCounts}
           pendingReservedSliceId={pendingReservedSliceId}
-          onEditProfile={() => setProfileOpen(true)}
           onUpgrade={() => openAuth({ mode: 'upgrade' })}
           onLogin={() => openAuth({ mode: 'login', context: 'guest' })}
         />
 
-        <FindBySliceId />
         <PlazaMarksSection />
         <MySignalsSection />
-        <BuddySections />
         <FootprintSummary />
-        <SystemNotifySection />
 
-        <AccountSecuritySection
-          account={account}
-          pendingReservedSliceId={pendingReservedSliceId}
-          onOpenAuth={openAuth}
-          onOpenAdminSliceId={() => setAdminSliceOpen(true)}
-          onLogout={logoutAccount}
-          onOpenDeleteAccount={() => setDeleteOpen(true)}
-        />
+        <ul className="mt-8 overflow-hidden rounded-card bg-surface">
+          <li>
+            <Link to="/me/settings" state={{ fromApp: true }} data-testid="me-settings-entry" className={row}>
+              <Settings size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+              <span className="min-w-0 flex-1">设置</span>
+              <span className="shrink-0 truncate text-xs text-text-secondary">账号、隐私、提醒、外观</span>
+              <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+            </Link>
+          </li>
+        </ul>
       </div>
-
-      <ProfileEditSheet
-        open={profileOpen}
-        onOpenChange={setProfileOpen}
-        visitorId={visitorId}
-        me={me}
-        account={account}
-        onSaved={applyAccount}
-      />
 
       <AuthDrawer
         open={authOpen}
@@ -164,106 +132,19 @@ export function MePage() {
         onAccountUpdated={applyAccount}
         onAuthenticated={switchAccountSession}
       />
-
-      <AdminSliceIdSheet
-        open={adminSliceOpen}
-        onOpenChange={setAdminSliceOpen}
-        visitorId={visitorId}
-        account={account}
-        pendingReservedSliceId={pendingReservedSliceId}
-        onAssigned={applyAccount}
-        onUseForUpgrade={(sliceId) => {
-          setPendingReservedSliceId(sliceId)
-          setAdminSliceOpen(false)
-          requestAnimationFrame(() => openAuth({ mode: 'upgrade' }))
-        }}
-      />
-
-      <DeleteAccountSheet
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-        visitorId={visitorId}
-        account={account}
-        focusOnRequested={() => deletionBannerRef.current}
-        onRequested={(updated) => {
-          applyAccount(updated)
-          void refreshMySignals()
-          const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
-          window.scrollTo({ top: 0, behavior })
-        }}
-      />
     </div>
   )
 }
 
-function DeletionCoolingBanner({
-  bannerRef,
-  account,
-  visitorId,
-  onCancelled,
-}: {
-  bannerRef: RefObject<HTMLDivElement | null>
-  account: AccountView
-  visitorId: string
-  onCancelled: (account: AccountView) => void
-}) {
-  const [cancelling, setCancelling] = useState(false)
-
-  async function handleCancel() {
-    if (cancelling) return
-    setCancelling(true)
-    try {
-      const updated = await data.cancelAccountDeletion(visitorId)
-      onCancelled(updated)
-      toast.success('已撤销注销申请，账号恢复正常', { id: 'deletion-cancelled' })
-    } catch (err) {
-      toast.error(err instanceof DataError ? err.reason : '撤销未成功，请稍后重试', {
-        id: 'deletion-cancelled',
-      })
-    } finally {
-      setCancelling(false)
-    }
-  }
-
-  return (
-    <div
-      ref={bannerRef}
-      tabIndex={-1}
-      data-testid="me-deletion-banner"
-      role="status"
-      className="focus-ring mb-3 rounded-card border border-line-strong bg-surface px-4 py-3 outline-none"
-    >
-      <div className="flex items-start gap-2.5">
-        <AlertCircle size={18} strokeWidth={1.5} className="mt-0.5 shrink-0 text-text" aria-hidden />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium">账号处于注销冷静期</p>
-          <p className="mt-0.5 text-xs text-text-secondary text-pretty tnum">
-            预计于 {formatScheduledDeletion(account.deletionScheduledAt)} 永久注销并作废引力号。在此之前可随时撤销。
-          </p>
-          <div className="mt-2.5">
-            <Button
-              type="button"
-              variant="secondary"
-              data-testid="me-cancel-deletion"
-              disabled={cancelling}
-              onClick={() => void handleCancel()}
-              className="px-4"
-            >
-              {cancelling ? '正在撤销…' : '撤销注销申请'}
-            </Button>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
+/**
+ * 名片卡：头像 + 昵称 + 引力号（可复制）+ 简介；整块点了去「我的主页」（昵称是一条撑满上半卡的链接，复制按钮叠在其上），
+ * 下面三项计数，游客再加升级 / 登录引导，末行「我的主页」。不再有「编辑资料」与点头像编辑（DATA §39.3）。
+ */
 function IdentityCard({
   visitorId,
   account,
   socialCounts,
   pendingReservedSliceId,
-  onEditProfile,
   onUpgrade,
   onLogin,
 }: {
@@ -271,13 +152,13 @@ function IdentityCard({
   account: AccountView | null
   socialCounts: SocialCounts
   pendingReservedSliceId: string | null
-  onEditProfile: () => void
   onUpgrade: () => void
   onLogin: () => void
 }) {
   const { me } = useShell()
   const isRegistered = Boolean(account?.isRegistered && account.sliceId)
   const bio = account?.bio ?? ''
+  const profilePath = userProfilePath({ id: visitorId, sliceId: account?.sliceId })
 
   async function handleCopySliceId() {
     if (!account?.sliceId) return
@@ -291,21 +172,21 @@ function IdentityCard({
 
   return (
     <section aria-label="我的代号" className="overflow-hidden rounded-card bg-surface">
-      <div className="flex items-start gap-4 px-4 py-4">
-        <button
-          type="button"
-          data-testid="me-avatar-button"
-          aria-label="更换头像与编辑资料"
-          onClick={onEditProfile}
-          className="focus-ring relative flex size-14 shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform duration-press ease-soft active:scale-[0.97]"
-        >
-          <VisitorAvatar seed={me.avatarSeed} avatarUrl={me.avatarUrl} size={56} />
-        </button>
+      <div className="relative flex items-start gap-4 px-4 py-4 transition-colors duration-micro has-[[data-card-link]:active]:bg-subtle has-[[data-card-link]:hover]:bg-subtle">
+        <VisitorAvatar seed={me.avatarSeed} avatarUrl={me.avatarUrl} size={56} />
 
         <div className="min-w-0 flex-1">
           {/* 保持 section 内首个 <p> 为昵称，兼容既有身份 E2E 断言 */}
           <p data-testid="me-nickname" className="text-lg font-semibold break-words">
-            {me.name}
+            <Link
+              to={profilePath}
+              data-card-link
+              data-testid="me-card-profile-link"
+              aria-label={`${me.name}，打开我的主页`}
+              className="outline-none after:absolute after:inset-0 after:rounded-t-card after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-focus-ring focus-visible:after:ring-inset"
+            >
+              {me.name}
+            </Link>
           </p>
 
           {isRegistered && account?.sliceId ? (
@@ -319,7 +200,7 @@ function IdentityCard({
                   data-testid="me-copy-slice-id"
                   aria-label={`复制引力号 ${account.sliceId}`}
                   onClick={() => void handleCopySliceId()}
-                  className="focus-ring -my-2 inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-card px-2 text-xs text-text-secondary transition-[color,transform] duration-press ease-soft hover:text-text active:scale-[0.97]"
+                  className="focus-ring relative z-[1] -my-2 inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-card px-2 text-xs text-text-secondary transition-[color,transform] duration-press ease-soft hover:text-text active:scale-[0.97]"
                 >
                   <Copy size={14} strokeWidth={1.5} aria-hidden />
                   复制
@@ -332,7 +213,7 @@ function IdentityCard({
                   bio ? 'text-sm text-text' : 'text-xs text-text-secondary',
                 )}
               >
-                {bio || '还没有写简介，点下方编辑资料简单介绍一下自己'}
+                {bio || '还没有写简介，可以在我的主页里编辑资料'}
               </p>
             </>
           ) : (
@@ -347,33 +228,27 @@ function IdentityCard({
             </p>
           )}
         </div>
+        <ChevronRight size={18} strokeWidth={1.5} className="mt-1 shrink-0 text-text-secondary" aria-hidden />
       </div>
 
       <div className="grid grid-cols-3 divide-x divide-line border-t border-line">
-        <Link
-          to="/me/follows?tab=following"
-          data-testid="me-count-following"
-          className="focus-ring-inset flex min-h-11 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
-        >
-          <span className="text-base font-semibold text-text tnum">{socialCounts.followingCount}</span>
-          <span className="text-xs text-text-secondary">关注</span>
-        </Link>
-        <Link
-          to="/me/follows?tab=followers"
-          data-testid="me-count-followers"
-          className="focus-ring-inset flex min-h-11 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
-        >
-          <span className="text-base font-semibold text-text tnum">{socialCounts.followerCount}</span>
-          <span className="text-xs text-text-secondary">粉丝</span>
-        </Link>
-        <Link
-          to="/me/follows?tab=mutual"
-          data-testid="me-count-mutual"
-          className="focus-ring-inset flex min-h-11 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
-        >
-          <span className="text-base font-semibold text-text tnum">{socialCounts.mutualCount}</span>
-          <span className="text-xs text-text-secondary">互关</span>
-        </Link>
+        {(
+          [
+            { tab: 'following', testId: 'me-count-following', label: '关注', count: socialCounts.followingCount },
+            { tab: 'followers', testId: 'me-count-followers', label: '粉丝', count: socialCounts.followerCount },
+            { tab: 'mutual', testId: 'me-count-mutual', label: '互关', count: socialCounts.mutualCount },
+          ] as const
+        ).map((item) => (
+          <Link
+            key={item.tab}
+            to={`/me/follows?tab=${item.tab}`}
+            data-testid={item.testId}
+            className="focus-ring-inset flex min-h-11 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
+          >
+            <span className="text-base font-semibold text-text tnum">{item.count}</span>
+            <span className="text-xs text-text-secondary">{item.label}</span>
+          </Link>
+        ))}
       </div>
 
       {!isRegistered ? (
@@ -388,20 +263,10 @@ function IdentityCard({
             ) : null}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              data-testid="me-upgrade-trigger"
-              onClick={onUpgrade}
-            >
+            <Button type="button" variant="secondary" data-testid="me-upgrade-trigger" onClick={onUpgrade}>
               升级正式账号
             </Button>
-            <Button
-              type="button"
-              variant="text"
-              data-testid="me-login-trigger"
-              onClick={onLogin}
-            >
+            <Button type="button" variant="text" data-testid="me-login-trigger" onClick={onLogin}>
               登录已有账号
             </Button>
           </div>
@@ -409,28 +274,11 @@ function IdentityCard({
       ) : null}
 
       <div className="border-t border-line">
-        <Link
-          to={userProfilePath({ id: visitorId, sliceId: account?.sliceId })}
-          data-testid="me-open-profile"
-          className="focus-ring-inset flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left text-sm transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.99]"
-        >
+        <Link to={profilePath} data-testid="me-open-profile" className={row}>
           <span className="flex-1">我的主页</span>
-          <span className="shrink-0 text-xs text-text-secondary">公开资料与帖子</span>
+          <span className="shrink-0 text-xs text-text-secondary">资料、帖子与编辑资料</span>
           <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
         </Link>
-      </div>
-
-      <div className="border-t border-line">
-        <button
-          type="button"
-          data-testid="me-edit-profile"
-          onClick={onEditProfile}
-          className="focus-ring-inset flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.99]"
-        >
-          <span className="flex-1">编辑资料</span>
-          <span className="shrink-0 text-xs text-text-secondary">头像、昵称、简介</span>
-          <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
-        </button>
       </div>
     </section>
   )
@@ -473,12 +321,7 @@ function PlazaMarksSection() {
           const count = counts[kind]
           return (
             <li key={kind}>
-              <Link
-                to={to}
-                state={{ fromMe: true } satisfies MarkedRouteState}
-                data-testid={testId}
-                className="focus-ring-inset flex min-h-11 w-full items-center gap-3 px-4 py-3 text-sm transition-[transform] duration-press ease-soft active:scale-[0.99]"
-              >
+              <Link to={to} state={{ fromMe: true } satisfies MarkedRouteState} data-testid={testId} className={row}>
                 <Icon size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
                 <span className="flex-1">{label}</span>
                 {count ? (
@@ -495,12 +338,7 @@ function PlazaMarksSection() {
         {/* 草稿箱（DATA §38.4）：本机库用不了时不提供，入口隐藏（发帖抽屉里有一句说明） */}
         {drafts.available ? (
           <li>
-            <Link
-              to="/me/drafts"
-              state={{ fromMe: true }}
-              data-testid="me-drafts-entry"
-              className="focus-ring-inset flex min-h-11 w-full items-center gap-3 px-4 py-3 text-sm transition-[transform] duration-press ease-soft active:scale-[0.99]"
-            >
+            <Link to="/me/drafts" state={{ fromMe: true }} data-testid="me-drafts-entry" className={row}>
               <FilePen size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
               <span className="flex-1">草稿箱</span>
               {drafts.count ? (
@@ -518,6 +356,25 @@ function PlazaMarksSection() {
   )
 }
 
+type SignalsTab = 'live' | 'history'
+const SIGNALS_TAB_KEY = 'gs.meSignalsTab'
+
+function readSignalsTab(): SignalsTab {
+  try {
+    return window.sessionStorage.getItem(SIGNALS_TAB_KEY) === 'history' ? 'history' : 'live'
+  } catch {
+    return 'live'
+  }
+}
+
+function writeSignalsTab(tab: SignalsTab) {
+  try {
+    window.sessionStorage.setItem(SIGNALS_TAB_KEY, tab)
+  } catch {
+    // 存不下只是下次回来停在「进行中」
+  }
+}
+
 const ENDED_LABEL: Record<SignalView['status'], string> = {
   active: '已到期',
   collapsed: '已结束',
@@ -525,13 +382,29 @@ const ENDED_LABEL: Record<SignalView['status'], string> = {
   removed: '已被隐藏',
 }
 
+/**
+ * 我发起的（DATA §39.3）：分段「进行中 N」「历史信号 N」。进行中只列未到期且 active 的；
+ * 到期 / 主动结束 / 被隐藏的自动归入历史（useNow 每秒对表，到点不用刷新就移过去）。
+ * 分段选择记在 sessionStorage `gs.meSignalsTab`，两段各有空态。
+ */
 function MySignalsSection() {
   const { mySignals, refreshMySignals, endSignal, openCompose, responses } = useShell()
   const now = useNow()
   const signals = signalsOf(mySignals)
-  const liveCount = signals.filter((signal) => isLive(signal, now)).length
+  const live = signals.filter((signal) => isLive(signal, now))
+  const history = signals.filter((signal) => !isLive(signal, now))
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [retrying, setRetrying] = useState(false)
+  const [tab, setTab] = useState<SignalsTab>(readSignalsTab)
+  const uid = useId()
+  const panelId = `${uid}-panel`
+  const tabId = (value: SignalsTab) => `${uid}-tab-${value}`
+  const loading = mySignals.status === 'loading' || (retrying && signals.length === 0)
+
+  function selectTab(next: SignalsTab) {
+    setTab(next)
+    writeSignalsTab(next)
+  }
 
   async function retry() {
     if (retrying) return
@@ -545,7 +418,7 @@ function MySignalsSection() {
   }
 
   let body
-  if (mySignals.status === 'loading' || (retrying && signals.length === 0)) {
+  if (loading) {
     body = <SignalListSkeleton />
   } else if (mySignals.status === 'error' && signals.length === 0) {
     body = (
@@ -562,27 +435,25 @@ function MySignalsSection() {
         />
       </div>
     )
-  } else if (signals.length === 0) {
-    body = (
-      <div className="rounded-card bg-surface">
-        <EmptyState
-          icon={Radar}
-          title="还没有发起过信号"
-          description="想下楼走走、喝杯咖啡或者打场球，发一条信号，附近想做同一件事的人就能看到。"
-          action={
-            <Button variant="secondary" className="px-6" onClick={openCompose}>
-              发起一个
-            </Button>
-          }
-        />
-      </div>
-    )
-  } else {
-    body = (
-      <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
-        {signals.map((signal) => (
-          <li key={signal.id}>
-            {isLive(signal, now) ? (
+  } else if (tab === 'live') {
+    body =
+      live.length === 0 ? (
+        <div className="rounded-card bg-surface" data-testid="me-signals-live-empty">
+          <EmptyState
+            icon={Radar}
+            title={history.length > 0 ? '现在没有进行中的信号' : '还没有发起过信号'}
+            description="想下楼走走、喝杯咖啡或者打场球，发一条信号，附近想做同一件事的人就能看到。"
+            action={
+              <Button variant="secondary" className="px-6" onClick={openCompose}>
+                发起一个
+              </Button>
+            }
+          />
+        </div>
+      ) : (
+        <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
+          {live.map((signal) => (
+            <li key={signal.id}>
               <MySignalCard
                 variant="row"
                 showBadge={false}
@@ -602,28 +473,63 @@ function MySignalsSection() {
               >
                 <SignalResponders signal={signal} />
               </MySignalCard>
-            ) : (
+            </li>
+          ))}
+        </ul>
+      )
+  } else {
+    body =
+      history.length === 0 ? (
+        <div className="flex items-start gap-3 rounded-card bg-surface px-4 py-4" data-testid="me-signals-history-empty">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-subtle text-text-secondary">
+            <History size={16} strokeWidth={1.5} aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-medium">还没有历史信号</p>
+            <p className="mt-0.5 text-xs text-text-secondary text-pretty">到期、结束或被隐藏的信号会自动放到这里。</p>
+          </div>
+        </div>
+      ) : (
+        <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface" data-testid="me-signals-history">
+          {history.map((signal) => (
+            <li key={signal.id}>
               <PastSignalRow signal={signal} />
-            )}
-          </li>
-        ))}
-      </ul>
-    )
+            </li>
+          ))}
+        </ul>
+      )
   }
 
   return (
     <section aria-labelledby="me-signals" className="mt-8">
-      <div className="mb-2 flex items-baseline justify-between px-4">
-        <h2 ref={headingRef} id="me-signals" tabIndex={-1} className="text-xs text-text-secondary outline-none">
-          我发起的
-        </h2>
-        {mySignals.status === 'loading' ? null : (
-          <p className="text-xs text-text-secondary tnum">
-            进行中 {liveCount} / {MAX_ACTIVE_SIGNALS}
-          </p>
-        )}
+      <h2 ref={headingRef} id="me-signals" tabIndex={-1} className="mb-2 px-4 text-xs text-text-secondary outline-none">
+        我发起的
+      </h2>
+      <Segmented
+        kind="tab"
+        labelledBy="me-signals"
+        testId="me-signals-tabs"
+        value={tab}
+        onChange={selectTab}
+        idOf={tabId}
+        panelId={panelId}
+        className="mb-3"
+        options={[
+          {
+            value: 'live',
+            testId: 'me-signals-tab-live',
+            label: loading ? '进行中' : `进行中 ${live.length}`,
+          },
+          {
+            value: 'history',
+            testId: 'me-signals-tab-history',
+            label: loading ? '历史信号' : `历史信号 ${history.length}`,
+          },
+        ]}
+      />
+      <div id={panelId} role="tabpanel" aria-labelledby={tabId(tab)} data-testid={`me-signals-panel-${tab}`}>
+        {body}
       </div>
-      {body}
       {mySignals.status === 'error' && signals.length > 0 ? (
         <div className="mt-1 flex items-center justify-between gap-3 pl-4">
           <p role="alert" className="min-w-0 text-xs text-text-secondary text-pretty">
@@ -646,7 +552,7 @@ function MySignalsSection() {
 function PastSignalRow({ signal }: { signal: SignalView }) {
   const meta = sliceMeta(signal.slice)
   return (
-    <article className="px-4 py-3">
+    <article className="px-4 py-3" data-testid="me-history-signal" data-signal-id={signal.id}>
       <div className="mb-1 flex items-center gap-1.5">
         <SliceIcon slice={signal.slice} size={16} />
         <span className="text-xs text-text-secondary">{meta.name}</span>

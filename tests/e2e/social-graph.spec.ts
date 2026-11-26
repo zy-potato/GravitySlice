@@ -27,6 +27,12 @@ async function goMe(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
 }
 
+/** V1.1-6b：搭子名单搬到 /me/footprint/buddies（「我的」组局足迹 → 搭子） */
+async function goBuddies(page: Page): Promise<void> {
+  await page.getByTestId('footprint-buddies-link').click()
+  await expect(page.getByTestId('footprint-buddies-page')).toBeVisible()
+}
+
 async function sendAndFillAuthCode(drawer: Locator): Promise<void> {
   await drawer.getByTestId('auth-send-code').click()
   await expect(drawer.getByTestId('auth-demo-code')).toBeVisible()
@@ -51,6 +57,9 @@ async function upgradeWithPhone(page: Page, phone: string): Promise<string> {
 }
 
 async function bindEmail(page: Page, email: string): Promise<void> {
+  // V1.1-6b：账号与安全搬到设置页（/me → 齿轮），绑完回「我的」
+  await page.getByTestId('me-settings-gear').click()
+  await expect(page.getByTestId('settings-page')).toBeVisible()
   await page.getByTestId('security-email-bind').click()
   const drawer = page.getByTestId('auth-drawer')
   await expect(drawer).toBeVisible()
@@ -58,6 +67,8 @@ async function bindEmail(page: Page, email: string): Promise<void> {
   await sendAndFillAuthCode(drawer)
   await drawer.getByTestId('auth-submit-button').click()
   await expect(drawer).toHaveCount(0)
+  await page.getByTestId('settings-back').click()
+  await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
 }
 
 async function loginFromWelcome(page: Page, identifier: string, provider: 'phone' | 'email' = 'phone'): Promise<void> {
@@ -76,12 +87,17 @@ async function loginFromWelcome(page: Page, identifier: string, provider: 'phone
 
 async function logoutFromMe(page: Page): Promise<void> {
   await goMe(page)
+  await page.getByTestId('me-settings-gear').click()
+  await expect(page.getByTestId('settings-page')).toBeVisible()
   await page.getByTestId('security-logout-button').click()
   await expect(page.getByTestId('welcome-login-trigger')).toBeVisible()
 }
 
+/** V1.1-6b：编辑资料在主页就地打开；保存后回「我的」 */
 async function editProfile(page: Page, opts: { name?: string; bio?: string }): Promise<void> {
-  await page.getByTestId('me-edit-profile').click()
+  await page.getByTestId('me-open-profile').click()
+  await expect(page.getByTestId('user-profile')).toBeVisible()
+  await page.getByTestId('profile-edit-btn').click()
   const sheet = page.getByTestId('profile-edit-sheet')
   await expect(sheet).toBeVisible()
   if (opts.name !== undefined) {
@@ -92,6 +108,7 @@ async function editProfile(page: Page, opts: { name?: string; bio?: string }): P
   }
   await sheet.getByTestId('profile-save-button').click()
   await expect(sheet).toHaveCount(0)
+  await goMe(page)
 }
 
 async function emitCoffeeSignal(page: Page, note: string, label: string, need = 1): Promise<void> {
@@ -373,6 +390,7 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
     // 返回消息页 → 从「我的 → 搭子」点 buddy-profile-link 进入 B 主页并关注 B → 返回「我的」登出
     await page.getByRole('button', { name: '返回', exact: true }).click()
     await goMe(page)
+    await goBuddies(page)
     const buddyRowA = page.getByTestId('buddy-row').filter({ hasText: '乙搭子' })
     await expect(buddyRowA).toBeVisible()
     await buddyRowA.getByTestId('buddy-profile-link').click()
@@ -381,9 +399,8 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
     await page.getByTestId('profile-follow-btn').click()
     await expect(page.getByTestId('profile-follow-btn')).toHaveText('已关注')
     await page.getByTestId('profile-back').click()
-    await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
-    await page.getByTestId('security-logout-button').click()
-    await expect(page.getByTestId('welcome-login-trigger')).toBeVisible()
+    await expect(page.getByTestId('footprint-buddies-page')).toBeVisible()
+    await logoutFromMe(page)
 
     // 6) B 改用已绑定的邮箱登录 → 从「我的 → 粉丝」回关 A → 成立「搭子 + 互关」双层关系
     await loginFromWelcome(page, 'buddy-b@example.com', 'email')
@@ -442,12 +459,13 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
     await noOverflow(page)
     await shot(page, testInfo, 'v1.1-1-postcard-dual-badges')
 
-    // 返回「我的 → 搭子」：搭子行直接显示「互关」标识，且三项计数均为 1
+    // 返回「我的 → 组局足迹 → 搭子」：搭子行直接显示「互关」标识，且三项计数均为 1
     await goMe(page)
     await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
     await expect(page.getByTestId('me-count-following')).toContainText('1')
     await expect(page.getByTestId('me-count-followers')).toContainText('1')
     await expect(page.getByTestId('me-count-mutual')).toContainText('1')
+    await goBuddies(page)
     const buddyRowB = page.getByTestId('buddy-row').filter({ hasText: '甲搭子' })
     await expect(buddyRowB).toBeVisible()
     await expect(buddyRowB.getByTestId('mutual-badge')).toBeVisible()
@@ -479,9 +497,10 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
 
     // 返回「我的」验证搭子消失且关注/粉丝/互关三项计数全部归零
     await page.getByTestId('profile-back').click()
-    await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
+    await expect(page.getByTestId('footprint-buddies-page')).toBeVisible()
     await expect(page.getByTestId('buddies-empty')).toBeVisible()
     await expect(page.getByTestId('buddy-row')).toHaveCount(0)
+    await goMe(page)
     await expect(page.getByTestId('me-count-following')).toContainText('0')
     await expect(page.getByTestId('me-count-followers')).toContainText('0')
     await expect(page.getByTestId('me-count-mutual')).toContainText('0')

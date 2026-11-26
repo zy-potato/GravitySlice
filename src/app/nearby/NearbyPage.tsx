@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
+import { useReduceMotion } from '@/components/motionPreference'
 import { ChevronDown, CloudOff, MapPin, Radar, Search, SearchX, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, data, type NearbySignal, type RadiusMeters, type ResponseStatus, type SliceKey } from '@/data'
@@ -282,7 +283,7 @@ export function NearbyPage() {
 function MyPinnedSignal({ slice }: { slice: SliceKey }) {
   const { mySignals, endSignal, responses } = useShell()
   const now = useNow()
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const mine = signalsOf(mySignals).find((signal) => signal.slice === slice && isLive(signal, now))
 
   return (
@@ -370,7 +371,7 @@ function LiveFeed({
   onMore,
 }: LiveFeedProps) {
   const now = useNow()
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const live = useMemo<FeedState>(() => {
     if (state.status !== 'ready') return state
     const signals = state.signals.filter((signal) => Date.parse(signal.expiresAt) > now)
@@ -697,7 +698,7 @@ interface SignalListProps {
 }
 
 function SignalList({ signals, ticket, marks, joining, onJoin, fresh, onMore }: SignalListProps) {
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const { findMeetRoom, refreshMeetRooms, visitorId } = useShell()
   const responses = signals.map((signal) => myResponseOf(signal, marks, ticket))
   const roomIds = signals.map((signal, i) => (responses[i] === 'accepted' ? findMeetRoom(signal.id) : null))

@@ -34,6 +34,8 @@ export interface ShellValue {
   slice: SliceKey
   setSlice: (slice: SliceKey) => void
   openPlacePicker: () => void
+  /** 清掉「最近地点」（内存与 gs.recentPlaces 一起），设置页「清除搜索历史与最近地点」用（DATA §39.3） */
+  clearRecentPlaces: () => void
   openCompose: () => void
   /**
    * 「转成信号」（DATA §27.5）：打开发起抽屉并按这篇帖子预填（有切片直达第 ③ 步，没有停在第 ① 步），发出时带 sourcePostId。

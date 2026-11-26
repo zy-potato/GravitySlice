@@ -25,6 +25,22 @@
       type="font/woff2"
       crossorigin
     />
+    <!-- 首帧前应用「设置 → 外观 / 减弱动效」（DATA §39.3），规则与 src/app/settings/theme.ts、src/components/motionPreference.ts 一致，避免刷新闪色 -->
+    <script>
+      ;(function () {
+        try {
+          var root = document.documentElement
+          var theme = localStorage.getItem('gs.settings.theme')
+          if (theme === 'light' || theme === 'dark') {
+            root.setAttribute('data-theme', theme)
+            var color = theme === 'dark' ? '#0B0B0C' : '#F7F7F5'
+            var metas = document.querySelectorAll('meta[name="theme-color"]')
+            for (var i = 0; i < metas.length; i++) metas[i].setAttribute('content', color)
+          }
+          if (localStorage.getItem('gs.settings.motion') === 'reduce') root.setAttribute('data-motion', 'reduce')
+        } catch (e) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

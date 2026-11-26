@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
+import { useReduceMotion } from '@/components/motionPreference'
 import { clsx as cx } from 'clsx'
 import { POST_ASPECTS, type PostAspect } from '@/data'
 import { ASPECT_CSS } from '@/app/plaza/postLayout'
@@ -30,7 +31,7 @@ export function CropEditor({
   onChange: (crop: Crop) => void
   label: string
 }) {
-  const reduceMotion = useReducedMotion() ?? false
+  const reduceMotion = useReduceMotion()
   const frameRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const zoomRef = useRef<HTMLSpanElement>(null)
@@ -437,7 +438,7 @@ export function AspectSwitch({
   className?: string
   label?: string
 }) {
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const refs = useRef(new Map<PostAspect, HTMLButtonElement>())
   const index = Math.max(0, POST_ASPECTS.indexOf(value))
 

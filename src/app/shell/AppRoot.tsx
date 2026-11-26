@@ -171,6 +171,10 @@ export function AppRoot() {
     storage.setSlice(next)
   }, [])
   const openPlacePicker = useCallback(() => setPickerOpen(true), [])
+  const clearRecentPlaces = useCallback(() => {
+    storage.clearRecentPlaces()
+    setRecentPlaceIds([])
+  }, [])
 
   const me = phase.kind === 'entered' ? phase.me : null
   const account = phase.kind === 'entered' ? phase.account : null
@@ -372,6 +376,7 @@ export function AppRoot() {
             slice,
             setSlice,
             openPlacePicker,
+            clearRecentPlaces,
             openCompose,
             composeFromPost,
             mySignals,
@@ -416,6 +421,7 @@ export function AppRoot() {
       slice,
       setSlice,
       openPlacePicker,
+      clearRecentPlaces,
       openCompose,
       composeFromPost,
       mySignals,

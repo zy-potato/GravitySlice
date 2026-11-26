@@ -57,6 +57,7 @@ import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
+import { scrollBehavior } from '@/components/motionPreference'
 
 type Detail =
   | { status: 'loading' }
@@ -957,7 +958,7 @@ function PostBody({
 }
 
 function smoothScroll(): ScrollBehavior {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+  return scrollBehavior()
 }
 
 /**

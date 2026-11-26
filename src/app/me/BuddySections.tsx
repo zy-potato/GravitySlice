@@ -41,22 +41,18 @@ function statsByPeer(rooms: readonly MeetRoomView[]): ReadonlyMap<string, MeetSt
 }
 
 /**
- * 「我的」页的「搭子」（DATA §18.8）。碰面次数、最近一次都由外壳「我的房间」里 met 的房间算，
- * 不另调接口；打开本页时补拉一次房间。原「碰面记录」已由「组局足迹」的最近碰面取代（DATA §38.5）。
+ * 搭子名单（DATA §18.8），V1.1-6b 起住在「组局足迹 → 搭子」（`/me/footprint/buddies`，DATA §39.3）。
+ * 碰面次数、最近一次都由外壳「我的房间」里 met 的房间算，不另调接口；打开本页时补拉一次房间。
  */
-export function BuddySections() {
+export function BuddySections({ className }: { className?: string }) {
   const { refreshMeetRooms } = useShell()
   useEffect(() => {
     void refreshMeetRooms()
   }, [refreshMeetRooms])
-  return (
-    <>
-      <BuddiesSection />
-    </>
-  )
+  return <BuddiesSection className={className} />
 }
 
-function BuddiesSection() {
+function BuddiesSection({ className }: { className?: string }) {
   const { visitorId, location, meetRooms, blockTick, socialTick, refreshMeetRooms } = useShell()
   const { state, refresh, remove } = useBuddies(visitorId, blockTick, location.origin?.point)
   const buddies = buddiesOf(state)
@@ -119,7 +115,7 @@ function BuddiesSection() {
   }
 
   return (
-    <section aria-labelledby="me-buddies" className="mt-8">
+    <section aria-labelledby="me-buddies" className={className}>
       <div className="mb-2 flex items-baseline justify-between px-4">
         <h2 ref={headingRef} id="me-buddies" tabIndex={-1} className="text-xs text-text-secondary outline-none">
           搭子

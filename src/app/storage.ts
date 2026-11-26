@@ -247,6 +247,10 @@ export const storage = {
   setRecentPlaces(ids: readonly string[]) {
     write(KEYS.recentPlaces, ids.slice(0, RECENT_PLACES_MAX))
   },
+  /** 「设置 → 本机数据 → 清除搜索历史与最近地点」（DATA §39.3）：最近地点是设备级，整键移除 */
+  clearRecentPlaces() {
+    remove(KEYS.recentPlaces)
+  },
 
   getSlice(): SliceKey {
     const value = readRaw(KEYS.slice)

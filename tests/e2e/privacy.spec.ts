@@ -53,6 +53,9 @@ async function upgradeWithPhone(
 }
 
 async function bindEmail(page: Page, email: string): Promise<void> {
+  // V1.1-6b：账号与安全搬到设置页（/me → 齿轮），绑完回「我的」
+  await page.getByTestId('me-settings-gear').click()
+  await expect(page.getByTestId('settings-page')).toBeVisible()
   await page.getByTestId('security-email-bind').click()
   const drawer = page.getByTestId('auth-drawer')
   await expect(drawer).toBeVisible()
@@ -60,10 +63,14 @@ async function bindEmail(page: Page, email: string): Promise<void> {
   await sendAndFillAuthCode(drawer)
   await drawer.getByTestId('auth-submit-button').click()
   await expect(drawer).toHaveCount(0)
+  await page.getByTestId('settings-back').click()
+  await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
 }
 
 async function logoutFromMe(page: Page): Promise<void> {
   await goMe(page)
+  await page.getByTestId('me-settings-gear').click()
+  await expect(page.getByTestId('settings-page')).toBeVisible()
   await page.getByTestId('security-logout-button').click()
   await expect(page.getByTestId('welcome-login-trigger')).toBeVisible()
 }
@@ -84,6 +91,8 @@ async function loginFromWelcome(page: Page, identifier: string, provider: 'phone
 
 async function openPrivacyFromMe(page: Page): Promise<void> {
   await goMe(page)
+  await page.getByTestId('me-settings-gear').click()
+  await expect(page.getByTestId('settings-page')).toBeVisible()
   await page.getByTestId('me-privacy-entry').click()
   await expect(page).toHaveURL(/\/me\/privacy$/)
   await expect(page.getByTestId('privacy-page')).toBeVisible()
@@ -218,14 +227,15 @@ test.describe('V1.1-4 隐私与安全中心', () => {
 
     // 2) B 在 /me 用昵称搜到 A → 点进 A 主页 → 可正常打开 A 的关注列表
     await loginFromWelcome(page, '13800138711')
+    // V1.1-6b：「我的」不再有找人，统一在 /search 的用户栏按昵称搜
     await goMe(page)
-    await page.getByTestId('me-find-slice-id-input').fill('青柠漫步')
-    await page.getByTestId('me-find-slice-id-submit').click()
-    await expect(page.getByTestId('me-find-results')).toBeVisible()
-    const hitRow = page
-      .getByTestId('me-find-result-row')
-      .filter({ hasText: '青柠漫步甲' })
-      .first()
+    await expect(page.getByTestId('me-find-slice-id-input')).toHaveCount(0)
+    await spaGo(page, '/search')
+    await expect(page.getByTestId('search-page')).toBeVisible()
+    await page.getByTestId('search-input').fill('青柠漫步')
+    await page.getByTestId('search-submit').click()
+    await page.getByTestId('search-tab-users').click()
+    const hitRow = page.getByTestId('search-user-row').filter({ hasText: '青柠漫步甲' }).first()
     await expect(hitRow).toBeVisible()
     await expect(hitRow).toHaveAttribute('data-visitor-id', userA.visitorId)
     await shot(page, testInfo, 'v1.1-4-nickname-search-hit')
@@ -269,15 +279,16 @@ test.describe('V1.1-4 隐私与安全中心', () => {
 
     // 4) 切回 B：昵称搜不到 A → 改用引力号直达 A 主页 → 保留计数 + 显示 profile-follows-hidden → 直访 /follows 显示 follows-hidden
     await loginFromWelcome(page, 'priv-b2@example.com', 'email')
-    await goMe(page)
-    const searchInput = page.getByTestId('me-find-slice-id-input')
-    await searchInput.fill('青柠漫步')
-    await page.getByTestId('me-find-slice-id-submit').click()
-    await expect(page.getByTestId('me-find-empty')).toBeVisible()
-    await expect(page.getByTestId('me-find-results')).toHaveCount(0)
+    await spaGo(page, '/search')
+    await expect(page.getByTestId('search-page')).toBeVisible()
+    await page.getByTestId('search-input').fill('青柠漫步')
+    await page.getByTestId('search-submit').click()
+    await page.getByTestId('search-tab-users').click()
+    await expect(page.getByTestId('search-users-empty')).toBeVisible()
+    await expect(page.getByTestId('search-user-row').filter({ hasText: '青柠漫步甲' })).toHaveCount(0)
 
-    await searchInput.fill(` ${userA.sliceId.toLowerCase()} `)
-    await page.getByTestId('me-find-slice-id-submit').click()
+    // 昵称搜不到，改用完整引力号直达主页（小写 URL 规范化为大写）
+    await page.goto(`/u/${userA.sliceId.toLowerCase()}`)
     await expect(page).toHaveURL(new RegExp(`/u/${userA.sliceId}$`))
     await expect(page.getByTestId('profile-name')).toHaveText('青柠漫步甲')
     await expect(page.getByTestId('profile-count-following')).toContainText('1')

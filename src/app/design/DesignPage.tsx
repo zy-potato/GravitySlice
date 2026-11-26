@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
+import { useReduceMotion } from '@/components/motionPreference'
 import { Moon, Radar, Sun } from 'lucide-react'
 import { toast } from 'sonner'
 import { CardLikeButton, PostActionBar } from '@/app/plaza/PostActions'
@@ -119,7 +120,7 @@ export function DesignPage() {
   const [slice, setSlice] = useState<SliceKey>('fresh-air')
   const [enterKey, setEnterKey] = useState(0)
   const [sampleExpiresAt] = useState(() => new Date(Date.now() + 765_000).toISOString())
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme

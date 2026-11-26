@@ -1,5 +1,22 @@
 @import 'tailwindcss';
 
+/* motion-safe / motion-reduce 同时认系统偏好与本机设置 <html data-motion="reduce">（DATA §39.3 设置 ⑤） */
+@custom-variant motion-safe {
+  @media (prefers-reduced-motion: no-preference) {
+    &:where(:root:not([data-motion='reduce']) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant motion-reduce {
+  @media (prefers-reduced-motion: reduce) {
+    @slot;
+  }
+  &:where(:root[data-motion='reduce'] *) {
+    @slot;
+  }
+}
+
 /* Geist Variable：来自 npm 包 geist（public/fonts 自托管，禁止境外 CDN）。
    拉丁与数字优先命中 Geist，中文回退系统字体栈。 */
 @font-face {
@@ -302,7 +319,8 @@ section.rounded-card > div:last-child > .focus-ring-inset {
   }
 }
 
-/* 尊重 prefers-reduced-motion：保留透明度变化，去掉位移与缩放 */
+/* 尊重 prefers-reduced-motion：保留透明度变化，去掉位移与缩放。
+   「设置 → 减弱动效 → 始终减弱」写 <html data-motion="reduce">（DATA §39.3），与系统偏好走同一套规则 */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -312,6 +330,14 @@ section.rounded-card > div:last-child > .focus-ring-inset {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+:root[data-motion='reduce'] *,
+:root[data-motion='reduce'] *::before,
+:root[data-motion='reduce'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
 
 /* 封面帧滑杆（DESIGN §8 发帖抽屉·视频）：原生 range 换成中性外观。44 高命中区，4px 轨道，
@@ -379,4 +405,10 @@ section.rounded-card > div:last-child > .focus-ring-inset {
   .frame-range:active::-webkit-slider-thumb {
     transform: none;
   }
+}
+:root[data-motion='reduce'] .frame-range::-webkit-slider-thumb {
+  transition: none;
+}
+:root[data-motion='reduce'] .frame-range:active::-webkit-slider-thumb {
+  transform: none;
 }

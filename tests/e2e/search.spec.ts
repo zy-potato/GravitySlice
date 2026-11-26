@@ -216,7 +216,8 @@ test.describe('V1.1-5 搜索', () => {
     await page.getByTestId('search-clear').click()
     await expect(historyItems(page)).resolves.toEqual(['独家词甲'])
 
-    await spaGo(page, '/me')
+    await spaGo(page, '/me/settings')
+    await expect(page.getByTestId('settings-page')).toBeVisible()
     await page.getByTestId('security-logout-button').click()
     await expect(page.getByTestId('welcome-login-trigger')).toBeVisible()
     await confirmAndEnter(page)

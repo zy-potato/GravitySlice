@@ -14,6 +14,7 @@ import { snapToGrid } from '@/lib/grid'
 import { sha256Hex } from '@/lib/hash'
 import { haversineMeters } from '@/lib/haversine'
 import { newAvatarSeed, newId } from '@/lib/id'
+import { hashPassword, isPasswordHashFormat, validatePassword, verifyPassword } from '@/lib/password'
 import { CITIES, PLACES } from '@/lib/places'
 import { containsSensitive } from '@/lib/sensitive'
 import { matchesAllTerms, normalizeSearchQuery, POST_SEARCH_TERMS_MAX, searchTerms, STRIPPED_CHARS } from '@/lib/searchText'
@@ -25,8 +26,11 @@ import {
   type SliceIdInspection,
 } from '@/lib/sliceId'
 
+import { DataError } from './errors'
+
 export * from '@/lib/sliceId'
 export * from '@/lib/auth'
+export * from '@/lib/password'
 export { POST_SEARCH_TERMS_MAX }
 
 export type SliceKey = 'fresh-air' | 'coffee' | 'meal' | 'basketball' | 'badminton' | 'gaming'
@@ -609,6 +613,11 @@ export const REBIND_TICKET_TTL_MS = 10 * 60 * 1000
 export const ACCOUNT_DELETION_COOLING_MS = 7 * 24 * 60 * 60 * 1000
 export const STORED_ACCOUNTS_MAX = 20
 
+/** V1.1-6b 引力号密码登录（DATA §39.1）：失败锁与第二步票据，只在内存 */
+export const PASSWORD_LOGIN_MAX_FAILURES = 5
+export const PASSWORD_LOGIN_LOCK_MS = 15 * 60 * 1000
+export const PASSWORD_LOGIN_TICKET_TTL_MS = 10 * 60 * 1000
+
 export type AccountStatus = 'guest' | 'active' | 'pending_deletion'
 export type AuthCodePurpose =
   | 'login_or_register'
@@ -618,6 +627,8 @@ export type AuthCodePurpose =
   | 'rebind_bind_new'
   | 'unbind'
   | 'delete_account'
+  | 'set_password'
+  | 'password_login'
 
 export interface AuthIdentityView {
   id: string
@@ -647,6 +658,9 @@ export interface AccountView {
   nicknameQuota: NicknameQuotaView
   deletionRequestedAt: string | null
   deletionScheduledAt: string | null
+  /** 是否已设置登录密码（DATA §39.1）；只给布尔与时间，绝不含哈希 */
+  hasPassword: boolean
+  passwordUpdatedAt: string | null
 }
 
 export interface SendAuthCodeInput {
@@ -655,6 +669,8 @@ export interface SendAuthCodeInput {
   identifier?: string
   identityId?: string
   purpose: AuthCodePurpose
+  /** 仅 purpose === 'password_login' 使用（DATA §39.1） */
+  loginTicket?: string
 }
 
 export interface SendAuthCodeResult {
@@ -733,6 +749,32 @@ export interface AdminAssignSliceIdInput {
   sliceId: string
 }
 
+/** 引力号密码登录（DATA §39.1） */
+export interface SetPasswordInput {
+  identityId: string
+  code: string
+  password: string
+}
+
+export interface StartPasswordLoginInput {
+  sliceId: string
+  password: string
+}
+
+export interface StartPasswordLoginResult {
+  loginTicket: string
+  ticketExpiresAt: string
+  identities: AuthIdentityView[]
+}
+
+export interface CompletePasswordLoginInput {
+  loginTicket: string
+  identityId: string
+  code: string
+  guestVisitorId?: string | null
+  mergeGuestData?: boolean
+}
+
 export interface RequestAccountDeletionInput {
   identityId: string
   code: string
@@ -762,6 +804,9 @@ export interface StoredAccountRecord {
   nicknameChangedAt: string[]
   deletionRequestedAt: string | null
   deletionScheduledAt: string | null
+  /** DATA §39.2：`pbkdf2-sha256$<iter>$<saltHex>$<hashHex>`，未设置为 null；仅本机演示闭环，V1.2-1 起凭证只存服务端 */
+  passwordHash: string | null
+  passwordUpdatedAt: string | null
 }
 
 /** V1.1-1 个人主页与关注 / 粉丝 / 互关常量与视图类型（DATA §33.2） */
@@ -1199,6 +1244,7 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof AuthIdentityView
     | keyof NicknameQuotaView
     | keyof AuthenticateResult
+    | keyof StartPasswordLoginResult
     | keyof StoredAccountRecord
     | keyof StoredAuthIdentity
     | keyof SocialCounts
@@ -1253,6 +1299,7 @@ type RawCredentialField =
   | 'email'
   | 'identifierHash'
   | 'password'
+  | 'passwordHash'
   | 'token'
   | 'secret'
   | 'demoCode'
@@ -1268,6 +1315,7 @@ export type ViewsContainNoRawCredentials = AssertTrue<
     | keyof BuddyView
     | keyof AccountView
     | keyof AuthIdentityView
+    | keyof StartPasswordLoginResult
     | keyof SocialCounts
     | keyof SocialRelation
     | keyof UserProfileView
@@ -1325,24 +1373,11 @@ export type PostField = 'title' | 'text' | 'place' | 'images'
 export type CommentField = 'comment'
 
 /** 账号与资料接口出错字段（DATA §32.3） */
-export type AccountField = 'phone' | 'email' | 'code' | 'bio' | 'avatar' | 'sliceId' | 'name'
+export type AccountField = 'phone' | 'email' | 'code' | 'bio' | 'avatar' | 'sliceId' | 'name' | 'password'
 
 export type DataErrorField = EmitField | PostField | CommentField | AccountField
 
-export class DataError extends Error {
-  readonly reason: string
-  /** 错误类别（DATA §13.1），如 invalid_input、conflict、unauthorized、rate_limited、network、unavailable（地点搜索的上游不可用，§19.2） */
-  readonly code?: string
-  /** emitSignal 的拒绝带 EmitField；createPost 的敏感词拒绝带 PostField；createComment 的输入与频控拒绝带 'comment' */
-  readonly field?: DataErrorField
-  constructor(reason: string, code?: string, field?: DataErrorField) {
-    super(reason)
-    this.name = 'DataError'
-    this.reason = reason
-    if (code !== undefined) this.code = code
-    if (field !== undefined) this.field = field
-  }
-}
+export { DataError }
 
 export interface EnsureVisitorInput {
   id?: string
@@ -1592,6 +1627,11 @@ export interface DataStore {
   adminAssignSliceId(input: AdminAssignSliceIdInput): AccountView
   requestAccountDeletion(visitorId: string, input: RequestAccountDeletionInput): AccountView
   cancelAccountDeletion(visitorId: string): AccountView
+
+  /** 引力号密码登录（DATA §39.2）：设置 / 修改密码只认绑定验证码；登录须密码 + 绑定验证码两步 */
+  setPassword(visitorId: string, input: SetPasswordInput): AccountView
+  startPasswordLogin(input: StartPasswordLoginInput): StartPasswordLoginResult
+  completePasswordLogin(input: CompletePasswordLoginInput): AuthenticateResult
 
   /** 个人主页与关注 / 粉丝 / 互关（DATA §33.3） */
   getUserProfile(viewerId: string, handle: string): UserProfileView | null
@@ -2348,6 +2388,8 @@ interface AccountState {
   nicknameChangedAt: string[]
   deletionRequestedAt: string | null
   deletionScheduledAt: string | null
+  passwordHash: string | null
+  passwordUpdatedAt: string | null
 }
 
 interface AuthChallenge {
@@ -2359,6 +2401,13 @@ interface AuthChallenge {
   codeHash: string
   expiresAtMs: number
   attempts: number
+}
+
+/** 密码登录第二步票据（DATA §39.2）：10 分钟单次，只在内存 */
+interface PasswordLoginTicketRecord {
+  ticket: string
+  visitorId: string
+  expiresAtMs: number
 }
 
 interface RebindTicketRecord {
@@ -2383,6 +2432,8 @@ const AUTH_CODE_PURPOSES: readonly AuthCodePurpose[] = [
   'rebind_bind_new',
   'unbind',
   'delete_account',
+  'set_password',
+  'password_login',
 ]
 
 function isAvatarUrl(value: unknown): value is string {
@@ -2664,6 +2715,10 @@ export function createMemoryStore(
   const authLastPurposeSentAt = new Map<string, number>()
   const authHourlySends = new Map<string, number[]>()
   const rebindTickets = new Map<string, RebindTicketRecord>()
+  /** 引力号密码登录（DATA §39.2）：票据与失败计数只在内存，不落盘；失败按规整后的引力号计（不存在的号也计） */
+  const passwordLoginTickets = new Map<string, PasswordLoginTicketRecord>()
+  const passwordLoginFailures = new Map<string, number[]>()
+  let dummyPasswordHash: string | null = null
 
   const identityKeyOf = (provider: AuthProvider, identifierHash: string): string => `${provider}:${identifierHash}`
   const challengeKeyOf = (provider: AuthProvider, identifierHash: string, purpose: AuthCodePurpose): string =>
@@ -2688,6 +2743,7 @@ export function createMemoryStore(
     for (const [tKey, ticket] of rebindTickets) {
       if (ticket.visitorId === visitorId) rebindTickets.delete(tKey)
     }
+    revokePasswordLoginTickets(visitorId)
     for (const [cKey, challenge] of authChallenges) {
       if (challenge.visitorId === visitorId) authChallenges.delete(cKey)
     }
@@ -2695,7 +2751,63 @@ export function createMemoryStore(
 
   function purgeAccountRecordOnly(visitorId: string): void {
     detachAccountIndexes(visitorId)
+    const acc = accounts.get(visitorId)
+    if (acc) {
+      // 彻底注销 / 游客空壳回收时显式清掉密码哈希（DATA §39.2 生命周期）
+      acc.passwordHash = null
+      acc.passwordUpdatedAt = null
+    }
     accounts.delete(visitorId)
+  }
+
+  function revokePasswordLoginTickets(visitorId: string): void {
+    for (const [tKey, ticket] of passwordLoginTickets) {
+      if (ticket.visitorId === visitorId) passwordLoginTickets.delete(tKey)
+    }
+  }
+
+  /** 该引力号 15 分钟窗口内的失败时间戳（顺带修剪过期项；集合过大时整体清扫） */
+  function recentPasswordFailures(sliceId: string, nowMs: number): number[] {
+    if (passwordLoginFailures.size > 1000) {
+      for (const [key, list] of passwordLoginFailures) {
+        if (list.every((ts) => ts <= nowMs - PASSWORD_LOGIN_LOCK_MS)) passwordLoginFailures.delete(key)
+      }
+    }
+    const list = (passwordLoginFailures.get(sliceId) ?? []).filter(
+      (ts) => ts > nowMs - PASSWORD_LOGIN_LOCK_MS && ts <= nowMs,
+    )
+    if (list.length === 0) passwordLoginFailures.delete(sliceId)
+    else passwordLoginFailures.set(sliceId, list)
+    return list
+  }
+
+  /** 无账号 / 未设密码时用来跑一次等价耗时比对的占位哈希（随机盐，首次惰性生成） */
+  function placeholderPasswordHash(): string {
+    if (dummyPasswordHash === null) dummyPasswordHash = hashPassword(`gs-placeholder-${newId()}`)
+    return dummyPasswordHash
+  }
+
+  /** 登录验证已过期（DATA §39.2）：票据无效 / 过期 / 不属于该账号统一口径 */
+  const PASSWORD_LOGIN_EXPIRED = '登录验证已过期，请重新输入密码'
+
+  /** 取出仍有效的密码登录票据与其账号；无效、过期或账号已不可密码登录时作废并抛 unauthorized */
+  function requirePasswordLoginTicket(rawTicket: unknown): { ticket: PasswordLoginTicketRecord; account: AccountState } {
+    const ticket = typeof rawTicket === 'string' && rawTicket ? passwordLoginTickets.get(rawTicket) : undefined
+    if (!ticket) throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+    const account = accounts.get(ticket.visitorId)
+    const visitor = visitors.get(ticket.visitorId)
+    if (
+      now() >= ticket.expiresAtMs ||
+      !account ||
+      !account.isRegistered ||
+      account.passwordHash === null ||
+      !visitor ||
+      visitor.isDemo
+    ) {
+      passwordLoginTickets.delete(ticket.ticket)
+      throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+    }
+    return { ticket, account }
   }
 
   /** 彻底清理到期注销账号及其全部关联资产（DATA §32.4） */
@@ -2854,6 +2966,8 @@ export function createMemoryStore(
         nicknameChangedAt: [],
         deletionRequestedAt: null,
         deletionScheduledAt: null,
+        passwordHash: null,
+        passwordUpdatedAt: null,
       }
       accounts.set(visitor.id, acc)
     }
@@ -2910,6 +3024,8 @@ export function createMemoryStore(
       nicknameQuota: computeNicknameQuota(acc, now()),
       deletionRequestedAt: acc?.status === 'pending_deletion' ? (acc.deletionRequestedAt ?? null) : null,
       deletionScheduledAt: acc?.status === 'pending_deletion' ? (acc.deletionScheduledAt ?? null) : null,
+      hasPassword: isRegistered && typeof acc?.passwordHash === 'string',
+      passwordUpdatedAt: isRegistered && typeof acc?.passwordHash === 'string' ? (acc.passwordUpdatedAt ?? null) : null,
     }
   }
 
@@ -2973,6 +3089,52 @@ export function createMemoryStore(
   function consumeAuthChallenge(challengeKey: string, provider: ActiveAuthProvider, identifierHash: string): void {
     authChallenges.delete(challengeKey)
     authLastUnconsumedSentAt.delete(identityKeyOf(provider, identifierHash))
+  }
+
+  /**
+   * 登录已有正式账号的公共收尾（DATA §32.4 authenticateWithCode 分支 ①，§39.2 completePasswordLogin 复用）：
+   * 冷静期自动恢复、可选补记 18 岁确认、未注册游客无损归并；commit 在归并之后、生成视图之前执行（消费验证码 / 作废票据）。
+   */
+  function loginExistingAccount(
+    owner: AccountState,
+    options: { ageConfirmed?: boolean; guestVisitorId?: string | null; mergeGuestData?: boolean },
+    commit: () => void,
+  ): AuthenticateResult {
+    const targetVisitor = visitors.get(owner.id)
+    if (!targetVisitor) {
+      throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+    }
+    const nowIso = iso()
+    let restoredFromDeletion = false
+    if (owner.status === 'pending_deletion') {
+      owner.status = 'active'
+      owner.deletionRequestedAt = null
+      owner.deletionScheduledAt = null
+      pendingDeletionIds.delete(owner.id)
+      restoredFromDeletion = true
+    }
+    if (options.ageConfirmed === true && !targetVisitor.ageConfirmedAt) {
+      targetVisitor.ageConfirmedAt = nowIso
+    }
+
+    let migratedFromVisitorId: string | null = null
+    const guestId =
+      typeof options.guestVisitorId === 'string' && options.guestVisitorId ? options.guestVisitorId : null
+    if (guestId && guestId !== owner.id && options.mergeGuestData !== false) {
+      const guestVisitor = visitors.get(guestId)
+      if (guestVisitor && !guestVisitor.isDemo && !accounts.get(guestId)?.isRegistered) {
+        mergeGuestIntoAccount(guestId, owner.id, nowIso)
+        migratedFromVisitorId = guestId
+      }
+    }
+
+    commit()
+    return {
+      account: buildAccountView(targetVisitor),
+      isNewAccount: false,
+      restoredFromDeletion,
+      migratedFromVisitorId,
+    }
   }
 
   /** 将未升级游客的全部资产无损归并到目标正式账号，并删除游客空壳（DATA §32.4） */
@@ -6062,8 +6224,35 @@ export function createMemoryStore(
       let identifierHash: string
       let maskedTarget: string
       let resolvedIdentityId: string | null = null
+      let challengeVisitorId: string | null =
+        typeof input.visitorId === 'string' && input.visitorId ? input.visitorId : null
 
-      if (purpose === 'rebind_verify_old' || purpose === 'unbind' || purpose === 'delete_account') {
+      if (purpose === 'password_login') {
+        // 密码登录第二步（DATA §39.2）：不带 visitorId，凭有效票据向该账号已绑定的方式发码
+        const { account } = requirePasswordLoginTicket(input.loginTicket)
+        const bound =
+          typeof input.identityId === 'string' && input.identityId
+            ? account.identities.find((item) => item.id === input.identityId)
+            : undefined
+        if (!bound) {
+          throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+        }
+        if (bound.provider !== provider) {
+          throw new DataError('未找到对应的绑定方式', 'not_found')
+        }
+        if (!isActiveAuthProvider(bound.provider)) {
+          throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+        }
+        identifierHash = bound.identifierHash
+        maskedTarget = bound.maskedIdentifier
+        resolvedIdentityId = bound.id
+        challengeVisitorId = account.id
+      } else if (
+        purpose === 'rebind_verify_old' ||
+        purpose === 'unbind' ||
+        purpose === 'delete_account' ||
+        purpose === 'set_password'
+      ) {
         if (typeof input.visitorId !== 'string' || !input.visitorId) {
           throw new DataError('身份校验失败，请重新进入', 'unauthorized')
         }
@@ -6208,7 +6397,7 @@ export function createMemoryStore(
         provider,
         identifierHash,
         purpose,
-        visitorId: typeof input.visitorId === 'string' && input.visitorId ? input.visitorId : null,
+        visitorId: challengeVisitorId,
         identityId: resolvedIdentityId,
         codeHash: codeDigestOf(provider, identifierHash, purpose, demoCode),
         expiresAtMs,
@@ -6236,39 +6425,11 @@ export function createMemoryStore(
       const nowIso = iso()
 
       if (existingOwner) {
-        const targetVisitor = visitors.get(existingOwner.id)
-        if (!targetVisitor) {
-          throw new DataError('身份校验失败，请重新进入', 'unauthorized')
-        }
-        let restoredFromDeletion = false
-        if (existingOwner.status === 'pending_deletion') {
-          existingOwner.status = 'active'
-          existingOwner.deletionRequestedAt = null
-          existingOwner.deletionScheduledAt = null
-          pendingDeletionIds.delete(existingOwner.id)
-          restoredFromDeletion = true
-        }
-        if (input.ageConfirmed === true && !targetVisitor.ageConfirmedAt) {
-          targetVisitor.ageConfirmedAt = nowIso
-        }
-
-        let migratedFromVisitorId: string | null = null
-        const guestId = typeof input.guestVisitorId === 'string' && input.guestVisitorId ? input.guestVisitorId : null
-        if (guestId && guestId !== existingOwner.id && input.mergeGuestData !== false) {
-          const guestVisitor = visitors.get(guestId)
-          if (guestVisitor && !guestVisitor.isDemo && !accounts.get(guestId)?.isRegistered) {
-            mergeGuestIntoAccount(guestId, existingOwner.id, nowIso)
-            migratedFromVisitorId = guestId
-          }
-        }
-
-        consumeAuthChallenge(challengeKey, provider, identifierHash)
-        return {
-          account: buildAccountView(targetVisitor),
-          isNewAccount: false,
-          restoredFromDeletion,
-          migratedFromVisitorId,
-        }
+        return loginExistingAccount(
+          existingOwner,
+          { ageConfirmed: input.ageConfirmed, guestVisitorId: input.guestVisitorId, mergeGuestData: input.mergeGuestData },
+          () => consumeAuthChallenge(challengeKey, provider, identifierHash),
+        )
       }
 
       const guestId = typeof input.guestVisitorId === 'string' && input.guestVisitorId ? input.guestVisitorId : null
@@ -6775,6 +6936,136 @@ export function createMemoryStore(
       acc.deletionScheduledAt = null
       pendingDeletionIds.delete(visitorId)
       return buildAccountView(visitor)
+    },
+
+    setPassword(visitorId: string, input: SetPasswordInput): AccountView {
+      settleOverdueDeletions()
+      const visitor = requireRealAccountVisitor(visitorId)
+      const acc = accounts.get(visitor.id)
+      if (!acc || !acc.isRegistered) {
+        throw new DataError('请先升级为正式账号', 'forbidden')
+      }
+      if (acc.status === 'pending_deletion') {
+        throw new DataError('账号正在注销冷静期，撤销注销后才能修改密码', 'forbidden')
+      }
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      // 先校验密码规则，不扣验证码次数
+      validatePassword(input.password, acc.sliceId)
+      const bound =
+        typeof input.identityId === 'string' ? acc.identities.find((item) => item.id === input.identityId) : undefined
+      if (!bound) {
+        throw new DataError('未找到对应的绑定方式', 'not_found')
+      }
+      if (!isActiveAuthProvider(bound.provider)) {
+        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      }
+      const challengeKey = checkAuthChallenge(
+        bound.provider,
+        bound.identifierHash,
+        'set_password',
+        input.code,
+        visitorId,
+      )
+      const passwordHash = hashPassword(input.password)
+      consumeAuthChallenge(challengeKey, bound.provider, bound.identifierHash)
+
+      acc.passwordHash = passwordHash
+      acc.passwordUpdatedAt = iso()
+      // 改密后作废全部未用的第二步票据，并清零该引力号的失败计数
+      revokePasswordLoginTickets(acc.id)
+      if (acc.sliceId) passwordLoginFailures.delete(acc.sliceId)
+      return buildAccountView(visitor)
+    },
+
+    startPasswordLogin(input: StartPasswordLoginInput): StartPasswordLoginResult {
+      settleOverdueDeletions()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const sliceId = normalizeSliceId(typeof input.sliceId === 'string' ? input.sliceId : '')
+      if (!isValidSliceId(sliceId)) {
+        throw new DataError('引力号格式无效，需为 XL 或 GS 加 8 位数字', 'invalid_input', 'sliceId')
+      }
+      const nowMs = now()
+      const failures = recentPasswordFailures(sliceId, nowMs)
+      if (failures.length >= PASSWORD_LOGIN_MAX_FAILURES) {
+        throw new DataError('密码错误次数过多，请 15 分钟后再试，或改用验证码登录', 'rate_limited', 'password')
+      }
+
+      const password = typeof input.password === 'string' ? input.password : ''
+      const ownerId = sliceIdOwners.get(sliceId)
+      const acc = ownerId !== undefined ? accounts.get(ownerId) : undefined
+      const visitor = acc ? visitors.get(acc.id) : undefined
+      const candidate =
+        acc && acc.isRegistered && acc.sliceId === sliceId && visitor && !visitor.isDemo && acc.passwordHash !== null
+          ? acc
+          : undefined
+      // 无账号 / 已注销 / 未设密码也跑一次等价耗时的比对，防按耗时枚举
+      let matched = false
+      if (candidate && candidate.passwordHash !== null) {
+        matched = verifyPassword(password, candidate.passwordHash)
+      } else {
+        verifyPassword(password, placeholderPasswordHash())
+      }
+      if (!candidate || !matched) {
+        failures.push(nowMs)
+        passwordLoginFailures.set(sliceId, failures)
+        throw new DataError('引力号或密码错误', 'unauthorized', 'password')
+      }
+
+      passwordLoginFailures.delete(sliceId)
+      // 同一账号只保留最新一张票据
+      revokePasswordLoginTickets(candidate.id)
+      const loginTicket = newId()
+      const expiresAtMs = nowMs + PASSWORD_LOGIN_TICKET_TTL_MS
+      passwordLoginTickets.set(loginTicket, { ticket: loginTicket, visitorId: candidate.id, expiresAtMs })
+      return {
+        loginTicket,
+        ticketExpiresAt: new Date(expiresAtMs).toISOString(),
+        identities: candidate.identities.map((item) => ({
+          id: item.id,
+          provider: item.provider,
+          maskedIdentifier: item.maskedIdentifier,
+          verifiedAt: item.verifiedAt,
+        })),
+      }
+    },
+
+    completePasswordLogin(input: CompletePasswordLoginInput): AuthenticateResult {
+      expireOverdue()
+      if (typeof input !== 'object' || input === null) {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      const { ticket, account } = requirePasswordLoginTicket(input.loginTicket)
+      const bound =
+        typeof input.identityId === 'string' && input.identityId
+          ? account.identities.find((item) => item.id === input.identityId)
+          : undefined
+      if (!bound) {
+        throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+      }
+      const boundProvider = bound.provider
+      if (!isActiveAuthProvider(boundProvider)) {
+        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      }
+      // 输错计入该验证码 5 次上限，票据不作废
+      const challengeKey = checkAuthChallenge(
+        boundProvider,
+        bound.identifierHash,
+        'password_login',
+        input.code,
+        account.id,
+      )
+      return loginExistingAccount(
+        account,
+        { guestVisitorId: input.guestVisitorId, mergeGuestData: input.mergeGuestData },
+        () => {
+          consumeAuthChallenge(challengeKey, boundProvider, bound.identifierHash)
+          passwordLoginTickets.delete(ticket.ticket)
+        },
+      )
     },
 
     getUserProfile(viewerId: string, handle: string): UserProfileView | null {
@@ -7653,6 +7944,8 @@ export function createMemoryStore(
           nicknameChangedAt: [...acc.nicknameChangedAt],
           deletionRequestedAt: acc.deletionRequestedAt,
           deletionScheduledAt: acc.deletionScheduledAt,
+          passwordHash: acc.isRegistered ? acc.passwordHash : null,
+          passwordUpdatedAt: acc.isRegistered && acc.passwordHash !== null ? acc.passwordUpdatedAt : null,
         })
       }
       // 正式账号优先，再按 createdAt 降序，最多保留 STORED_ACCOUNTS_MAX 条
@@ -7830,6 +8123,15 @@ export function createMemoryStore(
           }
         }
 
+        // 密码哈希（DATA §39.2）：缺省或格式不符一律置 null（旧记录无此键兼容）；游客不带密码；
+        // 哈希合法但更新时间不是严格 ISO 时同样丢弃密码，保持 hasPassword 与 passwordUpdatedAt 成对
+        let passwordHash: string | null = null
+        let passwordUpdatedAt: string | null = null
+        if (isRegistered && isPasswordHashFormat(rec.passwordHash) && isStrictIsoString(rec.passwordUpdatedAt)) {
+          passwordHash = rec.passwordHash
+          passwordUpdatedAt = rec.passwordUpdatedAt
+        }
+
         seenIds.add(id)
         detachAccountIndexes(id)
 
@@ -7860,6 +8162,8 @@ export function createMemoryStore(
           nicknameChangedAt: validNicknameTimes,
           deletionRequestedAt: deletionRequestedAt as string | null,
           deletionScheduledAt: deletionScheduledAt as string | null,
+          passwordHash,
+          passwordUpdatedAt,
         }
         accounts.set(id, nextAcc)
         if (nextAcc.sliceId) {

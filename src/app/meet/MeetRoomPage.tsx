@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { useReducedMotion } from 'motion/react'
+import { useReduceMotion } from '@/components/motionPreference'
 import { ChevronLeft, CloudOff, DoorClosed, MoreHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, data, type MeetMessage, type MeetRoomView } from '@/data'
@@ -450,7 +450,7 @@ function MessagesSkeleton() {
  * 页面本身滚动（不是内部滚动区），手机地址栏收放、键盘弹起都由浏览器处理。
  */
 function useStickToBottom(messages: MeetMessage[], myId: string) {
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const nearBottom = useRef(true)
   const lastId = useRef<string | null | undefined>(undefined)
 

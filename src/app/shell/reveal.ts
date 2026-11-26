@@ -1,3 +1,5 @@
+import { prefersReducedMotion } from '@/components/motionPreference'
+
 /** 等目标出现的最长时间：跳页、切切片后卡片要渲染一两帧 */
 const WAIT_MS = 1_500
 
@@ -23,7 +25,7 @@ export function revealResponders(signalId: string): void {
       if (performance.now() < deadline) requestAnimationFrame(step)
       return
     }
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const reduce = prefersReducedMotion()
     target.focus({ preventScroll: true })
     // sonner 在列表失焦时把焦点同步还给点按钮之前的元素，第一次 focus 会被顶掉；它随即清掉记录，再给一次即可落地
     if (document.activeElement !== target) target.focus({ preventScroll: true })

@@ -6,8 +6,8 @@ import { footprintPath } from '@/app/me/achievements'
 import { Button } from '@/components/Button'
 
 /**
- * 「我的」页的组局足迹摘要（DATA §38.5）：四个数一行 + 「成就与碰面记录」入口（已解锁 k/6）。
- * 取代原「碰面记录」区块；完整列表、成就与空态说明在 `/me/footprint`。
+ * 「我的」页的组局足迹摘要（DATA §38.5、§39.3）：四个数一行（各自可点，进本月 / 全部 / 切片 / 搭子钻取页）
+ * + 「成就与碰面记录」入口（已解锁 k/6）。搭子名单已从「我的」搬进 `/me/footprint/buddies`。
  */
 export function FootprintSummary() {
   const { state, reload } = useFootprint()
@@ -35,7 +35,7 @@ export function FootprintSummary() {
         )}
         <Link
           to={footprintPath()}
-          state={{ fromMe: true }}
+          state={{ fromApp: true }}
           data-testid="me-footprint-entry"
           className="focus-ring-inset flex min-h-11 w-full items-center gap-3 border-t border-line px-4 py-3 text-sm transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.99]"
         >

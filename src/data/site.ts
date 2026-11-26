@@ -482,6 +482,8 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     },
     deletionRequestedAt: null,
     deletionScheduledAt: null,
+    hasPassword: false,
+    passwordUpdatedAt: null,
   })
 
   const api: DataApi = {
@@ -958,6 +960,19 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
     },
 
     async cancelAccountDeletion() {
+      return rejectSiteAccountWrite()
+    },
+
+    // ---- 引力号密码登录（DATA §39.2）：站点模式一律 not_implemented，getAccount 恒 hasPassword=false
+    async setPassword() {
+      return rejectSiteAccountWrite()
+    },
+
+    async startPasswordLogin() {
+      return rejectSiteAccountWrite()
+    },
+
+    async completePasswordLogin() {
       return rejectSiteAccountWrite()
     },
 

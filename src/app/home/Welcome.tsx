@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
+import { useReduceMotion } from '@/components/motionPreference'
 import { Check } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import type { AuthenticateResult } from '@/data'
@@ -27,7 +28,7 @@ export function Welcome({
   notice?: string | null
   onAuthenticated?: (result: AuthenticateResult) => Promise<void> | void
 }) {
-  const reduceMotion = useReducedMotion()
+  const reduceMotion = useReduceMotion()
   const [confirmed, setConfirmed] = useState(false)
   const [showHint, setShowHint] = useState(false)
   const [authOpen, setAuthOpen] = useState(false)
