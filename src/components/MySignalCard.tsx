@@ -29,6 +29,10 @@ export interface MySignalCardProps {
   showBadge?: boolean
   /** 结束这条信号；返回是否成功（轻提示由调用方负责） */
   onEnd: () => Promise<boolean>
+  /** S3 是否已续过时（限 1 次） */
+  extended?: boolean
+  /** S3 续时 +30 分钟；传入时在底栏显示「续时 +30 分」按钮（已续时显示「已续时」） */
+  onExtend?: () => Promise<boolean>
   /** 信号 id，写到 data-signal-id 上，方便测试定位 */
   signalId?: string
   /** 正文与底栏之间的内容：「想加入的人」（ResponderList） */
@@ -67,6 +71,8 @@ export function MySignalCard({
   showSlice = true,
   showBadge = true,
   onEnd,
+  extended = false,
+  onExtend,
   signalId,
   children,
   sourceHref = null,
@@ -76,6 +82,7 @@ export function MySignalCard({
     statusText === undefined ? (responseCount > 0 ? `${responseCount} 人想加入` : '等附近的人回应') : (statusText ?? '等附近的人回应')
   const [confirming, setConfirming] = useState(false)
   const [ending, setEnding] = useState(false)
+  const [extending, setExtending] = useState(false)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const endRef = useRef<HTMLButtonElement>(null)
   const focusNext = useRef<'cancel' | 'end' | null>(null)
@@ -95,6 +102,16 @@ export function MySignalCard({
     if (!ok) {
       setEnding(false)
       setConfirming(false)
+    }
+  }
+
+  async function handleExtend() {
+    if (!onExtend || extending || extended) return
+    setExtending(true)
+    try {
+      await onExtend()
+    } finally {
+      setExtending(false)
     }
   }
 
@@ -134,8 +151,8 @@ export function MySignalCard({
 
       {children}
 
-      <div className="mt-3 flex min-h-11 items-center justify-between gap-3 border-t border-line pt-3">
-        <p className="min-w-0 text-xs text-text-secondary text-pretty tnum" aria-live="polite" data-testid="my-signal-status">
+      <div className="mt-3 flex min-h-11 items-center justify-between gap-2 border-t border-line pt-3">
+        <p className="min-w-0 flex-1 text-xs text-text-secondary text-pretty tnum" aria-live="polite" data-testid="my-signal-status">
           {confirming ? '结束后附近的人就看不到了' : status}
         </p>
         {confirming ? (
@@ -156,18 +173,32 @@ export function MySignalCard({
             </Button>
           </div>
         ) : (
-          <Button
-            ref={endRef}
-            variant="secondary"
-            className="px-5"
-            aria-label={`结束这条「${meta.name}」信号`}
-            onClick={() => {
-              focusNext.current = 'cancel'
-              setConfirming(true)
-            }}
-          >
-            结束
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            {onExtend ? (
+              <Button
+                variant="secondary"
+                className="px-3.5"
+                data-testid="my-signal-extend"
+                disabled={extended || extending}
+                aria-label={extended ? '已续时' : `为这条「${meta.name}」信号续时 30 分钟`}
+                onClick={() => void handleExtend()}
+              >
+                {extended ? '已续时' : extending ? '续时中…' : '续时 +30分'}
+              </Button>
+            ) : null}
+            <Button
+              ref={endRef}
+              variant="secondary"
+              className="px-5"
+              aria-label={`结束这条「${meta.name}」信号`}
+              onClick={() => {
+                focusNext.current = 'cancel'
+                setConfirming(true)
+              }}
+            >
+              结束
+            </Button>
+          </div>
         )}
       </div>
     </article>

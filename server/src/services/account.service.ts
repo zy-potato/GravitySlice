@@ -63,6 +63,7 @@ import type { ServerConfig } from '../config'
 import { withTransaction } from '../db/pool'
 import type { Mailer, OtpObserver } from '../mailer'
 import type { RedisClient } from '../redis/client'
+import type { S3Storage } from '../storage/s3'
 import {
   blindIdentifierHash,
   decryptText,
@@ -78,6 +79,7 @@ import { revokeUserSessions } from '../security/session'
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const IDB_AVATAR_REF = /^idb:avatar-[A-Za-z0-9_-]{1,64}$/
 const SITE_AVATAR_REF = /^\/api\/avatars\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const API_AVATAR_REF = /^\/api\/post-images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 const AVATAR_SEED_SAFE = /^[A-Za-z0-9_-]{1,64}$/
 const PASSWORD_LOGIN_EXPIRED = '登录验证已过期，请重新输入密码'
 const PASSWORD_LOGIN_IP_MAX_FAILURES = 20
@@ -166,11 +168,17 @@ function parseNicknameChangedAt(raw: unknown): string[] {
   return raw.filter((item): item is string => typeof item === 'string' && !Number.isNaN(Date.parse(item)))
 }
 
+function extractApiAvatarImageId(value: string | null | undefined): string | null {
+  if (!value) return null
+  const match = API_AVATAR_REF.exec(value)
+  return match?.[1] ?? null
+}
+
 function isAvatarUrl(value: unknown): value is string {
   return (
     typeof value === 'string' &&
     value.length <= POST_REF_MAX &&
-    (IDB_AVATAR_REF.test(value) || SITE_AVATAR_REF.test(value))
+    (IDB_AVATAR_REF.test(value) || SITE_AVATAR_REF.test(value) || API_AVATAR_REF.test(value))
   )
 }
 
@@ -289,12 +297,27 @@ export interface AccountServiceDeps {
   config: ServerConfig
   now: () => number
   mailer?: Mailer
+  s3?: S3Storage
   otpObserver?: OtpObserver
 }
 
 export function createAccountService(deps: AccountServiceDeps) {
-  const { pool, redis, config, now, mailer, otpObserver } = deps
+  const { pool, redis, config, now, mailer, s3, otpObserver } = deps
   const iso = (): string => new Date(now()).toISOString()
+
+  async function collectUserMediaKeys(queryable: Pool | PoolClient, userId: string): Promise<string[]> {
+    const res = await queryable.query<{ staging_key: string; object_key: string | null; thumb_key: string | null }>(
+      `SELECT staging_key, object_key, thumb_key FROM post_images WHERE uploader_id = $1`,
+      [userId],
+    )
+    const keys: string[] = []
+    for (const row of res.rows) {
+      if (row.staging_key && !row.staging_key.startsWith('/demo/')) keys.push(row.staging_key)
+      if (row.object_key && !row.object_key.startsWith('/demo/')) keys.push(row.object_key)
+      if (row.thumb_key && !row.thumb_key.startsWith('/demo/')) keys.push(row.thumb_key)
+    }
+    return keys
+  }
 
   const identityTargetKey = (provider: ActiveAuthProvider, identifierHash: string): string =>
     `${provider}:${identifierHash}`
@@ -347,6 +370,8 @@ export function createAccountService(deps: AccountServiceDeps) {
     if (overdue.rows.length === 0) return
 
     for (const row of overdue.rows) {
+      // M-3：级联删除前先收集该用户关联的非演示 post_images 键，删号成功后异步清理 RustFS 对象
+      const mediaKeys = await collectUserMediaKeys(queryable, row.id)
       const deleted = await queryable.query<{ id: string }>(
         `DELETE FROM users
          WHERE id = $1
@@ -359,6 +384,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       if (deleted.rows.length > 0) {
         await revokeUserSessions(redis, row.id)
         await revokePasswordLoginTickets(row.id)
+        if (mediaKeys.length > 0) void s3?.deleteObjects(mediaKeys)
       }
     }
   }
@@ -533,7 +559,7 @@ export function createAccountService(deps: AccountServiceDeps) {
     client: PoolClient,
     guestId: string,
     targetId: string,
-  ): Promise<string | null> {
+  ): Promise<{ guestId: string; orphanMediaKeys: string[] } | null> {
     if (!UUID_PATTERN.test(guestId) || guestId === targetId) return null
     const orderedIds = guestId < targetId ? [guestId, targetId] : [targetId, guestId]
     const locked = await client.query<UserRow>(
@@ -546,6 +572,15 @@ export function createAccountService(deps: AccountServiceDeps) {
 
     const nextAgeConfirmedAt = targetRow.age_confirmed_at ?? guestRow.age_confirmed_at
     const nextAvatarUrl = targetRow.avatar_url ?? guestRow.avatar_url
+    // 若正式号无自定义头像而继承游客的 RustFS 头像，须先过户 post_images 避免级联 DELETE 误删头像资源
+    const inheritedAvatarMediaId = !targetRow.avatar_url ? extractApiAvatarImageId(guestRow.avatar_url) : null
+    if (inheritedAvatarMediaId) {
+      await client.query(
+        `UPDATE post_images SET uploader_id = $1 WHERE id = $2 AND uploader_id = $3 AND post_id IS NULL`,
+        [targetId, inheritedAvatarMediaId, guestId],
+      )
+    }
+    const orphanMediaKeys = await collectUserMediaKeys(client, guestId)
     const nextBio = targetRow.bio || guestRow.bio
     await client.query(
       `UPDATE users
@@ -557,7 +592,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       [targetId, toIso(nextAgeConfirmedAt), nextAvatarUrl, nextBio, iso()],
     )
     await client.query(`DELETE FROM users WHERE id = $1 AND is_registered = false`, [guestId])
-    return guestId
+    return { guestId, orphanMediaKeys }
   }
 
   async function loginExistingAccountTx(
@@ -566,6 +601,7 @@ export function createAccountService(deps: AccountServiceDeps) {
   ): Promise<AuthenticateResult> {
     const nowIso = iso()
     let migratedGuestId: string | null = null
+    let orphanMediaKeys: string[] = []
     let restoredFromDeletion = false
 
     const result = await withTransaction(pool, async (client) => {
@@ -594,7 +630,11 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
       const guestId = typeof options.guestVisitorId === 'string' && options.guestVisitorId ? options.guestVisitorId : null
       if (guestId && guestId !== user.id && options.mergeGuestData !== false) {
-        migratedGuestId = await mergeGuestTx(client, guestId, user.id)
+        const merged = await mergeGuestTx(client, guestId, user.id)
+        if (merged) {
+          migratedGuestId = merged.guestId
+          orphanMediaKeys = merged.orphanMediaKeys
+        }
       }
       const refreshed = (await getUserAndIdentities(user.id, client))!
       return {
@@ -607,6 +647,9 @@ export function createAccountService(deps: AccountServiceDeps) {
 
     if (migratedGuestId) {
       await revokeUserSessions(redis, migratedGuestId)
+    }
+    if (orphanMediaKeys.length > 0) {
+      void s3?.deleteObjects(orphanMediaKeys)
     }
     return result
   }
@@ -1379,6 +1422,35 @@ export function createAccountService(deps: AccountServiceDeps) {
           nextAvatarSeed = input.avatarSeed
         }
 
+        // 若使用 RustFS 预传图作为头像：锁行校验归属并置为 attached（保持 post_id IS NULL，避免孤儿回收且支持跨设备读取）
+        const newApiAvatarId = extractApiAvatarImageId(nextAvatarUrl)
+        const oldApiAvatarId = extractApiAvatarImageId(user.avatar_url)
+        const staleAvatarKeys: string[] = []
+        if (newApiAvatarId && newApiAvatarId !== oldApiAvatarId) {
+          const imgRes = await client.query<{ uploader_id: string; post_id: string | null; status: string }>(
+            `SELECT uploader_id, post_id, status FROM post_images WHERE id = $1 FOR UPDATE`,
+            [newApiAvatarId],
+          )
+          const img = imgRes.rows[0]
+          if (!img || img.uploader_id !== user.id || img.post_id !== null || (img.status !== 'ready' && img.status !== 'attached')) {
+            throw new DataError('头像已过期，请重新上传', 'invalid_input', 'avatar')
+          }
+          if (img.status === 'ready') {
+            await client.query(`UPDATE post_images SET status = 'attached' WHERE id = $1`, [newApiAvatarId])
+          }
+        }
+        if (oldApiAvatarId && oldApiAvatarId !== newApiAvatarId) {
+          const removedRes = await client.query<{ staging_key: string; object_key: string | null; thumb_key: string | null }>(
+            `DELETE FROM post_images WHERE id = $1 AND uploader_id = $2 AND post_id IS NULL RETURNING staging_key, object_key, thumb_key`,
+            [oldApiAvatarId, user.id],
+          )
+          for (const row of removedRes.rows) {
+            if (row.staging_key && !row.staging_key.startsWith('/demo/')) staleAvatarKeys.push(row.staging_key)
+            if (row.object_key && !row.object_key.startsWith('/demo/')) staleAvatarKeys.push(row.object_key)
+            if (row.thumb_key && !row.thumb_key.startsWith('/demo/')) staleAvatarKeys.push(row.thumb_key)
+          }
+        }
+
         await client.query(
           `UPDATE users
            SET name = $2, bio = $3, avatar_url = $4, avatar_seed = $5, nickname_changed_at = $6::jsonb, updated_at = $7::timestamptz
@@ -1386,7 +1458,10 @@ export function createAccountService(deps: AccountServiceDeps) {
           [user.id, nextName, nextBio, nextAvatarUrl, nextAvatarSeed, JSON.stringify(changedAt), nowIso],
         )
         const updated = (await getUserAndIdentities(user.id, client))!
-        return toAccountView(updated.user, updated.identities, nowMs)
+        return { account: toAccountView(updated.user, updated.identities, nowMs), staleAvatarKeys }
+      }).then((res) => {
+        if (res.staleAvatarKeys.length > 0) void s3?.deleteObjects(res.staleAvatarKeys)
+        return res.account
       })
     },
 

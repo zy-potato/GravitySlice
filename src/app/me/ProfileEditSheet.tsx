@@ -67,7 +67,8 @@ export function ProfileEditSheet({
   const nameInputRef = useRef<HTMLInputElement>(null)
   const bioInputRef = useRef<HTMLTextAreaElement>(null)
 
-  const siteMode = useDataMode() === 'site'
+  const mode = useDataMode()
+  const siteMode = mode === 'site'
   const currentName = account?.name ?? me.name
   const currentSeed = account?.avatarSeed ?? me.avatarSeed
   const currentAvatarUrl = account?.avatarUrl ?? me.avatarUrl ?? null
@@ -179,18 +180,34 @@ export function ProfileEditSheet({
     setCroppingBusy(true)
     setAvatarError(null)
     try {
-      const saved = await saveCroppedAvatar(cropSession.prepared.blob, crop)
-      if (sessionAvatarUrl && sessionAvatarUrl !== saved.avatarUrl) {
-        void deleteAvatarMedia(sessionAvatarUrl)
+      let nextUrl: string
+      let persisted = true
+      if (mode === 'api') {
+        const [{ renderCroppedAvatarBlob }, { uploadPostImage }] = await Promise.all([
+          import('@/app/me/avatarMedia'),
+          import('@/app/plaza/siteImages'),
+        ])
+        const croppedBlob = await renderCroppedAvatarBlob(cropSession.prepared.blob, crop)
+        const uploaded = await uploadPostImage(visitorId, croppedBlob)
+        nextUrl = uploaded.ref
+      } else {
+        const saved = await saveCroppedAvatar(cropSession.prepared.blob, crop)
+        nextUrl = saved.avatarUrl
+        persisted = saved.persisted
+        if (sessionAvatarUrl && sessionAvatarUrl !== nextUrl) {
+          void deleteAvatarMedia(sessionAvatarUrl)
+        }
       }
-      setSessionAvatarUrl(saved.avatarUrl)
+      setSessionAvatarUrl(nextUrl)
       setResetToGeometric(false)
-      setAvatarMemoryOnly(!saved.persisted)
+      setAvatarMemoryOnly(!persisted)
       releaseCropSession(cropSession)
       setView('form')
       requestAnimationFrame(() => formTitleRef.current?.focus({ preventScroll: true }))
     } catch (err) {
-      setAvatarError(err instanceof ImagePickError ? err.reason : '头像裁剪未成功，请换一张重试')
+      setAvatarError(
+        err instanceof DataError || err instanceof ImagePickError ? err.reason : '头像裁剪未成功，请换一张重试',
+      )
     } finally {
       setCroppingBusy(false)
     }

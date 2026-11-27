@@ -50,6 +50,8 @@ export interface ShellValue {
   addMySignal: (signal: SignalView) => void
   /** 结束一条我的信号：成功 / 失败都会轻提示，返回是否成功 */
   endSignal: (signalId: string) => Promise<boolean>
+  /** S3 发起人续时一条我的信号（+30 分钟，限 1 次）：成功 / 失败都会轻提示，返回是否成功 */
+  extendSignal: (signalId: string) => Promise<boolean>
   /** 我进行中的信号上「想加入的人」，按信号 id；没有条目时用 responsesFor 推导（DATA §14.5） */
   responses: ReadonlyMap<string, ResponsesEntry>
   /** 重新拉某条信号的「想加入的人」 */

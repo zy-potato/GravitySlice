@@ -103,6 +103,7 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
   const [wishing, setWishing] = useState(false)
+  const [wishingTargetId, setWishingTargetId] = useState<string | null>(null)
   const wishingRef = useRef(false)
   /** 请求序号：只认最新一次；发送成功时也领一个，作废在途的旧轮询（免得刚发的那条被旧结果冲掉） */
   const seq = useRef(0)
@@ -172,16 +173,19 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
       try {
         const message = await data.sendMeetMessage(visitorId, roomId, text)
         seq.current += 1
-        // 对方已经说过话，这一句发出去就算碰过面（DATA §18.1）：「下次还约」立刻出现，不等轮询
-        setState((prev) =>
-          prev.status === 'ready' && !prev.messages.some((item) => item.id === message.id)
-            ? {
-                ...prev,
-                room: prev.room.met || !prev.messages.some((item) => item.senderId !== visitorId) ? prev.room : { ...prev.room, met: true },
-                messages: [...prev.messages, message],
-              }
-            : prev,
-        )
+        // 对方（群聊须发起人）已经说过话，这一句发出去就算碰过面（DATA §18.1）：「下次还约」立刻出现，不等轮询
+        setState((prev) => {
+          if (prev.status !== 'ready' || prev.messages.some((item) => item.id === message.id)) return prev
+          const otherSpoke =
+            prev.room.role === 'initiator'
+              ? prev.messages.some((item) => item.senderId !== visitorId)
+              : prev.messages.some((item) => item.senderId === prev.room.peer.id)
+          return {
+            ...prev,
+            room: prev.room.met || !otherSpoke ? prev.room : { ...prev.room, met: true },
+            messages: [...prev.messages, message],
+          }
+        })
         // 「消息」页的最后一条跟着变
         void refreshMeetRooms()
         return true
@@ -199,30 +203,66 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
     [visitorId, roomId, refreshMeetRooms, reload],
   )
 
-  /** 「下次还约」（DATA §18.8）：成功后就地更新，并作废在途的旧轮询（免得已点的状态被旧结果冲回去） */
-  const wish = useCallback(async () => {
-    if (wishingRef.current) return
-    wishingRef.current = true
-    setWishing(true)
+  /** 「下次还约」（DATA §18.8）：支持 1v1 与群聊指定成员，成功后就地更新并作废旧轮询 */
+  const wish = useCallback(
+    async (targetVisitorId?: string) => {
+      if (wishingRef.current) return
+      wishingRef.current = true
+      setWishing(true)
+      setWishingTargetId(targetVisitorId ?? null)
+      try {
+        const result = await data.wishBuddy(visitorId, roomId, targetVisitorId)
+        void persistLocalSession(visitorId)
+        seq.current += 1
+        setState((prev) => {
+          if (prev.status !== 'ready') return prev
+          const resolvedTargetId = targetVisitorId ?? prev.room.peer.id
+          const nextBuddyStates = {
+            ...(prev.room.memberBuddyStates ?? {}),
+            [resolvedTargetId]: { myWish: result.wished, isBuddy: result.isBuddy },
+          }
+          const updatePrimary = !targetVisitorId || resolvedTargetId === prev.room.peer.id
+          return {
+            ...prev,
+            room: {
+              ...prev.room,
+              memberBuddyStates: nextBuddyStates,
+              ...(updatePrimary ? { myWish: result.wished, isBuddy: result.isBuddy } : {}),
+            },
+          }
+        })
+      } catch (error) {
+        toast.error(wishErrorText(error), { id: 'meet-buddy' })
+        // 还没碰过面、看不到这间房了：重新取房间，界面跟上
+        const code = error instanceof DataError ? error.code : undefined
+        if (code === 'conflict' || code === 'forbidden' || code === 'not_found') void reload()
+      } finally {
+        wishingRef.current = false
+        setWishing(false)
+        setWishingTargetId(null)
+      }
+    },
+    [visitorId, roomId, reload],
+  )
+
+  const leave1v1Room = useCallback(async (): Promise<boolean> => {
+    if (leavingRef.current) return false
+    leavingRef.current = true
+    setLeaving(true)
     try {
-      const result = await data.wishBuddy(visitorId, roomId)
-      void persistLocalSession(visitorId)
-      seq.current += 1
-      setState((prev) =>
-        prev.status === 'ready'
-          ? { ...prev, room: { ...prev.room, myWish: result.wished, isBuddy: result.isBuddy } }
-          : prev,
-      )
+      await data.leaveMeetRoom(visitorId, roomId)
+      void refreshMeetRooms()
+      toast('已退出本次接头')
+      navigate('/messages?tab=rooms', { replace: true })
+      return true
     } catch (error) {
-      toast.error(wishErrorText(error), { id: 'meet-buddy' })
-      // 还没碰过面、看不到这间房了：重新取房间，界面跟上
-      const code = error instanceof DataError ? error.code : undefined
-      if (code === 'conflict' || code === 'forbidden' || code === 'not_found') void reload()
+      toast.error(error instanceof DataError ? error.reason : '退出失败，请重试', { id: 'meet-leave' })
+      return false
     } finally {
-      wishingRef.current = false
-      setWishing(false)
+      leavingRef.current = false
+      setLeaving(false)
     }
-  }, [visitorId, roomId, reload])
+  }, [visitorId, roomId, refreshMeetRooms, navigate])
 
   const leaveGroup = useCallback(async () => {
     if (leavingRef.current) return
@@ -367,6 +407,8 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
           me={me}
           initiatorId={initiatorId}
           leaving={leaving}
+          wishingTargetId={wishingTargetId}
+          onWishMember={(memberId) => void wish(memberId)}
           onLeave={() => void leaveGroup()}
           onSelectMemberSafety={(member) => {
             setGroupSheetOpen(false)
@@ -389,9 +431,15 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
             if (!next) setSafetyTarget(null)
           }}
           target={safetyTarget}
-          // 群聊发起人拉黑某位成员后仍留在群里继续与其余成员对话；其余情况（1v1 或回应方拉黑发起人）退回「消息」
+          onLeaveRoom={
+            room && !room.isGroup && room.role === 'responder' && room.signalStatus === 'active'
+              ? leave1v1Room
+              : undefined
+          }
+          // 1v1 或群聊里回应方拉黑发起人：离开房间回「消息」；其余情况（发起人拉黑成员、或回应方拉黑同行成员）仍留在群里
           onBlocked={() => {
-            if (room?.isGroup && room.role === 'initiator') {
+            const blockedInitiator = room?.role === 'responder' && safetyTarget?.visitorId === initiatorId
+            if (room?.isGroup && !blockedInitiator) {
               void reload()
               void refreshMeetRooms()
               return
@@ -528,7 +576,7 @@ function ComposerArea({
   const readOnly = isReadOnly(room, now)
   const note =
     !readOnly && room.readOnlyAt !== null ? `信号已结束，${formatClock(room.readOnlyAt)} 后这里只能查看` : null
-  const showBuddyPrompt = !(room.isGroup && room.role === 'initiator' && (room.members?.length ?? 0) === 0)
+  const showBuddyPrompt = !room.isGroup || (room.members?.length ?? 0) === 1
 
   return (
     <div className="sticky bottom-0 z-20 border-t border-line bg-bg px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
@@ -692,6 +740,16 @@ function roomSafetyTarget(room: MeetRoomView): SafetyTarget {
   }
 }
 
+function sameBuddyStates(
+  a: MeetRoomView['memberBuddyStates'],
+  b: MeetRoomView['memberBuddyStates'],
+): boolean {
+  const keysA = a ? Object.keys(a) : []
+  const keysB = b ? Object.keys(b) : []
+  if (keysA.length !== keysB.length) return false
+  return keysA.every((key) => a?.[key]?.myWish === b?.[key]?.myWish && a?.[key]?.isBuddy === b?.[key]?.isBuddy)
+}
+
 function sameRoom(a: MeetRoomView, b: MeetRoomView): boolean {
   const aMembers = a.members ?? []
   const bMembers = b.members ?? []
@@ -708,6 +766,7 @@ function sameRoom(a: MeetRoomView, b: MeetRoomView): boolean {
     a.isBuddy === b.isBuddy &&
     Boolean(a.isGroup) === Boolean(b.isGroup) &&
     a.memberCount === b.memberCount &&
+    sameBuddyStates(a.memberBuddyStates, b.memberBuddyStates) &&
     aMembers.length === bMembers.length &&
     aMembers.every(
       (m, i) =>
@@ -763,6 +822,8 @@ interface GroupRoomSheetProps {
   me: { id: string; name: string; avatarSeed: string; avatarUrl?: string | null }
   initiatorId: string | null
   leaving: boolean
+  wishingTargetId: string | null
+  onWishMember: (memberId: string) => void
   onLeave: () => void
   onSelectMemberSafety: (member: VisitorPublic) => void
 }
@@ -774,6 +835,8 @@ function GroupRoomSheet({
   me,
   initiatorId,
   leaving,
+  wishingTargetId,
+  onWishMember,
   onLeave,
   onSelectMemberSafety,
 }: GroupRoomSheetProps) {
@@ -816,34 +879,62 @@ function GroupRoomSheet({
                   </div>
                 </div>
               </li>
-              {members.map((member) => (
-                <li
-                  key={member.id}
-                  data-testid="group-member-row"
-                  data-member-id={member.id}
-                  className="flex min-h-12 items-center gap-3 px-4 py-2.5"
-                >
-                  <VisitorAvatar seed={member.avatarSeed} avatarUrl={member.avatarUrl} size={32} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-medium">{member.name}</span>
-                      {member.id === initiatorId ? (
-                        <span className="inline-flex h-4 items-center rounded-full bg-subtle px-1.5 text-[11px] leading-none text-text-secondary">
-                          发起人
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    data-testid="group-member-safety"
-                    onClick={() => onSelectMemberSafety(member)}
-                    className="focus-ring inline-flex min-h-8 shrink-0 cursor-pointer items-center rounded-full bg-subtle px-3 text-xs text-text-secondary hover:text-text"
+              {members.map((member) => {
+                const buddyState = room.memberBuddyStates?.[member.id]
+                const wishingThis = wishingTargetId === member.id
+                return (
+                  <li
+                    key={member.id}
+                    data-testid="group-member-row"
+                    data-member-id={member.id}
+                    className="flex min-h-12 items-center gap-3 px-4 py-2.5"
                   >
-                    举报 / 拉黑
-                  </button>
-                </li>
-              ))}
+                    <VisitorAvatar seed={member.avatarSeed} avatarUrl={member.avatarUrl} size={32} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-medium">{member.name}</span>
+                        {member.id === initiatorId ? (
+                          <span className="inline-flex h-4 items-center rounded-full bg-subtle px-1.5 text-[11px] leading-none text-text-secondary">
+                            发起人
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {room.met ? (
+                        buddyState?.isBuddy ? (
+                          <BuddyBadge />
+                        ) : buddyState?.myWish ? (
+                          <span
+                            data-testid="group-member-wished"
+                            className="inline-flex min-h-8 items-center rounded-full bg-subtle px-3 text-xs text-text-secondary"
+                          >
+                            已点下次还约
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid="group-member-wish"
+                            disabled={wishingThis}
+                            onClick={() => onWishMember(member.id)}
+                            className="focus-ring inline-flex min-h-8 shrink-0 cursor-pointer items-center rounded-full bg-text px-3 text-xs font-medium text-bg transition-opacity duration-press hover:opacity-90 disabled:pointer-events-none disabled:opacity-50"
+                          >
+                            {wishingThis ? '记录中…' : '下次还约'}
+                          </button>
+                        )
+                      ) : null}
+                      <button
+                        type="button"
+                        data-testid="group-member-safety"
+                        onClick={() => onSelectMemberSafety(member)}
+                        className="focus-ring inline-flex min-h-8 shrink-0 cursor-pointer items-center rounded-full bg-subtle px-3 text-xs text-text-secondary hover:text-text"
+                      >
+                        举报 / 拉黑
+                      </button>
+                    </div>
+                  </li>
+                )
+              })}
             </ul>
             {canLeave ? (
               <Button

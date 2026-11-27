@@ -719,8 +719,8 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
 
     // ---- 搭子（DATA §18.7）：演示房间、演示搭子走本机，其余走站点
 
-    async wishBuddy(visitorId, roomId) {
-      if (await isDemoRoom(visitorId, roomId)) return demo.wishBuddy(visitorId, roomId)
+    async wishBuddy(visitorId, roomId, targetVisitorId) {
+      if (await isDemoRoom(visitorId, roomId)) return demo.wishBuddy(visitorId, roomId, targetVisitorId)
       return call<BuddyState>('POST', `/rooms/${seg(roomId)}/buddy`, { as: visitorId })
     },
 

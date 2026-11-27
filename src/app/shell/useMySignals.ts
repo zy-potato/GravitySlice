@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { DataError, data, type SignalView } from '@/data'
+import { DataError, SIGNAL_EXTEND_MINUTES, data, type SignalView } from '@/data'
 import { getDataMode } from '@/app/dataMode'
 import { persistLocalSession, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { QUICK_POLL, startQuickPoll } from '@/app/shell/quickPoll'
@@ -164,10 +164,29 @@ export function useMySignals(visitorId: string | null) {
     [visitorId, refresh, patch],
   )
 
-  return useMemo(() => ({ state, refresh, added, end }), [state, refresh, added, end])
+  /** S3 发起人续时一条信号（+30 分钟，限 1 次）：失败刷新同步状态并上抛 */
+  const extend = useCallback(
+    async (signalId: string): Promise<SignalView> => {
+      if (!visitorId) throw new DataError('请先进入', 'unauthorized')
+      let updated: SignalView
+      try {
+        updated = await data.extendSignal(visitorId, signalId, SIGNAL_EXTEND_MINUTES)
+      } catch (error) {
+        await refresh()
+        throw error
+      }
+      void persistLocalSession(visitorId)
+      patch((signals) => signals.map((item) => (item.id === signalId ? updated : item)))
+      void refresh()
+      return updated
+    },
+    [visitorId, refresh, patch],
+  )
+
+  return useMemo(() => ({ state, refresh, added, end, extend }), [state, refresh, added, end, extend])
 }
 
-/** 列表内容是否相同（会变的只有状态、回应数、还缺人数与结束时间） */
+/** 列表内容是否相同（会变的只有状态、回应数、还缺人数、结束时间与 S3 续时状态） */
 function sameSignals(a: readonly SignalView[], b: readonly SignalView[]): boolean {
   return (
     a.length === b.length &&
@@ -180,7 +199,8 @@ function sameSignals(a: readonly SignalView[], b: readonly SignalView[]): boolea
         item.responseCount === other.responseCount &&
         item.remaining === other.remaining &&
         item.endedAt === other.endedAt &&
-        item.expiresAt === other.expiresAt
+        item.expiresAt === other.expiresAt &&
+        Boolean(item.extended) === Boolean(other.extended)
       )
     })
   )

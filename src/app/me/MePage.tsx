@@ -392,7 +392,7 @@ const ENDED_LABEL: Record<SignalView['status'], string> = {
  * 分段选择记在 sessionStorage `gs.meSignalsTab`，两段各有空态。
  */
 function MySignalsSection() {
-  const { mySignals, refreshMySignals, endSignal, openCompose, responses } = useShell()
+  const { mySignals, refreshMySignals, endSignal, extendSignal, openCompose, responses } = useShell()
   const now = useNow()
   const signals = signalsOf(mySignals)
   const live = signals.filter((signal) => isLive(signal, now))
@@ -469,6 +469,8 @@ function MySignalsSection() {
                 responseCount={signal.responseCount}
                 statusText={responseSummary(responsesFor(responses, signal), signal.responseCount)}
                 signalId={signal.id}
+                extended={Boolean(signal.extended)}
+                onExtend={() => extendSignal(signal.id)}
                 onEnd={async () => {
                   const ok = await endSignal(signal.id)
                   if (ok) requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }))

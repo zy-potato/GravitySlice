@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
+import type { PostFeedbackReason } from '@/data'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
 import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
@@ -60,8 +61,10 @@ export interface SafetySheetProps {
   onBlock: () => Promise<boolean>
   /** 可选：删除对话（仅私信对话「更多」使用），提供时在菜单显示「删除会话」及二次确认 */
   onDeleteConversation?: () => Promise<boolean>
-  /** 可选：对帖子标记「不感兴趣」（V1.2-3 P2），提供时在帖子菜单显示 */
-  onFeedback?: () => Promise<boolean>
+  /** 可选：对帖子标记「不感兴趣 / 减少此类内容」（V1.2-3 P2），提供时在帖子菜单显示 */
+  onFeedback?: (reason: PostFeedbackReason) => Promise<boolean>
+  /** 可选：1v1 接头房间回应方「退出本次接头」（V1.2-2 S2） */
+  onLeaveRoom?: () => Promise<boolean>
   /** 是否支持解除拉黑（local/fallback 为 true，site 模式为 false） */
   canUnblock?: boolean
   /** 删除视图时当前会话是否为陌生人消息请求（影响删除说明文案，design-v1.1-3 L-4） */
@@ -86,6 +89,7 @@ export function SafetySheet({
   onBlock,
   onDeleteConversation,
   onFeedback,
+  onLeaveRoom,
   canUnblock = true,
   isRequest = false,
   returnFallback,
@@ -126,7 +130,7 @@ export function SafetySheet({
     const ok = await action()
     setBusy(null)
     if (!ok) return
-    if (key === 'block' || key === 'delete') goneAfterClose.current = true
+    if (key === 'block' || key === 'delete' || key === 'leave') goneAfterClose.current = true
     onOpenChange(false)
   }
 
@@ -242,12 +246,33 @@ export function SafetySheet({
               <>
                 <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
                   {onFeedback && isPost ? (
+                    <>
+                      <li>
+                        <MenuRow
+                          testId="post-feedback-not-interested"
+                          label="不感兴趣"
+                          detail="减少推荐这类内容，并从广场隐藏"
+                          onClick={() => void run('feedback', () => onFeedback('not_interested'))}
+                        />
+                      </li>
+                      <li>
+                        <MenuRow
+                          testId="post-feedback-less-like-this"
+                          label="减少此类内容"
+                          detail="以后少推同类地点或话题的内容"
+                          onClick={() => void run('feedback', () => onFeedback('less_like_this'))}
+                        />
+                      </li>
+                    </>
+                  ) : null}
+                  {onLeaveRoom ? (
                     <li>
                       <MenuRow
-                        testId="post-feedback-not-interested"
-                        label="不感兴趣"
-                        detail="减少推荐这类内容，并从广场隐藏"
-                        onClick={() => void run('feedback', onFeedback)}
+                        testId="safety-leave-room"
+                        label="退出本次接头"
+                        detail="退出后名额会空出来，信号还在时可再加入"
+                        danger
+                        onClick={() => void run('leave', onLeaveRoom)}
                       />
                     </li>
                   ) : null}

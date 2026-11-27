@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { CloudOff, ImagePlus, Images, Search, Users } from 'lucide-react'
+import { clsx as cx } from 'clsx'
+import { CloudOff, ImagePlus, Images, RefreshCw, Search, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataError, MAX_ACTIVE_SIGNALS, data, type PostView, type SliceKey } from '@/data'
 import { snapToGrid } from '@/lib/grid'
@@ -309,6 +310,10 @@ export function PlazaPage() {
           const clamped = Math.min(72, Math.round(delta * 0.45))
           pullOffsetRef.current = clamped
           setPullOffset(clamped)
+        } else if (pullOffsetRef.current !== 0) {
+          // L-6：下拉后再推回顶部应归零，避免松手误触发刷新
+          pullOffsetRef.current = 0
+          setPullOffset(0)
         }
       }}
       onTouchEnd={() => {
@@ -322,6 +327,15 @@ export function PlazaPage() {
     >
       <PageHeader title="广场">
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => feed.refresh()}
+            aria-label="刷新广场"
+            data-testid="plaza-refresh-btn"
+            className="focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-[transform,background-color] duration-press ease-soft hover:bg-subtle hover:text-text active:scale-[0.97]"
+          >
+            <RefreshCw size={18} strokeWidth={1.5} className={cx(feed.refreshing && 'animate-spin')} aria-hidden />
+          </button>
           {/* 搜索入口（DATA §37.4）：只有图标的中性按钮，读屏名「搜索帖子和用户」 */}
           <Link
             to="/search"

@@ -30,21 +30,26 @@ export interface SavedAvatarMedia {
   persisted: boolean
 }
 
+export async function renderCroppedAvatarBlob(preparedBlob: Blob, crop: Crop): Promise<Blob> {
+  const rendered = await renderCrop(preparedBlob, crop, '1:1', AVATAR_BUDGET)
+  return rendered.blob
+}
+
 /**
  * 按 1:1 裁剪框渲染正方形头像（去 EXIF），并以 ArrayBuffer + mimeType（严禁直接存 Blob）
  * 写入 IndexedDB gs-plaza 的 IMAGES 表，键名格式 `avatar-${uuid}`，返回 `idb:avatar-${uuid}`。
  */
 export async function saveCroppedAvatar(preparedBlob: Blob, crop: Crop): Promise<SavedAvatarMedia> {
-  const rendered = await renderCrop(preparedBlob, crop, '1:1', AVATAR_BUDGET)
+  const blob = await renderCroppedAvatarBlob(preparedBlob, crop)
   const key = `${AVATAR_KEY_PREFIX}${newId()}`
   const avatarUrl = idbRef(key)
-  rememberImages([{ key, blob: rendered.blob }])
+  rememberImages([{ key, blob }])
 
   const db = await openPlazaDb()
   if (!db) return { avatarUrl, persisted: false }
 
   try {
-    const stored = await toStoredImage(rendered.blob)
+    const stored = await toStoredImage(blob)
     await runTx(db, IMAGES, 'readwrite', (tx) => {
       tx.objectStore(IMAGES).put(stored, key)
     })

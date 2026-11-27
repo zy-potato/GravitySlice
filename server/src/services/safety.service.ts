@@ -404,13 +404,16 @@ export function createSafetyService(deps: SafetyServiceDeps) {
       ])
     },
 
-    async wishBuddy(visitorId: string, roomId: string): Promise<BuddyState> {
+    async wishBuddy(visitorId: string, roomId: string, targetVisitorId?: string): Promise<BuddyState> {
       await requireActiveUser(pool, visitorId)
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
       await lazyExpireSignals(pool, nowIso)
 
       if (!isUuid(roomId)) {
+        throw new DataError('接头房间不存在', 'not_found')
+      }
+      if (targetVisitorId !== undefined && (!isUuid(targetVisitorId) || targetVisitorId === visitorId)) {
         throw new DataError('接头房间不存在', 'not_found')
       }
 
@@ -430,11 +433,19 @@ export function createSafetyService(deps: SafetyServiceDeps) {
 
         let peerId: string | undefined
         if (!room.is_group) {
-          peerId = room.initiator_id === visitorId ? room.responder_id! : room.initiator_id
+          const onlyPeer = room.initiator_id === visitorId ? room.responder_id! : room.initiator_id
+          if (targetVisitorId !== undefined && targetVisitorId !== onlyPeer) {
+            throw new DataError('接头房间不存在', 'not_found')
+          }
+          peerId = onlyPeer
+        } else if (targetVisitorId !== undefined) {
+          // 群聊按指定成员点「下次还约」：目标必须是仍在房的 active 成员
+          const targetMember = probeMembers.find((m) => m.user_id === targetVisitorId && m.status === 'active')
+          peerId = targetMember?.user_id
         } else if (probeMe.role === 'responder') {
           peerId = room.initiator_id
         } else {
-          // 共享房发起人默认向最近活跃且未拉黑的一名在房成员表达意愿
+          // 共享房发起人未指定目标时兼容兜底：取最近活跃的一名在房成员
           const candidate = [...probeMembers]
             .reverse()
             .find((m) => m.user_id !== visitorId && m.status === 'active')

@@ -44,7 +44,7 @@ const focusPanel = () => document.getElementById(PANEL_ID)
 
 /** 「想加入」成功后的本地状态：在 after 号及更早的查询结果上生效，之后发出的查询以数据层为准（DATA §14.5） */
 interface JoinMark {
-  status: ResponseStatus
+  status: ResponseStatus | null
   after: number
 }
 
@@ -130,7 +130,7 @@ export function NearbyPage() {
     }
   })
   const feedState = useSyncExternalStore(feed.subscribe, feed.getSnapshot)
-  const { marks, joining, join, announcement } = useJoin(visitorId, feed, feedState)
+  const { marks, joining, join, withdrawing, withdraw, announcement } = useJoin(visitorId, feed, feedState)
   const freshBuddy = useBuddySignalAlerts(feedState)
   const { joinSettledTick, blockTick } = useShell()
   const [safety, setSafety] = useState<{ open: boolean; target: SafetyTarget | null }>({ open: false, target: null })
@@ -253,7 +253,9 @@ export function NearbyPage() {
         onShowDemo={() => changeDemoShown(true)}
         marks={marks}
         joining={joining}
+        withdrawing={withdrawing}
         onJoin={join}
+        onWithdraw={withdraw}
         fresh={freshBuddy}
         onMore={openSafety}
       />
@@ -292,7 +294,7 @@ export function NearbyPage() {
  * 置顶在列表之上（不进 #nearby-panel，计数只算别人的）。每切片至多 1 条；倒计时归零即隐藏。
  */
 function MyPinnedSignal({ slice }: { slice: SliceKey }) {
-  const { mySignals, endSignal, responses } = useShell()
+  const { mySignals, endSignal, extendSignal, responses } = useShell()
   const now = useNow()
   const reduceMotion = useReduceMotion()
   const mine = signalsOf(mySignals).find((signal) => signal.slice === slice && isLive(signal, now))
@@ -331,6 +333,8 @@ function MyPinnedSignal({ slice }: { slice: SliceKey }) {
             showSlice={false}
             signalId={item.id}
             sourceHref={item.sourcePostId ? postPath(item.sourcePostId) : null}
+            extended={Boolean(item.extended)}
+            onExtend={() => extendSignal(item.id)}
             onEnd={() => endSignal(item.id)}
           >
             <SignalResponders signal={item} />
@@ -358,7 +362,9 @@ interface LiveFeedProps {
   onShowDemo: () => void
   marks: ReadonlyMap<string, JoinMark>
   joining: ReadonlySet<string>
+  withdrawing: ReadonlySet<string>
   onJoin: (signal: NearbySignal) => void
+  onWithdraw: (signal: NearbySignal) => void
   /** 首次加载之后新出现的搭子信号 id */
   fresh: ReadonlySet<string>
   onMore: (signal: NearbySignal) => void
@@ -385,7 +391,9 @@ function LiveFeed({
   onShowDemo,
   marks,
   joining,
+  withdrawing,
   onJoin,
+  onWithdraw,
   fresh,
   onMore,
 }: LiveFeedProps) {
@@ -475,7 +483,9 @@ function LiveFeed({
             onShowDemo={onShowDemo}
             marks={marks}
             joining={joining}
+            withdrawing={withdrawing}
             onJoin={onJoin}
+            onWithdraw={onWithdraw}
             fresh={fresh}
             onMore={onMore}
           />
@@ -578,7 +588,9 @@ interface FeedBodyProps {
   onShowDemo: () => void
   marks: ReadonlyMap<string, JoinMark>
   joining: ReadonlySet<string>
+  withdrawing: ReadonlySet<string>
   onJoin: (signal: NearbySignal) => void
+  onWithdraw: (signal: NearbySignal) => void
   fresh: ReadonlySet<string>
   onMore: (signal: NearbySignal) => void
 }
@@ -596,7 +608,9 @@ function FeedBody({
   onShowDemo,
   marks,
   joining,
+  withdrawing,
   onJoin,
+  onWithdraw,
   fresh,
   onMore,
 }: FeedBodyProps) {
@@ -694,7 +708,9 @@ function FeedBody({
       ticket={state.ticket}
       marks={marks}
       joining={joining}
+      withdrawing={withdrawing}
       onJoin={onJoin}
+      onWithdraw={onWithdraw}
       fresh={fresh}
       onMore={onMore}
     />
@@ -711,12 +727,14 @@ interface SignalListProps {
   ticket: number
   marks: ReadonlyMap<string, JoinMark>
   joining: ReadonlySet<string>
+  withdrawing: ReadonlySet<string>
   onJoin: (signal: NearbySignal) => void
+  onWithdraw: (signal: NearbySignal) => void
   fresh: ReadonlySet<string>
   onMore: (signal: NearbySignal) => void
 }
 
-function SignalList({ signals, ticket, marks, joining, onJoin, fresh, onMore }: SignalListProps) {
+function SignalList({ signals, ticket, marks, joining, withdrawing, onJoin, onWithdraw, fresh, onMore }: SignalListProps) {
   const reduceMotion = useReduceMotion()
   const { findMeetRoom, refreshMeetRooms, visitorId } = useShell()
   // 到期的行淡出 160ms 再移除（替代 AnimatePresence，DATA §40.4）
@@ -754,7 +772,9 @@ function SignalList({ signals, ticket, marks, joining, onJoin, fresh, onMore }: 
               signal={signal}
               myResponse={response}
               joining={joining.has(signal.id)}
+              withdrawing={withdrawing.has(signal.id)}
               onJoin={onJoin}
+              onWithdraw={onWithdraw}
               roomId={response === 'accepted' ? findMeetRoom(signal.id) : null}
               fresh={fresh.has(signal.id)}
               // 附近列表本来不含本人的信号；保险起见本人的不给「更多」
@@ -771,7 +791,9 @@ interface SignalRowProps {
   signal: NearbySignal
   myResponse: ResponseStatus | null
   joining: boolean
+  withdrawing: boolean
   onJoin: (signal: NearbySignal) => void
+  onWithdraw: (signal: NearbySignal) => void
   /** 对方已同意后的接头房间（DATA §15.3）；找不到为 null，不显示入口 */
   roomId: string | null
   /** 首次加载之后新出现的搭子信号：挂上时高亮一次 */
@@ -780,7 +802,17 @@ interface SignalRowProps {
   onMore?: (signal: NearbySignal) => void
 }
 
-const SignalRow = memo(function SignalRow({ signal, myResponse, joining, onJoin, roomId, fresh, onMore }: SignalRowProps) {
+const SignalRow = memo(function SignalRow({
+  signal,
+  myResponse,
+  joining,
+  withdrawing,
+  onJoin,
+  onWithdraw,
+  roomId,
+  fresh,
+  onMore,
+}: SignalRowProps) {
   return (
     <SignalCard
       meetHref={roomId ? meetPath(roomId) : null}
@@ -789,7 +821,9 @@ const SignalRow = memo(function SignalRow({ signal, myResponse, joining, onJoin,
       signalId={signal.id}
       myResponse={myResponse}
       joining={joining}
+      withdrawing={withdrawing}
       onJoin={() => onJoin(signal)}
+      onWithdraw={() => onWithdraw(signal)}
       slice={sliceMeta(signal.slice)}
       message={signal.note || signal.placeLabel}
       landmark={signal.note ? signal.placeLabel : undefined}
@@ -872,7 +906,9 @@ function useJoin(visitorId: string, feed: NearbyFeed, feedState: FeedState) {
   const { watchJoin, announceAccepted } = useShell()
   const [marks, setMarks] = useState<ReadonlyMap<string, JoinMark>>(() => new Map())
   const [joining, setJoining] = useState<ReadonlySet<string>>(() => new Set())
+  const [withdrawing, setWithdrawing] = useState<ReadonlySet<string>>(() => new Set())
   const inFlight = useRef(new Set<string>())
+  const withdrawInFlight = useRef(new Set<string>())
   const [announcement, setAnnouncement] = useState('')
   /** 每条信号上次看到的「我的回应」：只有从「等待中」变成同意 / 婉拒才提示 */
   const seen = useRef(new Map<string, ResponseStatus | null>())
@@ -920,7 +956,35 @@ function useJoin(visitorId: string, feed: NearbyFeed, feedState: FeedState) {
     [visitorId, feed, watchJoin],
   )
 
-  return { marks, joining, join, announcement }
+  const withdraw = useCallback(
+    async (signal: NearbySignal) => {
+      if (withdrawInFlight.current.has(signal.id)) return
+      withdrawInFlight.current.add(signal.id)
+      setWithdrawing(new Set(withdrawInFlight.current))
+      try {
+        await data.withdrawResponse(visitorId, signal.id)
+        void persistLocalSession(visitorId)
+        setMarks((prev) => {
+          const next = new Map(prev)
+          next.set(signal.id, { status: null, after: feed.currentTicket() })
+          return next
+        })
+        seen.current.set(signal.id, null)
+        toast.success('已撤回加入申请', { id: 'respond-withdraw' })
+        feed.refresh()
+      } catch (error) {
+        toast.error(respondErrorText(error), { id: 'respond-withdraw' })
+        const code = error instanceof DataError ? error.code : undefined
+        if (code === 'conflict' || code === 'not_found') feed.refresh()
+      } finally {
+        withdrawInFlight.current.delete(signal.id)
+        setWithdrawing(new Set(withdrawInFlight.current))
+      }
+    },
+    [visitorId, feed],
+  )
+
+  return { marks, joining, join, withdrawing, withdraw, announcement }
 }
 
 /** 值稳定 delay 毫秒后才跟上：只用于读屏播报，不影响可见文字 */

@@ -153,12 +153,13 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     config,
     now,
     mailer,
+    s3,
     otpObserver: deps.otpObserver,
   })
   const signalService = createSignalService({ pool, redis, config, now })
   const meetService = createMeetService({ pool, redis, now })
   const safetyService = createSafetyService({ pool, redis, now })
-  const placesService = createPlacesService({ pool, redis, config, now, fetchImpl: deps.amapFetch })
+  const placesService = createPlacesService({ pool, redis, config, now, fetchImpl: deps.amapFetch, logger: app.log })
   const mediaService = createMediaService({ pool, redis, s3, now })
   const plazaService = createPlazaService({ pool, redis, s3, config, now })
   const commentService = createCommentService({ pool, redis, config, now })

@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { toast } from 'sonner'
-import { DataError, REPORT_REASON_MAX, data } from '@/data'
+import { DataError, REPORT_REASON_MAX, data, type PostFeedbackReason } from '@/data'
 import { useDataMode } from '@/app/dataMode'
 import { persistComments, persistDirectMessages, persistLocalSession, persistPostMarks } from '@/app/plaza/localPosts'
 import { persistLocalFollows } from '@/app/shell/identity'
@@ -32,8 +32,10 @@ export interface SafetyDrawerProps {
   onReported?: () => void
   /** 可选：删除对话操作（仅私信对话使用） */
   onDeleteConversation?: () => Promise<boolean>
-  /** 可选：对帖子标记「不感兴趣」（V1.2-3 P2） */
-  onFeedback?: () => Promise<boolean>
+  /** 可选：对帖子标记「不感兴趣 / 减少此类内容」（V1.2-3 P2） */
+  onFeedback?: (reason: PostFeedbackReason) => Promise<boolean>
+  /** 可选：1v1 接头房间回应方「退出本次接头」（V1.2-2 S2） */
+  onLeaveRoom?: () => Promise<boolean>
   /** 是否处于陌生人消息请求态（用于删除提示文案） */
   isRequest?: boolean
   /** 拉黑后触发按钮所在的行会被移除：关闭时焦点的兜底目标（见 SafetySheet） */
@@ -57,6 +59,7 @@ export function SafetyDrawer({
   onReported,
   onDeleteConversation,
   onFeedback,
+  onLeaveRoom,
   isRequest = false,
   returnFallback,
 }: SafetyDrawerProps) {
@@ -120,6 +123,7 @@ export function SafetyDrawer({
       onBlock={block}
       onDeleteConversation={onDeleteConversation}
       onFeedback={onFeedback}
+      onLeaveRoom={onLeaveRoom}
       canUnblock={canUnblock}
       isRequest={isRequest}
       returnFallback={returnFallback}

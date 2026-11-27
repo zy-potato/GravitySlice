@@ -183,7 +183,13 @@ export function AppRoot() {
   useEffect(() => {
     if (visitorId) void restoreLocalPostsOnce(visitorId)
   }, [visitorId])
-  const { state: mySignals, refresh: refreshMySignals, added: addMySignal, end: endMySignal } = useMySignals(visitorId)
+  const {
+    state: mySignals,
+    refresh: refreshMySignals,
+    added: addMySignal,
+    end: endMySignal,
+    extend: extendMySignal,
+  } = useMySignals(visitorId)
   const { state: meetRooms, refresh: refreshMeetRooms, remember: rememberRoom, findRoom: findMeetRoom } = useMeetRooms(visitorId)
   const {
     unread: notificationUnread,
@@ -262,6 +268,20 @@ export function AppRoot() {
       }
     },
     [endMySignal],
+  )
+
+  const extendSignal = useCallback(
+    async (signalId: string) => {
+      try {
+        await extendMySignal(signalId)
+        toast.success('已续时 30 分钟', { id: 'signal-extended' })
+        return true
+      } catch (error) {
+        toast.error(reasonOf(error, '没续时成功，请稍后重试'), { id: 'signal-extended' })
+        return false
+      }
+    },
+    [extendMySignal],
   )
 
   const [blockTick, setBlockTick] = useState(0)
@@ -384,6 +404,7 @@ export function AppRoot() {
             refreshMySignals,
             addMySignal,
             endSignal,
+            extendSignal,
             responses,
             retryResponses,
             actOnResponse,
@@ -429,6 +450,7 @@ export function AppRoot() {
       refreshMySignals,
       addMySignal,
       endSignal,
+      extendSignal,
       responses,
       retryResponses,
       actOnResponse,

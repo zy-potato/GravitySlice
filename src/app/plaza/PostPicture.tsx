@@ -12,16 +12,23 @@ export function PostPicture({
   image,
   alt,
   eager = false,
+  thumb = false,
   objectPosition,
 }: {
   image: PostImage
   alt: string
   /** 首屏与详情第一张：不懒加载 */
   eager?: boolean
+  /** 列表页传 true：当图片为服务端资源时自动请求 480w 缩略图 ?variant=thumb */
+  thumb?: boolean
   /** 视频封面帧按焦点摆（DATA §23.2）；缺省居中 */
   objectPosition?: string
 }) {
-  const { src, missing } = usePostImageSrc(image.ref)
+  const effectiveRef =
+    thumb && image.ref.startsWith('/api/post-images/') && !image.ref.includes('?')
+      ? `${image.ref}?variant=thumb`
+      : image.ref
+  const { src, missing } = usePostImageSrc(effectiveRef)
   const [loaded, setLoaded] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
 

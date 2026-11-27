@@ -206,6 +206,8 @@ export interface MeetRoomView {
   members?: VisitorPublic[]
   /** S1：多人局在房总人数（含发起人，可选） */
   memberCount?: number
+  /** S1：多人局查看者对各在房成员的独立搭子意愿/互为搭子状态，key 为成员 visitorId（零坐标，可选） */
+  memberBuddyStates?: Record<string, { myWish: boolean; isBuddy: boolean }>
 }
 
 /** 房间页一次拿到房间与消息（DATA §17.1） */
@@ -1597,7 +1599,7 @@ export interface DataStore {
   report(visitorId: string, input: ReportInput): Report
   block(visitorId: string, targetVisitorId: string): Block
 
-  wishBuddy(visitorId: string, roomId: string): BuddyState
+  wishBuddy(visitorId: string, roomId: string, targetVisitorId?: string): BuddyState
   listBuddies(visitorId: string): BuddyView[]
   removeBuddy(visitorId: string, peerId: string): void
 

@@ -11,7 +11,7 @@
 import { createRequire } from 'node:module'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { DataError } from '@/data'
+import { ACCOUNT_DELETION_COOLING_MS, DataError } from '@/data'
 import { createApiPostImageUploader } from '@/data/http/upload'
 import { snapToGrid } from '@/lib/grid'
 import { PLACES } from '@/lib/places'
@@ -542,6 +542,153 @@ describe('V1.2-3 独立后端真实容器集成测试（RustFS + Sharp + PG + Re
       expect(failErr.reason).not.toContain('secret-amap-key-v123')
     } finally {
       await proxyEnv.close()
+    }
+  })
+
+  it('8. V1.2-3b 群聊分成员「下次还约」：wishBuddy targetVisitorId + memberBuddyStates', async () => {
+    const host = await createVisitorClient(env, '群主甲')
+    const memberB = await createVisitorClient(env, '成员乙')
+    const memberC = await createVisitorClient(env, '成员丙')
+    const outsider = await createVisitorClient(env, '局外丁')
+
+    const sig = await host.api.emitSignal(host.visitor.id, {
+      slice: 'coffee',
+      lat: 31.23,
+      lng: 121.47,
+      placeLabel: '静安公园',
+      note: '三人手冲局',
+      need: 2,
+      ttlMinutes: 60,
+    })
+    const rB = await memberB.api.respond(memberB.visitor.id, sig.id)
+    const rC = await memberC.api.respond(memberC.visitor.id, sig.id)
+    const room = await host.api.accept(host.visitor.id, rB.id)
+    await host.api.accept(host.visitor.id, rC.id)
+
+    await host.api.sendMeetMessage(host.visitor.id, room.id, '我先到树下')
+    await memberB.api.sendMeetMessage(memberB.visitor.id, room.id, '我也到门口了')
+
+    // 1. 群主指定向成员乙点「下次还约」
+    const wishB = await host.api.wishBuddy(host.visitor.id, room.id, memberB.visitor.id)
+    expect(wishB).toEqual({ wished: true, isBuddy: false })
+
+    const snapHost = await host.api.getMeetRoomSnapshot(host.visitor.id, room.id)
+    expect(snapHost?.room.memberBuddyStates?.[memberB.visitor.id]).toEqual({ myWish: true, isBuddy: false })
+    expect(snapHost?.room.memberBuddyStates?.[memberC.visitor.id]).toEqual({ myWish: false, isBuddy: false })
+
+    // 2. 成员乙回点群主，双方互相成为搭子，成员丙状态不受影响
+    const wishHost = await memberB.api.wishBuddy(memberB.visitor.id, room.id, host.visitor.id)
+    expect(wishHost).toEqual({ wished: true, isBuddy: true })
+
+    const snapB = await memberB.api.getMeetRoomSnapshot(memberB.visitor.id, room.id)
+    expect(snapB?.room.memberBuddyStates?.[host.visitor.id]).toEqual({ myWish: true, isBuddy: true })
+    expect(snapB?.room.memberBuddyStates?.[memberC.visitor.id]).toEqual({ myWish: false, isBuddy: false })
+
+    // 3. 指定非本群成员按无权/不存在处理
+    const err = await catchDataError(host.api.wishBuddy(host.visitor.id, room.id, outsider.visitor.id))
+    expect(err.code).toBe('not_found')
+  })
+
+  it('9. V1.2-3b 自定义 RustFS 头像全链 + M-3 替换与注销清理 S3 对象', async () => {
+    const user = await createVisitorClient(env, '头像旅人')
+    const observer = await createVisitorClient(env, '旁观读者')
+    const uploader = makeUploader(env, user.client)
+    const rawJpeg = await createExifJpeg(320, 320)
+
+    const avatar1 = await uploader(user.visitor.id, rawJpeg, 'image/jpeg')
+    const id1 = avatar1.ref.replace('/api/post-images/', '')
+    const updated1 = await user.api.updateProfile(user.visitor.id, { avatarUrl: avatar1.ref })
+    expect(updated1.avatarUrl).toBe(avatar1.ref)
+
+    // 匿名/他人均可读已挂头像
+    const fetchAvatar1 = await observer.client.fetch(avatar1.ref)
+    expect(fetchAvatar1.status).toBe(200)
+    expect(fetchAvatar1.headers.get('content-type')).toBe('image/webp')
+
+    // 更换新头像后，旧头像图片 404 且 RustFS 对象被清理
+    const avatar2 = await uploader(user.visitor.id, rawJpeg, 'image/jpeg')
+    const id2 = avatar2.ref.replace('/api/post-images/', '')
+    const updated2 = await user.api.updateProfile(user.visitor.id, { avatarUrl: avatar2.ref })
+    expect(updated2.avatarUrl).toBe(avatar2.ref)
+    expect((await observer.client.fetch(avatar1.ref)).status).toBe(404)
+    expect((await observer.client.fetch(avatar2.ref)).status).toBe(200)
+
+    const s3 = createS3Storage(env.config)
+    const waitDeleted = async (key: string) => {
+      for (let i = 0; i < 20; i++) {
+        try {
+          await s3.getObjectBuffer(key)
+          await new Promise((r) => setTimeout(r, 40))
+        } catch (err) {
+          expect(err).toBeInstanceOf(DataError)
+          return
+        }
+      }
+      throw new Error(`Expected S3 object ${key} to be deleted`)
+    }
+    try {
+      await waitDeleted(`posts/${id1}.webp`)
+      expect((await s3.getObjectBuffer(`posts/${id2}.webp`)).length).toBeGreaterThan(0)
+    } finally {
+      await s3.close()
+    }
+
+    // 另起带 OTP 观察者的服务验证 M-3 注销彻底清理用户下头像与帖子 RustFS 对象
+    const delEnv = await createTestServer({ withOtpObserver: true })
+    const delS3 = createS3Storage(delEnv.config)
+    try {
+      const client = delEnv.createClient()
+      const api = client.api()
+      const delUploader = makeUploader(delEnv, client)
+      await api.sendAuthCode({ provider: 'email', identifier: 'm3-cleanup@example.com', purpose: 'login_or_register' })
+      const authRes = await api.authenticateWithCode({
+        provider: 'email',
+        identifier: 'm3-cleanup@example.com',
+        code: delEnv.lastOtpFor('m3-cleanup@example.com', 'login_or_register').code,
+        ageConfirmed: true,
+      })
+      const uid = authRes.account.id
+      const delAvatar = await delUploader(uid, rawJpeg, 'image/jpeg')
+      const delAvatarId = delAvatar.ref.replace('/api/post-images/', '')
+      await api.updateProfile(uid, { avatarUrl: delAvatar.ref })
+
+      const delPostImg = await delUploader(uid, rawJpeg, 'image/jpeg')
+      const delPostImgId = delPostImg.ref.replace('/api/post-images/', '')
+      await api.createPost(uid, {
+        text: '注销前发一篇',
+        slice: 'coffee',
+        cityId: 'sh',
+        images: [delPostImg],
+      })
+
+      const identityId = authRes.account.identities[0]!.id
+      await api.sendAuthCode({ visitorId: uid, provider: 'email', identityId, purpose: 'delete_account' })
+      await api.requestAccountDeletion(uid, {
+        identityId,
+        code: delEnv.lastOtpFor('m3-cleanup@example.com', 'delete_account').code,
+      })
+      delEnv.advance(ACCOUNT_DELETION_COOLING_MS)
+      expect(await api.getAccount(uid)).toBeNull()
+
+      const assertGone = async (key: string) => {
+        for (let i = 0; i < 20; i++) {
+          try {
+            await delS3.getObjectBuffer(key)
+            await new Promise((r) => setTimeout(r, 40))
+          } catch (err) {
+            expect(err).toBeInstanceOf(DataError)
+            return
+          }
+        }
+        throw new Error(`Expected S3 object ${key} to be deleted after overdue deletion`)
+      }
+      await assertGone(`posts/${delAvatarId}.webp`)
+      await assertGone(`posts/${delAvatarId}_thumb.webp`)
+      await assertGone(`posts/${delPostImgId}.webp`)
+      await assertGone(`posts/${delPostImgId}_thumb.webp`)
+    } finally {
+      await delS3.close()
+      await delEnv.close()
     }
   })
 })

@@ -344,6 +344,32 @@ export function createMeetService(deps: MeetServiceDeps) {
 
     const activeCount = ctx.room.is_group ? ctx.visiblePeers.length + 1 : undefined
 
+    let memberBuddyStates: Record<string, { myWish: boolean; isBuddy: boolean }> | undefined
+    if (ctx.room.is_group) {
+      memberBuddyStates = {}
+      const peerIds = ctx.visiblePeers.map((m) => m.user_id)
+      if (peerIds.length > 0) {
+        const [wishRes, buddyRes] = await Promise.all([
+          queryable.query<{ target_id: string }>(
+            `SELECT target_id FROM buddy_wishes WHERE wisher_id = $1 AND target_id = ANY($2::uuid[])`,
+            [viewerId, peerIds],
+          ),
+          queryable.query<{ peer_id: string }>(
+            `SELECT CASE WHEN a_id = $1::uuid THEN b_id ELSE a_id END AS peer_id
+             FROM buddies
+             WHERE (a_id = $1::uuid AND b_id = ANY($2::uuid[]))
+                OR (b_id = $1::uuid AND a_id = ANY($2::uuid[]))`,
+            [viewerId, peerIds],
+          ),
+        ])
+        const wishedSet = new Set(wishRes.rows.map((r) => r.target_id))
+        const buddySet = new Set(buddyRes.rows.map((r) => r.peer_id))
+        for (const pid of peerIds) {
+          memberBuddyStates[pid] = { myWish: wishedSet.has(pid), isBuddy: buddySet.has(pid) }
+        }
+      }
+    }
+
     return buildMeetRoomView({
       room: ctx.room,
       signalStatus: ctx.signalStatus,
@@ -358,6 +384,7 @@ export function createMeetService(deps: MeetServiceDeps) {
       nowMs: now(),
       members: membersList,
       memberCount: activeCount,
+      memberBuddyStates,
     })
   }
 

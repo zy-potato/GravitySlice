@@ -298,6 +298,7 @@ export type MeetRoomViewBuilderInput = {
   nowMs: number
   members?: VisitorPublic[]
   memberCount?: number
+  memberBuddyStates?: Record<string, { myWish: boolean; isBuddy: boolean }>
 }
 
 export function buildMeetRoomView(input: MeetRoomViewBuilderInput): MeetRoomView {
@@ -324,6 +325,7 @@ export function buildMeetRoomView(input: MeetRoomViewBuilderInput): MeetRoomView
     base.isGroup = true
     if (input.members) base.members = input.members
     if (input.memberCount !== undefined) base.memberCount = input.memberCount
+    if (input.memberBuddyStates) base.memberBuddyStates = input.memberBuddyStates
   }
   return base
 }

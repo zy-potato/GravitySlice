@@ -37,8 +37,12 @@ export interface SignalCardProps {
   myResponse?: ResponseStatus | null
   /** 「想加入」请求进行中：先按「等对方同意」显示，挡住重复点击 */
   joining?: boolean
+  /** 「撤回」请求进行中 */
+  withdrawing?: boolean
   /** 点「想加入」/「再举手」；不传且没有回应状态时不渲染回应区 */
   onJoin?: () => void
+  /** 点「撤回」取消待同意的加入申请（S2） */
+  onWithdraw?: () => void
   /** 对方已同意且找得到接头房间时的房间地址：回应区换成「去接头」（DATA §15.3）；找不到不传，不显示入口 */
   meetHref?: string | null
   /** 发起人是我的搭子（DATA §18.8 initiatorIsBuddy）：一句话上方多一行 20px 头像 + 代号 +「搭子」徽章；不是传 null */
@@ -85,7 +89,9 @@ export function SignalCard({
   signalId,
   myResponse = null,
   joining = false,
+  withdrawing = false,
   onJoin,
+  onWithdraw,
   meetHref = null,
   buddy = null,
   sourceHref = null,
@@ -182,8 +188,10 @@ export function SignalCard({
             message={message}
             state={joining ? 'pending' : myResponse}
             busy={joining}
+            withdrawing={withdrawing}
             full={full}
             onJoin={onJoin}
+            onWithdraw={onWithdraw}
             meetHref={entry}
           />
         ) : null}
@@ -219,9 +227,11 @@ interface JoinSlotProps {
   message: string
   state: ResponseStatus | null
   busy: boolean
+  withdrawing: boolean
   /** 人齐了：「想加入」「再举手」不可点（aria-disabled，焦点不掉），已在等待或已同意的照旧 */
   full: boolean
   onJoin: (() => void) | undefined
+  onWithdraw: (() => void) | undefined
   meetHref: string | null
 }
 
@@ -234,7 +244,7 @@ interface JoinSlotProps {
  * 请求失败退回按钮、或之后被婉拒时，焦点还给按钮；状态文字换成「去接头」时焦点交给它。
  * 等待与同意共用同一个状态元素，轮询换字焦点不丢。
  */
-function JoinSlot({ message, state, busy, full, onJoin, meetHref }: JoinSlotProps) {
+function JoinSlot({ message, state, busy, withdrawing, full, onJoin, onWithdraw, meetHref }: JoinSlotProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const statusRef = useRef<HTMLSpanElement>(null)
   const linkRef = useRef<HTMLAnchorElement>(null)
@@ -286,27 +296,50 @@ function JoinSlot({ message, state, busy, full, onJoin, meetHref }: JoinSlotProp
           去接头
         </InlineLink>
       ) : waiting ? (
-        <span
-          key="status"
-          ref={statusRef}
-          tabIndex={-1}
-          data-testid="my-response"
-          data-status={state}
-          aria-busy={busy || undefined}
+        <div
           className={cx(
-            'state-in inline-flex items-center gap-1 text-xs whitespace-nowrap outline-none',
-            state === 'accepted' ? 'font-medium text-text' : 'text-text-secondary',
+            'flex items-end justify-center',
+            state === 'pending' && onWithdraw ? 'flex-col gap-0.5' : 'flex-row',
           )}
         >
-          {state === 'accepted' ? (
-            <>
-              <Check size={14} strokeWidth={2} aria-hidden />
-              对方已同意
-            </>
-          ) : (
-            <span className="motion-safe:waiting-pulse">等对方同意</span>
-          )}
-        </span>
+          <span
+            key="status"
+            ref={statusRef}
+            tabIndex={-1}
+            data-testid="my-response"
+            data-status={state}
+            aria-busy={busy || undefined}
+            className={cx(
+              'state-in inline-flex items-center gap-1 whitespace-nowrap outline-none',
+              state === 'accepted'
+                ? 'text-xs font-medium text-text'
+                : onWithdraw
+                  ? 'text-[11px] leading-none text-text-secondary'
+                  : 'text-xs text-text-secondary',
+            )}
+          >
+            {state === 'accepted' ? (
+              <>
+                <Check size={14} strokeWidth={2} aria-hidden />
+                对方已同意
+              </>
+            ) : (
+              <span className="motion-safe:waiting-pulse">等对方同意</span>
+            )}
+          </span>
+          {state === 'pending' && onWithdraw ? (
+            <button
+              type="button"
+              data-testid="withdraw-join"
+              aria-label={`撤回「${message}」的加入申请`}
+              disabled={withdrawing}
+              onClick={onWithdraw}
+              className="focus-ring relative cursor-pointer text-[11px] leading-none font-medium text-text-secondary underline underline-offset-2 transition-colors duration-press hover:text-text after:absolute after:-inset-x-2 after:-inset-y-1.5 after:content-[''] disabled:pointer-events-none disabled:opacity-50"
+            >
+              {withdrawing ? '撤回中' : '撤回'}
+            </button>
+          ) : null}
+        </div>
       ) : onJoin ? (
         <InlineButton
           ref={buttonRef}

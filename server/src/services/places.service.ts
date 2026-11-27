@@ -165,10 +165,11 @@ export interface PlacesServiceDeps {
   config: ServerConfig
   now: () => number
   fetchImpl?: typeof fetch
+  logger?: { warn: (obj: Record<string, unknown>, msg: string) => void }
 }
 
 export function createPlacesService(deps: PlacesServiceDeps) {
-  const { pool, redis, config, now } = deps
+  const { pool, redis, config, now, logger } = deps
   const doFetch: typeof fetch = deps.fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
   const amapKey = config.amapKey.trim()
 
@@ -186,6 +187,7 @@ export function createPlacesService(deps: PlacesServiceDeps) {
     try {
       const res = await doFetch(`${base}?${query.toString()}`, { method: 'GET', signal: controller.signal })
       if (res.status !== 200) {
+        logger?.warn({ status: res.status }, 'Amap upstream HTTP error')
         try {
           await res.body?.cancel()
         } catch {
@@ -194,7 +196,10 @@ export function createPlacesService(deps: PlacesServiceDeps) {
         throw unavailable()
       }
       body = await res.json()
-    } catch {
+    } catch (err) {
+      if (!(err instanceof DataError)) {
+        logger?.warn({ name: err instanceof Error ? err.name : 'unknown' }, 'Amap upstream fetch failed')
+      }
       // 绝不向上抛出可能带有 URL（内含 AMAP_KEY）的底层异常
       throw unavailable()
     } finally {
@@ -208,6 +213,14 @@ export function createPlacesService(deps: PlacesServiceDeps) {
     if (lenient && String(rec.status) === '0' && /^\d{5}$/.test(infocode) && !amapServiceFailure(infocode)) {
       return null
     }
+    logger?.warn(
+      {
+        status: typeof rec.status === 'string' || typeof rec.status === 'number' ? rec.status : undefined,
+        infocode: infocode || undefined,
+        info: typeof rec.info === 'string' ? rec.info : undefined,
+      },
+      'Amap upstream API rejected request',
+    )
     throw unavailable()
   }
 

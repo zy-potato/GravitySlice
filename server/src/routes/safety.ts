@@ -19,8 +19,9 @@ const blockSchema = z.object({
   targetVisitorId: z.unknown(),
 })
 
-const actorOnlySchema = z.object({
+const buddyWishSchema = z.object({
   visitorId: z.string().optional(),
+  targetVisitorId: z.unknown().optional(),
 })
 
 export function registerSafetyRoutes(
@@ -66,9 +67,10 @@ export function registerSafetyRoutes(
   // 4. POST /api/rooms/:id/buddy
   app.post('/api/rooms/:id/buddy', async (req, reply) => {
     const { id } = req.params as { id: string }
-    const body = parseBody(actorOnlySchema, req.body ?? {})
+    const body = parseBody(buddyWishSchema, req.body ?? {})
     const session = await requireWriteSession(req, reply, authDeps, body.visitorId)
-    const state = await safetyService.wishBuddy(session.userId, id)
+    const targetVisitorId = typeof body.targetVisitorId === 'string' ? body.targetVisitorId : undefined
+    const state = await safetyService.wishBuddy(session.userId, id, targetVisitorId)
     return reply.status(200).send(state)
   })
 

@@ -4095,12 +4095,15 @@ export function createMemoryStore(
       return { ...record }
     },
 
-    wishBuddy(visitorId: string, roomId: string): BuddyState {
+    wishBuddy(visitorId: string, roomId: string, targetVisitorId?: string): BuddyState {
       expireOverdue()
       // 可见性同 getMeetRoomById：不存在、非双方、拉黑一律「不存在」
       const room = rooms.get(roomId)
       if (!room || !canSeeRoom(room, visitorId)) throw new DataError('接头房间不存在', 'not_found')
       const peerId = room.initiatorId === visitorId ? room.responderId : room.initiatorId
+      if (targetVisitorId !== undefined && targetVisitorId !== peerId) {
+        throw new DataError('接头房间不存在', 'not_found')
+      }
       if (areBuddies(visitorId, peerId)) return { wished: true, isBuddy: true }
       if (!isMet(room)) throw new DataError('双方都说过话后才能约下次', 'conflict')
       const mine = `${visitorId}:${peerId}`

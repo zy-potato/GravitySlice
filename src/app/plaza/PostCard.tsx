@@ -126,6 +126,7 @@ export const PostCard = memo(function PostCard({
               image={cover}
               alt=""
               eager={eager}
+              thumb
               objectPosition={video ? focalPosition(video.focalX, video.focalY) : undefined}
             />
             {post.isDemo ? <MediaBadge className="absolute top-2 left-2">演示</MediaBadge> : null}

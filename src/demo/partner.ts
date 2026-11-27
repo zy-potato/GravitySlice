@@ -368,8 +368,8 @@ export function withDemoPartner(
     leaveMeetRoom: (...a) => api.leaveMeetRoom(...a),
     report: (...a) => api.report(...a),
     block: (...a) => api.block(...a),
-    async wishBuddy(visitorId, roomId) {
-      const state = await api.wishBuddy(visitorId, roomId)
+    async wishBuddy(visitorId, roomId, targetVisitorId) {
+      const state = await api.wishBuddy(visitorId, roomId, targetVisitorId)
       after(() => afterWish(visitorId, roomId, state))
       return state
     },

@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.2-4`（社交、通知、私信与搜索后端）**——`V1.2-3`（广场内容、RustFS/Sharp 图片直传、`P1`–`P4`、高德地点搜索代理与 `S1` 多人信号群聊界面/发送者修复）已于 2026-11-27 完成全部门禁、真实容器 `test:api` 30/30、`VITE_DATA_MODE=api` 首包 147.48KB gzip < 150KB 及 `code-reviewer` 复审 `APPROVE` 收口；5 个 Docker 服务均处于健康就绪状态。下一步进入 `V1.2-4`（关注图谱、互动通知聚合、私信与消息请求、隐私中心 `hideFollowLists`/`hideFromNicknameSearch`/黑名单管理、`pg_bigm` 中文搜索、`P5` 评论点赞/@、`P6` 广场 `#话题标签`；开工前评估 `pg_bigm` 扩展镜像并在首包 `< 150KB` 预算下按域动态拆包）。
+> **下一个开工小里程碑：`V1.2-4`（社交、通知、私信与搜索后端）**——`V1.2-3` 与补充收口 **`V1.2-3b`**（`S2` 撤回举手 / 1v1 退房、`S3` 续时、`api` 模式 RustFS 自定义头像、`M-3` 注销/合号 S3 清理、广场 `?variant=thumb` 缩略图 / 刷新钮 / `L-6` / 双原因 `P2` 负反馈、群聊分成员 `wishBuddy` / `L-5`、高德真实联调与 `dev:api`）已于 2026-11-27 完成全部门禁、真实容器 `test:api` 32/32、`VITE_DATA_MODE=api` 首包 **148.21KB gzip** < 150KB 及 `code-reviewer` 审查 `APPROVE` 收口；5 个 Docker 服务均处于健康就绪状态。下一步进入 `V1.2-4`（关注图谱、互动通知聚合、私信与消息请求、隐私中心 `hideFollowLists`/`hideFromNicknameSearch`/黑名单管理、`pg_bigm` 中文搜索、`P5` 评论点赞/@、`P6` 广场 `#话题标签`；开工前评估 `pg_bigm` 扩展镜像并在首包 `< 150KB` 预算下按域动态拆包）。
 
 ---
 
@@ -73,6 +73,8 @@
 | --- | --- | --- | --- | --- | --- |
 | T1 | 主会话（Active Lead） | `docs/data/v1.2-3-plaza.md`、`docs/DATA.md`、`server/**`、`src/data/**`、`src/demo/partner.ts`、`src/app/**`、`src/components/**`、`vite.config.ts`、`docker-compose.yml`、`tests/**`、`reports/**` | `0003_plaza.sql`；`@aws-sdk/client-s3` + `sharp` 预签名直传与去 EXIF/GPS 缩略图；`plaza` / `comment` / `media` / `places` 服务与路由；高德代理 + GCJ-02→WGS-84 + 无 Key 回退；`P1`–`P4`；`S1` 多人信号群聊发送者与成员抽屉；`HttpApi` 拆域 + `localPosts.api.ts`（首包 **147.48KB** gzip）；收口 `code-v1.1-7` M-2/M-3/L-1~L-6、`code-v1.2-2` L-4；返工收口 H-1/M-1/M-2；[reports/test-v1.2-3.md](../reports/test-v1.2-3.md) | `typecheck && lint && test && test:api` + 定向/冒烟 E2E | **已完成**（单测 68 组 2279 过、API 4 组 30/30 过、定向 E2E 186 过/8 跳、冒烟 58/58、首包 147.48KB） |
 | R1 | code-reviewer | `reviews/code-v1.2-3.md` | 独立对抗审查（零坐标、RustFS/Sharp、HMAC 游标、锁序、高德代理、`S1` 群聊、首包与注释）；复审 H-1/M-1/M-2 | — | **复审通过（APPROVE）**（0 高；余 M-3 与 L-1~L-6 记入遗留小项） |
+| T2 | 主会话（Active Lead） | `package.json`、`server/src/**`、`src/**`、`tests/**`、`reports/**` | **`V1.2-3b` 遗漏全量补齐**：`S2` 撤回举手 / 1v1 退房 UI、`S3` 发起人续时 UI、`api` 自定义头像 RustFS 直传、群聊分成员 `wishBuddy(targetVisitorId)` + `memberBuddyStates`、广场 480w `?variant=thumb` + 桌面刷新 + 双原因 `P2` 负反馈、`dev:api` + 高德真实联调 + 脱敏日志；顺手收口 `code-v1.2-3` `M-3`/`L-5`/`L-6`（首包 **148.21KB** gzip） | `typecheck && lint && test && test:api` + 定向/冒烟 E2E | **已完成**（单测 68 组 2279 过、API 4 组 32/32 过、高德真实 POI 实测 200、定向 E2E `respond` 16/16 + `meet`/`buddy` 49/49、冒烟 58/58） |
+| R2 | code-reviewer | `reviews/code-v1.2-3b.md` | 独立对抗审查（S2/S3、M-3 S3 清理、群聊 `wishBuddy`、高德日志脱敏、UI 回归） | — | **通过（APPROVE）**（0 高 0 中 4 低；`L-1~L-4` 记入遗留小项） |
 
 #### V1.2-2 任务表（2026-11-27 开工；契约 [docs/data/v1.2-2-signals.md](data/v1.2-2-signals.md)；按 `COLLABORATION.md §5.1` 由主会话连贯开发+测试，单开 `code-reviewer` 对抗审；高风险——坐标/PostGIS/并发事务/S1–S3）
 
@@ -199,8 +201,10 @@
 | `reviews/code-v1.2-2.md` M-3 | `api` 模式 `gs.registeredHint` 在长久过期/清 Cookie 时会与真正注销完成均返回 `null` 而触发 `DeletedAccountError`，后续可由 `/api/account/me` 或轻端点区分 `expired` 与 `deleted` | `V1.2-4` / `V1.2-7` |
 | `reviews/code-v1.2-2.md` L-1 | `respond` 持 `signals FOR UPDATE` 锁期间调 Redis 频控（可前置或拆轻量检查），及 `withdrawResponse` 已结束信号边界文档/内存对齐 | 后续后端打磨 |
 | `reviews/code-v1.2-2.md` L-4 | `VITE_DATA_MODE=api` 首包按域拆包（已拆 `authAccount`/`plaza`/`upload`/`stubs` 与 `localPosts.api.ts`，实测 147.48KB） | **已收口（V1.2-3）** |
-| `reviews/code-v1.2-3.md` M-3 | 彻底注销与游客合并删号（`account.service.ts`）级联删除 `post_images` 行时同步收集并清理 RustFS/S3 桶内对象 | `V1.2-4` / `V1.2-7` |
-| `reviews/code-v1.2-3.md` L-1~L-6 | WebP RIFF FourCC 严格扫描防像素字节碰撞；`confirmImageUpload` 冷静期一致性与并发覆盖/孤儿清理；`setPostMark` 先锁后查防外键 23503；`loadPostImagesMap` 兼容 `/demo/plaza/`；群聊回应方成员拉黑停留群内与 `met` 发起人精确判定；广场下拉回推 `delta<=0` 归零 | 后续后端/前端打磨（`V1.2-4` 顺手） |
+| `reviews/code-v1.2-3.md` M-3 | 彻底注销与游客合并删号（`account.service.ts`）级联删除 `post_images` 行时同步收集并清理 RustFS/S3 桶内对象 | **已收口（V1.2-3b）** |
+| `reviews/code-v1.2-3.md` L-5/L-6 | 群聊回应方成员拉黑停留群内与 `met` 发起人精确判定；广场下拉回推 `delta<=0` 归零 | **已收口（V1.2-3b）** |
+| `reviews/code-v1.2-3.md` L-1~L-4 | WebP RIFF FourCC 严格扫描防像素字节碰撞；`confirmImageUpload` 冷静期一致性与并发覆盖/孤儿清理；`setPostMark` 先锁后查防外键 23503；`loadPostImagesMap` 兼容 `/demo/plaza/` | 后续后端/前端打磨（`V1.2-4` 顺手） |
+| `reviews/code-v1.2-3b.md` L-1~L-4 | `SignalCard` 请求在途（`busy`）禁点「撤回」防竞态；`site.ts` `wishBuddy` 透传 `targetVisitorId`；群聊未发言成员仅提示 409 与 `useBuddyToast` 监听全成员；`POST /rooms/:id/buddy` `targetVisitorId` 严格 `z.string().optional()` 校验 | 后续前端/路由顺手打磨（`V1.2-4` 顺手） |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

@@ -98,8 +98,10 @@ export function createSignalHttpMethods(req: HttpRequester): SignalDomainMethods
       call<Block>('POST', '/blocks', { body: { visitorId, targetVisitorId } }),
     unblock: (visitorId, targetVisitorId) =>
       call<undefined>('DELETE', `/blocks/${seg(targetVisitorId)}?visitorId=${seg(visitorId)}`, { empty: true }),
-    wishBuddy: (visitorId, roomId) =>
-      call<BuddyState>('POST', `/rooms/${seg(roomId)}/buddy`, { body: { visitorId } }),
+    wishBuddy: (visitorId, roomId, targetVisitorId) =>
+      call<BuddyState>('POST', `/rooms/${seg(roomId)}/buddy`, {
+        body: { visitorId, ...(targetVisitorId ? { targetVisitorId } : {}) },
+      }),
     listBuddies: (visitorId) => itemsOf<BuddyView>(`/buddies?visitorId=${seg(visitorId)}`),
     removeBuddy: (visitorId, peerId) =>
       call<undefined>('DELETE', `/buddies/${seg(peerId)}?visitorId=${seg(visitorId)}`, { empty: true }),

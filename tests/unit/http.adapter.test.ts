@@ -458,7 +458,13 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
     expect(extended).toMatchObject({ id: 's1', extended: true })
     await api.withdrawResponse('v1', 's1')
     await api.leaveMeetRoom('v1', 'r1')
-    expect(fetchMock).toHaveBeenCalledTimes(4)
+    await api.wishBuddy('v1', 'r1', 'u2')
+    await api.wishBuddy('v1', 'r1')
+    expect(fetchMock).toHaveBeenCalledTimes(6)
+    const wishWithTargetBody = JSON.parse(String(fetchMock.mock.calls[4]![1]?.body))
+    const wishDefaultBody = JSON.parse(String(fetchMock.mock.calls[5]![1]?.body))
+    expect(wishWithTargetBody).toEqual({ visitorId: 'v1', targetVisitorId: 'u2' })
+    expect(wishDefaultBody).toEqual({ visitorId: 'v1' })
   })
 
   it('V1.2-3 广场、评论、负反馈与个性化开关路由正确映射', async () => {
