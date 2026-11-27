@@ -15,6 +15,7 @@
   - 定向本地 E2E（`plaza` / `search` / `notifications` / `privacy`）**96 过 / 2 跳**；真浏览器连 Docker `8787` `pnpm test:e2e:api` **4/4 过**；`pnpm test:e2e:smoke` **58/58 过**。报告 [reports/test-v1.2-4b.md](../reports/test-v1.2-4b.md)。
 - **审查**：独立 `code-reviewer` 结论 **`APPROVE`**（[reviews/code-v1.2-4b.md](../reviews/code-v1.2-4b.md)，0 高 1 中 2 低；`M-1` 与 `L-1~L-2` 已记入 `docs/STATUS.md`「遗留小项」）。
 - **研读卡**：`V1.2-4b` 已归档至 `docs/LEARNING.md §5`。
+- **本地开发辅助脚本（2026-11-28）**：补齐独立本地开发种子脚本 [server/src/scripts/seed-local-dev.ts](../server/src/scripts/seed-local-dev.ts) 与根命令 `pnpm server:seed:dev` / `pnpm server:seed:clean`（内置 `DATABASE_URL` / `REDIS_URL` 本机白名单与防污染 `gravityslice_test` 硬守卫），幂等灌入 100 虚拟账号（`is_demo=true`，`GS90000001`~`GS90000100`）、200 篇广场帖与 100 条 200m 吸附信号供本机联调预览。
 
 ## 下一步
 
