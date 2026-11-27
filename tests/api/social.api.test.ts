@@ -403,4 +403,55 @@ describe('V1.2-4 独立后端社交/通知/私信/隐私/搜索/P5-P6 真实容�
       expect.arrayContaining(['first-meet', 'first-buddy']),
     )
   })
+
+  it('code-v1.2-4 M-1/M-2/M-3 回归：空格与表情变体搜人、并发点赞与标已读零 23505、拉黑+解拉黑不重置陌生人 24h 私信配额', async () => {
+    // M-1：含空格与 emoji 变体选择符（FE0F/200D）昵称搜人
+    const searcher = await registerUser(env, '13800138701', '搜人甲')
+    const spaceTarget = await registerUser(env, '13800138702', 'Coffee Bar')
+    const emojiTarget = await registerUser(env, '13800138703', '早安☀️️咖啡')
+
+    const spaceHit = await searcher.api.searchUsers(searcher.id, 'Coffee Bar')
+    expect(spaceHit.items.map((x) => x.user.id)).toContain(spaceTarget.id)
+    const emojiHit = await searcher.api.searchUsers(searcher.id, '早安☀️咖啡')
+    expect(emojiHit.items.map((x) => x.user.id)).toContain(emojiTarget.id)
+
+    // M-2：并发点赞与 markNotificationsRead 不触发 23505 唯一键冲突
+    const author = await registerUser(env, '13800138704', '并发作者')
+    const post = await author.api.createPost(author.id, {
+      title: '并发点赞测试',
+      text: '测试并发标已读',
+      slice: 'coffee',
+    })
+    const likers = await Promise.all(
+      [5, 6, 7, 8].map((n) => registerUser(env, `1380013870${n}`, `点赞者${n}`)),
+    )
+    await likers[0]!.api.setPostLike(likers[0]!.id, post.id, true)
+    const raceResults = await Promise.allSettled([
+      likers[1]!.api.setPostLike(likers[1]!.id, post.id, true),
+      likers[2]!.api.setPostLike(likers[2]!.id, post.id, true),
+      likers[3]!.api.setPostLike(likers[3]!.id, post.id, true),
+      author.api.markNotificationsRead(author.id, 'reactions'),
+    ])
+    for (const r of raceResults) {
+      expect(r.status).toBe('fulfilled')
+    }
+
+    // M-3：陌生人私信 24h 20 人上限经 block + unblock 不重置
+    const sender = await registerUser(env, '13800138720', '陌生发信人')
+    const peers: Array<{ id: string }> = []
+    for (let i = 1; i <= 20; i += 1) {
+      const p = await registerUser(env, `138001388${String(i).padStart(2, '0')}`, `陌生人${i}`)
+      peers.push(p)
+      await sender.api.sendDirectMessage(sender.id, p.id, `你好 ${i}`)
+    }
+    // 拉黑并解除拉黑前 2 人，物理删除 direct_conversations 后仍计入 dm_request_quota
+    await sender.api.block(sender.id, peers[0]!.id)
+    await sender.api.unblock(sender.id, peers[0]!.id)
+    await sender.api.block(sender.id, peers[1]!.id)
+    await sender.api.unblock(sender.id, peers[1]!.id)
+
+    const extraPeer = await registerUser(env, '13800138899', '第21个陌生人')
+    const err = await catchDataError(sender.api.sendDirectMessage(sender.id, extraPeer.id, '第21条'))
+    expect(err.code).toBe('rate_limited')
+  })
 })

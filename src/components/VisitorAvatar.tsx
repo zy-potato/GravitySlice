@@ -1,6 +1,5 @@
-import { memo, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { clsx as cx } from 'clsx'
-import { usePostImageSrc } from '@/app/plaza/localMedia'
 import { AVATAR_CENTER, AVATAR_STROKE, AVATAR_VIEWBOX, avatarSpec } from '@/components/avatar'
 import { sliceMeta } from '@/components/slices'
 
@@ -90,9 +89,32 @@ function CustomAvatar({
   size: AvatarSize
   className?: string
 }) {
-  const { src, missing } = usePostImageSrc(avatarUrl)
+  const isIdb = avatarUrl.startsWith('idb:')
+  const [resolved, setResolved] = useState<{ ref: string; src: string | null } | null>(null)
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!isIdb) return
+    let alive = true
+    let releaseFn: ((ref: string) => void) | null = null
+    void import('@/app/plaza/localMedia').then((mod) => {
+      if (!alive) return
+      releaseFn = mod.releaseLocalImage
+      const cached = mod.cachedLocalImage(avatarUrl)
+      if (cached) setResolved({ ref: avatarUrl, src: cached })
+      void mod.acquireLocalImage(avatarUrl).then((url) => {
+        if (alive) setResolved({ ref: avatarUrl, src: url })
+      })
+    })
+    return () => {
+      alive = false
+      releaseFn?.(avatarUrl)
+    }
+  }, [avatarUrl, isIdb])
+
+  const src = isIdb ? (resolved?.ref === avatarUrl ? resolved.src : null) : avatarUrl
+  const missing = isIdb && resolved?.ref === avatarUrl && resolved.src === null
   const showImg = Boolean(src) && !missing && failedSrc !== src
   const ready = showImg && loadedSrc === src
 

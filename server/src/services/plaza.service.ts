@@ -36,6 +36,8 @@ import { withTransaction } from '../db/pool'
 import type { RedisClient } from '../redis/client'
 import type { S3Storage } from '../storage/s3'
 import { emitReactionNotification } from './notification.shared'
+import { markRecommendProfileDirty } from './recommend.shared'
+import type { RecommendService } from './recommend.service'
 import {
   API_POSTS_PAGE_DEFAULT,
   buildPostView,
@@ -76,10 +78,11 @@ export interface PlazaServiceDeps {
   s3: S3Storage
   config: ServerConfig
   now: () => number
+  recommendService: RecommendService
 }
 
 export function createPlazaService(deps: PlazaServiceDeps) {
-  const { pool, redis, s3, config, now } = deps
+  const { pool, redis, s3, config, now, recommendService } = deps
   const iso = () => new Date(now()).toISOString()
 
   /**
@@ -299,6 +302,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       if (orphanKeys.length > 0) {
         void s3.deleteObjects(orphanKeys)
       }
+      void markRecommendProfileDirty(redis, visitorId)
 
       const created = await loadSinglePostView(visitorId, postId)
       if (!created) throw new DataError('发帖失败，请重试', 'internal')
@@ -337,6 +341,17 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       // 发现流读取 P2 个性化推荐总开关；关闭后严格回退全局衰减热度排序
       const privacy = tab === 'discover' ? await readPrivacyRow(viewerId) : null
       const personalize = tab === 'discover' ? privacy?.personalizeEnabled !== false : false
+
+      if (tab === 'discover' && personalize) {
+        const { rows: recRows, nextCursor } = await recommendService.listDiscoverPersonalized(viewerId, {
+          slice,
+          tagNorm,
+          limit,
+          cursor: query.cursor,
+        })
+        const items = await hydratePostViews(viewerId, recRows, null)
+        return { items, nextCursor }
+      }
 
       let decodedCursor: FeedCursorPayload | null = null
       if (query.cursor) {
@@ -377,28 +392,12 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         )`
 
       if (tab === 'discover') {
+        // personalizeEnabled=false 分支：不读取任何用户偏好与曝光集合，严格按全局衰减热度键集分页
         const discoverCursor = decodedCursor && decodedCursor.tab === 'discover' ? decodedCursor : null
         const anchorMs = discoverCursor ? discoverCursor.anchorMs : now()
         const anchorIso = new Date(anchorMs).toISOString()
 
-        // 个性化开启时，仅基于用户近 30 天发信号/发帖/同感的切片偏好给予轻加权（零坐标、零性别年龄）
-        const preferredSlices = new Set<SliceKey>()
-        if (personalize) {
-          const prefRes = await pool.query<{ slice: SliceKey }>(
-            `SELECT DISTINCT slice FROM (
-               SELECT slice FROM signals WHERE visitor_id = $1::uuid AND created_at > $2::timestamptz - interval '30 days'
-               UNION ALL
-               SELECT slice FROM posts WHERE author_id = $1::uuid AND slice IS NOT NULL AND created_at > $2::timestamptz - interval '30 days'
-               UNION ALL
-               SELECT p.slice FROM post_marks m JOIN posts p ON p.id = m.post_id
-               WHERE m.user_id = $1::uuid AND m.kind = 'liked' AND p.slice IS NOT NULL AND m.created_at > $2::timestamptz - interval '30 days'
-             ) s`,
-            [viewerId, anchorIso],
-          )
-          for (const r of prefRes.rows) preferredSlices.add(r.slice)
-        }
-
-        const params: unknown[] = [viewerId, anchorIso, [...preferredSlices]]
+        const params: unknown[] = [viewerId, anchorIso]
         const conds: string[] = [baseVisible]
         if (slice) {
           params.push(slice)
@@ -410,8 +409,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         }
 
         const scoreExpr = `FLOOR((
-          ((p.like_count + p.comment_count * 2 + p.signal_count * 3 + 1)::double precision
-            * CASE WHEN p.slice = ANY($3::text[]) THEN 1.35 ELSE 1.0 END)
+          (p.like_count + p.comment_count * 2 + p.signal_count * 3 + 1)::double precision
           / POWER(GREATEST(0::double precision, EXTRACT(EPOCH FROM ($2::timestamptz - p.created_at)) / 3600.0) + 2.0, 0.75)
         ) * 10000.0)::bigint`
 
@@ -699,6 +697,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         }
       })
 
+      void markRecommendProfileDirty(redis, viewerId)
       const updated = await loadSinglePostView(viewerId, postId)
       if (!updated) throw new DataError('帖子不存在或已删除', 'not_found')
       return updated
@@ -727,7 +726,11 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         )
         if (res.rows.length > 0) {
           await client.query(`UPDATE posts SET view_count = view_count + 1 WHERE id = $1`, [postId])
+          return true
         }
+        return false
+      }).then((recorded) => {
+        if (recorded) void markRecommendProfileDirty(redis, viewerId)
       })
     },
 
@@ -805,6 +808,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         }
       })
 
+      void markRecommendProfileDirty(redis, visitorId)
       const view = await loadSinglePostView(visitorId, postId)
       if (!view) throw new DataError('帖子不存在', 'not_found')
       return view
@@ -857,6 +861,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
            SET reason = EXCLUDED.reason, created_at = EXCLUDED.created_at`,
         [visitorId, postId, reason, iso()],
       )
+      void markRecommendProfileDirty(redis, visitorId)
     },
 
     async getPrivacySettings(viewerId: string): Promise<PrivacySettings> {
@@ -914,6 +919,9 @@ export function createPlazaService(deps: PlazaServiceDeps) {
             nowIso,
           ],
         )
+        return next
+      }).then((next) => {
+        void markRecommendProfileDirty(redis, viewerId)
         return next
       })
     },

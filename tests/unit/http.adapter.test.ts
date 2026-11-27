@@ -423,7 +423,7 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
     const api = createHttpApi({ fetch: fetchMock })
     await api.listNotifications('v1', 'comments', { cursor: 'nc1', limit: 12 })
     await api.getNotificationUnread('v1')
-    await api.markNotificationsRead('v1', 'comments')
+    await api.markNotificationsRead('v1', 'comments', '2026-11-27T12:00:00.000Z')
     await api.getNotificationSettings('v1')
     await api.setNotificationSettings('v1', { reactions: true })
     expect(await api.getCommentContext('v1', 'missing')).toBeNull()
@@ -468,7 +468,7 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
       'POST /api/posts/p1/comments',
       'PUT /api/comments/cm1/like',
     ])
-    expect(seen[2]!.body).toEqual({ visitorId: 'v1', filter: 'comments' })
+    expect(seen[2]!.body).toEqual({ visitorId: 'v1', filter: 'comments', upTo: '2026-11-27T12:00:00.000Z' })
     expect(seen[10]!.body).toEqual({ visitorId: 'v1', targetVisitorId: 'u2', text: '你好呀' })
     expect(seen[20]!.body).toEqual({ visitorId: 'v1', text: '好喝', mentionIds: ['u2', 'u3'] })
     expect(seen[21]!.body).toEqual({ visitorId: 'v1', on: true })

@@ -168,3 +168,28 @@
      - 框架：普通无签名游标（哪怕是 Base64）可以被客户端篡改，带来两类安全/正确性漏洞：① 把 `rank`/`created_at` 改大或跨过滤条件复用；② 在「仅首页扣 1 次搜索 Redis 频控、翻页免扣次」的设计下，客户端直接伪造任意合法 UUID/时间作 `cursor` 参数就能跳过首页频控无限扫库。用服务端私钥做 `HMAC-SHA256` 并把查询键摘要 `qDigest`（关键词、切片、标签、排序）编入载荷，篡改或跨查询直接 400 拒绝。
    - **Q3：私信「发件人删除对话再重发」如何防止绕过陌生人 1 条消息请求上限？同一毫秒内连续发消息如何避免时间戳平局？**
      - 框架：核心在于把状态挂在双方共享的会话行而不是私密快照，删除采用「按人头记录 `deleted_seq_a/b`」的软删而非物理删行，保留 `request_initiator_id` 与 `ignored_by_recipient_at` 状态位，发件人删后重发仍命中原会话配额或忽略拦截；同时给每条消息配单调递增 `bigserial seq`，`deleted_seq` 与 `read_seq` 基于严格整数全序比较，彻底规避同毫秒发信导致的已读计数偏差或删除不彻底。
+
+
+### V1.2-4b · 广场轻量个性化推荐（阶段 1 · R1–R3）与 Redis 曝光去重（2026-11-28）
+
+1. **必读源码路径（精确到核心片段）**：
+   - [server/migrations/0005_recommend.sql](file:///Users/zy/Personal/引力切片GravitySlice/server/migrations/0005_recommend.sql#L1-L52)：`dm_request_quota` 独立配额表（防 `block+unblock` 重置 24h 陌生人上限）、`user_interest_profiles` 零坐标/零性别年龄画像表，以及 `idx_posts_slice_created` / `idx_dm_request_quota_sender_time` 等局部辅助索引。
+   - [server/src/redis/client.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/redis/client.ts#L195-L233)：`REC_READ_SEEN_LUA` 与 `REC_MARK_SEEN_LUA`（24h 滑动曝光 ZSet + 500 条容量封顶 + TTL 续期）。
+   - [server/src/services/recommend.shared.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/recommend.shared.ts#L85-L270) & [server/src/services/recommend.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/recommend.service.ts#L70-L650)：7 天半衰期指数衰减画像聚合、四路并行召回（`city_hot`/`pref_slice`/`social_2hop`/`explore_new`）、`rerankCandidates` 打散重排与 Redis 短时快照 `v:2` HMAC 游标分页。
+   - [server/src/services/plaza.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/plaza.service.ts#L337-L445)：`personalizeEnabled=false` 严格开关隔离（不读写画像与曝光 ZSet，直接回退全局时间衰减热度键集分页）。
+2. **核心原理与设计取舍**：
+   - **PG 聚合画像 + Redis 短 TTL 缓存 + 脏标记 vs 实时全表扫 / 外置特征库**：0～几千 DAU 阶段无需引入离线 Spark/Flink 或 Redis 持久化特征引擎；写路径（发帖/点赞/发信号/关注/负反馈）仅发 best-effort 脏标记 `gs:rec:dirty:<uid>` 并删缓存，读路径优先读 Redis（600s TTL）→ 次读 PG `user_interest_profiles`（5 分钟新鲜窗口）→ 过期或脏标记时并行聚合近 30 天行为并按 7 天半衰期衰减落库，既不阻塞写事务，又能分钟级响应负反馈与兴趣迁移。
+   - **Redis ZSet 曝光去重 + 短时排序快照 vs `NOT IN (seen_ids)` 传参给 PG**：把最多 500 条已曝光 ID 塞进 PG `WHERE id <> ALL(...)` 会随用户刷屏污染执行计划并破坏重排稳定性；用 Redis `ZSet + Lua` 原子维持每用户 24h 最近 500 条曝光集合，在召回池合流后由应用层先排未曝光再按最早曝光时间降权补底；首页重排结果以 `gs:rec:feed:<uid>:<sid>`（600s）存短快照并配 `v:2` HMAC 游标，翻页仅按切片回库复核可见性，兼顾翻页不重不漏与拉黑/删帖实时生效。
+   - **三项非对称反作弊/边界收口**：① `dm_request_quota` 从 `direct_conversations` 剥离，避免 `block` 物理删对话洗白 24h 陌生人请求配额；② `emitReactionNotification` 用有界重试 + `ON CONFLICT DO NOTHING` 彻底消灭并发点赞与标已读碰撞出的 `23505`；③ `searchUsers` 对齐 PG `gs_extract_bigrams` 按空格与表情变体分段提取，消除含空格昵称漏召回。
+3. **动手验证命令（可在当前 Docker 容器直接执行）**：
+   - 验证 `0005_recommend.sql` 迁移与部分/配额索引执行计划：
+     `docker compose exec -T postgres psql -U gravityslice -d gravityslice -c "SELECT version FROM schema_migrations ORDER BY version;" && docker compose exec -T postgres psql -U gravityslice -d gravityslice -c "BEGIN; SET LOCAL enable_seqscan = off; EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM posts WHERE auto_hidden = false AND slice = 'coffee' ORDER BY created_at DESC, id DESC LIMIT 20; EXPLAIN (ANALYZE, BUFFERS) SELECT COUNT(*)::int FROM dm_request_quota WHERE sender_id = '00000000-0000-0000-0000-000000000001'::uuid AND last_sent_at > now() - interval '24 hours'; ROLLBACK;"`
+   - 观察推荐核心单测、真实容器推荐全链验证与 Redis 曝光键：
+     `pnpm exec vitest run tests/unit/recommend.test.ts && pnpm exec vitest run --config vitest.api.config.ts tests/api/recommend.api.test.ts && docker compose exec -T redis redis-cli --scan --pattern "gs:rec:*"`
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：社区冷启动（几百～几千 DAU）怎么做个性化推荐，为什么不直接上协同过滤或深度学习双塔？**
+     - 框架：小规模下用户-帖子交互矩阵极度稀疏，ItemCF/协同过滤与双塔模型容易过拟合且缺乏可解释性；我们拆为两阶段——阶段 1 用「多路召回（同城热门 + 偏好切片/标签 + 一二度社交关系 + 48h 新帖探索）+ 7 天半衰期规则打分 + 规则打散重排」在 PG+Redis 内闭环，兼具冷启动友好、零精确坐标合规、开关一键回退全局热度的特性，等 `V1.3-2` 埋点攒够万级 DAU 样本再平滑演进至 `V2.0-4` `pgvector` 向量召回与 LightGBM 精排。
+   - **Q2：推荐翻页怎么防止「刷到一半列表变化导致重复或漏帖」，同时又保证拉黑/删帖立即生效？**
+     - 框架：如果在每次翻页时重新算全量个性化分数+打散，第二页几乎必与第一页重复或遗漏。我们在首页完成打散后把有序 ID 列表存进 Redis 短快照（10 分钟 TTL），翻页游标仅携带 `HMAC` 签名的 `sessionId + offset`；读取该页切片 ID 后**回 PG 按 `visiblePostWhereSql` 与 `NOT EXISTS post_feedback` 实时复核可见性**，既保证翻页稳定无重漏，又保证拉黑/删帖/负反馈毫秒级过滤。
+   - **Q3：如何用 Redis ZSet + Lua 做既能「24 小时曝光去重」又不会让单个用户内存无限增长的设计？**
+     - 框架：将 `postId` 作 ZSet member、曝光毫秒时间戳作 score，在 Lua 脚本内原子完成三步：`ZREMRANGEBYSCORE` 清掉 24h 前（及异常未来时间）成员 → 批量 `ZADD` 本页曝光 ID → 若 `ZCARD > 500` 则 `ZREMRANGEBYRANK 0 (total - 501)` 淘汰最老记录并 `PEXPIRE 24h`；把单用户曝光内存严格封顶，同时保留时间戳供候选池不足时按「最早曝光优先」优雅兜底。

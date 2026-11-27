@@ -12,7 +12,7 @@ import { useDataMode } from '@/app/dataMode'
 import { storage } from '@/app/storage'
 import { persistLocalSession, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { syncDemoPostsForNearby } from '@/app/plaza/plazaSession'
-import { postPath } from '@/app/plaza/postLayout'
+const postPath = (id: string) => `/plaza/${encodeURIComponent(id)}`
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
 import { createNearbyFeed, type FeedState, type NearbyFeed } from '@/app/nearby/nearbyFeed'
 import { PINNED_TITLE_ID, locationLabelOf, meetPath, scopeLabelOf, useShell } from '@/app/shell/ShellContext'

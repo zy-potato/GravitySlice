@@ -38,6 +38,7 @@ import type { ServerConfig } from '../config'
 import { withTransaction } from '../db/pool'
 import type { RedisClient } from '../redis/client'
 import { hmacSha256Hex } from '../security/crypto'
+import { markRecommendProfileDirty } from './recommend.shared'
 import { emitConversionNotification } from './notification.shared'
 import {
   areUsersBlocked,
@@ -594,6 +595,7 @@ export function createSignalService(deps: SignalServiceDeps) {
         throw err
       }
 
+      void markRecommendProfileDirty(redis, visitorId)
       return buildSignalView(inserted, toVisitorPublic(user), {
         responseCount: 0,
         acceptedCount: 0,
@@ -815,6 +817,9 @@ export function createSignalService(deps: SignalServiceDeps) {
           [crypto.randomUUID(), signalId, visitorId, nowIso],
         )
         return { response: toResponseApi(insRes.rows[0]!), created: true }
+      }).then((res) => {
+        void markRecommendProfileDirty(redis, visitorId)
+        return res
       })
     },
 

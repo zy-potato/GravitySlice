@@ -220,8 +220,9 @@ export function NotificationsPanel({
           ? { status: 'ready', items: mergeFirstPage(page.items, prev.items), nextCursor: prev.nextCursor }
           : { status: 'ready', items: page.items, nextCursor: page.nextCursor },
       )
-      // 进入即标记已读（DATA §34.7）：返回最新未读数，外壳红点与筛选计数同步。失败不提示，下次进来再标
-      data.markNotificationsRead(visitorId, filter).then(applyNotificationUnread, () => undefined)
+      // 进入即标记已读（DATA §34.7 / code-v1.1-2 L-4）：透传列表首条 updatedAt 作为 upTo，防并发新通知被误标已读
+      const upTo = page.items[0]?.updatedAt
+      data.markNotificationsRead(visitorId, filter, upTo).then(applyNotificationUnread, () => undefined)
     },
     [visitorId, filter, applyNotificationUnread],
   )

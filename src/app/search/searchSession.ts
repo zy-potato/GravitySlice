@@ -19,9 +19,9 @@ export interface PagedResult<T> {
 export type UsersResult = PagedResult<UserSearchHit>
 export type PostsResult = PagedResult<PostView>
 
-/** 帖子结果按「切片 + 排序」分开缓存；综合栏用的是 (null, relevance) 这一份，切到帖子栏直接复用，不再扣频控 */
-export function postsKey(slice: SliceKey | null, sort: PostSearchSort): string {
-  return `${slice ?? '*'}|${sort}`
+/** 帖子结果按「切片 + 排序 + 精确标签」分开缓存；综合栏用的是 (null, relevance, tag) 这一份，切到帖子栏直接复用，不再扣频控 */
+export function postsKey(slice: SliceKey | null, sort: PostSearchSort, tag: string | null = null): string {
+  return `${slice ?? '*'}|${sort}|${tag?.toLowerCase() ?? ''}`
 }
 
 /**
@@ -37,6 +37,7 @@ export const searchSession: {
   posts: Map<string, PostsResult>
   slice: SliceKey | null
   sort: PostSearchSort
+  tag: string | null
   /** 点进详情 / 主页时的滚动位置；回来用掉即清 */
   returnScrollY: number | null
   /**
@@ -51,11 +52,12 @@ export const searchSession: {
   posts: new Map(),
   slice: null,
   sort: 'relevance',
+  tag: null,
   returnScrollY: null,
   stale: false,
 }
 
-/** 换了搜索词（或换了访客）：清掉旧结果，切片与排序回到缺省 */
+/** 换了搜索词（或换了访客）：清掉旧结果，切片、排序与标签回到缺省 */
 export function resetSearchSession(visitorId: string, query: string | null): void {
   searchSession.visitorId = visitorId
   searchSession.query = query
@@ -63,6 +65,7 @@ export function resetSearchSession(visitorId: string, query: string | null): voi
   searchSession.posts = new Map()
   searchSession.slice = null
   searchSession.sort = 'relevance'
+  searchSession.tag = null
   searchSession.returnScrollY = null
   searchSession.stale = false
 }

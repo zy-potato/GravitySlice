@@ -969,7 +969,7 @@ function PostBody({
             {post.tags.map((tag) => (
               <Link
                 key={tag}
-                to={`/search?q=${encodeURIComponent(tag)}&tab=posts`}
+                to={`/search?q=${encodeURIComponent(tag)}&tag=${encodeURIComponent(tag)}&tab=posts`}
                 data-testid="post-tag"
                 className="focus-ring inline-flex h-6 items-center rounded-full bg-subtle px-2.5 text-xs text-text-secondary hover:text-text"
               >

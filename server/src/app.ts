@@ -27,6 +27,7 @@ import { createMediaService } from './services/media.service'
 import { createNotificationService } from './services/notification.service'
 import { createPlacesService } from './services/places.service'
 import { createPlazaService } from './services/plaza.service'
+import { createRecommendService } from './services/recommend.service'
 import { createSafetyService } from './services/safety.service'
 import { createSearchService } from './services/search.service'
 import { createSignalService } from './services/signal.service'
@@ -169,7 +170,8 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   const safetyService = createSafetyService({ pool, redis, now })
   const placesService = createPlacesService({ pool, redis, config, now, fetchImpl: deps.amapFetch, logger: app.log })
   const mediaService = createMediaService({ pool, redis, s3, now })
-  const plazaService = createPlazaService({ pool, redis, s3, config, now })
+  const recommendService = createRecommendService({ pool, redis, config, now })
+  const plazaService = createPlazaService({ pool, redis, s3, config, now, recommendService })
   const commentService = createCommentService({ pool, redis, config, now })
   const socialService = createSocialService({ pool, redis, config, now })
   const notificationService = createNotificationService({ pool, config, now })

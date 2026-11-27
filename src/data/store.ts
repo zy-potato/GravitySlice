@@ -5838,12 +5838,18 @@ export function createMemoryStore(
       return computeNotificationUnread(viewerId)
     },
 
-    markNotificationsRead(viewerId: string, filter: NotificationFilter): NotificationUnread {
+    markNotificationsRead(viewerId: string, filter: NotificationFilter, upTo?: string): NotificationUnread {
       requirePostVisitor(viewerId)
       const kinds = requireNotificationFilter(filter)
+      const upToMs = typeof upTo === 'string' ? Date.parse(upTo) : Number.NaN
+      const hasBound = Number.isFinite(upToMs)
       for (const record of notifications.get(viewerId)?.values() ?? []) {
         if (record.read || !kinds.includes(record.kind)) continue
         if (visibleNotificationActors(record, viewerId) === null) continue
+        if (hasBound) {
+          const updatedMs = Date.parse(record.updatedAt)
+          if (Number.isFinite(updatedMs) && updatedMs > upToMs) continue
+        }
         record.read = true
       }
       return computeNotificationUnread(viewerId)

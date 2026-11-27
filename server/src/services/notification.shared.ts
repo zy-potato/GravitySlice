@@ -10,6 +10,7 @@
  */
 import crypto from 'node:crypto'
 import type { PoolClient } from 'pg'
+import { DataError } from '@/data/errors'
 import {
   FOOTPRINT_MONTH_OFFSET_MINUTES,
   NOTIFICATION_ACTORS_MAX,
@@ -111,20 +112,22 @@ export async function emitReactionNotification(
   )
   if (dedupe.rows.length === 0) return
 
-  // 先尝试插入一条新的未读聚合通知，若触发部分唯一索引 idx_notifications_unread_agg 冲突则并入既有未读行
-  const freshId = crypto.randomUUID()
-  const ins = await client.query<{ id: string }>(
-    `INSERT INTO notifications (id, recipient_id, kind, post_id, read, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, false, $5::timestamptz, $5::timestamptz)
-     ON CONFLICT (recipient_id, kind, post_id)
-       WHERE kind IN ('like', 'favorite') AND read = false AND post_id IS NOT NULL
-     DO NOTHING
-     RETURNING id`,
-    [freshId, recipientId, kind, postId, nowIso],
-  )
+  // 有界重试（最多 4 轮）合并并发未读聚合通知：防「并发点赞 + 并发标已读」下裸 INSERT 撞 idx_notifications_unread_agg (23505)
+  let targetNotifId: string | undefined
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const freshId = crypto.randomUUID()
+    const ins = await client.query<{ id: string }>(
+      `INSERT INTO notifications (id, recipient_id, kind, post_id, read, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, false, $5::timestamptz, $5::timestamptz)
+       ON CONFLICT (recipient_id, kind, post_id)
+         WHERE kind IN ('like', 'favorite') AND read = false AND post_id IS NOT NULL
+       DO NOTHING
+       RETURNING id`,
+      [freshId, recipientId, kind, postId, nowIso],
+    )
+    targetNotifId = ins.rows[0]?.id
+    if (targetNotifId) break
 
-  let targetNotifId = ins.rows[0]?.id
-  if (!targetNotifId) {
     const existing = await client.query<{ id: string }>(
       `UPDATE notifications
        SET updated_at = $4::timestamptz
@@ -133,16 +136,10 @@ export async function emitReactionNotification(
       [recipientId, kind, postId, nowIso],
     )
     targetNotifId = existing.rows[0]?.id
+    if (targetNotifId) break
   }
   if (!targetNotifId) {
-    // 并发读已提交下原未读刚被标为已读：再新开一条
-    const retryId = crypto.randomUUID()
-    await client.query(
-      `INSERT INTO notifications (id, recipient_id, kind, post_id, read, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, false, $5::timestamptz, $5::timestamptz)`,
-      [retryId, recipientId, kind, postId, nowIso],
-    )
-    targetNotifId = retryId
+    throw new DataError('操作冲突，请重试', 'conflict')
   }
 
   await client.query(

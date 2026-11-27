@@ -19,7 +19,7 @@
 | **关注图谱、互动通知与私信** | §33–§35 | L2200–L2720 | 关注/互关、通知聚合直达、陌生人 1 条消息请求 |
 | **隐私中心、搜索、足迹与首包** | §36–§38、§40 | L2721–L3043, L3142–L3177 | 黑名单、昵称/帖子搜索、草稿足迹成就、首包 `<150KB` 口径 |
 | **`V1.2-1` 独立后端基座与 `HttpApi`** | §41 | L3178–L3267 | Docker 5 容器、SQL 迁移、盲索引/Argon2id/Redis Lua、20 路由 |
-| **`V1.2-2+` 独立后端分拆契约** | `docs/data/` | [v1.2-2-signals.md](data/v1.2-2-signals.md) · [v1.2-3-plaza.md](data/v1.2-3-plaza.md) · [v1.2-4-social.md](data/v1.2-4-social.md) | `V1.2-2` 信号与接头房间；`V1.2-3` 广场内容、RustFS 直传、`P1`–`P4` 与高德地点搜索代理；`V1.2-4` 社交、通知、私信、2-gram GIN 中文搜索与 `P5`–`P6` |
+| **`V1.2-2+` 独立后端分拆契约** | `docs/data/` | [v1.2-2-signals.md](data/v1.2-2-signals.md) · [v1.2-3-plaza.md](data/v1.2-3-plaza.md) · [v1.2-4-social.md](data/v1.2-4-social.md) · [v1.2-4b-recommend.md](data/v1.2-4b-recommend.md) | `V1.2-2` 信号与接头房间；`V1.2-3` 广场内容、RustFS 直传、`P1`–`P4` 与高德地点搜索代理；`V1.2-4` 社交、通知、私信、2-gram GIN 中文搜索与 `P5`–`P6`；`V1.2-4b` 广场轻量推荐（R1–R3）与 `V1.2-4` 遗留收口 |
 
 ## 0. 总红线
 

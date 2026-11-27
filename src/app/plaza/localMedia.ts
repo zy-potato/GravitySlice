@@ -137,6 +137,22 @@ function cachedUrl(key: string): string | null {
   return urls.get(key)?.url ?? null
 }
 
+/** 供 VisitorAvatar 按需动态加载解析 idb: 头像（api 模式首包零加载 localMedia/plazaDb） */
+export function cachedLocalImage(ref: string): string | null {
+  const key = idbKeyOf(ref)
+  return key === null ? ref : cachedUrl(key)
+}
+
+export function acquireLocalImage(ref: string): Promise<string | null> {
+  const key = idbKeyOf(ref)
+  return key === null ? Promise.resolve(ref) : acquire(key, 'image')
+}
+
+export function releaseLocalImage(ref: string): void {
+  const key = idbKeyOf(ref)
+  if (key !== null) release(key)
+}
+
 export interface ResolvedImage {
   src: string | null
   /** 本机图取不到（被清掉、换了设备）：显示占位 */

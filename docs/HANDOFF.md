@@ -1,30 +1,28 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**待新开会话启动 `V1.2-4b`（广场轻量个性化推荐 阶段 1，并在开头顺手收口 `code-v1.2-4` M-1~M-3 与 `#tag`/`upTo`/真 `api` 浏览器烟雾）**，或由 **Claude Code** 对 `V1.2-4` 做跨模型交叉复核后接续 `V1.2-4b`。
-> 新会话只需读：`CLAUDE.md` + `docs/COLLABORATION.md`（含 §5.1 省流约定）+ 本文件 + `docs/STATUS.md` 中 `V1.2-4b` 那一行与「遗留小项」+ `docs/ARCHITECTURE.md`（§1–§4）+ [docs/data/v1.2-3-plaza.md](data/v1.2-3-plaza.md) / [docs/data/v1.2-4-social.md](data/v1.2-4-social.md)（`docs/DATA.md` 仅按顶部目录行号跳读对应章节）+ `docs/LEARNING.md §2`。严禁整份通读 `src/data/store.ts` 或 `docs/DATA.md`。
+> 当前接棒：**待新开会话启动 `V1.2-5`（实时通道：C++20 实时长连接网关 + 一期极简几何短码内置表情 `[gs:xxx]`）**，或由 **Claude Code** 对 `V1.2-4b` 做跨模型交叉复核后接续 `V1.2-5`。
+> 新会话只需读：`CLAUDE.md` + `docs/COLLABORATION.md`（含 §5.1 省流约定）+ 本文件 + `docs/STATUS.md` 中 `V1.2-5` 那一行与「遗留小项」+ `docs/ARCHITECTURE.md`（§1–§6.1）+ `docs/LEARNING.md §2–§3`。严禁整份通读 `src/data/store.ts` 或 `docs/DATA.md`。
 
-## 当前位置（2026-11-27，Antigravity 主导完成 `V1.2-4` 全链路交付与全量审阅排期落盘）
+## 当前位置（2026-11-28，Antigravity 主导完成 `V1.2-4b` 全链路交付）
 
-- **已完成**：比赛版（`2a60628`）→ `V1.0-2`–`V1.1-7` → `V1.2-1`（`63ab3eb`）→ `V1.2-2` → `V1.2-3`（`b819545`）→ `V1.2-3b` → **`V1.2-4` 社交、通知、私信与搜索独立后端 + `P5`–`P6`**（`a55add0`，契约 [docs/data/v1.2-4-social.md](data/v1.2-4-social.md)）：
-  - **PG 检索评估与 `0004_social.sql`**：实测 `imresamu/postgis:16-3.5` 无 `pg_bigm` 扩展，拍板并落地 PG 16 原生 `IMMUTABLE` `2-gram + 1-gram` `text[]` `STORED` 生成列 + 部分 GIN 索引（记入 `docs/DECISIONS.md`）；完成 13 张新表（`follows`、`notifications` / `notification_actors` / `notification_dedupe` / `user_notification_settings`、`direct_conversations` / `direct_messages(seq)` / `user_dm_policies`、`user_meetups` / `user_achievements`、`post_comment_likes` / `comment_mentions` / `post_tags`）并在 Docker `gravityslice` 与 `gravityslice_test` 就绪。
-  - **服务端 4 大新服务 + 多域联动**：落地 `social`、`notification`（6 类+`conversion`/`achievement`、`upTo` 标已读、免打扰、`getCommentContext`）、`dm`（1 条陌生人梯度、链接拦截、`ignored_by_recipient_at` 与 `deleted_seq`/`read_seq` 防绕过、互关/搭子升档、`dm_message` 举报）、`search`（单字/多字中文搜索、HMAC 绑定查询摘要游标、Redis 60s/20 次频控、`hideFromNicknameSearch`）；联动 `plaza`（`tab: 'following'`、P6 `#标签` 提取+敏感词校验）、`comment`（`P5` 评论赞/作者赞过/`@互关搭子`）、`signal`、`meet`（真实足迹+成就）、`safety`（全链路拉黑清理）、`account`（`mergeGuestTx` 全量迁移与请求升档）。
-  - **`VITE_DATA_MODE=api` 首包守卫与收口**：`DataApi` 88 → 89（`HttpDataApi` 90 含 `logout`），删除 `stubs.ts`，动态拆出 `src/data/http/{social,dm}.ts`，`api` 首包降至 **148.17KB gzip**（`< 150KB`）；UI 补齐 `PostComments`/`CommentComposer`/`PostDetailPage`（P5 评论赞/同行 `@` 触发器/P6 `#标签` 胶囊）与 `NotificationRow`（`'mention'`）；顺手收口 `code-v1.2-3b` L-1~L-4、`code-v1.2-3` L-3/L-4 及 V1.1 对应遗留。
-  - **全量审阅与排期决策**：完成 `V1.0-2`~`V1.2-4` 全量对齐审阅，已将 **`V1.2-7` 不提前（保留 `V1.2-4b` → `V1.2-5` → `V1.2-6` → `V1.2-7`）** 与 **两期专属几何表情/IP（一期 `V1.2-5` SVG 短码 + 二期 `V1.2-6` 贴纸包）** 写入 `DECISIONS.md` / `ROADMAP.md` / `STATUS.md`。
+- **已完成**：比赛版（`2a60628`）→ `V1.0-2`–`V1.1-7` → `V1.2-1`（`63ab3eb`）→ `V1.2-2` → `V1.2-3`（`b819545`）→ `V1.2-3b` → `V1.2-4`（`a55add0`）→ **`V1.2-4b` 广场轻量个性化推荐（阶段 1 · R1–R3）与 `V1.2-4` 遗留收口**（契约 [docs/data/v1.2-4b-recommend.md](data/v1.2-4b-recommend.md)）：
+  - **`code-v1.2-4` M-1~M-3 与联调小项全收口**：`searchUsers` 按空格/变体表情分段提取 bigram 与 `gs_extract_bigrams` 对齐（M-1）；`emitReactionNotification` 改 ≤4 轮 `ON CONFLICT DO NOTHING` + `UPDATE` 有界重试防 `23505`（M-2）；`0005_recommend.sql` 新增独立 `dm_request_quota` 表防 `block+unblock` 重置陌生人 24h 配额（M-3）；`PostCard` 露出最多 2 个 `#标签`、`PostDetailPage`/`SearchPage` 透传 `{ tag }` 精准过滤、`NotificationsPanel` 透传列表首条 `updatedAt` 作 `markNotificationsRead` `upTo`、新增真浏览器连 Docker `8787` 的 `tests/e2e/api-smoke.spec.ts`（`pnpm test:e2e:api`）。
+  - **`R1` 隐私合规轻量用户画像 + `R2` 四路召回/曝光去重/打散重排**：落地 `0005_recommend.sql`（`user_interest_profiles` 与局部索引，零坐标/零性别年龄）、Redis Lua `gsRecReadSeen` / `gsRecMarkSeen`（24h 上限 500 条）、`recommend.shared.ts` / `recommend.service.ts`（30 天行为 7 天半衰期衰减、常驻城市白名单、同城热门/偏好切片标签/一二度关系/48h 新帖探索四路召回、同作者不连出/同切片最多连 2/每 5 条探索槽打散、Redis 短快照 `v:2` HMAC 游标与写路径脏标记）；`personalizeEnabled=false` 严格回退全局衰减热度并拒收 `v:2` 游标。
+  - **`VITE_DATA_MODE=api` 首包预算守住 `< 150KB`**：清理 `NearbyPage`、`useNotificationUnread`、`VisitorAvatar` 3 处冗余静态导入，入口 JS 实测 **149.31 KB gzip**（`152,896 B < 153,600 B`）。
 - **验收**：
-  - `pnpm typecheck && pnpm lint` 0 错误；`pnpm test` 69 组 **2284 过 / 28 跳**（含 `bundle-budget` 4/4、`tags-and-p5` 5/5、`http.adapter` 11/11）；`VITE_DATA_MODE=api` 首包实测 **148.17KB gzip**。
-  - `docker compose ps` 5 容器健康；`0004_social.sql` 已入库；`EXPLAIN (ANALYZE, BUFFERS)` 实测命中 `idx_users_name_bigrams_gin`（0.023ms）；`pnpm test:api` 5 组 **38/38 过**（含新增 `social.api.test.ts` 6/6）。
-  - 定向 Playwright E2E（`social-graph` / `notifications` / `dm` / `privacy` / `search` / `plaza-comments`）**85 过 / 5 跳**；`pnpm test:e2e:smoke` **58/58 过**。报告 [reports/test-v1.2-4.md](file:///Users/zy/Personal/引力切片GravitySlice/reports/test-v1.2-4.md)。
-- **审查**：独立 `code-reviewer` 结论 **`APPROVE`**（[reviews/code-v1.2-4.md](file:///Users/zy/Personal/引力切片GravitySlice/reviews/code-v1.2-4.md)，0 高 3 中 4 低；`M-1~M-3` 与 `L-1~L-4` 已记入 `docs/STATUS.md`「遗留小项」）。
-- **研读卡**：`V1.2-4` 已归档至 `docs/LEARNING.md §5`。
+  - `pnpm typecheck && pnpm lint` 0 错误；`pnpm test` 70 组 **2288 过 / 28 跳**（含新增 `recommend.test.ts` 3/3 与 `bundle-budget` 4/4）；`VITE_DATA_MODE=api` 首包 **149.31 KB gzip**。
+  - `server/Dockerfile` 支持 `ARG NPM_REGISTRY`（本地传 `npmmirror` 构建），`docker compose ps` 5 容器健康；`0005_recommend.sql` 已入库，`EXPLAIN (ANALYZE, BUFFERS)` 实测命中 `idx_posts_slice_created`（0.050ms）与 `idx_dm_request_quota_sender_time`（0.012ms）；`pnpm test:api` 6 组 **40/40 过**（含 `recommend.api.test.ts` 与 `social.api.test.ts` M-1~M-3 回归）。
+  - 定向本地 E2E（`plaza` / `search` / `notifications` / `privacy`）**96 过 / 2 跳**；真浏览器连 Docker `8787` `pnpm test:e2e:api` **4/4 过**；`pnpm test:e2e:smoke` **58/58 过**。报告 [reports/test-v1.2-4b.md](../reports/test-v1.2-4b.md)。
+- **审查**：独立 `code-reviewer` 结论 **`APPROVE`**（[reviews/code-v1.2-4b.md](../reviews/code-v1.2-4b.md)，0 高 1 中 2 低；`M-1` 与 `L-1~L-2` 已记入 `docs/STATUS.md`「遗留小项」）。
+- **研读卡**：`V1.2-4b` 已归档至 `docs/LEARNING.md §5`。
 
 ## 下一步
 
-1. **启动 `V1.2-4b`（广场轻量个性化推荐 阶段 1），开头先收口本轮全量审阅识别的小项**：
-   - 修复 `reviews/code-v1.2-4.md` 3 项 Medium：`M-1` `searchUsers` 含空格/变体表情分词与 `gs_extract_bigrams` 对齐、`M-2` `emitReactionNotification` `ON CONFLICT` 重试防并发标已读 `23505`、`M-3` 陌生人私信 24h 去重上限改独立 Redis/表计数防拉黑解拉黑重置；
-   - 补齐 3 项联调与体验小缺口：`PostCard.tsx` 露出 `#标签` 且 `SearchPage.tsx` 支持 `{ tag }` 精准标签过滤、`NotificationsPanel.tsx` 调用 `markNotificationsRead` 透传列表首条 `updatedAt` 作 `upTo`、新增精简真浏览器连接 Docker `8787` 的 `tests/e2e/api-smoke.spec.ts`；
-   - 按 `docs/ROADMAP.md` 与 `docs/STATUS.md` 落地 `R1` 隐私合规轻量用户画像（PG + Redis，仅用切片/`#标签`/互动/模糊常驻城市/关系，严禁精确坐标与性别年龄）、`R2` 四路召回 + Redis 曝光去重 + 打散重排 + `personalizeEnabled=false` 衰减热度回退、`R3` 推荐区分度与零坐标自动化验证；继续守住 `VITE_DATA_MODE=api` 首包 `< 150KB` gzip（当前 `148.17KB`）。
-2. **之后严格按原顺序推进（不提前 `V1.2-7`）**：
-   - `V1.2-5`（C++20 实时长连接网关 + **一期极简几何短码内置表情 `[gs:xxx]`**，懒加载选择器不进首包、信号一句话不放大贴纸）→ `V1.2-6`（C++20 异步视频 Worker + 聊天图片视频 + **二期专属「切片精灵」贴纸包 `type: 'sticker'`**）→ `V1.2-7`（全部实体与双 C++ 服务齐备后统一落地管理后台、实时封号踢线联动、防代理/Argon2id 加固、`pg_dump` 备份与全链路 P95 < 300ms 压测）→ `V1.3`。
+1. **启动 `V1.2-5`（实时通道：C++20 实时长连接网关 + 一期极简几何短码内置表情 `[gs:xxx]`）**：
+   - 按 `docs/ARCHITECTURE.md §6.1`、`docs/LEARNING.md §2–§3` 与 `docs/STATUS.md` 落地独立 C++20 网关（`uWebSockets` + `redis-plus-plus`）：长连接鉴权（复用 Redis Session / Token）、心跳保活与僵尸连接清理、Redis Pub/Sub 扇出（接头房间、互动通知、文字私信毫秒级推送 + 断线重连 + 轮询兜底，并预留处罚实时踢线频道；不直连 PG 业务库），附完整中文设计注释与 ASan/LSan 零内存泄漏验证；
+   - **一期内置表情**：16–24 个引力切片专属几何 SVG 行内短码 `[gs:xxx]`（覆盖约局/私信/评论，选择器懒加载不进首包、信号一句话不放大贴纸），同时守住 `VITE_DATA_MODE=api` 首包 `< 150KB` gzip；
+   - 可顺手收口 `reviews/code-v1.2-4b.md` `M-1`（`SearchPage` `sameSession` 校验 `searchSession.query === urlQuery`）或按原定列表保留至合适轮次。
+2. **之后顺序保持不变**：`V1.2-6`（C++20 异步视频 Worker + 聊天图片视频 + 二期「切片精灵」贴纸包 `type: 'sticker'`）→ `V1.2-7`（管理后台 + 实时踢线联动 + `trustProxy`/Argon2id 并发保护 + `pg_dump` + P95 < 300ms 压测）→ `V1.3`。
 
 ## 未完成与提醒
 

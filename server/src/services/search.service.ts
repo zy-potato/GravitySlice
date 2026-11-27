@@ -122,7 +122,8 @@ export function createSearchService(deps: SearchServiceDeps) {
         throw new DataError(`搜索词最多 ${USER_SEARCH_QUERY_MAX} 字`, 'invalid_input')
       }
 
-      const qDigest = sha256Hex(`gs-u-search-v1:${cleaned.toLowerCase()}`).slice(0, 20)
+      const needle = bareText(cleaned).replace(/\s+/g, ' ').trim().toLowerCase()
+      const qDigest = sha256Hex(`gs-u-search-v1:${needle}`).slice(0, 20)
       let decodedCursor: UserSearchCursor | null = null
       if (options.cursor) {
         const decoded = verifyCursor<UserSearchCursor>(config.authPepper, options.cursor)
@@ -185,10 +186,12 @@ export function createSearchService(deps: SearchServiceDeps) {
           rows = res.rows
         }
       } else {
-        const needle = cleaned.toLowerCase()
-        const queryGrams = extractQueryBigrams([needle])
+        // M-1：与 PG gs_extract_bigrams 口径对齐——先去表情连接符与变体选择符并按空格分段提取 bigram，避免生成含空格伪 token
+        const segments = needle.split(' ').filter(Boolean)
+        const queryGrams = extractQueryBigrams(segments)
         const params: unknown[] = [viewerId, needle, queryGrams]
-        let cursorCond = ''
+        // 注意：created_at 降序而 rank/demo_rank/reg_rank/id 升序，键集分页在 CTE 内按显式行值比较实现全序无遗漏
+        let keysetCond = ''
         if (decodedCursor) {
           params.push(
             decodedCursor.rank,
@@ -197,19 +200,14 @@ export function createSearchService(deps: SearchServiceDeps) {
             decodedCursor.createdAt,
             decodedCursor.id,
           )
-          cursorCond = `AND (t.rank, t.demo_rank, t.reg_rank, EXTRACT(EPOCH FROM t.created_at), t.id) > ($4::int, $5::int, $6::int, EXTRACT(EPOCH FROM $7::timestamptz), $8::uuid)`
-        }
-        // 注意：created_at 降序而 rank/demo_rank/reg_rank/id 升序，键集分页在 CTE 内按显式行值比较实现全序无遗漏
-        const keysetCond = decodedCursor
-          ? `AND (
+          keysetCond = `AND (
                t.rank > $4::int
                OR (t.rank = $4::int AND t.demo_rank > $5::int)
                OR (t.rank = $4::int AND t.demo_rank = $5::int AND t.reg_rank > $6::int)
                OR (t.rank = $4::int AND t.demo_rank = $5::int AND t.reg_rank = $6::int AND t.created_at < $7::timestamptz)
                OR (t.rank = $4::int AND t.demo_rank = $5::int AND t.reg_rank = $6::int AND t.created_at = $7::timestamptz AND t.id > $8::uuid)
              )`
-          : ''
-        void cursorCond
+        }
         params.push(limit + 1)
 
         const res = await pool.query<UserHitRow>(

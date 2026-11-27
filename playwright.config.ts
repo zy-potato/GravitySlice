@@ -10,16 +10,30 @@ type Projects = NonNullable<PlaywrightTestConfig['projects']>
 type WebServers = Extract<NonNullable<PlaywrightTestConfig['webServer']>, unknown[]>
 
 const localProjects: Projects = [
-  // local 项目：VITE_DATA_MODE 缺省（本机内存实现），跑 tests/e2e 下除 site/ 以外的用例
+  // local 项目：VITE_DATA_MODE 缺省（本机内存实现），跑 tests/e2e 下除 site/ 与 api-smoke 以外的用例
   {
     name: 'mobile',
-    testIgnore: '**/site/**',
+    testIgnore: ['**/site/**', '**/api-smoke.spec.ts'],
     use: { ...devices['iPhone 13'], viewport: { width: 375, height: 812 } },
   },
   {
     name: 'desktop',
-    testIgnore: '**/site/**',
+    testIgnore: ['**/site/**', '**/api-smoke.spec.ts'],
     use: { viewport: { width: 1280, height: 800 } },
+  },
+]
+
+const apiProjects: Projects = [
+  // api 项目（V1.2-4b）：真浏览器连接本机 Docker 8787（VITE_DATA_MODE=api），只跑 api-smoke.spec.ts
+  {
+    name: 'api-mobile',
+    testMatch: '**/api-smoke.spec.ts',
+    use: { ...devices['iPhone 13'], viewport: { width: 375, height: 812 }, baseURL: 'http://localhost:5199' },
+  },
+  {
+    name: 'api-desktop',
+    testMatch: '**/api-smoke.spec.ts',
+    use: { viewport: { width: 1280, height: 800 }, baseURL: 'http://localhost:5199' },
   },
 ]
 
@@ -44,6 +58,16 @@ const localWebServers: WebServers = [
     url: 'http://localhost:5199',
     reuseExistingServer: false,
     timeout: 120_000,
+  },
+]
+
+const apiWebServers: WebServers = [
+  {
+    command: 'pnpm dev --port 5199 --strictPort',
+    url: 'http://localhost:5199',
+    reuseExistingServer: false,
+    timeout: 120_000,
+    env: { VITE_DATA_MODE: 'api', GS_API_PROXY: process.env.GS_API_PROXY ?? 'http://127.0.0.1:8787' },
   },
 ]
 
@@ -75,7 +99,20 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  projects: scope === 'local' ? localProjects : scope === 'site' ? siteProjects : [...localProjects, ...siteProjects],
+  projects:
+    scope === 'local'
+      ? localProjects
+      : scope === 'api'
+        ? apiProjects
+        : scope === 'site'
+          ? siteProjects
+          : [...localProjects, ...siteProjects],
   webServer:
-    scope === 'local' ? localWebServers : scope === 'site' ? siteWebServers : [...localWebServers, ...siteWebServers],
+    scope === 'local'
+      ? localWebServers
+      : scope === 'api'
+        ? apiWebServers
+        : scope === 'site'
+          ? siteWebServers
+          : [...localWebServers, ...siteWebServers],
 })

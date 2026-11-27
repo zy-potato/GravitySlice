@@ -1678,7 +1678,7 @@ export interface DataStore {
   /** 互动通知与楼层直达（DATA §34.4）：通知只在既有写接口成功后内部产生，不新增写入 API */
   listNotifications(viewerId: string, filter: NotificationFilter, options?: PageOptions): NotificationPage
   getNotificationUnread(viewerId: string): NotificationUnread
-  markNotificationsRead(viewerId: string, filter: NotificationFilter): NotificationUnread
+  markNotificationsRead(viewerId: string, filter: NotificationFilter, upTo?: string): NotificationUnread
   getNotificationSettings(viewerId: string): NotificationSettings
   setNotificationSettings(viewerId: string, patch: Partial<NotificationSettings>): NotificationSettings
   getCommentContext(viewerId: string, commentId: string): CommentContext | null

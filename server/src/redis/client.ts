@@ -192,6 +192,45 @@ end
 return 1
 `
 
+/**
+ * R2 推荐曝光去重读取 Lua 脚本（V1.2-4b）：
+ * 在读出 24h 已曝光集合前先原子清掉过期及未来异常时间戳成员，保持窗口精确。
+ */
+const REC_READ_SEEN_LUA = `
+local nowMs = tonumber(ARGV[1])
+local windowMs = tonumber(ARGV[2])
+
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', tostring(nowMs - windowMs))
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '(' .. tostring(nowMs), '+inf')
+return redis.call('ZRANGE', KEYS[1], 0, -1, 'WITHSCORES')
+`
+
+/**
+ * R2 推荐曝光写入 Lua 脚本（V1.2-4b）：
+ * 将本页展示的 postId 原子写入 ZSet（score=当前毫秒时间），裁切至最近 maxKeep(500) 条并刷新 24h TTL，
+ * 避免单个重度用户 ZSet 无限膨胀。
+ */
+const REC_MARK_SEEN_LUA = `
+local nowMs = tonumber(ARGV[1])
+local windowMs = tonumber(ARGV[2])
+local maxKeep = tonumber(ARGV[3])
+
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', tostring(nowMs - windowMs))
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '(' .. tostring(nowMs), '+inf')
+
+for i = 4, #ARGV do
+  redis.call('ZADD', KEYS[1], nowMs, ARGV[i])
+end
+
+local total = redis.call('ZCARD', KEYS[1])
+if total > maxKeep then
+  redis.call('ZREMRANGEBYRANK', KEYS[1], 0, total - maxKeep - 1)
+end
+
+redis.call('PEXPIRE', KEYS[1], windowMs)
+return redis.call('ZCARD', KEYS[1])
+`
+
 export type RedisClient = Redis & {
   gsIssueOtp: (
     unconsumedKey: string,
@@ -237,6 +276,18 @@ export type RedisClient = Redis & {
     cellHash: string,
     hasIp: '0' | '1',
   ) => Promise<number>
+  gsRecReadSeen: (
+    seenZsetKey: string,
+    nowMs: string,
+    windowMs: string,
+  ) => Promise<string[]>
+  gsRecMarkSeen: (
+    seenZsetKey: string,
+    nowMs: string,
+    windowMs: string,
+    maxKeep: string,
+    ...postIds: string[]
+  ) => Promise<number>
 }
 
 export function attachRedisScripts(client: Redis): RedisClient {
@@ -263,6 +314,18 @@ export function attachRedisScripts(client: Redis): RedisClient {
     extended.defineCommand('gsOriginSlidingWindow', {
       numberOfKeys: 2,
       lua: ORIGIN_SLIDING_WINDOW_LUA,
+    })
+  }
+  if (typeof extended.gsRecReadSeen !== 'function') {
+    extended.defineCommand('gsRecReadSeen', {
+      numberOfKeys: 1,
+      lua: REC_READ_SEEN_LUA,
+    })
+  }
+  if (typeof extended.gsRecMarkSeen !== 'function') {
+    extended.defineCommand('gsRecMarkSeen', {
+      numberOfKeys: 1,
+      lua: REC_MARK_SEEN_LUA,
     })
   }
   return extended

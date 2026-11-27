@@ -158,6 +158,19 @@ export const PostCard = memo(function PostCard({
             </span>
           ) : null}
           <span className={cx('flex flex-col', grid ? 'mt-auto pt-2' : 'mt-2')}>
+            {post.tags && post.tags.length > 0 ? (
+              <span aria-hidden className="mb-1.5 flex flex-wrap gap-1" data-testid="post-card-tags">
+                {post.tags.slice(0, 2).map((tag) => (
+                  <span
+                    key={tag}
+                    data-testid="post-card-tag"
+                    className="inline-flex max-w-full items-center truncate rounded-full bg-subtle px-2 py-0.5 text-[11px] leading-tight text-text-secondary"
+                  >
+                    #{tag}
+                  </span>
+                ))}
+              </span>
+            ) : null}
             {showViews && post.viewCount !== null ? (
               <span aria-hidden className="mb-1.5 text-xs text-text-secondary tnum" data-testid="post-card-views">
                 {post.viewCount} 次浏览

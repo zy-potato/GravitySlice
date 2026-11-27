@@ -364,6 +364,18 @@ describe('3. 免打扰、未读与列表同口径、markNotificationsRead', () =
     expect(all(me.id).every((x) => x.read)).toBe(true)
   })
 
+  it('markNotificationsRead 支持可选 upTo 截至时间戳：不误标更晚到达的新未读通知', () => {
+    const { store, me, mk, post, advance } = seeded()
+    const first = store.listNotifications(me.id, 'all').items[0]!
+    const upTo = first.updatedAt
+    advance(5_000)
+    const pNew = post(me.id, '新帖', { slice: 'coffee' })
+    store.setPostLike(mk().id, pNew.id, true)
+    const after = store.markNotificationsRead(me.id, 'all', upTo)
+    expect(after.total).toBe(1)
+    expect(after.reactions).toBe(1)
+  })
+
   it('listNotifications 不改变已读状态；筛选键：comments = comment+reply，reactions = like+favorite，follows，all 含 conversion', () => {
     const { store, me, all, mk, signalInput, post } = seeded()
     const p2 = post(me.id, '转', { slice: 'coffee' })

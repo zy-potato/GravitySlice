@@ -32,6 +32,7 @@ import type { ServerConfig } from '../config'
 import { withTransaction } from '../db/pool'
 import type { RedisClient } from '../redis/client'
 import { emitCommentNotification } from './notification.shared'
+import { markRecommendProfileDirty } from './recommend.shared'
 import {
   canViewerSeePost,
   countVisibleCommentsForPost,
@@ -355,6 +356,7 @@ export function createCommentService(deps: CommentServiceDeps) {
         }
       })
 
+      void markRecommendProfileDirty(redis, visitorId)
       return {
         id: commentId,
         postId: input.postId,

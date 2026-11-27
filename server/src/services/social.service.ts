@@ -40,6 +40,7 @@ import type { ServerConfig } from '../config'
 import { withTransaction } from '../db/pool'
 import type { RedisClient } from '../redis/client'
 import { emitFollowNotification } from './notification.shared'
+import { markRecommendProfileDirty } from './recommend.shared'
 import {
   buildPostView,
   loadPostImagesMap,
@@ -305,6 +306,9 @@ export function createSocialService(deps: SocialServiceDeps) {
           viewerCounts,
           targetCounts,
         }
+      }).then((res) => {
+        void markRecommendProfileDirty(redis, viewerId)
+        return res
       })
     },
 
@@ -316,6 +320,7 @@ export function createSocialService(deps: SocialServiceDeps) {
       const safeTargetId = typeof targetVisitorId === 'string' ? targetVisitorId : ''
       if (isUuid(safeTargetId)) {
         await pool.query(`DELETE FROM follows WHERE follower_id = $1 AND followee_id = $2`, [viewerId, safeTargetId])
+        void markRecommendProfileDirty(redis, viewerId)
       }
       const relMap: Record<string, SocialRelation> = isUuid(safeTargetId)
         ? await computeSocialRelationsMap(pool, viewerId, [safeTargetId])

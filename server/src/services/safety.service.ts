@@ -14,6 +14,7 @@ import { DataError } from '@/data/errors'
 import { withTransaction } from '../db/pool'
 import type { RedisClient } from '../redis/client'
 import { cleanupNotificationsOnBlock, evaluateBuddyAchievement } from './notification.shared'
+import { markRecommendProfileDirty } from './recommend.shared'
 import {
   areUsersBlocked,
   consumeRateBucket,
@@ -456,6 +457,10 @@ export function createSafetyService(deps: SafetyServiceDeps) {
           },
           created,
         }
+      }).then((res) => {
+        void markRecommendProfileDirty(redis, visitorId)
+        void markRecommendProfileDirty(redis, targetVisitorId)
+        return res
       })
     },
 
@@ -481,7 +486,9 @@ export function createSafetyService(deps: SafetyServiceDeps) {
         throw new DataError('接头房间不存在', 'not_found')
       }
 
-      return withTransaction(pool, async (client) => {
+      let resolvedPeerId: string | null = null
+      let newlyFormed = false
+      const state = await withTransaction(pool, async (client): Promise<BuddyState> => {
         const rRes = await client.query<MeetRoomRow>(`SELECT * FROM meet_rooms WHERE id = $1`, [roomId])
         const room = rRes.rows[0]
         if (!room) throw new DataError('接头房间不存在', 'not_found')
@@ -518,6 +525,7 @@ export function createSafetyService(deps: SafetyServiceDeps) {
         if (!peerId || peerId === visitorId) {
           throw new DataError('接头房间不存在', 'not_found')
         }
+        resolvedPeerId = peerId
 
         // 先按固定序锁双方 users 行，串行化互点 wishBuddy 与 block / removeBuddy（H-2）
         const [aId, bId] = orderedBuddyPair(visitorId, peerId)
@@ -588,8 +596,14 @@ export function createSafetyService(deps: SafetyServiceDeps) {
         )
         await promoteTrustedDmBetween(client, visitorId, peerId)
         await evaluateBuddyAchievement(client, visitorId, peerId, nowIso)
+        newlyFormed = true
         return { wished: true, isBuddy: true }
       })
+      if (newlyFormed && resolvedPeerId) {
+        void markRecommendProfileDirty(redis, visitorId)
+        void markRecommendProfileDirty(redis, resolvedPeerId)
+      }
+      return state
     },
 
     async listBuddies(visitorId: string): Promise<BuddyView[]> {
@@ -664,6 +678,9 @@ export function createSafetyService(deps: SafetyServiceDeps) {
             peerId,
           ])
         }
+      }).then(() => {
+        void markRecommendProfileDirty(redis, visitorId)
+        void markRecommendProfileDirty(redis, peerId)
       })
     },
   }

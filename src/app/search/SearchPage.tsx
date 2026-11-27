@@ -13,6 +13,7 @@ import {
   type UserSearchHit,
 } from '@/data'
 import { normalizeSearchQuery } from '@/lib/searchText'
+import { normalizeTagFilter } from '@/lib/tags'
 import { PostFeed, PostFeedSkeleton } from '@/app/plaza/PostCard'
 import { SegmentedRadio, SegmentedTabs, SliceChips, type SegmentOption } from '@/app/plaza/PlazaFilters'
 import { demoPostCityOf } from '@/app/plaza/plazaSession'
@@ -95,6 +96,7 @@ export function SearchPage() {
   const [params, setParams] = useSearchParams()
   const tab = parseSearchTab(params.get('tab'))
   const urlQuery = normalizeSearchQuery(params.get('q') ?? '')
+  const urlTag = normalizeTagFilter(params.get('tag')).value
   const originPoint = location.origin?.point ?? null
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
 
@@ -103,6 +105,7 @@ export function SearchPage() {
   const [shown, setShown] = useState<string | null>(null)
   const [slice, setSlice] = useState<SliceKey | null>(() => (sameSession ? searchSession.slice : null))
   const [sort, setSort] = useState<PostSearchSort>(() => (sameSession ? searchSession.sort : 'relevance'))
+  const [tag, setTag] = useState<string | null>(() => urlTag ?? (sameSession ? searchSession.tag : null))
   const [users, setUsers] = useState<Section<UsersResult>>(IDLE)
   const [posts, setPosts] = useState<Section<PostsResult>>(IDLE)
   const [pending, setPending] = useState(false)
@@ -120,7 +123,8 @@ export function SearchPage() {
   useEffect(() => {
     searchSession.slice = slice
     searchSession.sort = sort
-  }, [slice, sort])
+    searchSession.tag = tag
+  }, [slice, sort, tag])
 
   // 换账号：历史按账号隔离，立刻换成新账号自己的
   const [historyOwner, setHistoryOwner] = useState(visitorId)
@@ -140,10 +144,11 @@ export function SearchPage() {
     return prepared.current.promise
   }
 
-  function writeUrl(query: string, nextTab: SearchTab) {
+  function writeUrl(query: string, nextTab: SearchTab, nextTag: string | null) {
     if (!alive.current) return
     const next: Record<string, string> = { q: query }
     if (nextTab !== 'all') next.tab = nextTab
+    if (nextTag) next.tag = nextTag
     setParams(next, { replace: true })
   }
 
@@ -156,6 +161,7 @@ export function SearchPage() {
     nextTab,
     nextSlice,
     nextSort,
+    nextTag,
     force = false,
     record = false,
   }: {
@@ -163,13 +169,14 @@ export function SearchPage() {
     nextTab: SearchTab
     nextSlice: SliceKey | null
     nextSort: PostSearchSort
+    nextTag: string | null
     force?: boolean
     record?: boolean
   }) {
     const ticket = ++seq.current
     const pSlice = nextTab === 'all' ? null : nextSlice
     const pSort = nextTab === 'all' ? 'relevance' : nextSort
-    const pKey = postsKey(pSlice, pSort)
+    const pKey = postsKey(pSlice, pSort, nextTag)
     const sameQuery = !force && searchSession.visitorId === visitorId && searchSession.query === query
     const cachedUsers = sameQuery ? searchSession.users : null
     const cachedPosts = sameQuery ? (searchSession.posts.get(pKey) ?? null) : null
@@ -184,7 +191,7 @@ export function SearchPage() {
       setShown(query)
       setPending(false)
       setNote(null)
-      writeUrl(query, nextTab)
+      writeUrl(query, nextTab, nextTag)
       if (record) setHistory(storage.pushSearchHistory(visitorId, query))
       return
     }
@@ -209,7 +216,7 @@ export function SearchPage() {
     await prepare()
     const [u, p] = await Promise.allSettled([
       needUsers ? data.searchUsers(visitorId, query) : Promise.resolve(null),
-      needPosts ? data.searchPosts(visitorId, query, { slice: pSlice, sort: pSort }) : Promise.resolve(null),
+      needPosts ? data.searchPosts(visitorId, query, { slice: pSlice, sort: pSort, tag: nextTag }) : Promise.resolve(null),
     ])
     clearTimeout(slow)
     if (ticket !== seq.current) return
@@ -233,6 +240,7 @@ export function SearchPage() {
       resetSearchSession(visitorId, query)
       searchSession.slice = nextSlice
       searchSession.sort = nextSort
+      searchSession.tag = nextTag
     }
 
     if (u.status === 'fulfilled' && u.value) {
@@ -251,7 +259,7 @@ export function SearchPage() {
     }
 
     setShown(query)
-    writeUrl(query, nextTab)
+    writeUrl(query, nextTab, nextTag)
     searchSession.stale = false
     const anySuccess = (u.status === 'fulfilled' && u.value) || (p.status === 'fulfilled' && p.value)
     if (record && anySuccess) setHistory(storage.pushSearchHistory(visitorId, query))
@@ -282,7 +290,7 @@ export function SearchPage() {
       setNote({ kind: 'stale', text: '列表有变动，点「搜索」重新查看结果' })
       return
     }
-    void run({ query: urlQuery, nextTab: tab, nextSlice: slice, nextSort: sort, record: !restoring })
+    void run({ query: urlQuery, nextTab: tab, nextSlice: slice, nextSort: sort, nextTag: tag, record: !restoring })
     const y = restoring ? searchSession.returnScrollY : null
     searchSession.returnScrollY = null
     if (y !== null) requestAnimationFrame(() => window.scrollTo(0, y))
@@ -308,31 +316,47 @@ export function SearchPage() {
       inputRef.current?.focus()
       return
     }
-    setDraft(query)
+    // 支持在搜索框直接输入单个 `#话题` 触发精准标签筛选（P6）
+    let nextQuery = query
+    let nextTag: string | null = null
+    if (query.startsWith('#') && !/\s/.test(query)) {
+      const parsed = normalizeTagFilter(query)
+      if (parsed.valid && parsed.value) {
+        nextTag = parsed.value
+        nextQuery = parsed.value
+      }
+    }
+    setTag(nextTag)
+    setDraft(nextQuery)
     if (isCoarsePointer()) inputRef.current?.blur()
-    void run({ query, nextTab: tab, nextSlice: slice, nextSort: sort, force: true, record: true })
+    void run({ query: nextQuery, nextTab: tab, nextSlice: slice, nextSort: sort, nextTag, force: true, record: true })
   }
 
   function retry(nextTab: SearchTab) {
-    if (shown) void run({ query: shown, nextTab, nextSlice: slice, nextSort: sort })
+    if (shown) void run({ query: shown, nextTab, nextSlice: slice, nextSort: sort, nextTag: tag })
   }
 
   function changeTab(next: SearchTab) {
     if (!shown) {
-      writeUrl(urlQuery, next)
+      writeUrl(urlQuery, next, tag)
       return
     }
-    void run({ query: shown, nextTab: next, nextSlice: slice, nextSort: sort })
+    void run({ query: shown, nextTab: next, nextSlice: slice, nextSort: sort, nextTag: tag })
   }
 
   function changeSlice(next: SliceKey | null) {
     setSlice(next)
-    if (shown) void run({ query: shown, nextTab: 'posts', nextSlice: next, nextSort: sort })
+    if (shown) void run({ query: shown, nextTab: 'posts', nextSlice: next, nextSort: sort, nextTag: tag })
   }
 
   function changeSort(next: PostSearchSort) {
     setSort(next)
-    if (shown) void run({ query: shown, nextTab: 'posts', nextSlice: slice, nextSort: next })
+    if (shown) void run({ query: shown, nextTab: 'posts', nextSlice: slice, nextSort: next, nextTag: tag })
+  }
+
+  function clearTag() {
+    setTag(null)
+    if (shown) void run({ query: shown, nextTab: 'posts', nextSlice: slice, nextSort: sort, nextTag: null })
   }
 
   function clearDraft() {
@@ -383,11 +407,11 @@ export function SearchPage() {
     if (posts.status !== 'ready' || !posts.data.nextCursor || posts.data.loadingMore || !shown) return
     const cursor = posts.data.nextCursor
     const query = shown
-    const key = postsKey(slice, sort)
+    const key = postsKey(slice, sort, tag)
     const ticket = seq.current
     setPosts((curr) => (curr.status === 'ready' ? { ...curr, data: { ...curr.data, loadingMore: true, moreError: null } } : curr))
     try {
-      const page = await data.searchPosts(visitorId, query, { slice, sort, cursor })
+      const page = await data.searchPosts(visitorId, query, { slice, sort, tag, cursor })
       if (ticket !== seq.current) return
       setPosts((curr) => {
         if (curr.status !== 'ready') return curr
@@ -596,9 +620,11 @@ export function SearchPage() {
                   posts={posts}
                   slice={slice}
                   sort={sort}
+                  tag={tag}
                   relations={relations}
                   onSlice={changeSlice}
                   onSort={changeSort}
+                  onClearTag={clearTag}
                   onOpen={rememberScroll}
                   onToggleLike={toggleLike}
                   onMore={() => void loadMorePosts()}
@@ -938,9 +964,11 @@ function PostsPanel({
   posts,
   slice,
   sort,
+  tag,
   relations,
   onSlice,
   onSort,
+  onClearTag,
   onOpen,
   onToggleLike,
   onMore,
@@ -950,8 +978,10 @@ function PostsPanel({
   posts: Section<PostsResult>
   slice: SliceKey | null
   sort: PostSearchSort
+  tag: string | null
   onSlice: (slice: SliceKey | null) => void
   onSort: (sort: PostSearchSort) => void
+  onClearTag: () => void
   onMore: () => void
   onRetry: () => void
   onCompose: () => void
@@ -960,6 +990,22 @@ function PostsPanel({
   return (
     <div className="flex flex-col gap-3">
       <SliceChips value={slice} onChange={onSlice} label="话题" testId="search-post-slices" />
+      {tag ? (
+        <div className="flex items-center gap-2 px-1" data-testid="search-active-tag">
+          <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-2.5 py-1 text-xs text-text">
+            <span>#{tag}</span>
+            <button
+              type="button"
+              onClick={onClearTag}
+              aria-label={`取消标签 #${tag} 筛选`}
+              data-testid="search-clear-tag"
+              className="focus-ring inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:text-text"
+            >
+              <X size={12} strokeWidth={1.5} aria-hidden />
+            </button>
+          </span>
+        </div>
+      ) : null}
       <div className="flex items-center justify-between gap-3">
         <p className="min-w-0 pl-4 text-xs text-text-secondary tnum" aria-hidden>
           {count === null ? '' : count === 0 ? '' : posts.status === 'ready' && posts.data.nextCursor ? `已显示 ${count} 篇` : `共 ${count} 篇`}

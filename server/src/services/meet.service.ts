@@ -17,6 +17,7 @@ import { containsSensitive } from '@/lib/sensitive'
 import { withTransaction } from '../db/pool'
 import type { RedisClient } from '../redis/client'
 import { recordMeetupAndEvaluateAchievements } from './notification.shared'
+import { markRecommendProfileDirty } from './recommend.shared'
 import {
   areUsersBlocked,
   buildMeetRoomView,
@@ -577,6 +578,7 @@ export function createMeetService(deps: MeetServiceDeps) {
           `UPDATE meet_room_members SET spoke = true WHERE room_id = $1 AND user_id = $2 AND spoke = false`,
           [roomId, visitorId],
         )
+        const dirtyUserIds: string[] = []
         // 足迹、成就与 P3 / meetCount 联动：真实房间达成双方发过言即写入 user_meetups 并评估成就
         if (!signal.is_demo) {
           const membersNow = (
@@ -623,8 +625,10 @@ export function createMeetService(deps: MeetServiceDeps) {
                 postAuthorId,
                 metAtIso: nowIso,
               })
+              dirtyUserIds.push(ctx.room.initiator_id, ctx.room.responder_id)
             } else if (ctx.room.is_group) {
               const respondersSpoke = membersNow.filter((m) => m.role === 'responder' && m.spoke)
+              dirtyUserIds.push(ctx.room.initiator_id)
               for (const rm of respondersSpoke) {
                 await recordMeetupAndEvaluateAchievements(client, {
                   roomId,
@@ -636,6 +640,7 @@ export function createMeetService(deps: MeetServiceDeps) {
                   postAuthorId,
                   metAtIso: nowIso,
                 })
+                dirtyUserIds.push(rm.user_id)
               }
             }
           }
@@ -646,15 +651,19 @@ export function createMeetService(deps: MeetServiceDeps) {
            WHERE id = $1`,
           [roomId, visitorId, text, nowIso],
         )
-        return msgIns.rows[0]!
+        return { msg: msgIns.rows[0]!, dirtyUserIds }
       })
 
+      for (const uid of inserted.dirtyUserIds) {
+        void markRecommendProfileDirty(redis, uid)
+      }
+
       return {
-        id: inserted.id,
-        roomId: inserted.room_id,
-        senderId: inserted.sender_id,
-        text: inserted.text,
-        createdAt: toIsoRequired(inserted.created_at),
+        id: inserted.msg.id,
+        roomId: inserted.msg.room_id,
+        senderId: inserted.msg.sender_id,
+        text: inserted.msg.text,
+        createdAt: toIsoRequired(inserted.msg.created_at),
         ...(ctx.room.is_group
           ? {
               sender: toVisitorPublic({

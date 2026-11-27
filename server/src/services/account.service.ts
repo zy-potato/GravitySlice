@@ -75,6 +75,7 @@ import {
 } from '../security/crypto'
 import { hashPasswordArgon2, verifyPasswordWithUpgrade } from '../security/password'
 import { revokeUserSessions } from '../security/session'
+import { markRecommendProfileDirty } from './recommend.shared'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const IDB_AVATAR_REF = /^idb:avatar-[A-Za-z0-9_-]{1,64}$/
@@ -729,6 +730,7 @@ export function createAccountService(deps: AccountServiceDeps) {
 
     if (migratedGuestId) {
       await revokeUserSessions(redis, migratedGuestId)
+      void markRecommendProfileDirty(redis, result.account.id)
     }
     if (orphanMediaKeys.length > 0) {
       void s3?.deleteObjects(orphanMediaKeys)

@@ -118,8 +118,10 @@ export function createSocialHttpMethods(req: HttpRequester): SocialDomainMethods
     getNotificationUnread: (viewerId) =>
       call<NotificationUnread>('GET', `/notifications/unread?visitorId=${seg(viewerId)}`),
 
-    markNotificationsRead: (viewerId, filter: NotificationFilter) =>
-      call<NotificationUnread>('POST', '/notifications/read', { body: { visitorId: viewerId, filter } }),
+    markNotificationsRead: (viewerId, filter: NotificationFilter, upTo?: string) =>
+      call<NotificationUnread>('POST', '/notifications/read', {
+        body: { visitorId: viewerId, filter, ...(upTo ? { upTo } : {}) },
+      }),
 
     getNotificationSettings: (viewerId) =>
       call<NotificationSettings>('GET', `/notifications/settings?visitorId=${seg(viewerId)}`),

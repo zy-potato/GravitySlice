@@ -3,8 +3,6 @@ import { data, type NotificationFilter, type NotificationUnread } from '@/data'
 import { getDataMode } from '@/app/dataMode'
 import type { GridPoint } from '@/app/nearby/useOrigin'
 import { scheduleFootprintPersist, scheduleNotificationsPersist } from '@/app/plaza/localPosts'
-import { demoPostCityOf } from '@/app/plaza/plazaSession'
-import { prepareLocalSocialData } from '@/app/profile/profileHelpers'
 import { onLocalWrite } from '@/app/shell/localWrites'
 
 /** 与「我的房间」同一节奏（DATA §34.6） */
@@ -30,6 +28,11 @@ export const EMPTY_UNREAD: NotificationUnread = Object.freeze({
  * 刷新后直接打开「消息」时演示数据还没生成，不备好的话演示互动的通知会被当成不可见而漏掉。
  */
 export async function prepareNotificationReads(visitorId: string, originPoint: GridPoint | null): Promise<void> {
+  if (getDataMode() === 'api') return
+  const [{ prepareLocalSocialData }, { demoPostCityOf }] = await Promise.all([
+    import('@/app/profile/profileHelpers'),
+    import('@/app/plaza/plazaSession'),
+  ])
   await prepareLocalSocialData(visitorId, originPoint, originPoint ? demoPostCityOf(originPoint) : null).catch(
     () => undefined,
   )

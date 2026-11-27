@@ -665,16 +665,14 @@ export function createDmService(deps: DmServiceDeps) {
         }
 
         if (isFirstRequest) {
-          // 24h 滚动窗口陌生人请求去重人数上限检查（在 users FOR UPDATE 锁保护下对发件人天然串行）
+          // 24h 滚动窗口陌生人请求去重人数上限检查：读独立 dm_request_quota 表（不随拉黑级联删除，防 block+unblock 重置上限）
           const cutoffIso = new Date(nowMs - DM_REQUEST_WINDOW_MS).toISOString()
           const reqCntRes = await client.query<{ cnt: number }>(
-            `SELECT COUNT(DISTINCT CASE WHEN dc.a_id = $1 THEN dc.b_id ELSE dc.a_id END)::int AS cnt
-             FROM direct_messages dm
-             JOIN direct_conversations dc ON dc.id = dm.conversation_id
-             WHERE dm.sender_id = $1
-               AND dm.is_request = true
-               AND dm.created_at > $2::timestamptz
-               AND CASE WHEN dc.a_id = $1 THEN dc.b_id ELSE dc.a_id END <> $3::uuid`,
+            `SELECT COUNT(*)::int AS cnt
+             FROM dm_request_quota
+             WHERE sender_id = $1
+               AND last_sent_at > $2::timestamptz
+               AND target_id <> $3::uuid`,
             [viewerId, cutoffIso, targetVisitorId],
           )
           if ((reqCntRes.rows[0]?.cnt ?? 0) >= DM_REQUEST_DAILY_PEERS_MAX) {
@@ -715,6 +713,17 @@ export function createDmService(deps: DmServiceDeps) {
         )
         const msgRow = msgIns.rows[0]!
         const msgSeq = Number(msgRow.seq)
+
+        if (isFirstRequest) {
+          // 独立写入陌生人请求去重配额表：即使随后拉黑删对话，24h 20 人上限仍不可重置（code-v1.2-4 M-3）
+          await client.query(
+            `INSERT INTO dm_request_quota (sender_id, target_id, last_sent_at)
+             VALUES ($1, $2, $3::timestamptz)
+             ON CONFLICT (sender_id, target_id) DO UPDATE
+               SET last_sent_at = GREATEST(dm_request_quota.last_sent_at, EXCLUDED.last_sent_at)`,
+            [viewerId, targetVisitorId, nowIso],
+          )
+        }
 
         const isA = viewerId === aId
         const updConv = await client.query<ConvRow>(

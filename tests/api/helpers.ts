@@ -309,10 +309,12 @@ export async function createTestServer(
           user_notification_settings,
           direct_conversations,
           direct_messages,
+          dm_request_quota,
           user_dm_policies,
           user_meetups,
           user_achievements,
-          user_privacy_settings
+          user_privacy_settings,
+          user_interest_profiles
          CASCADE`,
       )
       await redis.flushdb()
