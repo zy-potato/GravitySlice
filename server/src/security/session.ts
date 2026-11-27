@@ -25,9 +25,14 @@ export interface ActiveSession extends SessionRecord {
   via: 'cookie' | 'bearer'
 }
 
+// Redis 不透明 Session 键设计：
+// 1. 选不透明 Session 而非无状态 JWT，确保封禁、改密、注销与互踢时毫秒级全局失效；
+// 2. Redis 键仅使用 sha256(token) 作为摘要后缀，避免 Redis 快照泄露时被直接重放明文令牌；
+// 3. 维护 gs:user_sess:<userId> 反向 Set 索引，支撑改密/注销时按用户 O(M) 批量吊销全端会话。
 const sessionKey = (tokenHash: string): string => `gs:sess:${tokenHash}`
 const userSessionsKey = (userId: string): string => `gs:user_sess:${userId}`
 
+/** 签发不透明会话：MULTI 流水线原子写入会话主体与用户反向索引 Set 并统一 TTL */
 export async function createSession(
   redis: RedisClient,
   userId: string,
@@ -138,6 +143,7 @@ export function clearSessionCookies(req: FastifyRequest, reply: FastifyReply, co
   reply.clearCookie(CSRF_COOKIE_NAME, { path: '/', sameSite: 'lax', httpOnly: false, secure })
 }
 
+/** 双端鉴权解析：优先认 Authorization: Bearer（为 V2.0 原生 App / 小程序预留），其次读 HttpOnly Cookie */
 export async function resolveRequestSession(
   req: FastifyRequest,
   redis: RedisClient,
@@ -190,6 +196,7 @@ export function assertWriteOriginAndHeader(req: FastifyRequest, config: ServerCo
   }
 }
 
+/** Cookie 会话额外校验双提交 CSRF 令牌（Bearer 头部免疫 CSRF 故直接放行） */
 export function assertCsrfToken(req: FastifyRequest, session: ActiveSession): void {
   if (session.via === 'bearer') return
   const headerToken = req.headers[CSRF_HEADER_NAME]

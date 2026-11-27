@@ -215,6 +215,7 @@ export function createSignalService(deps: SignalServiceDeps) {
     })
   }
 
+  /** 在信号行锁内统计当前有效已接纳人数（实时剔除双向拉黑成员，确保 block 后释放名额一致） */
   async function countAcceptedActive(client: PoolClient, signalId: string, ownerId: string): Promise<number> {
     const res = await client.query<{ cnt: number }>(
       `SELECT COUNT(*)::int AS cnt
@@ -231,6 +232,7 @@ export function createSignalService(deps: SignalServiceDeps) {
     return res.rows[0]?.cnt ?? 0
   }
 
+  /** 悲观行锁 + 惰性过期合一：先用 FOR UPDATE 锁住目标信号行，若已到 expires_at 则在同一事务内原地收敛为 expired */
   async function lockAndExpireSignal(
     client: PoolClient,
     signalId: string,
@@ -269,6 +271,7 @@ export function createSignalService(deps: SignalServiceDeps) {
         throw new DataError('无效的搜索半径', 'invalid_input')
       }
 
+      // 查询原点同样先吸附到 100m 网格；非内置白名单地点走 Redis ZSet+Lua 双键滑窗防多点探测三角定位
       const origin = snapToGrid(lat, lng, ORIGIN_GRID_METERS)
       const cellCoord = `${origin.lat.toFixed(6)},${origin.lng.toFixed(6)}`
       if (!BUILTIN_ORIGIN_CELLS.has(cellCoord)) {
@@ -304,6 +307,10 @@ export function createSignalService(deps: SignalServiceDeps) {
         initiator_is_buddy: boolean
       }
 
+      // 核心空间查询：
+      // 1. LEFT JOIN LATERAL 为每条命中信号单次聚合有效回应与已通过人数，彻底避免 N+1 子查询往返；
+      // 2. ST_DWithin(..., false) 使用球面近似配合 radius*1.005 放宽 0.5% 做索引粗筛，命中 idx_signals_geom_gist 部分 GiST 索引；
+      // 3. 查询返回后由应用层 haversineMeters 与请求半径做精确复核，保证双端（PG/local）距离档边界完全一致。
       const res = await pool.query<NearbyQueryRow>(
         `SELECT s.*,
                 u.name AS init_name,
@@ -862,6 +869,9 @@ export function createSignalService(deps: SignalServiceDeps) {
           throw new DataError('回应状态已变化，请刷新后再试', 'conflict')
         }
 
+        // 防超员与幂等重放判定：
+        // 只有「本就是 accepted 且仍在活跃房间内」才跳过名额检查直接幂等返回房间；
+        // 否则（含之前曾被拉黑退房后解除拉黑）必须重新统计 acceptedCount < signal.need 并原子占座。
         const alreadyAccepted = response.status === 'accepted'
         const activeMemberRes = await client.query<{ status: string }>(
           `SELECT m.status

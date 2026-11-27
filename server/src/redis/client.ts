@@ -1,5 +1,10 @@
 import Redis from 'ioredis'
 
+/**
+ * 原子签发验证码 Lua 脚本：
+ * 将「全局 60s 冷却 + 分用途 60s 冷却 + 1 小时 ZSet 滑窗上限 + 写入 Hash/TTL」收进 Redis 单次执行，
+ * 避免多请求并发穿透（TOCTOU）导致多发短信/邮件。
+ */
 const ISSUE_OTP_LUA = `
 local nowMs = tonumber(ARGV[1])
 local cooldownMs = tonumber(ARGV[2])
@@ -13,6 +18,7 @@ local member = ARGV[9]
 local trackPwOtp = ARGV[10]
 local otpKeyName = ARGV[11]
 
+-- 1. 同一接收目标尚有未消费的活跃验证码冷却期内，禁止重复发码
 local unconsumed = redis.call('GET', KEYS[1])
 if unconsumed then
   local ts = tonumber(unconsumed)
@@ -21,6 +27,7 @@ if unconsumed then
   end
 end
 
+-- 2. 同一用途（登录/换绑/改密）冷却期兜底
 local purposeTs = redis.call('GET', KEYS[2])
 if purposeTs then
   local ts = tonumber(purposeTs)
@@ -29,12 +36,14 @@ if purposeTs then
   end
 end
 
+-- 3. ZSet 滑动窗口限制每小时发码次数，顺带清理窗口外与异常未来时间戳记录
 redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', tostring(nowMs - hourMs))
 redis.call('ZREMRANGEBYSCORE', KEYS[3], '(' .. tostring(nowMs), '+inf')
 if redis.call('ZCARD', KEYS[3]) >= hourlyLimit then
   return 'RATE_LIMITED'
 end
 
+-- 4. 校验全过后再原子写入冷却键、滑窗集合与验证码 Hash（含 TTL）
 redis.call('SET', KEYS[1], tostring(nowMs), 'PX', cooldownMs)
 redis.call('SET', KEYS[2], tostring(nowMs), 'PX', cooldownMs)
 redis.call('ZADD', KEYS[3], nowMs, member)
@@ -42,6 +51,7 @@ redis.call('PEXPIRE', KEYS[3], hourMs)
 redis.call('HSET', KEYS[4], 'codeHash', codeHash, 'expiresAtMs', expiresAtMs, 'attempts', '0', 'visitorId', visitorId)
 redis.call('PEXPIRE', KEYS[4], ttlMs)
 
+-- 5. 密码重置类验证码额外登记索引 Set，便于改密成功或锁定后批量作废未消费码
 if trackPwOtp == '1' and visitorId ~= '' then
   redis.call('SADD', KEYS[5], otpKeyName)
   redis.call('PEXPIRE', KEYS[5], ttlMs)
@@ -50,6 +60,11 @@ end
 return 'OK'
 `
 
+/**
+ * 原子校验并消费验证码 Lua 脚本：
+ * 在 Redis 单线程内完成过期判定、错误次数锁定、visitorId 绑定检查与哈希比对，
+ * 验证通过立即同步 DEL 验证码与未消费冷却键，彻底杜绝并发重放/双花消费。
+ */
 const VERIFY_CONSUME_OTP_LUA = `
 local nowMs = tonumber(ARGV[1])
 local maxAttempts = tonumber(ARGV[2])
@@ -66,15 +81,18 @@ local expiresAtMs = tonumber(vals[2] or '0')
 local attempts = tonumber(vals[3] or '0')
 local storedVisitorId = vals[4] or ''
 
+-- 时钟过期直接清理 key
 if not expiresAtMs or nowMs >= expiresAtMs then
   redis.call('DEL', KEYS[1])
   return 'EXPIRED'
 end
 
+-- 累计输错达上限即锁定本次验证码（不删 Hash，直到过期或重置）
 if attempts >= maxAttempts then
   return 'LOCKED'
 end
 
+-- 若绑定了具体访客（如换绑/改密），必须由同一访客消费
 if expectedVisitorId ~= '' and storedVisitorId ~= '' and storedVisitorId ~= expectedVisitorId then
   redis.call('HINCRBY', KEYS[1], 'attempts', 1)
   return 'MISMATCH'
@@ -85,11 +103,17 @@ if storedCodeHash ~= expectedCodeHash then
   return 'MISMATCH'
 end
 
+-- 验证成功：一次性消费，同时解除「未消费冷却锁定」
 redis.call('DEL', KEYS[1])
 redis.call('DEL', KEYS[2])
 return 'OK'
 `
 
+/**
+ * 精确滑动窗口限流 Lua 脚本（ZSet）：
+ * 相比固定窗口计数器可消除窗口边界 2 倍突发流量；
+ * score 存毫秒时间戳，member 唯一，支持 check（只读）/ consume（达上限拒写）/ record（只记次）。
+ */
 const SLIDING_WINDOW_LUA = `
 local nowMs = tonumber(ARGV[1])
 local windowMs = tonumber(ARGV[2])
@@ -97,6 +121,7 @@ local limit = tonumber(ARGV[3])
 local mode = ARGV[4]
 local member = ARGV[5]
 
+-- 先淘汰窗口边界之前及未来异常时间戳成员，保持 ZCARD 反映真实窗口内计数
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', tostring(nowMs - windowMs))
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '(' .. tostring(nowMs), '+inf')
 local count = redis.call('ZCARD', KEYS[1])
@@ -121,7 +146,8 @@ return count + 1
 
 /**
  * 防三角定位双键去重滑动窗口（docs/data/v1.2-2-signals.md §4）：
- * 仅当访客键与（非空）IP 键加本次格子后均不超限时才同时写入两键并返回 1；否则零写入返回 0
+ * - 以 HMAC 盲化后的 100m 格子（cellHash）作为 ZSet member，实现同一格反复刷新不重复扣次（去重）、换格探查才计入不同格数；
+ * - 必须同时试算「访客键」与「IP 键」加入本次格子后均不超限，才原子双写两键并返回 1；否则零写入返回 0，避免单边失败污染另一边额度。
  */
 const ORIGIN_SLIDING_WINDOW_LUA = `
 local nowMs = tonumber(ARGV[1])
@@ -134,6 +160,7 @@ local hasIp = ARGV[6] == '1'
 local cutoff = tostring(nowMs - windowMs)
 local future = '(' .. tostring(nowMs)
 
+-- 1. 试算访客维度的窗口内不同格子数
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', cutoff)
 redis.call('ZREMRANGEBYSCORE', KEYS[1], future, '+inf')
 local vCount = redis.call('ZCARD', KEYS[1])
@@ -143,6 +170,7 @@ if vNext > visitorLimit then
   return 0
 end
 
+-- 2. 若有客户端 IP，再试算 IP 维度的窗口内不同格子数（防止切号绕过）
 if hasIp then
   redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', cutoff)
   redis.call('ZREMRANGEBYSCORE', KEYS[2], future, '+inf')
@@ -154,6 +182,7 @@ if hasIp then
   end
 end
 
+-- 3. 两个维度均通过后，原子刷新时间戳并重置窗口 TTL
 redis.call('ZADD', KEYS[1], nowMs, cellHash)
 redis.call('PEXPIRE', KEYS[1], windowMs)
 if hasIp then

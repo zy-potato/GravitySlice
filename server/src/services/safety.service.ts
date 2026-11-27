@@ -93,6 +93,7 @@ export function createSafetyService(deps: SafetyServiceDeps) {
       }
 
       return withTransaction(pool, async (client) => {
+        // 对信号举报先加信号行锁（FOR UPDATE）保证并发举报统计与自动下架阈值的线性化
         if (input.targetType === 'signal') {
           const sRes = await client.query<SignalRow>(`SELECT * FROM signals WHERE id = $1 FOR UPDATE`, [
             input.targetId,
@@ -139,6 +140,7 @@ export function createSafetyService(deps: SafetyServiceDeps) {
           '举报得太频繁了，稍后再试',
         )
 
+        // ON CONFLICT (reporter_id, target_type, target_id) DO NOTHING 保证并发双点举报也幂等
         const insRes = await client.query<ReportRow>(
           `INSERT INTO reports (id, reporter_id, target_type, target_id, reason, created_at)
            VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
@@ -253,6 +255,7 @@ export function createSafetyService(deps: SafetyServiceDeps) {
           }
         }
 
+        // 注意 PostgreSQL 禁用 SELECT DISTINCT ... FOR UPDATE（0A000），故用 WHERE EXISTS + ORDER BY s.id ASC FOR UPDATE：
         // 按 id 升序锁住双方涉及的信号，移出房间成员并同步释放 signal_responses 占座状态（防 unblock 后超员，H-1）
         const affectedSignals = await client.query<{ id: string; visitor_id: string }>(
           `SELECT s.id, s.visitor_id
@@ -477,6 +480,7 @@ export function createSafetyService(deps: SafetyServiceDeps) {
       if (!isUuid(peerId) || peerId === visitorId) return
 
       await withTransaction(pool, async (client) => {
+        // 与 block / wishBuddy 共用 users(升序) -> buddies 全局锁序，防止双向并发操作死锁
         const [aId, bId] = orderedBuddyPair(visitorId, peerId)
         await client.query(`SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR UPDATE`, [
           [aId, bId],

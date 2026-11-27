@@ -4,8 +4,10 @@ CREATE TABLE IF NOT EXISTS signals (
   id uuid PRIMARY KEY,
   visitor_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   slice text NOT NULL CHECK (slice IN ('fresh-air', 'coffee', 'meal', 'basketball', 'badminton', 'gaming')),
+  -- 入库前已在应用层吸附到 ~200m 网格，DB 与视图层绝不存精确 GPS 坐标
   lat_grid double precision NOT NULL,
   lng_grid double precision NOT NULL,
+  -- WGS-84 geography(Point, 4326)：ST_DWithin 可直接按米计算球面距离，无需手动投影换算
   geom geography(Point, 4326) NOT NULL,
   place_label text NOT NULL,
   note text NOT NULL DEFAULT '',
@@ -14,6 +16,7 @@ CREATE TABLE IF NOT EXISTS signals (
   status text NOT NULL CHECK (status IN ('active', 'collapsed', 'expired', 'removed')),
   is_demo boolean NOT NULL DEFAULT false,
   source_post_id uuid,
+  -- S3 续时：每条信号至多续时 1 次，数据库层面卡死上限
   extended_count smallint NOT NULL DEFAULT 0 CHECK (extended_count BETWEEN 0 AND 1),
   extended_at timestamptz,
   expires_at timestamptz NOT NULL,
@@ -69,12 +72,12 @@ CREATE TABLE IF NOT EXISTS meet_rooms (
   CHECK ((is_group = true AND responder_id IS NULL) OR (is_group = false AND responder_id IS NOT NULL))
 );
 
--- S1：多人局（need > 1）每条信号唯一一间共享房
+-- S1：多人局（need > 1）每条信号唯一一间共享房（数据库层防并发重复建房）
 CREATE UNIQUE INDEX IF NOT EXISTS idx_meet_rooms_group_signal
   ON meet_rooms (signal_id)
   WHERE is_group = true;
 
--- 1v1 局（need = 1）每个 (信号, 回应者) 唯一一间房
+-- 1v1 局（need = 1）每个 (信号, 回应者) 唯一一间独立房
 CREATE UNIQUE INDEX IF NOT EXISTS idx_meet_rooms_pair_signal_responder
   ON meet_rooms (signal_id, responder_id)
   WHERE is_group = false;
@@ -95,6 +98,7 @@ CREATE INDEX IF NOT EXISTS idx_meet_room_members_user_active
 
 CREATE TABLE IF NOT EXISTS meet_messages (
   id uuid PRIMARY KEY,
+  -- 单调递增序列号：解决同一毫秒并发发送消息时 created_at 相等导致的排序抖动
   seq bigserial NOT NULL,
   room_id uuid NOT NULL REFERENCES meet_rooms(id) ON DELETE CASCADE,
   sender_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -138,6 +142,7 @@ CREATE TABLE IF NOT EXISTS buddy_wishes (
   CHECK (wisher_id <> target_id)
 );
 
+-- 无向搭子关系表：强制 a_id < b_id 规范化存储，防止互换顺序重复插行，同时为事务加锁提供全序
 CREATE TABLE IF NOT EXISTS buddies (
   a_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   b_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

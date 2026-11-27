@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.2-3`（广场内容与图片存储）**——`V1.2-2`（信号、回应与接头房间）已于 2026-11-27 完成全部门禁、23 条真实容器契约与 `code-reviewer` 复审收口；5 个 Docker 服务（`imresamu/postgis:16-3.5`、`redis:7-alpine`、`rustfs/rustfs:latest`、`axllent/mailpit:latest`、`api`）均处于健康就绪状态。下一步进入 `V1.2-3`（帖子、评论回复、同感收藏、举报、转信号、RustFS 预签名直传 + `sharp` EXIF 复检与 `P1`–`P4`，并注意 `api` 首包当前余量约 `0.46KB`，需先拆包/精简 `stubs.ts`）。
+> **下一个开工小里程碑：`V1.2-3`（广场内容、图片存储与高德地点搜索代理）**——`V1.2-2`（信号、回应与接头房间）已于 2026-11-27 完成全部门禁、23 条真实容器契约与 `code-reviewer` 复审收口；5 个 Docker 服务（`imresamu/postgis:16-3.5`、`redis:7-alpine`、`rustfs/rustfs:latest`、`axllent/mailpit:latest`、`api`）均处于健康就绪状态。下一步进入 `V1.2-3`（帖子、评论回复、同感收藏、举报、转信号、RustFS 预签名直传 + `sharp` EXIF 复检、`P1`–`P4`，以及**高德地点搜索服务端代理**：`GET /api/places/search` 接高德 Web 服务 `AMAP_KEY`、GCJ-02→WGS-84 + 100m 吸附、无 Key 回退内置 68 地点、`api` 模式放开 `searchMore`；注意 `api` 首包当前余量约 `0.46KB`，需先拆包/精简 `stubs.ts`，且核心 PG/Redis 代码须附简洁中文注释）。
 
 ---
 
@@ -42,7 +42,7 @@
 | --- | --- | --- | --- | --- |
 | **V1.2-1 后端基座与账号会话** | `docker-compose.yml`（PostgreSQL 16 + PostGIS、Redis、RustFS、Mailpit、`api`）、`pnpm-workspace.yaml`、`server/` 骨架、纯 SQL 迁移、健康检查；账号与会话（HMAC-SHA256 + pepper 盲索引、AES-256-GCM 投递密文、`@node-rs/argon2`、Redis Lua 原子 OTP/滑窗双层锁、HttpOnly Cookie + CSRF + Bearer 预留）、`adminReservedSliceId` 仅管理员脚本/Token 可用、DB `slice_id` 不可改触发器；`HttpApi` 跑通 14 条真实容器契约、`VITE_DATA_MODE=api` 全口径首包 148.8KB gzip < 150KB | Docker | code | **已完成**（2026-11-27） |
 | **V1.2-2 信号、回应与接头房间** | `ST_DWithin` + GiST、200m / 100m 双端吸附、ACID 事务替代补偿逻辑、部分唯一索引（一人一切片一信号）、Redis ZSet+Lua 滑窗防三角定位；`S1` 多人局（`need > 1`）共享临时接头房（2h 只读不沉淀）、`S2` 撤回举手与退出接头事务释放名额、`S3` 发起人续时（限 1 次）；`HttpApi` 按域拆至 `src/data/http/`；顺手收口 `code-v1.2-1` M-2/M-3/L-1/L-2 | Docker | code | **已完成**（2026-11-27） |
-| **V1.2-3 广场内容与图片存储** | 帖子、评论回复、同感收藏、举报、转信号；图片预签名直传 MinIO + 服务端 EXIF 复检 + 缩略图；`P1` 广场真游标分页与下拉换新、`P2` 负反馈（`post_feedback`）与「个性化内容推荐」开关、`P3` 线下局返图回流广场（零坐标/不未经同意暴露同行者）、`P4` 帖子卡片「附近正在约」模糊联动 | Docker | code | 未开始 |
+| **V1.2-3 广场内容、图片存储与高德地点搜索** | 帖子、评论回复、同感收藏、举报、转信号；图片预签名直传 MinIO + 服务端 EXIF 复检 + 缩略图；`P1` 广场真游标分页与下拉换新、`P2` 负反馈（`post_feedback`）与「个性化内容推荐」开关、`P3` 线下局返图回流广场（零坐标/不未经同意暴露同行者）、`P4` 帖子卡片「附近正在约」模糊联动；**高德地点搜索服务端代理**（`GET /api/places/search` 接高德 Web 服务：关键字搜索 + 地理编码兜底、`AMAP_KEY` 仅存服务端环境变量、GCJ-02→WGS-84 + 100m 吸附、仅传搜索词与可选城市不传访客 ID/坐标/IP、未配置 Key 回退内置 68 地点；`api` 模式放开 `searchMore` 供信号选点与发帖地点共用，发帖仍只存地点名与城市、零坐标） | Docker | code | 未开始 |
 | **V1.2-4 社交、通知、私信与搜索后端** | 关注图谱、互动通知（含聚合）、私信与消息请求、隐私中心开关、黑名单；搜索后端（中文分词方案在开工时评估：`pg_bigm` / `zhparser` / Meilisearch）；`P5` 评论点赞 / 作者赞过 / `@互关或搭子`、`P6` 广场轻量 `#自由话题标签`（≤5 个/帖，过敏感词） | Docker | code | 未开始 |
 | **V1.2-4b 广场轻量个性化推荐（阶段 1）** | `R1` 隐私合规轻量用户画像（PG + Redis，基于切片 / `#标签` / 互动 / 模糊常驻城市 / 关系，严禁精确 GPS 与性别年龄）；`R2` 四路召回（同城热门 / 偏好切片 / 二度关系 / 新帖探索）+ Redis 曝光去重 + 个性打分 + 重排打散（同作者不连出、同切片最多连 2 条、15%–20% 新帖探索），关闭开关回退全局衰减热度；`R3` 推荐区分度与零坐标自动化验证 | Docker | code | 未开始 |
 | **V1.2-5 实时通道** | **C++20 实时长连接网关**（WebSocket / SSE）：接头房间、互动通知、私信毫秒级推送；断线重连 + 轮询兜底；Redis Pub/Sub 扇出（不直连业务库） | Docker | code | 未开始 |
