@@ -12,7 +12,7 @@
 ## Antigravity 执行约束
 
 - **不改 `.claude/`**：不修改或删除 `.claude/` 下任何 Claude Code 专用配置与 hooks。
-- **新对话快速接棒（多智能体团队）**：Antigravity 的子智能体定义为会话级；每次重开新对话开工新小里程碑时，按 `docs/COLLABORATION.md §5` 调用 `define_subagent` 只注册本轮需要的角色（从 `backend-engineer` / `frontend-engineer` / `qa-engineer` / `code-reviewer` / `design-reviewer` 中按 `CLAUDE.md`「测试与审查分级」挑选）即可无缝接力，不依赖旧对话上下文。
+- **新对话快速接棒（收紧派活与省流，2026-11-27）**：Antigravity 的子智能体定义为会话级；自 `V1.2-2` 起不再默认每轮拆 4 个冷启动子智能体——纯后端/中小型里程碑由主会话或单个 `backend-engineer` 连贯完成开发与单测/API 测试，只单开 1 个独立上下文 `code-reviewer` 做对抗审查（前后端均大改才并行补角色）。派活 Prompt 必带精确文件路径、行号范围与类型签名，并限定「只读清单内文件、读取 ≤ 6 次后必须动笔，严禁通读 `store.ts` 或整份 `DATA.md`」。契约按 `docs/DATA.md` 顶部目录跳读或直接读 `docs/data/` 分文件。
 - **测试与审查收缩（2026-11-25）**：只有阻塞问题返工且最多一轮；中/低问题记入 `docs/STATUS.md`「遗留小项」；E2E 按 `CLAUDE.md`「测试与审查分级」三档执行（小里程碑跑本轮新增/受影响 `test:e2e:local` + `test:e2e:smoke`，改底座跑 `test:e2e:local`，大版本封版/改站点/上线前跑全量 `test:e2e`）。
 - **验收必跑**：Antigravity 不会自动触发 `.claude/hooks/quality-gate.mjs`，因此在任何开发/收尾交付前，必须手动跑通 `pnpm typecheck && pnpm lint && pnpm test` 以及对应档位的 `pnpm test:e2e*`（跑 E2E 前先检查 `uptime` 负载 < 25 且无其他 Playwright 进程）。
 - **严守项目红线**：不暴露坐标、不提交密钥、不读取 `.env`、不在未经用户明确同意时执行 `git push` / 发布站点 / 改站点访问范围 / 开通付费服务。

@@ -1,7 +1,7 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
 > 当前接棒：**待新开会话启动 `V1.2-2`（信号、回应与接头房间，V1.2 本机 Docker 独立后端第二棒）**。
-> 新会话只需读：`CLAUDE.md` + `docs/COLLABORATION.md` + 本文件 + `docs/STATUS.md` 中 `V1.2-2` 那一行与「遗留小项」+ `docs/ARCHITECTURE.md`（§1–§4）+ `docs/DATA.md`（§1–§6、§14–§18、§41）+ `docs/LEARNING.md §2`。其他文档按需查章节，不要整份通读。
+> 新会话只需读：`CLAUDE.md` + `docs/COLLABORATION.md`（含 §5.1 省流约定）+ 本文件 + `docs/STATUS.md` 中 `V1.2-2` 那一行与「遗留小项」+ `docs/ARCHITECTURE.md`（§1–§4）+ `docs/DATA.md`（先看顶部目录按行号跳读 §1–§6、§14–§18、§41；`V1.2-2` 新契约直接落盘至 `docs/data/v1.2-2-signals.md`）+ `docs/LEARNING.md §2`。其他文档按需查章节，严禁整份通读 `src/data/store.ts` 或 `docs/DATA.md`。
 
 ## 当前位置（2026-11-27，Antigravity 主导完成 `V1.2-1` 后端基座、账号会话与 `HttpApi` 适配器）
 
