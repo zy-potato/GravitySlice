@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Link } from 'react-router-dom'
-import { CloudOff, MessageSquare, MoreHorizontal } from 'lucide-react'
+import { CloudOff, Heart, MessageSquare, MoreHorizontal } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import type { CommentView, SocialRelation } from '@/data'
 import { userProfilePath } from '@/app/profile/profilePath'
@@ -42,6 +42,7 @@ export interface CommentHandlers {
   onReply: (comment: CommentView) => void
   onDelete: (comment: CommentView) => Promise<boolean>
   onMore: (comment: CommentView) => void
+  onToggleLike?: (comment: CommentView) => void
 }
 
 /** 相对时间：分钟级时钟，一屏上百条也只有一个 30 秒的定时器 */
@@ -147,6 +148,7 @@ function CommentRow({
               <span className="sr-only">）</span>
             </QuietTag>
           ) : null}
+          {comment.authorLiked ? <QuietTag testId="comment-author-liked">作者赞过</QuietTag> : null}
           {comment.isDemo ? <DemoBadge quiet /> : null}
           <span className="sr-only">：</span>
         </p>
@@ -154,6 +156,15 @@ function CommentRow({
           {comment.replyTo ? (
             <span className="text-text-secondary" data-testid="comment-reply-to">
               回复 <span className="font-medium">{comment.replyTo.name}</span>：
+            </span>
+          ) : null}
+          {comment.mentions && comment.mentions.length > 0 ? (
+            <span className="mr-1 inline-flex flex-wrap gap-1" data-testid="comment-mentions">
+              {comment.mentions.map((u) => (
+                <Link key={u.id} to={userProfilePath(u)} className="font-medium text-accent hover:underline">
+                  @{u.name}
+                </Link>
+              ))}
             </span>
           ) : null}
           {comment.text}
@@ -191,6 +202,19 @@ function CommentRow({
         ) : (
           <div className="mt-1 flex min-h-5 items-center gap-6 text-xs text-text-secondary">
             <CommentTime iso={comment.createdAt} />
+            {handlers.onToggleLike ? (
+              <button
+                type="button"
+                className={cx(textAction, 'inline-flex items-center gap-1', comment.liked && 'text-accent')}
+                aria-label={comment.liked ? `取消赞${comment.author.name}的评论` : `赞${comment.author.name}的评论`}
+                aria-pressed={Boolean(comment.liked)}
+                data-testid="comment-like"
+                onClick={() => handlers.onToggleLike?.(comment)}
+              >
+                <Heart size={14} strokeWidth={1.5} fill={comment.liked ? 'currentColor' : 'none'} aria-hidden />
+                {comment.likeCount ? <span className="tnum">{comment.likeCount}</span> : null}
+              </button>
+            ) : null}
             <button
               type="button"
               className={textAction}

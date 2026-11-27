@@ -43,6 +43,7 @@ export function createLocalApi(store: DataStore): DataApi {
     deleteComment: async (...a) => store.deleteComment(...a),
     listComments: async (...a) => store.listComments(...a),
     listReplies: async (...a) => store.listReplies(...a),
+    setCommentLike: async (...a) => store.setCommentLike(...a),
     getAccount: async (...a) => store.getAccount(...a),
     sendAuthCode: async (...a) => store.sendAuthCode(...a),
     authenticateWithCode: async (...a) => store.authenticateWithCode(...a),

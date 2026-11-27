@@ -439,10 +439,10 @@ describe('2. 关注 / 回关 / 取关、幂等性与每小时 60 次频控', () 
     expect(selfUnfollow.code).toBe('forbidden')
     expect(selfUnfollow.reason).toBe('不能对当前账号执行此操作')
 
-    // 目标不存在
+    // 目标不存在（与被拉黑统一口径，防账号枚举）
     const notFound = catchDataError(() => store.followUser(acc.id, 'no-such-user'))
-    expect(notFound.code).toBe('not_found')
-    expect(notFound.reason).toBe('用户不存在')
+    expect(notFound.code).toBe('forbidden')
+    expect(notFound.reason).toBe('暂时无法关注该用户')
     const unfollowMissing = store.unfollowUser(acc.id, 'no-such-user')
     expect(unfollowMissing.targetCounts).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0 })
 

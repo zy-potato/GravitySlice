@@ -16,6 +16,7 @@ import { containsSensitive } from '@/lib/sensitive'
 
 import { withTransaction } from '../db/pool'
 import type { RedisClient } from '../redis/client'
+import { recordMeetupAndEvaluateAchievements } from './notification.shared'
 import {
   areUsersBlocked,
   buildMeetRoomView,
@@ -576,8 +577,8 @@ export function createMeetService(deps: MeetServiceDeps) {
           `UPDATE meet_room_members SET spoke = true WHERE room_id = $1 AND user_id = $2 AND spoke = false`,
           [roomId, visitorId],
         )
-        // P3 / meetCount 联动：若信号源自某篇广场帖子且本次发消息后房间达成首次真实碰面，原子记入 post_meetups（room_id 主键幂等）
-        if (signal.source_post_id && !signal.is_demo) {
+        // 足迹、成就与 P3 / meetCount 联动：真实房间达成双方发过言即写入 user_meetups 并评估成就
+        if (!signal.is_demo) {
           const membersNow = (
             await client.query<MeetRoomMemberRow>(
               `SELECT * FROM meet_room_members WHERE room_id = $1 AND status = 'active'`,
@@ -588,19 +589,54 @@ export function createMeetService(deps: MeetServiceDeps) {
             ? membersNow.some((m) => m.role === 'initiator' && m.spoke) &&
               membersNow.some((m) => m.role === 'responder' && m.spoke)
             : membersNow.length >= 2 && membersNow.every((m) => m.spoke)
+
           if (metNow) {
-            const meetupIns = await client.query<{ room_id: string }>(
-              `INSERT INTO post_meetups (room_id, post_id, met_at)
-               SELECT $1, $2, $3::timestamptz
-               WHERE EXISTS (SELECT 1 FROM posts WHERE id = $2)
-               ON CONFLICT (room_id) DO NOTHING
-               RETURNING room_id`,
-              [roomId, signal.source_post_id, nowIso],
-            )
-            if (meetupIns.rows.length > 0) {
-              await client.query(`UPDATE posts SET meet_count = meet_count + 1 WHERE id = $1`, [
+            let postAuthorId: string | null = null
+            if (signal.source_post_id) {
+              const pAuthorRes = await client.query<{ author_id: string }>(`SELECT author_id FROM posts WHERE id = $1`, [
                 signal.source_post_id,
               ])
+              postAuthorId = pAuthorRes.rows[0]?.author_id ?? null
+              const meetupIns = await client.query<{ room_id: string }>(
+                `INSERT INTO post_meetups (room_id, post_id, met_at)
+                 SELECT $1, $2, $3::timestamptz
+                 WHERE EXISTS (SELECT 1 FROM posts WHERE id = $2)
+                 ON CONFLICT (room_id) DO NOTHING
+                 RETURNING room_id`,
+                [roomId, signal.source_post_id, nowIso],
+              )
+              if (meetupIns.rows.length > 0) {
+                await client.query(`UPDATE posts SET meet_count = meet_count + 1 WHERE id = $1`, [
+                  signal.source_post_id,
+                ])
+              }
+            }
+
+            if (!ctx.room.is_group && ctx.room.responder_id) {
+              await recordMeetupAndEvaluateAchievements(client, {
+                roomId,
+                signalId: signal.id,
+                slice: signal.slice,
+                userA: ctx.room.initiator_id,
+                userB: ctx.room.responder_id,
+                sourcePostId: signal.source_post_id,
+                postAuthorId,
+                metAtIso: nowIso,
+              })
+            } else if (ctx.room.is_group) {
+              const respondersSpoke = membersNow.filter((m) => m.role === 'responder' && m.spoke)
+              for (const rm of respondersSpoke) {
+                await recordMeetupAndEvaluateAchievements(client, {
+                  roomId,
+                  signalId: signal.id,
+                  slice: signal.slice,
+                  userA: ctx.room.initiator_id,
+                  userB: rm.user_id,
+                  sourcePostId: signal.source_post_id,
+                  postAuthorId,
+                  metAtIso: nowIso,
+                })
+              }
             }
           }
         }

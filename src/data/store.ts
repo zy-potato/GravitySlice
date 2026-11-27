@@ -19,6 +19,7 @@ import { CITIES, PLACES } from '@/lib/places'
 import { containsSensitive } from '@/lib/sensitive'
 import { matchesAllTerms, normalizeSearchQuery, searchTerms, STRIPPED_CHARS } from '@/lib/searchText'
 import { generateRandomSliceId, inspectSliceId, isValidSliceId, normalizeSliceId } from '@/lib/sliceId'
+import { extractPostTags, normalizeTagFilter } from '@/lib/tags'
 
 import {
   ACCOUNT_DELETION_COOLING_MS,
@@ -33,6 +34,7 @@ import {
   BUDDIES_LIMIT,
   COMMENT_AUTO_HIDE_REPORTS,
   COMMENT_HOURLY_LIMIT,
+  COMMENT_MENTIONS_MAX,
   COMMENT_MINUTE_LIMIT,
   COMMENT_REPLIES_PREVIEW,
   COMMENT_TEXT_MAX,
@@ -419,7 +421,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 /** 筛选 → 包含的通知类型 */
 const NOTIFICATION_FILTER_KINDS: Readonly<Record<NotificationFilter, readonly NotificationKind[]>> = {
   all: NOTIFICATION_KINDS,
-  comments: ['comment', 'reply'],
+  comments: ['comment', 'reply', 'mention'],
   reactions: ['like', 'favorite'],
   follows: ['follow'],
   system: ['achievement'],
@@ -997,6 +999,9 @@ export function createMemoryStore(
    */
   const commentReports = new Map<string, Map<string, Report>>()
   const commentHides = new Map<string, Set<string>>()
+  /** 评论点赞（评论 id → 点赞访客 id 集合）与评论 `@` 提及（评论 id → 被提及访客 id 列表）（V1.2-4 P5） */
+  const commentLikes = new Map<string, Set<string>>()
+  const commentMentions = new Map<string, string[]>()
   /**
    * 转换记录（DATA §27.1），按 signalId 唯一（计数按信号去重）；conversionsByPost 是按帖子的索引（帖子 id → signalId 集合）。
    * 同感的口径：按帖子 id 记、不挂在帖子上，演示帖被清掉后真实访客的记录仍在，同 id 重建后照常计数
@@ -1109,8 +1114,10 @@ export function createMemoryStore(
    * 查询键摘要：小写化的词序列 + slice + sort 的哈希前 16 位。
    * 游标只带摘要不带原词，翻页时搜索词不会出现在游标里（URL、日志都看不到）
    */
-  const postSearchKeyOf = (terms: string[], slice: SliceKey | null, sort: PostSearchSort): string =>
-    sha256Hex(`gs-post-search-v1\u0000${terms.join('\u0001')}\u0000${slice ?? ''}\u0000${sort}`).slice(0, 16)
+  const postSearchKeyOf = (terms: string[], slice: SliceKey | null, sort: PostSearchSort, tag: string | null): string =>
+    sha256Hex(
+      `gs-post-search-v2\u0000${terms.join('\u0001')}\u0000${slice ?? ''}\u0000${tag?.toLowerCase() ?? ''}\u0000${sort}`,
+    ).slice(0, 16)
 
   const encodePostSearchCursor = (key: string, entry: PostSearchCursor): string =>
     `p1.${key}.${entry.rank}.${entry.createdAtMs}.${entry.id}`
@@ -1280,6 +1287,15 @@ export function createMemoryStore(
     for (const [commentId, byReporter] of commentReports) {
       byReporter.delete(targetId)
       if (byReporter.size === 0) commentReports.delete(commentId)
+    }
+    for (const [commentId, likers] of commentLikes) {
+      likers.delete(targetId)
+      if (likers.size === 0) commentLikes.delete(commentId)
+    }
+    for (const [commentId, mentioned] of commentMentions) {
+      const next = mentioned.filter((uid) => uid !== targetId)
+      if (next.length === 0) commentMentions.delete(commentId)
+      else if (next.length !== mentioned.length) commentMentions.set(commentId, next)
     }
     for (const record of [...conversions.values()]) {
       if (record.visitorId === targetId) dropConversion(record.signalId)
@@ -2508,6 +2524,8 @@ export function createMemoryStore(
     comments.delete(commentId)
     commentReports.delete(commentId)
     commentHides.delete(commentId)
+    commentLikes.delete(commentId)
+    commentMentions.delete(commentId)
     // 引用这条评论的通知（DATA §34.3）；删一级评论时调用方逐条删回复，回复引用的通知随之清掉
     dropNotificationsForComment(commentId)
   }
@@ -2575,6 +2593,20 @@ export function createMemoryStore(
   // 前提同 replyToOf：调用方已通过 canSeeComment，新增调用点不得绕过
   function commentView(comment: Comment, viewerId: string): CommentView {
     const author = visitors.get(comment.authorId)
+    const likers = commentLikes.get(comment.id)
+    const likeCount = likers?.size ?? 0
+    const liked = likers?.has(viewerId) ?? false
+    const post = posts.get(comment.postId)
+    const authorLiked = Boolean(post && likers?.has(post.authorId))
+    const rawMentions = commentMentions.get(comment.id) ?? []
+    const mentions: VisitorPublic[] = []
+    for (const uid of rawMentions) {
+      if (isBlocked(viewerId, uid)) continue
+      const acc = accounts.get(uid)
+      if (acc && acc.status === 'pending_deletion') continue
+      const u = visitors.get(uid)
+      if (u) mentions.push(publicOf(u))
+    }
     return {
       id: comment.id,
       postId: comment.postId,
@@ -2585,6 +2617,10 @@ export function createMemoryStore(
       isDemo: comment.isDemo,
       isMine: comment.authorId === viewerId,
       createdAt: comment.createdAt,
+      ...(likeCount > 0 ? { likeCount } : {}),
+      ...(liked ? { liked: true } : {}),
+      ...(authorLiked ? { authorLiked: true } : {}),
+      ...(mentions.length > 0 ? { mentions } : {}),
     }
   }
 
@@ -2647,6 +2683,7 @@ export function createMemoryStore(
         : null
     const likers = postLikes.get(post.id)
     const editWindow = editWindowOf(post, viewerId)
+    const tags = extractPostTags(post.text)
     return {
       id: post.id,
       author: author ? publicOf(author) : fallbackPublic(post.authorId),
@@ -2673,6 +2710,7 @@ export function createMemoryStore(
       editsLeft: editWindow?.left ?? null,
       viewCount: post.authorId === viewerId ? post.viewCount : null,
       meetCount: meetCountOf(post),
+      ...(tags.length > 0 ? { tags } : {}),
     }
   }
 
@@ -2839,7 +2877,7 @@ export function createMemoryStore(
       const comment = comments.get(commentId)
       if (!comment || comment.postId !== record.postId || !canSeeComment(comment, recipientId)) return null
     }
-    if (record.kind === 'comment' || record.kind === 'reply') {
+    if (record.kind === 'comment' || record.kind === 'reply' || record.kind === 'mention') {
       if (record.commentId === null) return null
       if (record.kind === 'reply' && record.replyTargetId === null) return null
     }
@@ -2909,7 +2947,10 @@ export function createMemoryStore(
       actors,
       actorCount: isConversion ? 0 : actorIds.length,
       post: record.kind === 'follow' || !post ? null : notificationPostRef(post),
-      comment: record.kind === 'comment' || record.kind === 'reply' ? notificationCommentRef(record.commentId) : null,
+      comment:
+        record.kind === 'comment' || record.kind === 'reply' || record.kind === 'mention'
+          ? notificationCommentRef(record.commentId)
+          : null,
       replyTarget: record.kind === 'reply' ? notificationCommentRef(record.replyTargetId) : null,
       signal,
       relation: record.kind === 'follow' && actorIds[0] ? computeSocialRelation(recipientId, actorIds[0]) : null,
@@ -4178,6 +4219,10 @@ export function createMemoryStore(
       if (titleHit) throw new DataError(`标题包含敏感词「${titleHit}」，请修改后重试`, 'invalid_input', 'title')
       const textHit = containsSensitive(sensitiveText(fields.text))
       if (textHit) throw new DataError(`正文包含敏感词「${textHit}」，请修改后重试`, 'invalid_input', 'text')
+      for (const tag of extractPostTags(fields.text)) {
+        const tagHit = containsSensitive(sensitiveText(tag))
+        if (tagHit) throw new DataError(`话题标签包含敏感词「${tagHit}」，请修改后重试`, 'invalid_input', 'text')
+      }
       if (fields.placeName !== null) {
         const placeHit = containsSensitive(sensitiveText(fields.placeName)) ?? containsSensitive(sensitiveText(fields.placeCity ?? ''))
         if (placeHit) throw new DataError(`地点包含敏感词「${placeHit}」，请换一个`, 'invalid_input', 'place')
@@ -4211,11 +4256,15 @@ export function createMemoryStore(
       const tab: PlazaFeedTab = query.tab ?? 'local'
       const cityId = tab === 'local' ? (query.cityId ?? null) : null
       const slice = query.slice ?? null
+      const tagFilter = normalizeTagFilter(query.tag)
+      if (!tagFilter.valid) throw new DataError('分页参数不正确', 'invalid_input')
+      const tagNeedle = tagFilter.value?.toLowerCase() ?? null
       const items: Post[] = []
       const feedbackSet = postFeedbacks.get(viewerId)
       for (const post of posts.values()) {
         if (cityId !== null && post.cityId !== cityId) continue
         if (slice !== null && post.slice !== slice) continue
+        if (tagNeedle !== null && !extractPostTags(post.text).some((t) => t.toLowerCase() === tagNeedle)) continue
         if (tab === 'following' && !follows.has(`${viewerId}:${post.authorId}`)) continue
         if (feedbackSet?.has(post.id)) continue
         if (!canSeePost(post, viewerId)) continue
@@ -4258,6 +4307,7 @@ export function createMemoryStore(
       const post = posts.get(postId)
       if (!post || post.authorId !== visitorId || post.isDemo) throw new DataError('帖子不存在', 'not_found')
       posts.delete(postId)
+      meetupsByPost.delete(postId)
       dropPostMarks(postId)
     },
 
@@ -4340,6 +4390,26 @@ export function createMemoryStore(
       if (length > COMMENT_TEXT_MAX) throw new DataError(`最多 ${COMMENT_TEXT_MAX} 字`, 'invalid_input', 'comment')
       const hit = containsSensitive(sensitiveText(text))
       if (hit) throw new DataError(`评论包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'comment')
+      if (input.mentionIds !== undefined && !Array.isArray(input.mentionIds)) {
+        throw new DataError('提及用户格式有误', 'invalid_input', 'comment')
+      }
+      const validMentions: string[] = []
+      if (Array.isArray(input.mentionIds)) {
+        const seenMention = new Set<string>()
+        for (const rawId of input.mentionIds) {
+          if (typeof rawId !== 'string' || !rawId || seenMention.has(rawId)) continue
+          seenMention.add(rawId)
+          if (rawId === visitorId || isBlocked(visitorId, rawId)) continue
+          const targetUser = visitors.get(rawId)
+          if (!targetUser) continue
+          const acc = accounts.get(rawId)
+          if (acc && acc.status === 'pending_deletion') continue
+          const isMutual = follows.has(`${visitorId}:${rawId}`) && follows.has(`${rawId}:${visitorId}`)
+          if (!isMutual && !areBuddies(visitorId, rawId)) continue
+          validMentions.push(rawId)
+          if (validMentions.length >= COMMENT_MENTIONS_MAX) break
+        }
+      }
       const nowMs = now()
       if (
         recentCommentCount(visitorId, nowMs - 60_000, nowMs) >= COMMENT_MINUTE_LIMIT ||
@@ -4360,15 +4430,23 @@ export function createMemoryStore(
         createdAtMs: nowMs,
       }
       comments.set(comment.id, comment)
+      if (validMentions.length > 0) commentMentions.set(comment.id, validMentions)
       // 通知（DATA §34.2）：一级评论通知帖子作者；回复只通知被回复那条的作者（帖子作者不因他人之间的回复收到通知）
+      let primaryRecipient: string | null = null
       if (replyToId === null) {
+        primaryRecipient = post.authorId
         addNotification(post.authorId, 'comment', visitorId, { postId: post.id, commentId: comment.id })
       } else if (replyTargetAuthorId !== null) {
+        primaryRecipient = replyTargetAuthorId
         addNotification(replyTargetAuthorId, 'reply', visitorId, {
           postId: post.id,
           commentId: comment.id,
           replyTargetId: replyToId,
         })
+      }
+      for (const mentionedId of validMentions) {
+        if (mentionedId === primaryRecipient) continue
+        addNotification(mentionedId, 'mention', visitorId, { postId: post.id, commentId: comment.id })
       }
       return commentView(comment, visitorId)
     },
@@ -4438,6 +4516,27 @@ export function createMemoryStore(
       replies.sort(compareReply)
       const page = pageAfter(replies, cursor, limit, compareReply)
       return { replies: page.items.map((reply) => commentView(reply, visitorId)), nextCursor: page.nextCursor }
+    },
+
+    setCommentLike(visitorId: string, commentId: string, on: boolean): CommentView {
+      requirePostVisitor(visitorId)
+      if (accounts.get(visitorId)?.status === 'pending_deletion') {
+        throw new DataError('账号正在注销冷静期，撤销注销后才能点赞', 'forbidden')
+      }
+      if (typeof on !== 'boolean') throw new DataError(POST_INVALID, 'invalid_input')
+      const comment = requireVisibleComment(commentId, visitorId)
+      let likers = commentLikes.get(comment.id)
+      if (on) {
+        if (!likers) {
+          likers = new Set()
+          commentLikes.set(comment.id, likers)
+        }
+        likers.add(visitorId)
+      } else if (likers) {
+        likers.delete(visitorId)
+        if (likers.size === 0) commentLikes.delete(comment.id)
+      }
+      return commentView(comment, visitorId)
     },
 
     exportComments(visitorId: string): StoredComments {
@@ -5612,10 +5711,7 @@ export function createMemoryStore(
       if (targetVisitorId === viewerId) {
         throw new DataError('不能关注自己', 'forbidden')
       }
-      if (typeof targetVisitorId !== 'string' || !visitors.has(targetVisitorId)) {
-        throw new DataError('用户不存在', 'not_found')
-      }
-      if (isBlocked(viewerId, targetVisitorId)) {
+      if (typeof targetVisitorId !== 'string' || !visitors.has(targetVisitorId) || isBlocked(viewerId, targetVisitorId)) {
         throw new DataError('暂时无法关注该用户', 'forbidden')
       }
       const key = `${viewerId}:${targetVisitorId}`
@@ -6357,10 +6453,15 @@ export function createMemoryStore(
         throw new DataError('无效的搜索条件', 'invalid_input')
       }
       const sort: PostSearchSort = rawSort === 'latest' ? 'latest' : 'relevance'
+      const tagFilter = normalizeTagFilter(opts.tag)
+      if (!tagFilter.valid) {
+        throw new DataError('无效的搜索条件', 'invalid_input')
+      }
+      const tagNeedle = tagFilter.value?.toLowerCase() ?? null
       const terms = searchTerms(normalized)
       if (terms.length === 0) throw new DataError('请输入关键词', 'invalid_input')
-      // ③ 游标绑定查询键：换词、换切片或换排序后拿旧游标翻页一律拒绝
-      const key = postSearchKeyOf(terms, slice, sort)
+      // ③ 游标绑定查询键：换词、换切片、换标签或换排序后拿旧游标翻页一律拒绝
+      const key = postSearchKeyOf(terms, slice, sort, tagFilter.value)
       const cursor = decodePostSearchCursor(opts.cursor, key)
       const limit = pageLimit(opts.limit, POST_SEARCH_PAGE_SIZE, POST_SEARCH_LIMIT_MAX)
 
@@ -6382,6 +6483,7 @@ export function createMemoryStore(
       const feedbackSet = postFeedbacks.get(viewerId)
       for (const post of posts.values()) {
         if (slice !== null && post.slice !== slice) continue
+        if (tagNeedle !== null && !extractPostTags(post.text).some((t) => t.toLowerCase() === tagNeedle)) continue
         if (feedbackSet?.has(post.id)) continue
         if (!canSeePost(post, viewerId)) continue
         if (post.authorId !== viewerId) {
@@ -6855,8 +6957,14 @@ export function createMemoryStore(
       if (!titleChanged && !textChanged && nextSlice === post.slice) return postView(post, viewerId)
       const titleHit = titleChanged && nextTitle !== null ? containsSensitive(sensitiveText(nextTitle)) : null
       if (titleHit) throw new DataError(`标题包含敏感词「${titleHit}」，请修改后重试`, 'invalid_input', 'title')
-      const textHit = textChanged ? containsSensitive(sensitiveText(normalized.text)) : null
-      if (textHit) throw new DataError(`正文包含敏感词「${textHit}」，请修改后重试`, 'invalid_input', 'text')
+      if (textChanged) {
+        const textHit = containsSensitive(sensitiveText(normalized.text))
+        if (textHit) throw new DataError(`正文包含敏感词「${textHit}」，请修改后重试`, 'invalid_input', 'text')
+        for (const tag of extractPostTags(normalized.text)) {
+          const tagHit = containsSensitive(sensitiveText(tag))
+          if (tagHit) throw new DataError(`话题标签包含敏感词「${tagHit}」，请修改后重试`, 'invalid_input', 'text')
+        }
+      }
       post.title = nextTitle
       post.text = normalized.text
       post.slice = nextSlice

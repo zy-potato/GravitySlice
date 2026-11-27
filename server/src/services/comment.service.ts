@@ -8,6 +8,7 @@ import crypto from 'node:crypto'
 import type { Pool } from 'pg'
 import {
   COMMENT_HOURLY_LIMIT,
+  COMMENT_MENTIONS_MAX,
   COMMENT_MINUTE_LIMIT,
   COMMENT_REPLIES_PREVIEW,
   COMMENT_TEXT_MAX,
@@ -30,15 +31,17 @@ import { containsSensitive } from '@/lib/sensitive'
 import type { ServerConfig } from '../config'
 import { withTransaction } from '../db/pool'
 import type { RedisClient } from '../redis/client'
+import { emitCommentNotification } from './notification.shared'
 import {
   canViewerSeePost,
   countVisibleCommentsForPost,
+  loadCommentLikesMap,
+  loadCommentMentionsMap,
   signCursor,
   verifyCursor,
   visibleCommentWhereSql,
 } from './plaza.shared'
-import { consumeRateBucket, isUuid, toIsoRequired, toVisitorPublic } from './signal.shared'
-import { requireActiveUser } from './signal.shared'
+import { consumeRateBucket, isUuid, requireActiveUser, toIsoRequired, toVisitorPublic } from './signal.shared'
 
 const COMMENT_MINUTE_WINDOW_MS = 60_000
 const COMMENT_HOURLY_WINDOW_MS = 60 * 60_000
@@ -50,6 +53,8 @@ interface CommentJoinRow {
   parent_id: string | null
   reply_to_id: string | null
   text: string
+  like_count: number
+  author_liked: boolean
   auto_hidden: boolean
   created_at: Date | string
   author_name: string
@@ -66,7 +71,12 @@ interface CommentJoinRow {
   reply_to_visible: boolean | null
 }
 
-function toCommentView(row: CommentJoinRow, viewerId: string): CommentView {
+function toCommentView(
+  row: CommentJoinRow,
+  viewerId: string,
+  liked = false,
+  mentions: readonly VisitorPublic[] = [],
+): CommentView {
   let replyTo: VisitorPublic | null = null
   if (row.reply_to_id && row.reply_to_visible && row.reply_to_author_id && row.reply_to_name && row.reply_to_avatar_seed) {
     replyTo = toVisitorPublic({
@@ -95,6 +105,10 @@ function toCommentView(row: CommentJoinRow, viewerId: string): CommentView {
     isDemo: false,
     isMine: row.author_id === viewerId,
     createdAt: toIsoRequired(row.created_at),
+    ...(row.like_count > 0 ? { likeCount: row.like_count } : {}),
+    ...(liked ? { liked: true } : {}),
+    ...(row.author_liked ? { authorLiked: true } : {}),
+    ...(mentions.length > 0 ? { mentions: [...mentions] } : {}),
   }
 }
 
@@ -134,6 +148,7 @@ export function createCommentService(deps: CommentServiceDeps) {
       let parentId: string | null = null
       let replyToId: string | null = null
       let replyToUser: VisitorPublic | null = null
+      let replyTargetAuthorId: string | null = null
 
       if (input.replyToId !== undefined && input.replyToId !== null && input.replyToId !== '') {
         if (typeof input.replyToId !== 'string' || !isUuid(input.replyToId)) {
@@ -172,6 +187,7 @@ export function createCommentService(deps: CommentServiceDeps) {
         if (!target) {
           throw new DataError('评论不存在', 'not_found')
         }
+        replyTargetAuthorId = target.author_id
         if (target.parent_id === null) {
           parentId = target.id
           replyToId = null
@@ -203,6 +219,18 @@ export function createCommentService(deps: CommentServiceDeps) {
       if (hit) {
         throw new DataError(`评论包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'comment')
       }
+      if (input.mentionIds !== undefined && !Array.isArray(input.mentionIds)) {
+        throw new DataError('提及用户格式有误', 'invalid_input', 'comment')
+      }
+      const candidateMentionIds: string[] = []
+      if (Array.isArray(input.mentionIds)) {
+        const seen = new Set<string>()
+        for (const raw of input.mentionIds) {
+          if (typeof raw !== 'string' || !isUuid(raw) || raw === visitorId || seen.has(raw)) continue
+          seen.add(raw)
+          candidateMentionIds.push(raw)
+        }
+      }
 
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
@@ -231,9 +259,14 @@ export function createCommentService(deps: CommentServiceDeps) {
       })
 
       const commentId = crypto.randomUUID()
+      const validMentions: VisitorPublic[] = []
       await withTransaction(pool, async (client) => {
-        const pLock = await client.query<{ id: string }>(`SELECT id FROM posts WHERE id = $1 FOR UPDATE`, [input.postId])
-        if (!pLock.rows[0]) throw new DataError('帖子不存在', 'not_found')
+        const pLock = await client.query<{ id: string; author_id: string }>(
+          `SELECT id, author_id FROM posts WHERE id = $1 FOR UPDATE`,
+          [input.postId],
+        )
+        const lockedPost = pLock.rows[0]
+        if (!lockedPost) throw new DataError('帖子不存在', 'not_found')
 
         if (parentId) {
           const parentLock = await client.query<{ id: string }>(
@@ -249,12 +282,77 @@ export function createCommentService(deps: CommentServiceDeps) {
           [commentId, input.postId, visitorId, parentId, replyToId, text, nowIso],
         )
 
+        // P5：仅允许 @ 互关或搭子（防陌生人骚扰），最多 COMMENT_MENTIONS_MAX(5) 人
+        if (candidateMentionIds.length > 0) {
+          const mentionRes = await client.query<{
+            id: string
+            name: string
+            avatar_seed: string
+            avatar_url: string | null
+            slice_id: string | null
+            is_demo: boolean
+          }>(
+            `SELECT u.id, u.name, u.avatar_seed, u.avatar_url, u.slice_id, u.is_demo
+             FROM users u
+             WHERE u.id = ANY($1::uuid[])
+               AND u.status IN ('guest', 'active')
+               AND NOT EXISTS (
+                 SELECT 1 FROM blocks b
+                 WHERE (b.blocker_id = $2::uuid AND b.blocked_id = u.id)
+                    OR (b.blocker_id = u.id AND b.blocked_id = $2::uuid)
+               )
+               AND (
+                 EXISTS (SELECT 1 FROM buddies bd WHERE bd.a_id = LEAST($2::uuid, u.id) AND bd.b_id = GREATEST($2::uuid, u.id))
+                 OR (
+                   EXISTS (SELECT 1 FROM follows f1 WHERE f1.follower_id = $2::uuid AND f1.followee_id = u.id)
+                   AND EXISTS (SELECT 1 FROM follows f2 WHERE f2.follower_id = u.id AND f2.followee_id = $2::uuid)
+                 )
+               )`,
+            [candidateMentionIds, visitorId],
+          )
+          const byId = new Map(mentionRes.rows.map((r) => [r.id, r]))
+          for (const mid of candidateMentionIds) {
+            const row = byId.get(mid)
+            if (!row) continue
+            validMentions.push(toVisitorPublic(row))
+            await client.query(
+              `INSERT INTO comment_mentions (comment_id, mentioned_user_id, created_at)
+               VALUES ($1, $2, $3::timestamptz) ON CONFLICT DO NOTHING`,
+              [commentId, row.id, nowIso],
+            )
+            if (validMentions.length >= COMMENT_MENTIONS_MAX) break
+          }
+        }
+
         await client.query(
           `UPDATE posts
            SET comment_count = (SELECT COUNT(*)::int FROM post_comments WHERE post_id = $1 AND auto_hidden = false)
            WHERE id = $1`,
           [input.postId],
         )
+
+        // 通知：一级评论通知帖子作者；回复只通知被回复目标作者；@提及通知不重复通知同一条评论的主要收件人
+        let primaryRecipient: string | null = null
+        if (replyToId === null && parentId === null) {
+          primaryRecipient = lockedPost.author_id
+          await emitCommentNotification(client, lockedPost.author_id, visitorId, input.postId, commentId, 'comment', null, nowIso)
+        } else if (replyTargetAuthorId !== null) {
+          primaryRecipient = replyTargetAuthorId
+          await emitCommentNotification(
+            client,
+            replyTargetAuthorId,
+            visitorId,
+            input.postId,
+            commentId,
+            'reply',
+            replyToId ?? parentId,
+            nowIso,
+          )
+        }
+        for (const m of validMentions) {
+          if (m.id === primaryRecipient) continue
+          await emitCommentNotification(client, m.id, visitorId, input.postId, commentId, 'mention', null, nowIso)
+        }
       })
 
       return {
@@ -267,6 +365,7 @@ export function createCommentService(deps: CommentServiceDeps) {
         isDemo: false,
         isMine: true,
         createdAt: nowIso,
+        ...(validMentions.length > 0 ? { mentions: validMentions } : {}),
       }
     },
 
@@ -386,7 +485,7 @@ export function createCommentService(deps: CommentServiceDeps) {
       const topRows = hasMore ? topRes.rows.slice(0, limit) : topRes.rows
       const parentIds = topRows.map((r) => r.id)
 
-      const repliesByParent = new Map<string, CommentView[]>()
+      const repliesByParent = new Map<string, CommentJoinRow[]>()
       const replyCountByParent = new Map<string, number>()
 
       if (parentIds.length > 0) {
@@ -426,14 +525,25 @@ export function createCommentService(deps: CommentServiceDeps) {
         for (const row of previewRes.rows) {
           const pid = row.parent_id!
           const list = repliesByParent.get(pid) ?? []
-          list.push(toCommentView(row, viewerId))
+          list.push(row)
           repliesByParent.set(pid, list)
         }
       }
 
+      const allVisibleIds = [
+        ...topRows.map((r) => r.id),
+        ...[...repliesByParent.values()].flat().map((r) => r.id),
+      ]
+      const [likedSet, mentionsMap] = await Promise.all([
+        loadCommentLikesMap(pool, allVisibleIds, viewerId),
+        loadCommentMentionsMap(pool, allVisibleIds, viewerId),
+      ])
+
       const threads: CommentThread[] = topRows.map((row) => ({
-        comment: toCommentView(row, viewerId),
-        replies: repliesByParent.get(row.id) ?? [],
+        comment: toCommentView(row, viewerId, likedSet.has(row.id), mentionsMap.get(row.id)),
+        replies: (repliesByParent.get(row.id) ?? []).map((replyRow) =>
+          toCommentView(replyRow, viewerId, likedSet.has(replyRow.id), mentionsMap.get(replyRow.id)),
+        ),
         replyCount: replyCountByParent.get(row.id) ?? 0,
       }))
 
@@ -515,6 +625,11 @@ export function createCommentService(deps: CommentServiceDeps) {
 
       const hasMore = res.rows.length > limit
       const rows = hasMore ? res.rows.slice(0, limit) : res.rows
+      const rowIds = rows.map((r) => r.id)
+      const [likedSet, mentionsMap] = await Promise.all([
+        loadCommentLikesMap(pool, rowIds, viewerId),
+        loadCommentMentionsMap(pool, rowIds, viewerId),
+      ])
       const last = rows[rows.length - 1]
       const nextCursor =
         hasMore && last
@@ -528,9 +643,102 @@ export function createCommentService(deps: CommentServiceDeps) {
           : null
 
       return {
-        replies: rows.map((row) => toCommentView(row, viewerId)),
+        replies: rows.map((row) => toCommentView(row, viewerId, likedSet.has(row.id), mentionsMap.get(row.id))),
         nextCursor,
       }
+    },
+
+    async setCommentLike(visitorId: string, commentId: string, on: boolean): Promise<CommentView> {
+      const user = await requireActiveUser(pool, visitorId)
+      if (user.status === 'pending_deletion') {
+        throw new DataError('账号正在注销冷静期，撤销注销后才能点赞', 'forbidden')
+      }
+      if (typeof on !== 'boolean') {
+        throw new DataError('内容有误，换一个再试', 'invalid_input')
+      }
+      if (!isUuid(commentId)) {
+        throw new DataError('评论不存在', 'not_found')
+      }
+
+      const nowMs = now()
+      const nowIso = new Date(nowMs).toISOString()
+
+      const updated = await withTransaction(pool, async (client) => {
+        // 统一先无锁探测所属 post_id，严格按 posts FOR UPDATE -> post_comments FOR UPDATE 加锁防 40P01 死锁
+        const probe = await client.query<{ post_id: string }>(`SELECT post_id FROM post_comments WHERE id = $1`, [
+          commentId,
+        ])
+        const probePostId = probe.rows[0]?.post_id
+        if (!probePostId) throw new DataError('评论不存在', 'not_found')
+
+        const pLock = await client.query<{ id: string; author_id: string }>(
+          `SELECT id, author_id FROM posts WHERE id = $1 FOR UPDATE`,
+          [probePostId],
+        )
+        const postAuthorId = pLock.rows[0]?.author_id
+        if (!postAuthorId) throw new DataError('评论不存在', 'not_found')
+
+        const cLock = await client.query<{ id: string }>(`SELECT id FROM post_comments WHERE id = $1 FOR UPDATE`, [
+          commentId,
+        ])
+        if (!cLock.rows[0]) throw new DataError('评论不存在', 'not_found')
+
+        const visiblePost = await canViewerSeePost(client, probePostId, visitorId)
+        if (!visiblePost) throw new DataError('评论不存在', 'not_found')
+
+        const visComment = await client.query<{ ok: number }>(
+          `SELECT 1 AS ok FROM post_comments c
+           WHERE c.id = $1 AND ${visibleCommentWhereSql('c', '$2::uuid')}
+             AND (
+               c.parent_id IS NULL
+               OR EXISTS (SELECT 1 FROM post_comments p WHERE p.id = c.parent_id AND ${visibleCommentWhereSql('p', '$2::uuid')})
+             )`,
+          [commentId, visitorId],
+        )
+        if (visComment.rows.length === 0) throw new DataError('评论不存在', 'not_found')
+
+        if (on) {
+          await client.query(
+            `INSERT INTO post_comment_likes (comment_id, user_id, created_at)
+             VALUES ($1, $2, $3::timestamptz) ON CONFLICT (comment_id, user_id) DO NOTHING`,
+            [commentId, visitorId, nowIso],
+          )
+        } else {
+          await client.query(`DELETE FROM post_comment_likes WHERE comment_id = $1 AND user_id = $2`, [
+            commentId,
+            visitorId,
+          ])
+        }
+
+        await client.query(
+          `UPDATE post_comments
+           SET like_count = (SELECT COUNT(*)::int FROM post_comment_likes WHERE comment_id = $1),
+               author_liked = EXISTS (SELECT 1 FROM post_comment_likes WHERE comment_id = $1 AND user_id = $2::uuid)
+           WHERE id = $1`,
+          [commentId, postAuthorId],
+        )
+
+        const rowRes = await client.query<CommentJoinRow>(
+          `SELECT c.*,
+                  u.name AS author_name, u.avatar_seed AS author_avatar_seed,
+                  u.avatar_url AS author_avatar_url, u.slice_id AS author_slice_id,
+                  u.is_demo AS author_is_demo,
+                  ru.id AS reply_to_author_id, ru.name AS reply_to_name,
+                  ru.avatar_seed AS reply_to_avatar_seed, ru.avatar_url AS reply_to_avatar_url,
+                  ru.slice_id AS reply_to_slice_id, ru.is_demo AS reply_to_is_demo,
+                  (rc.id IS NOT NULL AND ${visibleCommentWhereSql('rc', '$2::uuid')}) AS reply_to_visible
+           FROM post_comments c
+           JOIN users u ON u.id = c.author_id
+           LEFT JOIN post_comments rc ON rc.id = c.reply_to_id
+           LEFT JOIN users ru ON ru.id = rc.author_id
+           WHERE c.id = $1`,
+          [commentId, visitorId],
+        )
+        const mentionsMap = await loadCommentMentionsMap(client, [commentId], visitorId)
+        return toCommentView(rowRes.rows[0]!, visitorId, on, mentionsMap.get(commentId))
+      })
+
+      return updated
     },
   }
 }

@@ -52,7 +52,9 @@ export interface CommentsController {
   /** 展开一组的其余回复；返回新出现的第一条回复的 id */
   expandReplies: (topId: string) => Promise<string | null>
   /** 发评论：成功返回新评论（已插到正确位置），失败抛出 DataError 由调用方按 field / code 处理 */
-  create: (text: string, replyTo: CommentView | null) => Promise<CommentView>
+  create: (text: string, replyTo: CommentView | null, mentionIds?: string[]) => Promise<CommentView>
+  /** 点赞 / 取消点赞评论（V1.2-4 P5） */
+  toggleLike: (comment: CommentView) => Promise<void>
   /** 删自己的评论：成功返回 true；失败返回 reason */
   remove: (comment: CommentView) => Promise<true | string>
   /** 举报成功后：这条对本人立刻不可见，就地去掉 */
@@ -157,9 +159,9 @@ export function useComments(
             next = [pinned, ...next.filter((thread) => thread.comment.id !== pinned.comment.id)]
             setFocus({ status: 'found', targetId: found.targetId, threadId: pinned.comment.id })
           } else {
-            // site 与当前阶段 api 模式下 getCommentContext 返回 null 时静默退回普通列表，不弹「这条评论已经看不到了」（DATA §34.4 / code L-6）
+            // site 模式下 getCommentContext 返回 null 时静默退回普通列表，不弹「这条评论已经看不到了」（DATA §34.4 / code L-6）
             const mode = getDataMode()
-            setFocus(found === null && (mode === 'local' || mode === 'fallback') ? { status: 'missing' } : { status: 'none' })
+            setFocus(found === null && mode !== 'site' ? { status: 'missing' } : { status: 'none' })
           }
         }
         setThreads(next)
@@ -251,11 +253,12 @@ export function useComments(
   )
 
   const create = useCallback(
-    async (text: string, replyTo: CommentView | null) => {
+    async (text: string, replyTo: CommentView | null, mentionIds?: string[]) => {
       const comment = await data.createComment(visitorId, {
         postId,
         text,
         ...(replyTo ? { replyToId: replyTo.id } : {}),
+        ...(mentionIds && mentionIds.length > 0 ? { mentionIds } : {}),
       })
       setThreads((prev) => {
         if (comment.parentId === null) return [toState({ comment, replies: [], replyCount: 0 }), ...prev]
@@ -270,6 +273,26 @@ export function useComments(
       return comment
     },
     [visitorId, postId, refreshCount],
+  )
+
+  const toggleLike = useCallback(
+    async (comment: CommentView) => {
+      const nextOn = !comment.liked
+      const updated = await data.setCommentLike(visitorId, comment.id, nextOn)
+      const replaceOne = (item: CommentView): CommentView => (item.id === updated.id ? updated : item)
+      setThreads((prev) =>
+        prev.map((thread) =>
+          thread.comment.id === updated.id
+            ? { ...thread, comment: updated }
+            : {
+                ...thread,
+                replies: thread.replies.map(replaceOne),
+                added: thread.added.map(replaceOne),
+              },
+        ),
+      )
+    },
+    [visitorId],
   )
 
   const remove = useCallback(
@@ -308,6 +331,7 @@ export function useComments(
     loadMore,
     expandReplies,
     create,
+    toggleLike,
     remove,
     drop,
   }

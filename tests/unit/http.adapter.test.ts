@@ -1,11 +1,12 @@
 /**
- * V1.2-2 / V1.2-3 HttpApi 适配器单测（DATA §41.4 & v1.2-2-signals.md & v1.2-3-plaza.md）：
- * 用 mock fetch 验证 88+1 方法暴露、写请求安全头与 CSRF 同步（含 M-2 getCsrfToken 兜底）、Bearer Token、
- * 信号/回应/接头房间/S2-S3/广场/图片直传/负反馈/隐私设置路由映射、错误还原、404 not_found、网络/非 JSON 降级及未后端化方法安全兜底。
+ * V1.2-2 / V1.2-3 / V1.2-4 HttpApi 适配器单测（DATA §41.4 & v1.2-2~v1.2-4 契约）：
+ * 用 mock fetch 验证 89+1 方法暴露、写请求安全头与 CSRF 同步（含 M-2 getCsrfToken 兜底）、Bearer Token、
+ * 全量后端化路由映射（账号/信号/S2-S3/广场/图片直传/关注与档案/6类互动通知/私信与防绕过/隐私中心/搜索/P5-P6）、
+ * 错误还原、404 not_found 与网络/非 JSON 降级。
  */
 import { describe, expect, it, vi } from 'vitest'
 
-import { ACHIEVEMENT_KEYS, DataError, createHttpApi, type AccountView, type Visitor } from '@/data'
+import { DataError, createHttpApi, type AccountView, type Visitor } from '@/data'
 import { createApiPostImageUploader } from '@/data/http/upload'
 
 const EXPECTED_API_KEYS = [
@@ -15,7 +16,7 @@ const EXPECTED_API_KEYS = [
   'wishBuddy', 'listBuddies', 'removeBuddy', 'searchPlaces',
   'createPost', 'listPosts', 'getPost', 'deletePost',
   'setPostLike', 'setPostFavorite', 'listMarkedPosts',
-  'createComment', 'deleteComment', 'listComments', 'listReplies',
+  'createComment', 'deleteComment', 'listComments', 'listReplies', 'setCommentLike',
   'getAccount', 'sendAuthCode', 'authenticateWithCode', 'upgradeGuestAccount',
   'bindIdentity', 'verifyOldIdentityForRebind', 'rebindIdentity', 'unbindIdentity',
   'updateProfile', 'checkSliceIdAvailability', 'adminAssignSliceId',
@@ -88,10 +89,10 @@ async function catchDataError(p: Promise<unknown>): Promise<DataError> {
 }
 
 describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
-  it('完整暴露 DataApi 88 个方法 + logout()，全部为函数', () => {
+  it('完整暴露 DataApi 89 个方法 + logout()，全部为函数', () => {
     const api = createHttpApi({ fetch: vi.fn<typeof fetch>() })
     expect(Object.keys(api).sort()).toEqual(EXPECTED_API_KEYS)
-    expect(EXPECTED_API_KEYS).toHaveLength(89)
+    expect(EXPECTED_API_KEYS).toHaveLength(90)
     for (const fn of Object.values(api)) {
       expect(typeof fn).toBe('function')
     }
@@ -343,94 +344,134 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
     expect(eTimeout.code).toBe('network')
   })
 
-  it('未后端化读方法返回安全空态，getUserProfile 仅支持读取本人', async () => {
-    const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse(SAMPLE_ACCOUNT, 200))
+  it('V1.2-4 社交图谱/足迹/拉黑列表与 404 not_found 兜底路由映射', async () => {
+    const seen: { method: string; url: string; body?: unknown }[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      seen.push({
+        method: init?.method ?? 'GET',
+        url,
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+      })
+      if (url.includes('/users/missing')) {
+        return jsonResponse({ error: { code: 'not_found', reason: '用户不存在' } }, 404)
+      }
+      if ((url.endsWith('/follow') || url.includes('/blocks/')) && init?.method === 'DELETE') {
+        return new Response(null, { status: 204 })
+      }
+      if (url.includes('/follows')) return jsonResponse({ items: [], nextCursor: null, total: 0 }, 200)
+      if (url.includes('/social/counts')) return jsonResponse({ followingCount: 1, followerCount: 2, mutualCount: 1 }, 200)
+      if (url.includes('/social/relations')) return jsonResponse({ relations: {} }, 200)
+      if (url.includes('/blocks')) return jsonResponse({ items: [], nextCursor: null, total: 0 }, 200)
+      if (url.includes('/footprint')) {
+        return jsonResponse({ totalMeets: 0, monthMeets: 0, slices: [], buddyCount: 0, recent: [], achievements: [] }, 200)
+      }
+      return jsonResponse({ ok: true }, 200)
+    })
+
     const api = createHttpApi({ fetch: fetchMock })
+    expect(await api.getUserProfile(SAMPLE_VISITOR.id, 'missing')).toBeNull()
+    await api.getUserProfile(SAMPLE_VISITOR.id, 'GS20261126')
+    await api.listUserPosts('v1', 'u2', { cursor: 'c1', limit: 10 })
+    await api.followUser('v1', 'u2')
+    await api.unfollowUser('v1', 'u2')
+    await api.listFollows('v1', 'u2', 'mutual', { cursor: 'c2', limit: 20 })
+    await api.getSocialCounts('v1', 'u2')
+    await api.getSocialRelations('v1', ['u2', 'u3'])
+    await api.listBlockedUsers('v1', { cursor: 'c3', limit: 15 })
+    await api.unblock('v1', 'u2')
+    await api.getMyFootprint('v1')
 
-    expect(await api.listUserPosts('v1', 'u1')).toEqual({ items: [], nextCursor: null })
-    expect(await api.listFollows('v1', 'u1', 'following')).toEqual({ items: [], nextCursor: null, total: 0 })
-    expect(await api.getSocialCounts('v1')).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0 })
-    expect(await api.getSocialRelations('v1', ['u2'])).toEqual({})
-    expect(await api.listNotifications('v1', 'all')).toEqual({ items: [], nextCursor: null })
-    expect(await api.getNotificationUnread('v1')).toEqual({
-      total: 0,
-      comments: 0,
-      reactions: 0,
-      follows: 0,
-      conversions: 0,
-      system: 0,
-    })
-    expect(await api.getNotificationSettings('v1')).toEqual({
-      comments: false,
-      reactions: false,
-      follows: false,
-      conversions: false,
-      system: false,
-    })
-    expect(await api.getCommentContext('v1', 'c1')).toBeNull()
-    expect(await api.getDirectPeerState('v1', 'u2')).toEqual({
-      peer: null,
-      conversation: null,
-      mode: 'unavailable',
-      maxLength: 0,
-      reason: '该功能将在后续独立后端阶段接入',
-    })
-    expect(await api.listDirectConversations('v1', 'inbox')).toEqual({ items: [], nextCursor: null })
-    expect(await api.getDirectConversation('v1', 'd1')).toBeNull()
-    expect(await api.listDirectMessages('v1', 'd1')).toEqual({ items: [], nextCursor: null })
-    expect(await api.getDmUnread('v1')).toEqual({ normal: 0, requests: 0 })
-    expect(await api.getDmRequestPolicy('v1')).toBe('everyone')
-    expect(await api.listBlockedUsers('v1')).toEqual({ items: [], nextCursor: null, total: 0 })
-    expect(await api.searchUsers('v1', 'abc')).toEqual({ items: [], nextCursor: null })
-    expect(await api.searchPosts('v1', 'abc')).toEqual({ items: [], nextCursor: null })
-    expect(await api.getMyFootprint('v1')).toEqual({
-      totalMeets: 0,
-      monthMeets: 0,
-      slices: [],
-      buddyCount: 0,
-      recent: [],
-      achievements: ACHIEVEMENT_KEYS.map((key) => ({ key, unlockedAt: null, isDemo: false })),
-    })
-    expect(fetchMock).not.toHaveBeenCalled()
-
-    // getUserProfile：匹配本人 sliceId（大小写不敏感）或 visitorId 返回本人视图；其他人返 null
-    const selfProfile = await api.getUserProfile(SAMPLE_VISITOR.id, ' gs20261126 ')
-    expect(selfProfile).toMatchObject({
-      isMe: true,
-      sliceId: 'GS20261126',
-      isRegistered: true,
-      bio: '测试简介',
-      visitor: {
-        id: SAMPLE_VISITOR.id,
-        name: SAMPLE_VISITOR.name,
-        avatarSeed: SAMPLE_VISITOR.avatarSeed,
-        isDemo: false,
-        sliceId: 'GS20261126',
-      },
-    })
-    expect(await api.getUserProfile(SAMPLE_VISITOR.id, 'GS99999999')).toBeNull()
-    expect(await api.getUserProfile(SAMPLE_VISITOR.id, '   ')).toBeNull()
+    expect(seen.map((s) => `${s.method} ${s.url}`)).toEqual([
+      `GET /api/users/missing?visitorId=${SAMPLE_VISITOR.id}`,
+      `GET /api/users/GS20261126?visitorId=${SAMPLE_VISITOR.id}`,
+      'GET /api/users/u2/posts?visitorId=v1&cursor=c1&limit=10',
+      'POST /api/users/u2/follow',
+      'DELETE /api/users/u2/follow?visitorId=v1',
+      'GET /api/users/u2/follows?visitorId=v1&tab=mutual&cursor=c2&limit=20',
+      'GET /api/social/counts?visitorId=v1&targetVisitorId=u2',
+      'POST /api/social/relations',
+      'GET /api/blocks?visitorId=v1&cursor=c3&limit=15',
+      'DELETE /api/blocks/u2?visitorId=v1',
+      'GET /api/me/footprint?visitorId=v1',
+    ])
+    expect(seen[3]!.body).toEqual({ visitorId: 'v1' })
+    expect(seen[7]!.body).toEqual({ visitorId: 'v1', targetVisitorIds: ['u2', 'u3'] })
   })
 
-  it('未后端化写方法统一 reject DataError(not_implemented)', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
+  it('V1.2-4 通知、私信、搜索与 P5/P6 路由映射', async () => {
+    const seen: { method: string; url: string; body?: unknown }[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      seen.push({
+        method: init?.method ?? 'GET',
+        url,
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+      })
+      if (url.includes('/comments/missing/context') || url.includes('/dm/conversations/missing')) {
+        return jsonResponse({ error: { code: 'not_found', reason: '不存在' } }, 404)
+      }
+      if (url.endsWith('/read') && url.includes('/dm/')) return jsonResponse({ normal: 0, requests: 0 }, 200)
+      if (url.endsWith('/ignore') || (init?.method === 'DELETE' && url.includes('/dm/'))) {
+        return new Response(null, { status: 204 })
+      }
+      if (url.includes('/notifications/read')) return jsonResponse({ total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0, system: 0 }, 200)
+      if (url.includes('/dm/policy')) return jsonResponse({ policy: 'following' }, 200)
+      return jsonResponse({ ok: true }, 200)
+    })
+
     const api = createHttpApi({ fetch: fetchMock })
-    const writeCalls: Array<[string, () => Promise<unknown>]> = [
-      ['followUser', () => api.followUser('v1', 'u2')],
-      ['unfollowUser', () => api.unfollowUser('v1', 'u2')],
-      ['markNotificationsRead', () => api.markNotificationsRead('v1', 'all')],
-      ['setNotificationSettings', () => api.setNotificationSettings('v1', {})],
-      ['sendDirectMessage', () => api.sendDirectMessage('v1', 'u2', 'hi')],
-      ['markDirectConversationRead', () => api.markDirectConversationRead('v1', 'd1')],
-      ['ignoreDirectRequest', () => api.ignoreDirectRequest('v1', 'd1')],
-      ['deleteDirectConversation', () => api.deleteDirectConversation('v1', 'd1')],
-      ['setDmRequestPolicy', () => api.setDmRequestPolicy('v1', 'everyone')],
-    ]
-    for (const [name, invoke] of writeCalls) {
-      const err = await catchDataError(invoke())
-      expect(err.code, name).toBe('not_implemented')
-    }
-    expect(fetchMock).not.toHaveBeenCalled()
+    await api.listNotifications('v1', 'comments', { cursor: 'nc1', limit: 12 })
+    await api.getNotificationUnread('v1')
+    await api.markNotificationsRead('v1', 'comments')
+    await api.getNotificationSettings('v1')
+    await api.setNotificationSettings('v1', { reactions: true })
+    expect(await api.getCommentContext('v1', 'missing')).toBeNull()
+    await api.getDirectPeerState('v1', 'u2')
+    await api.listDirectConversations('v1', 'requests', { cursor: 'dc1', limit: 10 })
+    expect(await api.getDirectConversation('v1', 'missing')).toBeNull()
+    await api.listDirectMessages('v1', 'c1', { cursor: 'dm1', limit: 30 })
+    await api.sendDirectMessage('v1', 'u2', '你好呀')
+    await api.markDirectConversationRead('v1', 'c1')
+    await api.ignoreDirectRequest('v1', 'c1')
+    await api.deleteDirectConversation('v1', 'c1')
+    await api.getDmUnread('v1')
+    expect(await api.getDmRequestPolicy('v1')).toBe('following')
+    await api.setDmRequestPolicy('v1', 'following')
+    await api.searchUsers('v1', '咖啡', { cursor: 'uc1', limit: 10 })
+    await api.searchPosts('v1', '咖啡', { slice: 'coffee', tag: '手冲', sort: 'latest', cursor: 'pc1', limit: 15 })
+    await api.listPosts('v1', { tag: '#手冲' })
+    await api.createComment('v1', { postId: 'p1', text: '好喝', mentionIds: ['u2', 'u3'] })
+    await api.setCommentLike('v1', 'cm1', true)
+
+    expect(seen.map((s) => `${s.method} ${s.url}`)).toEqual([
+      'GET /api/notifications?visitorId=v1&filter=comments&cursor=nc1&limit=12',
+      'GET /api/notifications/unread?visitorId=v1',
+      'POST /api/notifications/read',
+      'GET /api/notifications/settings?visitorId=v1',
+      'PATCH /api/notifications/settings',
+      'GET /api/comments/missing/context?visitorId=v1',
+      'GET /api/dm/peers/u2?visitorId=v1',
+      'GET /api/dm/conversations?visitorId=v1&box=requests&cursor=dc1&limit=10',
+      'GET /api/dm/conversations/missing?visitorId=v1',
+      'GET /api/dm/conversations/c1/messages?visitorId=v1&cursor=dm1&limit=30',
+      'POST /api/dm/messages',
+      'POST /api/dm/conversations/c1/read',
+      'POST /api/dm/conversations/c1/ignore',
+      'DELETE /api/dm/conversations/c1?visitorId=v1',
+      'GET /api/dm/unread?visitorId=v1',
+      'GET /api/dm/policy?visitorId=v1',
+      'PATCH /api/dm/policy',
+      'GET /api/search/users?visitorId=v1&q=%E5%92%96%E5%95%A1&cursor=uc1&limit=10',
+      'GET /api/search/posts?visitorId=v1&q=%E5%92%96%E5%95%A1&slice=coffee&tag=%E6%89%8B%E5%86%B2&sort=latest&cursor=pc1&limit=15',
+      'GET /api/posts?visitorId=v1&tag=%23%E6%89%8B%E5%86%B2',
+      'POST /api/posts/p1/comments',
+      'PUT /api/comments/cm1/like',
+    ])
+    expect(seen[2]!.body).toEqual({ visitorId: 'v1', filter: 'comments' })
+    expect(seen[10]!.body).toEqual({ visitorId: 'v1', targetVisitorId: 'u2', text: '你好呀' })
+    expect(seen[20]!.body).toEqual({ visitorId: 'v1', text: '好喝', mentionIds: ['u2', 'u3'] })
+    expect(seen[21]!.body).toEqual({ visitorId: 'v1', on: true })
   })
 
   it('M-2 兜底与 V1.2-2 信号/S2-S3 路由正确映射', async () => {

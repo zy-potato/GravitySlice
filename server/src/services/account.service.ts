@@ -581,6 +581,73 @@ export function createAccountService(deps: AccountServiceDeps) {
       )
     }
     const orphanMediaKeys = await collectUserMediaKeys(client, guestId)
+
+    // 迁移游客的关注关系、隐私与通知设置、组局足迹与成就（跳过自关注与双向拉黑）
+    await client.query(
+      `INSERT INTO follows (follower_id, followee_id, created_at)
+       SELECT CASE WHEN f.follower_id = $1 THEN $2 ELSE f.follower_id END AS new_follower,
+              CASE WHEN f.followee_id = $1 THEN $2 ELSE f.followee_id END AS new_followee,
+              f.created_at
+       FROM follows f
+       WHERE (f.follower_id = $1 OR f.followee_id = $1)
+         AND NOT (f.follower_id = $1 AND f.followee_id = $2)
+         AND NOT (f.follower_id = $2 AND f.followee_id = $1)
+         AND NOT EXISTS (
+           SELECT 1 FROM blocks b
+           WHERE (b.blocker_id = $2 AND b.blocked_id = (CASE WHEN f.follower_id = $1 THEN f.followee_id ELSE f.follower_id END))
+              OR (b.blocker_id = (CASE WHEN f.follower_id = $1 THEN f.followee_id ELSE f.follower_id END) AND b.blocked_id = $2)
+         )
+       ON CONFLICT (follower_id, followee_id) DO UPDATE
+         SET created_at = LEAST(follows.created_at, EXCLUDED.created_at)`,
+      [guestId, targetId],
+    )
+    await client.query(
+      `INSERT INTO user_privacy_settings (user_id, hide_follow_lists, hide_from_nickname_search, personalize_enabled, updated_at)
+       SELECT $2, hide_follow_lists, hide_from_nickname_search, personalize_enabled, updated_at
+       FROM user_privacy_settings WHERE user_id = $1
+       ON CONFLICT (user_id) DO UPDATE
+         SET hide_follow_lists = user_privacy_settings.hide_follow_lists OR EXCLUDED.hide_follow_lists,
+             hide_from_nickname_search = user_privacy_settings.hide_from_nickname_search OR EXCLUDED.hide_from_nickname_search,
+             personalize_enabled = user_privacy_settings.personalize_enabled AND EXCLUDED.personalize_enabled`,
+      [guestId, targetId],
+    )
+    await client.query(
+      `INSERT INTO user_notification_settings (user_id, mute_comments, mute_reactions, mute_follows, mute_conversions, mute_system, updated_at)
+       SELECT $2, mute_comments, mute_reactions, mute_follows, mute_conversions, mute_system, updated_at
+       FROM user_notification_settings WHERE user_id = $1
+       ON CONFLICT (user_id) DO NOTHING`,
+      [guestId, targetId],
+    )
+    await client.query(
+      `INSERT INTO user_achievements (user_id, key, unlocked_at)
+       SELECT $2, key, unlocked_at FROM user_achievements WHERE user_id = $1
+       ON CONFLICT (user_id, key) DO UPDATE
+         SET unlocked_at = LEAST(user_achievements.unlocked_at, EXCLUDED.unlocked_at)`,
+      [guestId, targetId],
+    )
+    await client.query(
+      `INSERT INTO user_meetups (id, room_id, signal_id, slice, a_id, b_id, source_post_id, met_at)
+       SELECT gen_random_uuid(),
+              um.room_id,
+              um.signal_id,
+              um.slice,
+              LEAST(CASE WHEN um.a_id = $1 THEN $2 ELSE um.a_id END, CASE WHEN um.b_id = $1 THEN $2 ELSE um.b_id END),
+              GREATEST(CASE WHEN um.a_id = $1 THEN $2 ELSE um.a_id END, CASE WHEN um.b_id = $1 THEN $2 ELSE um.b_id END),
+              um.source_post_id,
+              um.met_at
+       FROM user_meetups um
+       WHERE (um.a_id = $1 OR um.b_id = $1)
+         AND (CASE WHEN um.a_id = $1 THEN um.b_id ELSE um.a_id END) <> $2
+         AND NOT EXISTS (
+           SELECT 1 FROM blocks b
+           WHERE (b.blocker_id = $2 AND b.blocked_id = (CASE WHEN um.a_id = $1 THEN um.b_id ELSE um.a_id END))
+              OR (b.blocker_id = (CASE WHEN um.a_id = $1 THEN um.b_id ELSE um.a_id END) AND b.blocked_id = $2)
+         )
+       ON CONFLICT (room_id, a_id, b_id) DO NOTHING`,
+      [guestId, targetId],
+    )
+    await client.query(`DELETE FROM direct_conversations WHERE a_id = $1 OR b_id = $1`, [guestId])
+
     const nextBio = targetRow.bio || guestRow.bio
     await client.query(
       `UPDATE users
@@ -592,6 +659,21 @@ export function createAccountService(deps: AccountServiceDeps) {
       [targetId, toIso(nextAgeConfirmedAt), nextAvatarUrl, nextBio, iso()],
     )
     await client.query(`DELETE FROM users WHERE id = $1 AND is_registered = false`, [guestId])
+    // 合并后若已有互关或搭子且存在待回复私信请求，立即升档为正常会话（code-v1.1-3 L-4 / DATA §36.3）
+    await client.query(
+      `UPDATE direct_conversations dc
+       SET status = 'normal', ignored_by_recipient_at = NULL
+       WHERE dc.status = 'request'
+         AND (dc.a_id = $1 OR dc.b_id = $1)
+         AND (
+           EXISTS (SELECT 1 FROM buddies bd WHERE bd.a_id = dc.a_id AND bd.b_id = dc.b_id)
+           OR (
+             EXISTS (SELECT 1 FROM follows f1 WHERE f1.follower_id = dc.a_id AND f1.followee_id = dc.b_id)
+             AND EXISTS (SELECT 1 FROM follows f2 WHERE f2.follower_id = dc.b_id AND f2.followee_id = dc.a_id)
+           )
+         )`,
+      [targetId],
+    )
     return { guestId, orphanMediaKeys }
   }
 

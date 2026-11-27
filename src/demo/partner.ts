@@ -395,6 +395,7 @@ export function withDemoPartner(
     deleteComment: (...a) => api.deleteComment(...a),
     listComments: (...a) => api.listComments(...a),
     listReplies: (...a) => api.listReplies(...a),
+    setCommentLike: (...a) => api.setCommentLike(...a),
     getAccount: (...a) => api.getAccount(...a),
     sendAuthCode: (...a) => api.sendAuthCode(...a),
     authenticateWithCode: (...a) => api.authenticateWithCode(...a),

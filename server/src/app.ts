@@ -8,21 +8,29 @@ import { createPool } from './db/pool'
 import { createMailer, type Mailer, type OtpObserver } from './mailer'
 import { attachRedisScripts, createRedisClient, type RedisClient } from './redis/client'
 import { registerAuthRoutes } from './routes/auth'
+import { registerDmRoutes } from './routes/dm'
 import { registerHealthRoutes } from './routes/health'
 import { registerMediaRoutes } from './routes/media'
 import { registerMeetRoutes } from './routes/meet'
+import { registerNotificationRoutes } from './routes/notifications'
 import { registerPlazaRoutes } from './routes/plaza'
 import { registerSafetyRoutes } from './routes/safety'
+import { registerSearchRoutes } from './routes/search'
 import { registerSignalRoutes } from './routes/signals'
+import { registerSocialRoutes } from './routes/social'
 import { initPasswordSecurity } from './security/password'
 import { createAccountService } from './services/account.service'
 import { createCommentService } from './services/comment.service'
+import { createDmService } from './services/dm.service'
 import { createMeetService } from './services/meet.service'
 import { createMediaService } from './services/media.service'
+import { createNotificationService } from './services/notification.service'
 import { createPlacesService } from './services/places.service'
 import { createPlazaService } from './services/plaza.service'
 import { createSafetyService } from './services/safety.service'
+import { createSearchService } from './services/search.service'
 import { createSignalService } from './services/signal.service'
+import { createSocialService } from './services/social.service'
 import { createS3Storage, type S3Storage } from './storage/s3'
 
 export interface BuildServerDeps {
@@ -163,6 +171,10 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   const mediaService = createMediaService({ pool, redis, s3, now })
   const plazaService = createPlazaService({ pool, redis, s3, config, now })
   const commentService = createCommentService({ pool, redis, config, now })
+  const socialService = createSocialService({ pool, redis, config, now })
+  const notificationService = createNotificationService({ pool, config, now })
+  const dmService = createDmService({ pool, redis, config, now })
+  const searchService = createSearchService({ pool, redis, config, now })
 
   registerHealthRoutes(app, { pool, redis })
   registerAuthRoutes(app, { accountService, redis, config, now })
@@ -171,6 +183,10 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   registerSafetyRoutes(app, { safetyService, redis, config })
   registerMediaRoutes(app, { mediaService, redis, config })
   registerPlazaRoutes(app, { plazaService, commentService, redis, config })
+  registerSocialRoutes(app, { socialService, redis, config })
+  registerNotificationRoutes(app, { notificationService, redis, config })
+  registerDmRoutes(app, { dmService, redis, config })
+  registerSearchRoutes(app, { searchService, redis, config })
 
   app.addHook('onClose', async () => {
     if (ownsS3) await s3.close().catch(() => undefined)

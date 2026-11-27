@@ -29,11 +29,13 @@ import {
 import { DataError } from '@/data/errors'
 import { CITIES } from '@/lib/places'
 import { containsSensitive } from '@/lib/sensitive'
+import { extractPostTags, normalizeTagFilter } from '@/lib/tags'
 
 import type { ServerConfig } from '../config'
 import { withTransaction } from '../db/pool'
 import type { RedisClient } from '../redis/client'
 import type { S3Storage } from '../storage/s3'
+import { emitReactionNotification } from './notification.shared'
 import {
   API_POSTS_PAGE_DEFAULT,
   buildPostView,
@@ -41,10 +43,12 @@ import {
   cleanupOrphanImages,
   countVisibleCommentsForPost,
   loadPostImagesMap,
+  loadPostTagsMap,
   POST_HOURLY_LIMIT,
   POST_HOURLY_WINDOW_MS,
   POST_INVALID,
   signCursor,
+  syncPostTags,
   validateCreatePostInput,
   verifyCursor,
   visiblePostWhereSql,
@@ -63,8 +67,8 @@ const PLAZA_FEED_TABS: readonly PlazaFeedTab[] = ['discover', 'local', 'followin
 const CITY_MAP = new Map(CITIES.map((c) => [c.id, c]))
 
 type FeedCursorPayload =
-  | { v: 1; tab: 'local' | 'following'; cityId: string | null; slice: SliceKey | null; sort: 'latest' | 'hot'; createdAt: string; id: string; likes?: number }
-  | { v: 1; tab: 'discover'; cityId: null; slice: SliceKey | null; sort: 'discover'; personalize: boolean; anchorMs: number; scoreBp: number; createdAt: string; id: string }
+  | { v: 1; tab: 'local' | 'following'; cityId: string | null; slice: SliceKey | null; tag?: string | null; sort: 'latest' | 'hot'; createdAt: string; id: string; likes?: number }
+  | { v: 1; tab: 'discover'; cityId: null; slice: SliceKey | null; tag?: string | null; sort: 'discover'; personalize: boolean; anchorMs: number; scoreBp: number; createdAt: string; id: string }
 
 export interface PlazaServiceDeps {
   pool: Pool
@@ -147,14 +151,15 @@ export function createPlazaService(deps: PlazaServiceDeps) {
     const nowMs = now()
     const nowIso = new Date(nowMs).toISOString()
     const postIds = rows.map((r) => r.id)
-    const [imagesMap, nearbyActiveSet] = await Promise.all([
+    const [imagesMap, tagsMap, nearbyActiveSet] = await Promise.all([
       loadPostImagesMap(pool, postIds),
+      loadPostTagsMap(pool, postIds),
       loadNearbyActiveMap(viewerId, rows, fallbackCityId, nowIso),
     ])
     return rows.map((row) => {
       const cid = row.city_id ?? fallbackCityId
       const isNearbyActive = Boolean(row.slice && cid && nearbyActiveSet.has(`${cid}:${row.slice}`))
-      return buildPostView(row, imagesMap.get(row.id) ?? [], viewerId, nowMs, isNearbyActive)
+      return buildPostView(row, imagesMap.get(row.id) ?? [], viewerId, nowMs, isNearbyActive, tagsMap.get(row.id))
     })
   }
 
@@ -286,6 +291,8 @@ export function createPlazaService(deps: PlazaServiceDeps) {
           }
         }
 
+        await syncPostTags(client, postId, payload.tags)
+
         return { orphanKeys: orphans }
       })
 
@@ -317,21 +324,15 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       if (slice && !SLICES.some((s) => s.key === slice)) {
         throw new DataError('分页参数不正确', 'invalid_input')
       }
+      const tagCheck = normalizeTagFilter(query.tag)
+      if (!tagCheck.valid) {
+        throw new DataError('分页参数不正确', 'invalid_input')
+      }
+      const tagNorm = tagCheck.value?.toLowerCase() ?? null
       const limit =
         typeof query.limit === 'number' && Number.isInteger(query.limit)
           ? Math.min(Math.max(query.limit, 1), POSTS_PAGE_SIZE)
           : API_POSTS_PAGE_DEFAULT
-
-      if (tab === 'following') {
-        // 关注边表在 V1.2-4 落地；本轮校验游标一致性后稳定返回空页
-        if (query.cursor) {
-          const decoded = verifyCursor<FeedCursorPayload>(config.authPepper, query.cursor)
-          if (!decoded || decoded.tab !== 'following' || decoded.slice !== slice) {
-            throw new DataError('分页参数不正确', 'invalid_input')
-          }
-        }
-        return { items: [], nextCursor: null }
-      }
 
       // 发现流读取 P2 个性化推荐总开关；关闭后严格回退全局衰减热度排序
       const privacy = tab === 'discover' ? await readPrivacyRow(viewerId) : null
@@ -341,6 +342,9 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       if (query.cursor) {
         decodedCursor = verifyCursor<FeedCursorPayload>(config.authPepper, query.cursor)
         if (!decodedCursor) {
+          throw new DataError('分页参数不正确', 'invalid_input')
+        }
+        if ((decodedCursor.tag ?? null) !== tagNorm) {
           throw new DataError('分页参数不正确', 'invalid_input')
         }
         if (tab === 'discover') {
@@ -400,6 +404,10 @@ export function createPlazaService(deps: PlazaServiceDeps) {
           params.push(slice)
           conds.push(`p.slice = $${params.length}`)
         }
+        if (tagNorm) {
+          params.push(tagNorm)
+          conds.push(`EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = p.id AND lower(pt.tag) = $${params.length})`)
+        }
 
         const scoreExpr = `FLOOR((
           ((p.like_count + p.comment_count * 2 + p.signal_count * 3 + 1)::double precision
@@ -453,6 +461,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
                 tab: 'discover',
                 cityId: null,
                 slice,
+                tag: tagNorm,
                 sort: 'discover',
                 personalize,
                 anchorMs,
@@ -464,9 +473,12 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         return { items, nextCursor }
       }
 
-      // local（最新 / 最热）走严格键集游标，直接命中 idx_posts_latest / idx_posts_hot / idx_posts_city_latest
+      // local 与 following（关注流）均走严格键集游标，直接命中 idx_posts_latest / idx_posts_hot / idx_posts_city_latest
       const params: unknown[] = [viewerId]
       const conds: string[] = [baseVisible]
+      if (tab === 'following') {
+        conds.push(`EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1::uuid AND f.followee_id = p.author_id)`)
+      }
       if (cityId) {
         params.push(cityId)
         conds.push(`p.city_id = $${params.length}`)
@@ -474,6 +486,10 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       if (slice) {
         params.push(slice)
         conds.push(`p.slice = $${params.length}`)
+      }
+      if (tagNorm) {
+        params.push(tagNorm)
+        conds.push(`EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = p.id AND lower(pt.tag) = $${params.length})`)
       }
 
       if (decodedCursor && decodedCursor.tab !== 'discover') {
@@ -529,6 +545,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
               tab,
               cityId,
               slice,
+              tag: tagNorm,
               sort: sortRaw,
               createdAt: new Date(last.created_at).toISOString(),
               id: last.id,
@@ -665,6 +682,10 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         if (normalized.text && normalized.text !== post.text) {
           const hit = containsSensitive(sensitiveText(normalized.text))
           if (hit) throw new DataError(`正文包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'text')
+          for (const tag of extractPostTags(normalized.text)) {
+            const th = containsSensitive(sensitiveText(tag))
+            if (th) throw new DataError(`话题标签包含敏感词「${th}」，请修改后重试`, 'invalid_input', 'text')
+          }
         }
 
         await client.query(
@@ -673,6 +694,9 @@ export function createPlazaService(deps: PlazaServiceDeps) {
            WHERE id = $1`,
           [postId, nextTitle, normalized.text, nextSlice, nowIso],
         )
+        if (normalized.text !== post.text) {
+          await syncPostTags(client, postId, extractPostTags(normalized.text))
+        }
       })
 
       const updated = await loadSinglePostView(viewerId, postId)
@@ -724,11 +748,11 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       const nowIso = new Date(nowMs).toISOString()
 
       await withTransaction(pool, async (client) => {
+        // 先锁住帖子行再校验可见性（code-v1.2-3 L-3），防止并发删帖导致 post_marks 触发 23503 外键报错
+        const pLock = await client.query<{ id: string }>(`SELECT id FROM posts WHERE id = $1 FOR UPDATE`, [postId])
+        if (!pLock.rows[0]) throw new DataError('帖子不存在', 'not_found')
         const visible = await canViewerSeePost(client, postId, visitorId)
         if (!visible) throw new DataError('帖子不存在', 'not_found')
-
-        // 锁住帖子行串行化同感计数与 post_marks 变更，避免并发点/取消同感导致 like_count 漂移
-        await client.query(`SELECT id FROM posts WHERE id = $1 FOR UPDATE`, [postId])
 
         const existing = await client.query<{ created_at: Date }>(
           `SELECT created_at FROM post_marks WHERE post_id = $1 AND user_id = $2 AND kind = $3`,
@@ -747,12 +771,23 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         )
 
         if (on) {
-          await client.query(
+          const ins = await client.query<{ post_id: string }>(
             `INSERT INTO post_marks (post_id, user_id, kind, created_at)
              VALUES ($1, $2, $3, $4::timestamptz)
-             ON CONFLICT (post_id, user_id, kind) DO NOTHING`,
+             ON CONFLICT (post_id, user_id, kind) DO NOTHING
+             RETURNING post_id`,
             [postId, visitorId, kind, nowIso],
           )
+          if (ins.rows.length > 0) {
+            await emitReactionNotification(
+              client,
+              visible.author_id,
+              visitorId,
+              postId,
+              kind === 'liked' ? 'like' : 'favorite',
+              nowIso,
+            )
+          }
         } else {
           await client.query(
             `DELETE FROM post_marks WHERE post_id = $1 AND user_id = $2 AND kind = $3`,

@@ -144,3 +144,27 @@
    - **Q3：`POST/DELETE` 评论并发发生 `40P01` 死锁怎么排查并根治？**
      - 框架：A 事务持 `posts(P)` 等 `post_comments(C)`，B 事务持 `C` 等 `P`；要么在所有事务中对同类资源全局排序（`posts -> post_comments`），遇到只传子表 id 的入口先做一次无锁 `SELECT post_id` 探测再统一按父→子顺序加 `FOR UPDATE` 锁并复核存在性，从源头保证锁等待图无环。
 
+
+### V1.2-4 · 社交图谱、互动通知、私信梯度、PG 2-gram GIN 搜索与 `P5`–`P6`（2026-11-27）
+
+1. **必读源码路径（精确到核心片段）**：
+   - [server/migrations/0004_social.sql](file:///Users/zy/Personal/引力切片GravitySlice/server/migrations/0004_social.sql#L1-L95) & [L210-L275](file:///Users/zy/Personal/引力切片GravitySlice/server/migrations/0004_social.sql#L210-L275)：`gs_normalize_search_text` / `gs_extract_bigrams` 纯 SQL `IMMUTABLE` 函数与 `users` / `posts` `STORED` 生成列 + 部分 GIN 索引、`direct_messages.seq`（`bigserial`）及 `user_meetups` / `user_achievements` 零坐标表。
+   - [server/src/services/search.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/search.service.ts#L56-L71) & [L270-L380](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/search.service.ts#L270-L380)：查询端 `extractQueryBigrams`（≥2 字词仅提 2-gram、单字词提 1-gram）+ `@>` GIN 粗筛 + `strpos` 全词 AND 复核 + 绑定查询摘要 `qDigest` 的 HMAC-SHA256 游标与仅首页 Redis 频控。
+   - [server/src/services/notification.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/notification.service.ts#L106-L184) & [L217-L235](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/notification.service.ts#L217-L235)：列表、未读计数与 `upTo` 标已读共口径使用的 `visibleNotificationsSql(alias, viewerParam)`（含 `conversion` 防推断零 `notification_actors` 与单/双端拉黑实时过滤）。
+   - [server/src/services/comment.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/comment.service.ts#L263-L320) & [server/src/services/account.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/account.service.ts#L585-L676)：`posts FOR UPDATE -> post_comments FOR UPDATE` 原子重算评论赞与 `author_liked`、`@` 互关/搭子事务核验，以及游客合并 `mergeGuestTx` 对关注/隐私/通知/足迹/成就与互关私信请求自动升档的事务迁移。
+2. **核心原理与设计取舍**：
+   - **PG 16 原生 `2-gram + 1-gram` `text[]` 生成列 + GIN vs `pg_trgm` / `pg_bigm` / 外置 ES**：实测本机 `imresamu/postgis:16-3.5`（Debian 12）内置 `pg_trgm 1.6` 且无 `pg_bigm` 扩展包；`pg_trgm` 基于 3-gram 对 1–2 字中文词直接失效。在不重编自定义 PG 镜像或引入额外 ES/Meilisearch 内存占用的前提下，用 `IMMUTABLE STRICT PARALLEL SAFE` 函数生成 `2-gram + 1-gram` `text[]` 列并建部分 GIN 索引（仅索引活跃用户 / 未隐藏帖子），查询端按词长分流（`≥2` 字只抽 2-gram 防高频单字倒排链膨胀，单字抽 1-gram）再以 `strpos` 精确复核，语义与内存版 `searchText.ts` 100% 等价且与主库强事务一致。
+   - **同毫秒私信确定性游标与防绕过设计**：可测可控时钟或高频连发会在同一毫秒产生多条消息，若删除（`deleted_before`）与已读（`read_at`）只比较时间戳会产生漏删或误算未读；通过为每条私信分配递增 `direct_messages.seq` 并持久化 `deleted_seq_a/b`、`read_seq_a/b` 实现全序无歧义切割；同时把 `ignored_by_recipient_at` 与 `request_initiator_id` 保存在双方共享的 `direct_conversations` 行上，使单方软删会话无法洗白陌生人 `request` 配额，仅当对方回复或建立互关/搭子时升档清零。
+   - **互动通知 `notification_dedupe` + `conversion` 零触发者防推断**：独立 `notification_dedupe` 表记录终身一次触发键（如曾关注/点赞/收藏），防用户取消再点绕过或因裁剪历史导致重复通知；`conversion` 与 `achievement` 不写 `notification_actors`，拉黑清理亦不触及历史转换计数，杜绝通过「拉黑列表/actor 消失」反推谁把帖子转成了带坐标的信号。
+3. **动手验证命令（可在当前 Docker 容器直接执行）**：
+   - 验证 `0004_social.sql` 中文规整与 2-gram 提取函数及 GIN 索引定义：
+     `docker compose exec -T postgres psql -U gravityslice -d gravityslice -c "SELECT gs_normalize_search_text('  Hello　咖啡 #Tag '), gs_extract_bigrams('周末喝手冲咖啡'); SELECT indexname, indexdef FROM pg_indexes WHERE tablename IN ('posts','users','notifications','direct_conversations','follows') AND indexname LIKE 'idx_%' ORDER BY indexname;"`
+   - 在回滚事务内强制验证 `users` / `posts` GIN 索引可执行计划：
+     `docker compose exec -T postgres psql -U gravityslice -d gravityslice -c "BEGIN; SET LOCAL enable_seqscan = off; EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM users WHERE status IN ('guest','active') AND name_search_bigrams @> gs_extract_bigrams('咖') AND strpos(name_search_norm, '咖') > 0; ROLLBACK;"`
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：PostgreSQL 自带 `pg_trgm` 为什么做不了中文 1–2 字模糊搜索？不用外置 Elasticsearch 怎么在 PG 内零扩展实现高召回检索？**
+     - 框架：`pg_trgm` 对字符串首尾补空格后切 3-gram，中文词普遍 1–2 字，既无法形成有效 3 字符切片，又会因为默认剥离非 ASCII 字母或低相似度阈值失效；而部署 ES/Meilisearch 在 2C2G 小内存节点开销过高且存在异步双写延迟。在 PG 16 中可用 `IMMUTABLE` 纯 SQL 函数将规整文本切成 `2-gram + 1-gram text[] STORED` 生成列并建部分 GIN 索引：索引端同时存入 1-gram/2-gram，但查询端仅对单字词传 1-gram、对 ≥2 字词只传 2-gram 做 `@>` GIN 倒排粗筛（防止高频单字拉出过长倒排链），再用 `strpos` 做精确有序子串复核，兼顾毫秒级延迟与 ACID 实时一致。
+   - **Q2：键集分页为什么除了 `(created_at, id)` 之外还要给 cursor 做 HMAC 签名并绑定查询摘要？**
+     - 框架：普通无签名游标（哪怕是 Base64）可以被客户端篡改，带来两类安全/正确性漏洞：① 把 `rank`/`created_at` 改大或跨过滤条件复用；② 在「仅首页扣 1 次搜索 Redis 频控、翻页免扣次」的设计下，客户端直接伪造任意合法 UUID/时间作 `cursor` 参数就能跳过首页频控无限扫库。用服务端私钥做 `HMAC-SHA256` 并把查询键摘要 `qDigest`（关键词、切片、标签、排序）编入载荷，篡改或跨查询直接 400 拒绝。
+   - **Q3：私信「发件人删除对话再重发」如何防止绕过陌生人 1 条消息请求上限？同一毫秒内连续发消息如何避免时间戳平局？**
+     - 框架：核心在于把状态挂在双方共享的会话行而不是私密快照，删除采用「按人头记录 `deleted_seq_a/b`」的软删而非物理删行，保留 `request_initiator_id` 与 `ignored_by_recipient_at` 状态位，发件人删后重发仍命中原会话配额或忽略拦截；同时给每条消息配单调递增 `bigserial seq`，`deleted_seq` 与 `read_seq` 基于严格整数全序比较，彻底规避同毫秒发信导致的已读计数偏差或删除不彻底。

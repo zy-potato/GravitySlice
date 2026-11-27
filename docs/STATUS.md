@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.2-4`（社交、通知、私信与搜索后端）**——`V1.2-3` 与补充收口 **`V1.2-3b`**（`S2` 撤回举手 / 1v1 退房、`S3` 续时、`api` 模式 RustFS 自定义头像、`M-3` 注销/合号 S3 清理、广场 `?variant=thumb` 缩略图 / 刷新钮 / `L-6` / 双原因 `P2` 负反馈、群聊分成员 `wishBuddy` / `L-5`、高德真实联调与 `dev:api`）已于 2026-11-27 完成全部门禁、真实容器 `test:api` 32/32、`VITE_DATA_MODE=api` 首包 **148.21KB gzip** < 150KB 及 `code-reviewer` 审查 `APPROVE` 收口；5 个 Docker 服务均处于健康就绪状态。下一步进入 `V1.2-4`（关注图谱、互动通知聚合、私信与消息请求、隐私中心 `hideFollowLists`/`hideFromNicknameSearch`/黑名单管理、`pg_bigm` 中文搜索、`P5` 评论点赞/@、`P6` 广场 `#话题标签`；开工前评估 `pg_bigm` 扩展镜像并在首包 `< 150KB` 预算下按域动态拆包）。
+> **下一个开工小里程碑：`V1.2-4b`（广场轻量个性化推荐 阶段 1）**——`V1.2-4`（社交图谱与个人主页、`tab: 'following'`、6 类互动通知聚合 + `conversion`/`achievement` + `upTo` 标已读、文字私信与陌生人 1 条请求梯度防绕过、隐私开关与黑名单管理、PG16 原生 `2-gram + 1-gram` GIN 中文搜索 + HMAC 游标、`P5` 评论点赞/作者赞过/`@互关或搭子`、`P6` 轻量 `#自由话题标签`、`HttpDataApi` 拆包至 `148.17KB` gzip 及 `code-v1.2-3b` L-1~L-4 收口）已于 2026-11-27 完成全部门禁、真实容器 `test:api` 38/38、定向 E2E 85 过/5 跳 + 冒烟 58/58 及 `code-reviewer` 审查 `APPROVE` 收口；5 个 Docker 服务均处于健康就绪状态。下一步进入 `V1.2-4b`（`R1` 隐私合规轻量画像、`R2` 四路召回与重排打散、`R3` 推荐区分度与零坐标验证，顺手收口 `code-v1.2-4` M-1~M-3）。
 
 ---
 
@@ -43,7 +43,7 @@
 | **V1.2-1 后端基座与账号会话** | `docker-compose.yml`（PostgreSQL 16 + PostGIS、Redis、RustFS、Mailpit、`api`）、`pnpm-workspace.yaml`、`server/` 骨架、纯 SQL 迁移、健康检查；账号与会话（HMAC-SHA256 + pepper 盲索引、AES-256-GCM 投递密文、`@node-rs/argon2`、Redis Lua 原子 OTP/滑窗双层锁、HttpOnly Cookie + CSRF + Bearer 预留）、`adminReservedSliceId` 仅管理员脚本/Token 可用、DB `slice_id` 不可改触发器；`HttpApi` 跑通 14 条真实容器契约、`VITE_DATA_MODE=api` 全口径首包 148.8KB gzip < 150KB | Docker | code | **已完成**（2026-11-27） |
 | **V1.2-2 信号、回应与接头房间** | `ST_DWithin` + GiST、200m / 100m 双端吸附、ACID 事务替代补偿逻辑、部分唯一索引（一人一切片一信号）、Redis ZSet+Lua 滑窗防三角定位；`S1` 多人局（`need > 1`）共享临时接头房（2h 只读不沉淀）、`S2` 撤回举手与退出接头事务释放名额、`S3` 发起人续时（限 1 次）；`HttpApi` 按域拆至 `src/data/http/`；顺手收口 `code-v1.2-1` M-2/M-3/L-1/L-2 | Docker | code | **已完成**（2026-11-27） |
 | **V1.2-3 广场内容、图片存储与高德地点搜索** | 帖子、评论回复、同感收藏、举报、转信号；图片预签名直传 RustFS + 服务端 Sharp 重解码去 EXIF/GPS 复检 + 480w 缩略图；`P1` 广场真游标分页与下拉换新、`P2` 负反馈（`post_feedback`）与「个性化内容推荐」开关、`P3` 线下局返图回流广场（零坐标/不未经同意暴露同行者）、`P4` 帖子卡片「附近正在约」模糊联动；**高德地点搜索服务端代理**（`GET /api/places/search` 接高德 Web 服务：关键字搜索 + 地理编码兜底、`AMAP_KEY` 仅存服务端环境变量、GCJ-02→WGS-84 + 100m 吸附、仅传搜索词与可选城市不传访客 ID/坐标/IP、未配置 Key 回退内置 68 地点；`api` 模式放开 `searchMore` 供信号选点与发帖地点共用，发帖仍只存地点名与城市、零坐标）；**`S1` 多人信号群聊界面与发送者完善**；收口 `code-v1.1-7` M-2/M-3 与 L-1~L-6、`code-v1.2-2` L-4（首包 147.48KB gzip） | Docker | code | **已完成**（2026-11-27） |
-| **V1.2-4 社交、通知、私信与搜索后端** | 关注图谱、互动通知（含聚合）、私信与消息请求、隐私中心开关、黑名单；搜索后端（中文分词方案在开工时评估：`pg_bigm` / `zhparser` / Meilisearch）；`P5` 评论点赞 / 作者赞过 / `@互关或搭子`、`P6` 广场轻量 `#自由话题标签`（≤5 个/帖，过敏感词） | Docker | code | 未开始 |
+| **V1.2-4 社交、通知、私信与搜索后端** | 关注图谱与 `/u/:sliceId`、互动通知（6 类聚合 + `conversion`/`achievement` + `upTo` 标已读）、私信与陌生人 1 条请求梯度（`seq` 同毫秒全序 + 防绕过）、隐私中心与黑名单清理、`mergeGuestTx` 完整迁移；评估 `postgis:16-3.5` 无 `pg_bigm` 后以 PG16 原生 `2-gram + 1-gram` 生成列 + GIN 落地中文检索与 HMAC 游标、`P5` 评论赞 / 作者赞过 / `@互关或搭子`、`P6` 轻量 `#标签`；`HttpApi` 拆域保持 `148.17KB` gzip `< 150KB`；收口 `code-v1.1-*` 社交通知遗留、`code-v1.2-3` L-3/L-4 与 `code-v1.2-3b` L-1~L-4 | Docker | code | **已完成**（2026-11-27） |
 | **V1.2-4b 广场轻量个性化推荐（阶段 1）** | `R1` 隐私合规轻量用户画像（PG + Redis，基于切片 / `#标签` / 互动 / 模糊常驻城市 / 关系，严禁精确 GPS 与性别年龄）；`R2` 四路召回（同城热门 / 偏好切片 / 二度关系 / 新帖探索）+ Redis 曝光去重 + 个性打分 + 重排打散（同作者不连出、同切片最多连 2 条、15%–20% 新帖探索），关闭开关回退全局衰减热度；`R3` 推荐区分度与零坐标自动化验证 | Docker | code | 未开始 |
 | **V1.2-5 实时通道** | **C++20 实时长连接网关**（WebSocket / SSE）：接头房间、互动通知、私信毫秒级推送；断线重连 + 轮询兜底；Redis Pub/Sub 扇出（不直连业务库） | Docker | code | 未开始 |
 | **V1.2-6 视频与聊天媒体** | ≤60 秒短视频上传 + **C++20 异步视频 Worker**（单并发限流转码 720p H.264/AAC + 抽帧 + 强制重封装剥离全部 GPS/容器元数据）；私信、接头房间、搭子聊天可发图片与视频（同样去元数据、频控、可举报） | Docker | code + design | 未开始 |
@@ -66,6 +66,13 @@
 | **V2.0-3 微信小程序与冷启动工具** | 微信一键登录 + `S5` 订阅消息（举手 / 同意 / 接头 / 评论）、公众号与微信群分享回流、校园/园区密度运营 | 未开始 |
 | **V2.0-4 规模化推荐升级（阶段 2，万级 DAU 触发）** | `R5` `pgvector` 语义向量召回 + ItemCF/Swing 协同过滤；`R6` 轻量精排模型（LightGBM）与 A/B 灰度实验（北极星：次周留存 + 转信号/促成线下局转化率，而非纯停留时长） | 未开始 |
 
+
+#### V1.2-4 任务表（2026-11-27 开工；契约 [docs/data/v1.2-4-social.md](data/v1.2-4-social.md)；按 `COLLABORATION.md §5.1` 由主会话连贯开发+测试，单开 `code-reviewer` 对抗审；高风险——社交图谱/通知防推断/私信梯度防绕过/中文 GIN 检索/并发锁序与 `mergeGuestTx`）
+
+| 编号 | 负责人 | 可写目录 | 产出 | 验收命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T1 | 主会话（Active Lead） | `docs/data/v1.2-4-social.md`、`docs/DATA.md`、`docs/DECISIONS.md`、`server/**`、`src/data/**`、`src/lib/tags.ts`、`src/demo/partner.ts`、`src/app/**`、`src/components/SignalCard.tsx`、`tests/**`、`reports/**` | 评估 `pg_bigm` 不可用后选型 PG16 原生 `2-gram + 1-gram` GIN；`0004_social.sql`（13 张表/索引/生成列）；`social`/`notification`/`dm`/`search` 服务与 28 路由、`plaza`/`comment`/`signal`/`meet`/`safety`/`account` 联动；`P5`（评论赞/作者赞过/`@互关搭子`）与 `P6`（`#标签` 提取+过滤）；动态拆出 `src/data/http/{social,dm}.ts`（首包 **148.17KB** gzip `<150KB`）；收口 `code-v1.2-3b` L-1~L-4、`code-v1.2-3` L-3/L-4 及相关 V1.1 遗留；[reports/test-v1.2-4.md](../reports/test-v1.2-4.md) | `typecheck && lint && test && test:api` + 定向/冒烟 E2E + GIN `EXPLAIN` | **已完成**（单测 69 组 2284 过/28 跳、API 5 组 38/38 过、定向 E2E 85 过/5 跳、冒烟 58/58 过、首包 148.17KB） |
+| R1 | code-reviewer | `reviews/code-v1.2-4.md` | 独立对抗审查（0004 SQL/GIN 锁序、隐私防探测/反推断、DM 防绕过、`mergeGuestTx`、`P5`–`P6`、`code-v1.2-3b` L-1~L-4、首包分块与红线） | — | **初审通过（APPROVE）**（0 高 3 中 4 低；`M-1~M-3` / `L-1~L-4` 记入遗留小项） |
 
 #### V1.2-3 任务表（2026-11-27 开工；契约 [docs/data/v1.2-3-plaza.md](data/v1.2-3-plaza.md)；按 `COLLABORATION.md §5.1` 由主会话连贯开发+测试，单开 `code-reviewer` 对抗审；高风险——RustFS/Sharp EXIF 防线、HMAC 键集分页与高德密钥隔离 + `S1` 群聊补全）
 
@@ -185,26 +192,26 @@
 
 | 来源 | 内容 | 建议放进 |
 | --- | --- | --- |
-| `reviews/code-v1.1-1.md` P2-2 | `followUser` 对「不存在」与「拉黑」返回不同错误码，统一为同一防探测口径 | `V1.2-4` |
+| `reviews/code-v1.1-1.md` P2-2 | `followUser` 对「不存在」与「拉黑」统一收口 `403 暂时无法关注该用户` 防枚举 | **已收口（V1.2-4）** |
 | `reviews/code-v1.1-1.md` P2-4 | `site.ts` 的 `getUserProfile` 对 `'me'` 与非法 `viewerId` 口径与 `local` 略异 | 站点模式退役时一并删除 |
-| `reviews/code-v1.1-2.md` L-1/L-3/L-4/L-8 | 「终生一次」改独立去重表；转换人 id 不得经 API 下发；标已读按「截至」时间戳；分页游标对聚合前移的稳定性 | `V1.2-4` 契约 |
+| `reviews/code-v1.1-2.md` L-1/L-3/L-4/L-8 | `notification_dedupe` 独立去重表；`conversion` 零 `actors`；`markNotificationsRead` 支持 `upTo`；键集分页游标 | **已收口（V1.2-4 独立后端）** |
 | V1.1-2 负责人 | 演示互动不持久化：刷新后演示评论/回复通知消失、演示关注通知按钮显示「关注」（DATA §34.5 已注明） | 接受，不修 |
-| `reviews/code-v1.1-3.md` L-4（余项） | 导入后同毫秒 `seq` 归零与启动期过期注销 `persistDirectMessages()` 时序（`isRequest` 强校验与 `promoteTrustedDmBetween` 已在 `V1.1-4` 修妥） | `V1.2-4` |
-| `reviews/code-v1.1-4.md` L-2 | 同机双账号极端 800ms 窗口下 `importSession` 恢复 `blockedIds` 未调双向 `dropNotificationActor`、`SafetyDrawer.block` 未立即落盘通知 | `V1.2-4`（V1.1-5 拍板推迟） |
-| `reviews/code-v1.1-5.md` M-1 | `searchPosts` 游标无密钥签名，可伪造非首页游标绕过「首页扣次」频控（本机无实际危害） | `V1.2-4`（HMAC 签名游标，必修） |
-| `reviews/code-v1.1-5.md` L-3 | 翻页全表扫描（全文索引 + 键集分页；L-4/L-5 已在 `V1.1-6` 修妥） | `V1.2-4` |
-| `reviews/code-v1.1-6.md` L-1~L-5 | `importFootprint` 不校验 `sourcePostId` 存在与未来 24h（仅本机自改可虚增）；浏览去重表满 500 淘汰 24h 内旧记录致重复计数；拉黑后演示成就待 `prune` 才清；导入时内存已有同 key 演示成就通知会挡掉真实通知（时序罕见）；`editedAt` 未校验不早于 `createdAt` | `V1.2-4`（服务端计数与去重落库时一并收口） |
-| V1.1-6 qa 观察 | 删帖后若 `seed` 复用同一帖子 id，旧碰面记录经 `meetupsByPost` 索引计入新帖（真实 id 为随机 uuid 不触发）；`deletePost` 可顺手清索引 | `V1.2-4` |
+| `reviews/code-v1.1-3.md` L-4（余项） | 后端 `direct_messages.seq`（`bigserial`）与 `deleted_seq`/`read_seq` 全序落地（仅余 `local` 导入极端同毫秒兼容） | **后端已收口（V1.2-4）**；`local` 保留兼容 |
+| `reviews/code-v1.1-4.md` L-2 | 同机双账号极端 800ms 窗口下 `importSession` 恢复 `blockedIds` 未调双向 `dropNotificationActor`、`SafetyDrawer.block` 未立即落盘通知 | `local` 仅端内边界，按需打磨 |
+| `reviews/code-v1.1-5.md` M-1 / L-3 | `searchPosts`/`searchUsers` HMAC-SHA256 绑定查询游标 + PG16 `2-gram + 1-gram` 部分 GIN 索引键集分页 | **已收口（V1.2-4 独立后端）** |
+| `reviews/code-v1.1-6.md` L-1~L-5 | 服务端独立 `user_meetups` / `post_views` / `user_achievements` ACID 去重计数落库与删帖清 `meetupsByPost` | **已收口（V1.2-4）** |
 | `reviews/code-v1.1-7.md` M-2/M-3 与 L-1~L-6 | 换筛选 `loadMore`/返回保留分页（`usePlazaFeed`）、分块与运行时错误文案、头像队列清理、`aria-setsize=-1`、跨 40 门槛锁虚拟态等 | **已收口（V1.2-3）** |
 | `reviews/code-v1.2-1.md` M-1 | `server/src/app.ts` `trustProxy: true` 应改为可配置 `GS_TRUST_PROXY`（默认 `loopback, linklocal, uniquelocal`），防直连伪造 `X-Forwarded-For` 绕过按 IP 喷洒锁 | `V1.2-7` / `V1.3-1` 上线前必修 |
 | `reviews/code-v1.2-1.md` L-3 | 高并发 Argon2id（19MiB/次）增加最大并发度保护防 2C2G 容器 OOM（注：`auth.ts` 冗余 `revokeSession` 分支已于 H-1 修复时合并；M-2/M-3/L-1/L-2 已于 `V1.2-2` 收口） | `V1.2-7` 压测一并收口 |
-| `reviews/code-v1.2-2.md` M-3 | `api` 模式 `gs.registeredHint` 在长久过期/清 Cookie 时会与真正注销完成均返回 `null` 而触发 `DeletedAccountError`，后续可由 `/api/account/me` 或轻端点区分 `expired` 与 `deleted` | `V1.2-4` / `V1.2-7` |
+| `reviews/code-v1.2-2.md` M-3 | `api` 模式 `gs.registeredHint` 在长久过期/清 Cookie 时会与真正注销完成均返回 `null` 而触发 `DeletedAccountError`，后续可由 `/api/account/me` 或轻端点区分 `expired` 与 `deleted` | `V1.2-7` |
 | `reviews/code-v1.2-2.md` L-1 | `respond` 持 `signals FOR UPDATE` 锁期间调 Redis 频控（可前置或拆轻量检查），及 `withdrawResponse` 已结束信号边界文档/内存对齐 | 后续后端打磨 |
 | `reviews/code-v1.2-2.md` L-4 | `VITE_DATA_MODE=api` 首包按域拆包（已拆 `authAccount`/`plaza`/`upload`/`stubs` 与 `localPosts.api.ts`，实测 147.48KB） | **已收口（V1.2-3）** |
 | `reviews/code-v1.2-3.md` M-3 | 彻底注销与游客合并删号（`account.service.ts`）级联删除 `post_images` 行时同步收集并清理 RustFS/S3 桶内对象 | **已收口（V1.2-3b）** |
 | `reviews/code-v1.2-3.md` L-5/L-6 | 群聊回应方成员拉黑停留群内与 `met` 发起人精确判定；广场下拉回推 `delta<=0` 归零 | **已收口（V1.2-3b）** |
-| `reviews/code-v1.2-3.md` L-1~L-4 | WebP RIFF FourCC 严格扫描防像素字节碰撞；`confirmImageUpload` 冷静期一致性与并发覆盖/孤儿清理；`setPostMark` 先锁后查防外键 23503；`loadPostImagesMap` 兼容 `/demo/plaza/` | 后续后端/前端打磨（`V1.2-4` 顺手） |
-| `reviews/code-v1.2-3b.md` L-1~L-4 | `SignalCard` 请求在途（`busy`）禁点「撤回」防竞态；`site.ts` `wishBuddy` 透传 `targetVisitorId`；群聊未发言成员仅提示 409 与 `useBuddyToast` 监听全成员；`POST /rooms/:id/buddy` `targetVisitorId` 严格 `z.string().optional()` 校验 | 后续前端/路由顺手打磨（`V1.2-4` 顺手） |
+| `reviews/code-v1.2-3.md` L-1/L-2 | WebP RIFF FourCC 严格扫描防像素字节碰撞；`confirmImageUpload` 冷静期一致性与并发覆盖/孤儿清理（L-3 `setPostMark` 先锁后查、L-4 `loadPostImagesMap` `/demo/` 已于 V1.2-4 收口） | 后续后端打磨 |
+| `reviews/code-v1.2-3b.md` L-1~L-4 | `SignalCard` `busy` 禁点撤回；`site.ts` `wishBuddy` 透传；群聊未发言 409 与 `useBuddyToast` 全成员监听；`buddyWishSchema` 严格 `z.string().optional()` | **已收口（V1.2-4）** |
+| `reviews/code-v1.2-4.md` M-1~M-3 | `searchUsers` 含空格/ZWJ 昵称 bigram 分段口径对齐；`emitReactionNotification` 并发点赞+标已读有界重试防 `23505`；陌生人私信 24h 去重上限改独立 Redis/表计数防拉黑+解拉黑重置 | **`V1.2-4b` 或 `V1.2-7` 收口** |
+| `reviews/code-v1.2-4.md` L-1~L-4 | `createComment` 前置截断 `mentionIds`；`listDirectConversations`/`getDmUnread` 改单条 SQL `LATERAL` 消 N+1；`loginExistingAccountTx` 入口一并按 `id ASC` 锁 `[guestId, ownerId]`；`gs_normalize_search_text` 补 Unicode Tags `\U000E0000-\U000E007F` | 后续后端/增量迁移顺手打磨 |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

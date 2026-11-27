@@ -29,7 +29,7 @@ export function notificationHref(item: NotificationView): string | null {
   if (item.kind === 'achievement') return item.achievement ? footprintPath(item.achievement) : footprintPath()
   if (item.kind === 'follow') return item.actors[0] ? userProfilePath(item.actors[0]) : null
   if (!item.post) return null
-  if ((item.kind === 'comment' || item.kind === 'reply') && item.comment) {
+  if ((item.kind === 'comment' || item.kind === 'reply' || item.kind === 'mention') && item.comment) {
     return `${postPath(item.post.id)}?comment=${encodeURIComponent(item.comment.id)}`
   }
   return postPath(item.post.id)

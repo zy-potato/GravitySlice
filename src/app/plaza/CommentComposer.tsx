@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, type FormEvent, type KeyboardEvent, type Ref, type RefObject } from 'react'
+import { useId, useLayoutEffect, type FormEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
 import { X } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { COMMENT_TEXT_MAX, normalizeCommentText } from '@/data'
@@ -27,6 +27,10 @@ export interface CommentComposerProps {
   textareaRef: RefObject<HTMLTextAreaElement | null>
   /** 'dock'：<1024 换掉操作条贴底；'rail'：电脑右栏底部常驻 */
   variant: 'dock' | 'rail'
+  /** 可选行内触发钮（如 `@` 提到），与输入框同行避免增高贴底栏 */
+  mentionTrigger?: ReactNode
+  /** 仅已选 `@` 或展开候选面板时渲染的上方托盘 */
+  mentionTray?: ReactNode
   ref?: Ref<HTMLDivElement>
 }
 
@@ -47,6 +51,8 @@ export function CommentComposer({
   onEscape,
   textareaRef,
   variant,
+  mentionTrigger,
+  mentionTray,
   ref,
 }: CommentComposerProps) {
   const inputId = useId()
@@ -114,7 +120,9 @@ export function CommentComposer({
           </button>
         </div>
       ) : null}
+      {mentionTray}
       <form onSubmit={submit} className="flex items-end gap-2">
+        {mentionTrigger}
         <textarea
           ref={textareaRef}
           id={inputId}

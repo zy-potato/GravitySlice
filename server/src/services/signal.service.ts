@@ -38,6 +38,7 @@ import type { ServerConfig } from '../config'
 import { withTransaction } from '../db/pool'
 import type { RedisClient } from '../redis/client'
 import { hmacSha256Hex } from '../security/crypto'
+import { emitConversionNotification } from './notification.shared'
 import {
   areUsersBlocked,
   buildSignalView,
@@ -522,9 +523,13 @@ export function createSignalService(deps: SignalServiceDeps) {
 
           // 若信号由广场帖子转化而来：核验原帖存在且对发起人可见才建立引用并登记 post_conversions，否则降级无引用照发（DATA §27.1）
           let verifiedSourcePostId: string | null = null
+          let verifiedSourcePostAuthorId: string | null = null
           if (sourcePostId) {
             const visiblePost = await canViewerSeePost(client, sourcePostId, visitorId)
-            if (visiblePost) verifiedSourcePostId = visiblePost.id
+            if (visiblePost) {
+              verifiedSourcePostId = visiblePost.id
+              verifiedSourcePostAuthorId = visiblePost.author_id
+            }
           }
 
           const insRes = await client.query<SignalRow>(
@@ -564,6 +569,16 @@ export function createSignalService(deps: SignalServiceDeps) {
             await client.query(`UPDATE posts SET signal_count = signal_count + 1 WHERE id = $1`, [
               verifiedSourcePostId,
             ])
+            if (verifiedSourcePostAuthorId) {
+              await emitConversionNotification(
+                client,
+                verifiedSourcePostAuthorId,
+                visitorId,
+                verifiedSourcePostId,
+                signalId,
+                createdAtIso,
+              )
+            }
           }
           return insRes.rows[0]!
         })

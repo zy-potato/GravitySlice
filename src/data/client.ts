@@ -17,7 +17,7 @@ export function configureData(api: DataApi): void {
   current = api
 }
 
-/** 界面唯一入口：稳定对象，每次调用转发给当前实现（87 个方法） */
+/** 界面唯一入口：稳定对象，每次调用转发给当前实现（89 个方法） */
 export const data: DataApi = {
   ensureVisitor: (...a) => active().ensureVisitor(...a),
   getVisitor: (...a) => active().getVisitor(...a),
@@ -57,6 +57,7 @@ export const data: DataApi = {
   deleteComment: (...a) => active().deleteComment(...a),
   listComments: (...a) => active().listComments(...a),
   listReplies: (...a) => active().listReplies(...a),
+  setCommentLike: (...a) => active().setCommentLike(...a),
   getAccount: (...a) => active().getAccount(...a),
   sendAuthCode: (...a) => active().sendAuthCode(...a),
   authenticateWithCode: (...a) => active().authenticateWithCode(...a),

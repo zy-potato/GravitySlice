@@ -510,6 +510,7 @@ const NOTIFICATION_REF_SHAPE: Readonly<
   favorite: { post: true, comment: false, replyTarget: false, signal: false, aggregated: true },
   comment: { post: true, comment: true, replyTarget: false, signal: false, aggregated: false },
   reply: { post: true, comment: true, replyTarget: true, signal: false, aggregated: false },
+  mention: { post: true, comment: true, replyTarget: false, signal: false, aggregated: false },
   conversion: { post: true, comment: false, replyTarget: false, signal: true, aggregated: false },
   achievement: { post: false, comment: false, replyTarget: false, signal: false, aggregated: false },
 }

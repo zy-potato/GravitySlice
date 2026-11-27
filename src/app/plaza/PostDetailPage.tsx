@@ -8,10 +8,10 @@ import {
 } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ChevronLeft, CloudOff, FileQuestion, MapPin } from 'lucide-react'
+import { AtSign, ChevronLeft, CloudOff, FileQuestion, MapPin, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { clsx as cx } from 'clsx'
-import { DataError, data, type CommentView, type PostView, type SocialRelation } from '@/data'
+import { COMMENT_MENTIONS_MAX, DataError, data, type CommentView, type PostView, type SocialRelation, type VisitorPublic } from '@/data'
 import { useDataMode } from '@/app/dataMode'
 import { storage } from '@/app/storage'
 import { CommentComposer } from '@/app/plaza/CommentComposer'
@@ -420,6 +420,10 @@ function PostBody({
   }
   const [draft, setDraft] = useState('')
   const [replyTo, setReplyTo] = useState<CommentView | null>(null)
+  const [selectedMentions, setSelectedMentions] = useState<VisitorPublic[]>([])
+  const [mentionPickerOpen, setMentionPickerOpen] = useState(false)
+  const [mentionCandidates, setMentionCandidates] = useState<VisitorPublic[] | null>(null)
+  const [mentionLoading, setMentionLoading] = useState(false)
   const [sending, setSending] = useState(false)
   const [inputError, setInputError] = useState<string | null>(null)
   /** <1024：底部是输入区（true）还是操作条 */
@@ -564,9 +568,12 @@ function PostBody({
     setSending(true)
     setInputError(null)
     try {
-      const created = await comments.create(draft, replyTo)
+      const mentionIds = selectedMentions.map((m) => m.id)
+      const created = await comments.create(draft, replyTo, mentionIds.length > 0 ? mentionIds : undefined)
       setDraft('')
       setReplyTo(null)
+      setSelectedMentions([])
+      setMentionPickerOpen(false)
       setFreshId(created.id)
       announce(created.parentId ? '回复已发出' : '评论已发出')
       // 手机：与清空草稿同一批次收起输入区（不能挂在 rAF 的 getElementById 之后，WebKit 高负载下 rAF 可能先于新评论 DOM 提交触发导致输入区不收）
@@ -629,6 +636,11 @@ function PostBody({
       setCommentSafety(comment)
       setCommentSafetyOpen(true)
     },
+    onToggleLike: (comment) => {
+      void comments.toggleLike(comment).catch((error) => {
+        toast.error(reasonOf(error, '操作失败，请稍后重试'), { id: 'comment-like' })
+      })
+    },
   }
   // 每条评论拿到的是同一组稳定的回调（memo 的行在打字时不重渲染），真正的处理读最新的闭包
   const handlerRef = useRef(handlerImpl)
@@ -640,6 +652,7 @@ function PostBody({
       onReply: (comment) => handlerRef.current.onReply(comment),
       onDelete: (comment) => handlerRef.current.onDelete(comment),
       onMore: (comment) => handlerRef.current.onMore(comment),
+      onToggleLike: (comment) => handlerRef.current.onToggleLike?.(comment),
     }),
     [],
   )
@@ -667,6 +680,116 @@ function PostBody({
       }
     : null
 
+  async function toggleMentionPicker() {
+    const nextOpen = !mentionPickerOpen
+    setMentionPickerOpen(nextOpen)
+    if (!nextOpen || mentionCandidates !== null || mentionLoading) return
+    setMentionLoading(true)
+    try {
+      const [mutualPage, buddies] = await Promise.all([
+        data.listFollows(visitorId, visitorId, 'mutual', { limit: 20 }),
+        data.listBuddies(visitorId),
+      ])
+      const map = new Map<string, VisitorPublic>()
+      for (const item of mutualPage.items) {
+        if (item.user.id !== visitorId) map.set(item.user.id, item.user)
+      }
+      for (const buddy of buddies) {
+        if (buddy.peer.id !== visitorId && !map.has(buddy.peer.id)) {
+          map.set(buddy.peer.id, buddy.peer)
+        }
+      }
+      setMentionCandidates([...map.values()])
+    } catch {
+      setMentionCandidates([])
+    } finally {
+      setMentionLoading(false)
+    }
+  }
+
+  function toggleMentionCandidate(candidate: VisitorPublic) {
+    setSelectedMentions((prev) => {
+      if (prev.some((m) => m.id === candidate.id)) {
+        return prev.filter((m) => m.id !== candidate.id)
+      }
+      if (prev.length >= COMMENT_MENTIONS_MAX) {
+        toast.info(`最多只能 @ ${COMMENT_MENTIONS_MAX} 位互关或搭子`, { id: 'comment-mention-limit' })
+        return prev
+      }
+      return [...prev, candidate]
+    })
+  }
+
+  const mentionTrigger = (
+    <button
+      type="button"
+      data-testid="comment-mention-trigger"
+      aria-label="提到互关或搭子"
+      aria-expanded={mentionPickerOpen}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => void toggleMentionPicker()}
+      className={cx(
+        'focus-ring inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card bg-subtle text-text-secondary hover:text-text',
+        (mentionPickerOpen || selectedMentions.length > 0) && 'text-accent',
+        press,
+      )}
+    >
+      <AtSign size={18} strokeWidth={1.6} aria-hidden />
+    </button>
+  )
+
+  const mentionTray =
+    selectedMentions.length > 0 || mentionPickerOpen ? (
+      <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+        {selectedMentions.map((u) => (
+          <button
+            key={u.id}
+            type="button"
+            data-testid="comment-mention-chip"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => toggleMentionCandidate(u)}
+            aria-label={`移除 @${u.name}`}
+            className="focus-ring inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-accent/10 px-2.5 font-medium text-accent hover:bg-accent/15"
+          >
+            <span>@{u.name}</span>
+            <X size={12} strokeWidth={1.75} aria-hidden />
+          </button>
+        ))}
+        {mentionPickerOpen ? (
+          <div
+            data-testid="comment-mention-picker"
+            className="flex w-full flex-wrap gap-1.5 rounded-card border border-line bg-bg p-2"
+          >
+            {mentionLoading ? (
+              <span className="text-text-secondary">加载互关与搭子中…</span>
+            ) : mentionCandidates && mentionCandidates.length > 0 ? (
+              mentionCandidates.map((u) => {
+                const selected = selectedMentions.some((m) => m.id === u.id)
+                return (
+                  <button
+                    key={u.id}
+                    type="button"
+                    data-testid="comment-mention-option"
+                    aria-pressed={selected}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => toggleMentionCandidate(u)}
+                    className={cx(
+                      'focus-ring inline-flex h-7 cursor-pointer items-center rounded-full px-2.5 transition-colors',
+                      selected ? 'bg-accent text-on-accent' : 'bg-subtle text-text hover:bg-subtle-hover',
+                    )}
+                  >
+                    @{u.name}
+                  </button>
+                )
+              })
+            ) : (
+              <span className="text-text-secondary">暂无可 @ 的互关或搭子</span>
+            )}
+          </div>
+        ) : null}
+      </div>
+    ) : null
+
   const composer = (
     <CommentComposer
       variant={inRail ? 'rail' : 'dock'}
@@ -688,6 +811,8 @@ function PostBody({
         else closeDock()
       }}
       textareaRef={textareaRef}
+      mentionTrigger={mentionTrigger}
+      mentionTray={mentionTray}
     />
   )
 
@@ -838,6 +963,20 @@ function PostBody({
           <p data-testid="post-text" className={cx('text-base break-words whitespace-pre-wrap', post.title && 'mt-2')}>
             {post.text}
           </p>
+        ) : null}
+        {post.tags && post.tags.length > 0 ? (
+          <div className="mt-2.5 flex flex-wrap gap-1.5" data-testid="post-tags">
+            {post.tags.map((tag) => (
+              <Link
+                key={tag}
+                to={`/search?q=${encodeURIComponent(tag)}&tab=posts`}
+                data-testid="post-tag"
+                className="focus-ring inline-flex h-6 items-center rounded-full bg-subtle px-2.5 text-xs text-text-secondary hover:text-text"
+              >
+                #{tag}
+              </Link>
+            ))}
+          </div>
         ) : null}
 
         <p className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary" data-testid="post-meta">

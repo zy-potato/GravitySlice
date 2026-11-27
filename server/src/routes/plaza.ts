@@ -51,6 +51,7 @@ const commentSchema = z.object({
   visitorId: z.string().optional(),
   text: z.unknown(),
   replyToId: z.unknown().optional(),
+  mentionIds: z.unknown().optional(),
 })
 
 const actorOnlySchema = z.object({
@@ -90,6 +91,7 @@ export function registerPlazaRoutes(
       tab?: string
       cityId?: string
       slice?: string
+      tag?: string
       sort?: string
       cursor?: string
       limit?: string
@@ -100,6 +102,7 @@ export function registerPlazaRoutes(
       tab: (query.tab as PlazaFeedTab | undefined) ?? undefined,
       cityId: query.cityId ?? undefined,
       slice: (query.slice as SliceKey | undefined) ?? undefined,
+      tag: query.tag ?? undefined,
       sort: (query.sort as 'latest' | 'hot' | undefined) ?? undefined,
       cursor: query.cursor ?? undefined,
       limit: parsedLimit,
@@ -180,8 +183,17 @@ export function registerPlazaRoutes(
       postId: id,
       text: body.text as string,
       replyToId: typeof body.replyToId === 'string' ? body.replyToId : undefined,
+      mentionIds: body.mentionIds as string[] | undefined,
     })
     return reply.status(201).send(comment)
+  })
+
+  app.put('/api/comments/:id/like', async (req, reply) => {
+    const { id } = req.params as { id: string }
+    const body = parseBody(markSchema, req.body ?? {})
+    const session = await requireWriteSession(req, reply, authDeps, body.visitorId)
+    const comment = await commentService.setCommentLike(session.userId, id, body.on as boolean)
+    return reply.status(200).send(comment)
   })
 
   app.get('/api/posts/:id/comments', async (req, reply) => {

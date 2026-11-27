@@ -30,6 +30,7 @@ export type PlazaDomainMethods = Pick<
   | 'deleteComment'
   | 'listComments'
   | 'listReplies'
+  | 'setCommentLike'
   | 'editPost'
   | 'recordPostView'
   | 'submitPostFeedback'
@@ -55,6 +56,7 @@ export function createPlazaHttpMethods(req: HttpRequester): PlazaDomainMethods {
       appendQuery(qs, 'tab', query.tab)
       appendQuery(qs, 'cityId', query.cityId)
       appendQuery(qs, 'slice', query.slice)
+      appendQuery(qs, 'tag', query.tag)
       appendQuery(qs, 'sort', query.sort)
       appendQuery(qs, 'cursor', query.cursor)
       appendQuery(qs, 'limit', query.limit)
@@ -86,6 +88,7 @@ export function createPlazaHttpMethods(req: HttpRequester): PlazaDomainMethods {
           visitorId,
           text: input.text,
           ...(input.replyToId !== undefined ? { replyToId: input.replyToId } : {}),
+          ...(input.mentionIds !== undefined ? { mentionIds: input.mentionIds } : {}),
         },
       }),
 
@@ -107,6 +110,9 @@ export function createPlazaHttpMethods(req: HttpRequester): PlazaDomainMethods {
       appendQuery(qs, 'limit', options.limit)
       return call<ReplyPage>('GET', `/comments/${seg(commentId)}/replies?${qs.toString()}`)
     },
+
+    setCommentLike: (visitorId, commentId, on) =>
+      call<CommentView>('PUT', `/comments/${seg(commentId)}/like`, { body: { visitorId, on } }),
 
     editPost: (viewerId, postId, patch: EditPostInput) =>
       call<PostView>('PATCH', `/posts/${seg(postId)}`, { body: { ...patch, visitorId: viewerId } }),

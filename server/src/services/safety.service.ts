@@ -13,6 +13,7 @@ import { DataError } from '@/data/errors'
 
 import { withTransaction } from '../db/pool'
 import type { RedisClient } from '../redis/client'
+import { cleanupNotificationsOnBlock, evaluateBuddyAchievement } from './notification.shared'
 import {
   areUsersBlocked,
   consumeRateBucket,
@@ -27,6 +28,7 @@ import {
   type MeetRoomRow,
   type SignalRow,
 } from './signal.shared'
+import { promoteTrustedDmBetween } from './social.shared'
 import {
   canViewerSeePost,
   COMMENT_AUTO_HIDE_REPORTS,
@@ -86,9 +88,6 @@ export function createSafetyService(deps: SafetyServiceDeps) {
       }
       if ([...input.reason].length > REPORT_REASON_MAX) {
         throw new DataError(`举报理由不能超过 ${REPORT_REASON_MAX} 字`, 'invalid_input')
-      }
-      if (input.targetType === 'dm_message') {
-        throw new DataError('该功能将在后续独立后端阶段接入', 'not_implemented')
       }
       if (!isUuid(input.targetId)) {
         throw new DataError('举报目标不存在', 'not_found')
@@ -158,6 +157,53 @@ export function createSafetyService(deps: SafetyServiceDeps) {
           )
           if (cVisRes.rows.length === 0) throw new DataError('举报目标不存在', 'not_found')
           commentPostId = comment.post_id
+        } else if (input.targetType === 'dm_message') {
+          const dmProbe = await client.query<{ conversation_id: string }>(
+            `SELECT conversation_id FROM direct_messages WHERE id = $1`,
+            [input.targetId],
+          )
+          const convId = dmProbe.rows[0]?.conversation_id
+          if (!convId) throw new DataError('举报目标不存在', 'not_found')
+          const convRes = await client.query<{
+            id: string
+            a_id: string
+            b_id: string
+            deleted_before_a: Date | string | null
+            deleted_seq_a: string
+            deleted_before_b: Date | string | null
+            deleted_seq_b: string
+          }>(
+            `SELECT id, a_id, b_id, deleted_before_a, deleted_seq_a, deleted_before_b, deleted_seq_b
+             FROM direct_conversations WHERE id = $1 FOR UPDATE`,
+            [convId],
+          )
+          const conv = convRes.rows[0]
+          if (!conv || (conv.a_id !== visitorId && conv.b_id !== visitorId)) {
+            throw new DataError('举报目标不存在', 'not_found')
+          }
+          const peerId = conv.a_id === visitorId ? conv.b_id : conv.a_id
+          if (await areUsersBlocked(client, visitorId, peerId)) {
+            throw new DataError('举报目标不存在', 'not_found')
+          }
+          const dmRes = await client.query<{ sender_id: string; created_at: Date | string; seq: string }>(
+            `SELECT sender_id, created_at, seq FROM direct_messages WHERE id = $1`,
+            [input.targetId],
+          )
+          const dm = dmRes.rows[0]
+          if (!dm) throw new DataError('举报目标不存在', 'not_found')
+          if (dm.sender_id === visitorId) {
+            throw new DataError('不能举报自己', 'forbidden')
+          }
+          const delTs = conv.a_id === visitorId ? conv.deleted_before_a : conv.deleted_before_b
+          const delSeq = Number(conv.a_id === visitorId ? conv.deleted_seq_a : conv.deleted_seq_b)
+          if (delTs) {
+            const dmIso = toIsoRequired(dm.created_at)
+            const delIso = toIsoRequired(delTs)
+            const dmSeq = Number(dm.seq)
+            if (dmIso < delIso || (dmIso === delIso && dmSeq <= delSeq)) {
+              throw new DataError('举报目标不存在', 'not_found')
+            }
+          }
         } else {
           const uRes = await client.query<{ id: string }>(`SELECT id FROM users WHERE id = $1`, [input.targetId])
           if (!uRes.rows[0]) {
@@ -376,13 +422,31 @@ export function createSafetyService(deps: SafetyServiceDeps) {
           )
         }
 
-        // 最后先删双方意愿，再删搭子行（DATA §18.9 删除顺序，已受 users FOR UPDATE 串行保护）
+        // 最后先删双方意愿、搭子、关注、碰面记录、私信会话（含举报）与互动通知（DATA §18.9 / §33.1 / §34.3 / §35.3）
         await client.query(
           `DELETE FROM buddy_wishes
            WHERE (wisher_id = $1 AND target_id = $2) OR (wisher_id = $2 AND target_id = $1)`,
           [visitorId, targetVisitorId],
         )
         await client.query(`DELETE FROM buddies WHERE a_id = $1 AND b_id = $2`, [aId, bId])
+        await client.query(
+          `DELETE FROM follows
+           WHERE (follower_id = $1 AND followee_id = $2) OR (follower_id = $2 AND followee_id = $1)`,
+          [visitorId, targetVisitorId],
+        )
+        await client.query(`DELETE FROM user_meetups WHERE a_id = $1 AND b_id = $2`, [aId, bId])
+        await client.query(
+          `DELETE FROM reports
+           WHERE target_type = 'dm_message'
+             AND target_id IN (
+               SELECT m.id FROM direct_messages m
+               JOIN direct_conversations dc ON dc.id = m.conversation_id
+               WHERE dc.a_id = $1 AND dc.b_id = $2
+             )`,
+          [aId, bId],
+        )
+        await client.query(`DELETE FROM direct_conversations WHERE a_id = $1 AND b_id = $2`, [aId, bId])
+        await cleanupNotificationsOnBlock(client, visitorId, targetVisitorId)
 
         return {
           block: {
@@ -522,6 +586,8 @@ export function createSafetyService(deps: SafetyServiceDeps) {
            ON CONFLICT (a_id, b_id) DO NOTHING`,
           [aId, bId, room.id, nowIso],
         )
+        await promoteTrustedDmBetween(client, visitorId, peerId)
+        await evaluateBuddyAchievement(client, visitorId, peerId, nowIso)
         return { wished: true, isBuddy: true }
       })
     },

@@ -784,26 +784,52 @@ function sameRoom(a: MeetRoomView, b: MeetRoomView): boolean {
  */
 function useBuddyToast(room: MeetRoomView | null, visitorId: string) {
   const was = useRef<boolean | null>(null)
+  const wasMembers = useRef<Record<string, boolean>>({})
   const isBuddy = room?.isBuddy ?? null
   const peerName = room?.peer.name
   const seed = room?.peer.avatarSeed
   const avatarUrl = room?.peer.avatarUrl
   const id = room?.id
+  const members = room?.members
+  const memberBuddyStates = room?.memberBuddyStates
   useEffect(() => {
     if (isBuddy === null) return
     const before = was.current
     was.current = isBuddy
-    if (before !== false || !isBuddy || seed === undefined) return
-    // 对方（含演示伙伴）回点后成为搭子：顺手持久化本机会话，刷新后「我的」页搭子列表不丢（DATA §31）
-    void persistLocalSession(visitorId)
-    // 手机布局（<768，同 AppToaster）不弹：顶部会盖住返回键与头部刚出现的「搭子」徽章，底部会盖住「下次还约」那一行；
-    // 那一行的时刻高亮、徽章与 aria-live 已经说清了。电脑上轻提示在顶部居中，照旧
-    if (!window.matchMedia('(min-width: 768px)').matches) return
-    toast(`你和${peerName}成了搭子`, {
-      id: `buddy-${id}`,
-      icon: <VisitorAvatar seed={seed} avatarUrl={avatarUrl} size={20} />,
-    })
-  }, [isBuddy, peerName, seed, avatarUrl, id, visitorId])
+    const prevMembers = wasMembers.current
+    const nextMembers: Record<string, boolean> = {}
+    if (memberBuddyStates) {
+      for (const [mid, st] of Object.entries(memberBuddyStates)) {
+        nextMembers[mid] = st.isBuddy
+      }
+    }
+    wasMembers.current = nextMembers
+
+    if (before === false && isBuddy && seed !== undefined) {
+      void persistLocalSession(visitorId)
+      if (window.matchMedia('(min-width: 768px)').matches) {
+        toast(`你和${peerName}成了搭子`, {
+          id: `buddy-${id}`,
+          icon: <VisitorAvatar seed={seed} avatarUrl={avatarUrl} size={20} />,
+        })
+      }
+      return
+    }
+    if (memberBuddyStates && members) {
+      for (const member of members) {
+        if (prevMembers[member.id] === false && memberBuddyStates[member.id]?.isBuddy) {
+          void persistLocalSession(visitorId)
+          if (window.matchMedia('(min-width: 768px)').matches) {
+            toast(`你和${member.name}成了搭子`, {
+              id: `buddy-${id}-${member.id}`,
+              icon: <VisitorAvatar seed={member.avatarSeed} avatarUrl={member.avatarUrl} size={20} />,
+            })
+          }
+          break
+        }
+      }
+    }
+  }, [isBuddy, peerName, seed, avatarUrl, id, visitorId, members, memberBuddyStates])
 }
 
 function sameMessages(a: readonly MeetMessage[], b: readonly MeetMessage[]): boolean {
@@ -915,7 +941,7 @@ function GroupRoomSheet({
                           <button
                             type="button"
                             data-testid="group-member-wish"
-                            disabled={wishingThis}
+                            disabled={wishingTargetId !== null}
                             onClick={() => onWishMember(member.id)}
                             className="focus-ring inline-flex min-h-8 shrink-0 cursor-pointer items-center rounded-full bg-text px-3 text-xs font-medium text-bg transition-opacity duration-press hover:opacity-90 disabled:pointer-events-none disabled:opacity-50"
                           >

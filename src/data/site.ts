@@ -721,7 +721,10 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
 
     async wishBuddy(visitorId, roomId, targetVisitorId) {
       if (await isDemoRoom(visitorId, roomId)) return demo.wishBuddy(visitorId, roomId, targetVisitorId)
-      return call<BuddyState>('POST', `/rooms/${seg(roomId)}/buddy`, { as: visitorId })
+      return call<BuddyState>('POST', `/rooms/${seg(roomId)}/buddy`, {
+        as: visitorId,
+        ...(targetVisitorId ? { body: { targetVisitorId } } : {}),
+      })
     },
 
     async listBuddies(visitorId) {
@@ -883,6 +886,10 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         replies: (Array.isArray(page.replies) ? page.replies : []).map(fromSiteComment),
         nextCursor: typeof page.nextCursor === 'string' ? page.nextCursor : null,
       }
+    },
+
+    async setCommentLike() {
+      throw new DataError('当前站点模式暂不支持评论点赞', 'not_implemented')
     },
 
     // ---- 地点搜索（DATA §19）：直接走站点，不经本机演示库；搜索词与可选粗粒度城市名只进 POST 体，不进 URL，绝不传坐标。

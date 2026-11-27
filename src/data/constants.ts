@@ -14,6 +14,7 @@ export * from '@/lib/sliceId'
 export * from '@/lib/auth'
 export { PASSWORD_KDF_ITERATIONS, PASSWORD_MAX, PASSWORD_MIN, validatePassword } from '@/lib/password'
 export { POST_SEARCH_TERMS_MAX }
+export { POST_TAG_MAX_LEN, POST_TAGS_MAX } from '@/lib/tags'
 export { DataError }
 
 export type SliceKey = 'fresh-air' | 'coffee' | 'meal' | 'basketball' | 'badminton' | 'gaming'
@@ -346,6 +347,8 @@ export interface PostView {
   meetCount: number
   /** P4 模糊联动（v1.2-3）：同城同切片当前存在其他未拉黑活跃信号时为 true；绝不泄露距离/数量/坐标 */
   nearbyActive?: boolean
+  /** P6 广场轻量自由话题标签（v1.2-4）：正文提取 ≤5 个，非空时挂载 */
+  tags?: string[]
 }
 
 export type PostFeedbackReason = 'not_interested' | 'less_like_this'
@@ -364,6 +367,14 @@ export interface CommentView {
   isDemo: boolean
   isMine: boolean
   createdAt: string
+  /** P5 评论点赞数（>0 时挂载） */
+  likeCount?: number
+  /** P5 查看者是否赞过（true 时挂载） */
+  liked?: boolean
+  /** P5 帖子作者是否赞过（true 时挂载） */
+  authorLiked?: boolean
+  /** P5 被 `@` 的互关/搭子可见用户（非空时挂载） */
+  mentions?: VisitorPublic[]
 }
 
 export interface CommentThread {
@@ -394,11 +405,15 @@ export interface PageOptions {
   limit?: number
 }
 
+export const COMMENT_MENTIONS_MAX = 5
+
 export interface CreateCommentInput {
   postId: string
   text: string
   /** 回复的目标：一级评论或回复 */
   replyToId?: string | null
+  /** P5 `@互关或搭子` 的访客 ID 列表（最多 COMMENT_MENTIONS_MAX 个） */
+  mentionIds?: string[]
 }
 
 /** 本机保留的一条本人评论（DATA §26.2） */
@@ -459,6 +474,8 @@ export type PlazaFeedTab = 'discover' | 'local' | 'following'
 export interface PostQuery {
   cityId?: string | null
   slice?: SliceKey | null
+  /** P6 按轻量自由话题标签筛选（不含 `#`） */
+  tag?: string | null
   sort?: 'latest' | 'hot'
   cursor?: string | null
   tab?: PlazaFeedTab
@@ -899,20 +916,21 @@ export const NOTIFICATION_RETENTION_DAYS = 90
 /** 摘要截断长度（帖子与评论摘要，按字符计、不切代理对与组合表情） */
 export const NOTIFICATION_EXCERPT_MAX = 40
 
-export type NotificationKind = 'follow' | 'like' | 'favorite' | 'comment' | 'reply' | 'conversion' | 'achievement'
+export type NotificationKind = 'follow' | 'like' | 'favorite' | 'comment' | 'reply' | 'mention' | 'conversion' | 'achievement'
 export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
   'follow',
   'like',
   'favorite',
   'comment',
   'reply',
+  'mention',
   'conversion',
   'achievement',
 ]
-/** 列表筛选：comments = comment + reply；reactions = like + favorite；follows = follow；system = achievement；all = 全部（含 conversion） */
+/** 列表筛选：comments = comment + reply + mention；reactions = like + favorite；follows = follow；system = achievement；all = 全部（含 conversion） */
 export type NotificationFilter = 'all' | 'comments' | 'reactions' | 'follows' | 'system'
 export const NOTIFICATION_FILTERS: readonly NotificationFilter[] = ['all', 'comments', 'reactions', 'follows', 'system']
-/** 免打扰分组：comments = comment + reply；reactions = like + favorite；follows；conversions；system = achievement */
+/** 免打扰分组：comments = comment + reply + mention；reactions = like + favorite；follows；conversions；system = achievement */
 export type NotificationGroup = 'comments' | 'reactions' | 'follows' | 'conversions' | 'system'
 export const NOTIFICATION_GROUPS: readonly NotificationGroup[] = ['comments', 'reactions', 'follows', 'conversions', 'system']
 /** 每类通知所属的免打扰分组 */
@@ -922,6 +940,7 @@ export const NOTIFICATION_GROUP_OF: Readonly<Record<NotificationKind, Notificati
   favorite: 'reactions',
   comment: 'comments',
   reply: 'comments',
+  mention: 'comments',
   conversion: 'conversions',
   achievement: 'system',
 })
@@ -1199,6 +1218,8 @@ export type PostSearchSort = 'relevance' | 'latest'
 export interface PostSearchOptions extends PageOptions {
   /** 只看某个切片（「话题」= 现有切片）；null / 缺省 = 全部 */
   slice?: SliceKey | null
+  /** P6 按轻量自由话题标签筛选（不含 `#`） */
+  tag?: string | null
   /** 缺省 'relevance' */
   sort?: PostSearchSort
 }
@@ -1622,6 +1643,8 @@ export interface DataStore {
   deleteComment(visitorId: string, commentId: string): void
   listComments(visitorId: string, postId: string, options?: PageOptions): CommentPage
   listReplies(visitorId: string, commentId: string, options?: PageOptions): ReplyPage
+  /** 评论点赞（V1.2-4 P5）：返回最新评论视图（含 likeCount/liked/authorLiked） */
+  setCommentLike(visitorId: string, commentId: string, on: boolean): CommentView
 
   /** 账号体系、不可改专属引力号与游客无损升级（DATA §32.4） */
   getAccount(visitorId: string): AccountView | null

@@ -21,7 +21,7 @@ const blockSchema = z.object({
 
 const buddyWishSchema = z.object({
   visitorId: z.string().optional(),
-  targetVisitorId: z.unknown().optional(),
+  targetVisitorId: z.string().optional(),
 })
 
 export function registerSafetyRoutes(
@@ -69,7 +69,7 @@ export function registerSafetyRoutes(
     const { id } = req.params as { id: string }
     const body = parseBody(buddyWishSchema, req.body ?? {})
     const session = await requireWriteSession(req, reply, authDeps, body.visitorId)
-    const targetVisitorId = typeof body.targetVisitorId === 'string' ? body.targetVisitorId : undefined
+    const targetVisitorId = body.targetVisitorId
     const state = await safetyService.wishBuddy(session.userId, id, targetVisitorId)
     return reply.status(200).send(state)
   })

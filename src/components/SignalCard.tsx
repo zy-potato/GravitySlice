@@ -327,12 +327,12 @@ function JoinSlot({ message, state, busy, withdrawing, full, onJoin, onWithdraw,
               <span className="motion-safe:waiting-pulse">等对方同意</span>
             )}
           </span>
-          {state === 'pending' && onWithdraw ? (
+          {state === 'pending' && !busy && onWithdraw ? (
             <button
               type="button"
               data-testid="withdraw-join"
               aria-label={`撤回「${message}」的加入申请`}
-              disabled={withdrawing}
+              disabled={withdrawing || busy}
               onClick={onWithdraw}
               className="focus-ring relative cursor-pointer text-[11px] leading-none font-medium text-text-secondary underline underline-offset-2 transition-colors duration-press hover:text-text after:absolute after:-inset-x-2 after:-inset-y-1.5 after:content-[''] disabled:pointer-events-none disabled:opacity-50"
             >

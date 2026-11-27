@@ -455,6 +455,9 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
       }
       return { replies: out.replies.map(asComment), nextCursor: out.nextCursor }
     },
+    async setCommentLike() {
+      throw new DataError('当前站点模式暂不支持评论点赞', 'not_implemented')
+    },
 
     // ---- 账号体系与引力号（DATA §32）：与 src/data/site.ts 对齐——getAccount 降级 guest、
     // updateProfile 仅改代号降级走 updateVisitorName、checkSliceIdAvailability 返回 available: info.valid、

@@ -68,6 +68,8 @@ function Sentence({ item }: { item: NotificationView }) {
       return <>{who} 评论了你的帖子</>
     case 'reply':
       return <>{who} 回复了你的评论</>
+    case 'mention':
+      return <>{who} 在评论里提到了你</>
     case 'achievement':
       // 成就（DATA §38.5）：不带人名、帖子与地点
       return (
@@ -213,7 +215,7 @@ export const NotificationRow = memo(function NotificationRow({
   measureRef,
 }: NotificationRowProps) {
   const href = notificationHref(item)
-  const replyable = (item.kind === 'comment' || item.kind === 'reply') && item.comment !== null && item.post !== null
+  const replyable = (item.kind === 'comment' || item.kind === 'reply' || item.kind === 'mention') && item.comment !== null && item.post !== null
   const [replying, setReplying] = useState(false)
   const [followBusy, setFollowBusy] = useState(false)
   const replyButtonRef = useRef<HTMLButtonElement>(null)
@@ -270,7 +272,7 @@ export const NotificationRow = memo(function NotificationRow({
           )}
         </p>
 
-        {item.kind === 'comment' || item.kind === 'reply' ? (
+        {item.kind === 'comment' || item.kind === 'reply' || item.kind === 'mention' ? (
           <>
             {item.comment?.excerpt ? (
               <p

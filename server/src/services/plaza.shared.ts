@@ -28,6 +28,7 @@ import { DataError } from '@/data/errors'
 import { CITIES, PLACES } from '@/lib/places'
 import { containsSensitive } from '@/lib/sensitive'
 import { STRIPPED_CHARS } from '@/lib/searchText'
+import { extractPostTags } from '@/lib/tags'
 
 import { hmacSha256Hex } from '../security/crypto'
 import { isUuid, toIso, toIsoRequired, toVisitorPublic, type Queryable } from './signal.shared'
@@ -177,6 +178,7 @@ export interface NormalizedPostPayload {
   placeLabel: string | null
   images: Array<{ ref: string; width: number; height: number; apiImageId: string | null }>
   apiImageIds: string[]
+  tags: string[]
 }
 
 function normalizeSearchedPlace(raw: unknown): SearchedPlace | null {
@@ -330,6 +332,10 @@ export function validateCreatePostInput(input: CreatePostInput): NormalizedPostP
   if (normalized.text) {
     const hit = containsSensitive(sensitiveText(normalized.text))
     if (hit) throw new DataError(`正文包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'text')
+    for (const tag of extractPostTags(normalized.text)) {
+      const th = containsSensitive(sensitiveText(tag))
+      if (th) throw new DataError(`话题标签包含敏感词「${th}」，请修改后重试`, 'invalid_input', 'text')
+    }
   }
 
   return {
@@ -344,6 +350,7 @@ export function validateCreatePostInput(input: CreatePostInput): NormalizedPostP
     placeLabel,
     images,
     apiImageIds,
+    tags: extractPostTags(normalized.text),
   }
 }
 
@@ -353,8 +360,8 @@ export async function loadPostImagesMap(
 ): Promise<Map<string, PostImage[]>> {
   const map = new Map<string, PostImage[]>()
   if (postIds.length === 0) return map
-  const res = await queryable.query<{ id: string; post_id: string; width: number; height: number }>(
-    `SELECT id, post_id, width, height
+  const res = await queryable.query<{ id: string; post_id: string; object_key: string | null; width: number; height: number }>(
+    `SELECT id, post_id, object_key, width, height
      FROM post_images
      WHERE post_id = ANY($1::uuid[]) AND status = 'attached'
      ORDER BY post_id ASC, position ASC`,
@@ -362,12 +369,94 @@ export async function loadPostImagesMap(
   )
   for (const row of res.rows) {
     const list = map.get(row.post_id) ?? []
+    // code-v1.2-3 L-4：兼容测试传入的 /demo/plaza/ 静态图片路径
+    const ref = row.object_key && row.object_key.startsWith('/demo/') ? row.object_key : `/api/post-images/${row.id}`
     list.push({
-      ref: `/api/post-images/${row.id}`,
+      ref,
       width: row.width,
       height: row.height,
     })
     map.set(row.post_id, list)
+  }
+  return map
+}
+
+export async function loadPostTagsMap(
+  queryable: Queryable,
+  postIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>()
+  if (postIds.length === 0) return map
+  const res = await queryable.query<{ post_id: string; tag: string }>(
+    `SELECT post_id, tag FROM post_tags WHERE post_id = ANY($1::uuid[]) ORDER BY post_id ASC, position ASC`,
+    [postIds],
+  )
+  for (const row of res.rows) {
+    const list = map.get(row.post_id) ?? []
+    list.push(row.tag)
+    map.set(row.post_id, list)
+  }
+  return map
+}
+
+export async function syncPostTags(client: PoolClient, postId: string, tags: readonly string[]): Promise<void> {
+  await client.query(`DELETE FROM post_tags WHERE post_id = $1`, [postId])
+  for (let i = 0; i < tags.length; i += 1) {
+    await client.query(
+      `INSERT INTO post_tags (post_id, tag, position) VALUES ($1, $2, $3) ON CONFLICT (post_id, tag) DO NOTHING`,
+      [postId, tags[i]!, i],
+    )
+  }
+}
+
+export async function loadCommentLikesMap(
+  queryable: Queryable,
+  commentIds: readonly string[],
+  viewerId: string,
+): Promise<Set<string>> {
+  const set = new Set<string>()
+  if (commentIds.length === 0 || !isUuid(viewerId)) return set
+  const res = await queryable.query<{ comment_id: string }>(
+    `SELECT comment_id FROM post_comment_likes WHERE comment_id = ANY($1::uuid[]) AND user_id = $2::uuid`,
+    [commentIds, viewerId],
+  )
+  for (const row of res.rows) set.add(row.comment_id)
+  return set
+}
+
+export async function loadCommentMentionsMap(
+  queryable: Queryable,
+  commentIds: readonly string[],
+  viewerId: string,
+): Promise<Map<string, VisitorPublic[]>> {
+  const map = new Map<string, VisitorPublic[]>()
+  if (commentIds.length === 0 || !isUuid(viewerId)) return map
+  const res = await queryable.query<{
+    comment_id: string
+    id: string
+    name: string
+    avatar_seed: string
+    avatar_url: string | null
+    slice_id: string | null
+    is_demo: boolean
+  }>(
+    `SELECT cm.comment_id, u.id, u.name, u.avatar_seed, u.avatar_url, u.slice_id, u.is_demo
+     FROM comment_mentions cm
+     JOIN users u ON u.id = cm.mentioned_user_id
+     WHERE cm.comment_id = ANY($1::uuid[])
+       AND u.status IN ('guest', 'active')
+       AND NOT EXISTS (
+         SELECT 1 FROM blocks b
+         WHERE (b.blocker_id = $2::uuid AND b.blocked_id = u.id)
+            OR (b.blocker_id = u.id AND b.blocked_id = $2::uuid)
+       )
+     ORDER BY cm.created_at ASC, cm.mentioned_user_id ASC`,
+    [commentIds, viewerId],
+  )
+  for (const row of res.rows) {
+    const list = map.get(row.comment_id) ?? []
+    list.push(toVisitorPublic(row))
+    map.set(row.comment_id, list)
   }
   return map
 }
@@ -390,6 +479,7 @@ export function buildPostView(
   viewerId: string,
   nowMs: number,
   nearbyActive?: boolean,
+  tags?: readonly string[],
 ): PostView {
   const isMine = row.author_id === viewerId
   const createdMs = Date.parse(toIsoRequired(row.created_at))
@@ -439,6 +529,9 @@ export function buildPostView(
   }
   if (nearbyActive) {
     view.nearbyActive = true
+  }
+  if (tags && tags.length > 0) {
+    view.tags = [...tags]
   }
   return view
 }
