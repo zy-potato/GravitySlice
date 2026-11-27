@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.2-4b`（广场轻量个性化推荐 阶段 1）**——`V1.2-4`（社交图谱与个人主页、`tab: 'following'`、6 类互动通知聚合 + `conversion`/`achievement` + `upTo` 标已读、文字私信与陌生人 1 条请求梯度防绕过、隐私开关与黑名单管理、PG16 原生 `2-gram + 1-gram` GIN 中文搜索 + HMAC 游标、`P5` 评论点赞/作者赞过/`@互关或搭子`、`P6` 轻量 `#自由话题标签`、`HttpDataApi` 拆包至 `148.17KB` gzip 及 `code-v1.2-3b` L-1~L-4 收口）已于 2026-11-27 完成全部门禁、真实容器 `test:api` 38/38、定向 E2E 85 过/5 跳 + 冒烟 58/58 及 `code-reviewer` 审查 `APPROVE` 收口；5 个 Docker 服务均处于健康就绪状态。下一步进入 `V1.2-4b`（`R1` 隐私合规轻量画像、`R2` 四路召回与重排打散、`R3` 推荐区分度与零坐标验证，顺手收口 `code-v1.2-4` M-1~M-3）。
+> **下一个开工小里程碑：`V1.2-4b`（广场轻量个性化推荐 阶段 1）**——`V1.2-4` 已于 2026-11-27 完成全部门禁、真实容器 `test:api` 38/38、定向 E2E 85 过/5 跳 + 冒烟 58/58 及 `code-reviewer` 审查 `APPROVE` 收口（`148.17KB` gzip）；5 个 Docker 服务健康。已完成全量审阅并拍板：保持 **`V1.2-4b` → `V1.2-5` → `V1.2-6` → `V1.2-7`** 原定顺序（`V1.2-7` 不提前，避免推荐与 C++ 网关/转码到位前基准失效与人审/踢线返工），引力切片专属表情/IP 分两期融入 `V1.2-5` / `V1.2-6`。下一步进入 `V1.2-4b`（先顺手收口 `code-v1.2-4` M-1~M-3、`P6` 卡片/搜索精确 `#tag`、`upTo` 透传与精简真 `api` 浏览器烟雾，再落地 `R1`–`R3`）。
 
 ---
 
@@ -44,10 +44,10 @@
 | **V1.2-2 信号、回应与接头房间** | `ST_DWithin` + GiST、200m / 100m 双端吸附、ACID 事务替代补偿逻辑、部分唯一索引（一人一切片一信号）、Redis ZSet+Lua 滑窗防三角定位；`S1` 多人局（`need > 1`）共享临时接头房（2h 只读不沉淀）、`S2` 撤回举手与退出接头事务释放名额、`S3` 发起人续时（限 1 次）；`HttpApi` 按域拆至 `src/data/http/`；顺手收口 `code-v1.2-1` M-2/M-3/L-1/L-2 | Docker | code | **已完成**（2026-11-27） |
 | **V1.2-3 广场内容、图片存储与高德地点搜索** | 帖子、评论回复、同感收藏、举报、转信号；图片预签名直传 RustFS + 服务端 Sharp 重解码去 EXIF/GPS 复检 + 480w 缩略图；`P1` 广场真游标分页与下拉换新、`P2` 负反馈（`post_feedback`）与「个性化内容推荐」开关、`P3` 线下局返图回流广场（零坐标/不未经同意暴露同行者）、`P4` 帖子卡片「附近正在约」模糊联动；**高德地点搜索服务端代理**（`GET /api/places/search` 接高德 Web 服务：关键字搜索 + 地理编码兜底、`AMAP_KEY` 仅存服务端环境变量、GCJ-02→WGS-84 + 100m 吸附、仅传搜索词与可选城市不传访客 ID/坐标/IP、未配置 Key 回退内置 68 地点；`api` 模式放开 `searchMore` 供信号选点与发帖地点共用，发帖仍只存地点名与城市、零坐标）；**`S1` 多人信号群聊界面与发送者完善**；收口 `code-v1.1-7` M-2/M-3 与 L-1~L-6、`code-v1.2-2` L-4（首包 147.48KB gzip） | Docker | code | **已完成**（2026-11-27） |
 | **V1.2-4 社交、通知、私信与搜索后端** | 关注图谱与 `/u/:sliceId`、互动通知（6 类聚合 + `conversion`/`achievement` + `upTo` 标已读）、私信与陌生人 1 条请求梯度（`seq` 同毫秒全序 + 防绕过）、隐私中心与黑名单清理、`mergeGuestTx` 完整迁移；评估 `postgis:16-3.5` 无 `pg_bigm` 后以 PG16 原生 `2-gram + 1-gram` 生成列 + GIN 落地中文检索与 HMAC 游标、`P5` 评论赞 / 作者赞过 / `@互关或搭子`、`P6` 轻量 `#标签`；`HttpApi` 拆域保持 `148.17KB` gzip `< 150KB`；收口 `code-v1.1-*` 社交通知遗留、`code-v1.2-3` L-3/L-4 与 `code-v1.2-3b` L-1~L-4 | Docker | code | **已完成**（2026-11-27） |
-| **V1.2-4b 广场轻量个性化推荐（阶段 1）** | `R1` 隐私合规轻量用户画像（PG + Redis，基于切片 / `#标签` / 互动 / 模糊常驻城市 / 关系，严禁精确 GPS 与性别年龄）；`R2` 四路召回（同城热门 / 偏好切片 / 二度关系 / 新帖探索）+ Redis 曝光去重 + 个性打分 + 重排打散（同作者不连出、同切片最多连 2 条、15%–20% 新帖探索），关闭开关回退全局衰减热度；`R3` 推荐区分度与零坐标自动化验证 | Docker | code | 未开始 |
-| **V1.2-5 实时通道** | **C++20 实时长连接网关**（WebSocket / SSE）：接头房间、互动通知、私信毫秒级推送；断线重连 + 轮询兜底；Redis Pub/Sub 扇出（不直连业务库） | Docker | code | 未开始 |
-| **V1.2-6 视频与聊天媒体** | ≤60 秒短视频上传 + **C++20 异步视频 Worker**（单并发限流转码 720p H.264/AAC + 抽帧 + 强制重封装剥离全部 GPS/容器元数据）；私信、接头房间、搭子聊天可发图片与视频（同样去元数据、频控、可举报） | Docker | code + design | 未开始 |
-| **V1.2-7 管理后台与性能基准** | 最小管理后台：举报队列、阶梯处罚、申诉、靓号指派；本机压测核心读写接口 P95 < 300ms；`pg_dump` 备份脚本 | Docker | code | 未开始 |
+| **V1.2-4b 广场轻量个性化推荐（阶段 1）** | 开头顺手收口 `code-v1.2-4` M-1~M-3、`P6` `PostCard` 露 `#tag` 与 `SearchPage` 传 `{ tag }`、`NotificationsPanel` 透传 `upTo` 与精简真 `api` 浏览器烟雾；`R1` 隐私合规轻量用户画像（PG + Redis，基于切片 / `#标签` / 互动 / 模糊常驻城市 / 关系，严禁精确 GPS 与性别年龄）；`R2` 四路召回（同城热门 / 偏好切片 / 二度关系 / 新帖探索）+ Redis 曝光去重 + 个性打分 + 重排打散（同作者不连出、同切片最多连 2 条、15%–20% 新帖探索），关闭开关回退全局衰减热度；`R3` 推荐区分度与零坐标自动化验证 | Docker | code | 未开始 |
+| **V1.2-5 实时通道** | **C++20 实时长连接网关**（WebSocket / SSE）：接头房间、互动通知、私信毫秒级推送；断线重连 + 轮询兜底；Redis Pub/Sub 扇出（不直连业务库，并预留处罚实时踢线频道）；**一期内置表情**：16–24 个引力切片几何 SVG 行内短码 `[gs:xxx]`（覆盖约局/私信/评论，懒加载选择器不进首包，信号一句话不放大贴纸） | Docker | code | 未开始 |
+| **V1.2-6 视频与聊天媒体** | ≤60 秒短视频上传 + **C++20 异步视频 Worker**（单并发限流转码 720p H.264/AAC + 抽帧 + 强制重封装剥离全部 GPS/容器元数据）；私信、接头房间、搭子聊天可发图片与视频（同样去元数据、频控、可举报）；**二期专属表情包**：扩展消息类型 `type: 'sticker'` 承载「切片精灵」静态/动态 WebP 贴纸（对象存储 + CDN，陌生人首条私信请求继续禁发大图贴纸） | Docker | code + design | 未开始 |
+| **V1.2-7 管理后台与性能基准** | 全部业务实体与两个 C++ 微服务齐备后统一收口：最小管理后台（举报队列含图文/视频预览、阶梯处罚含 Pub/Sub 踢线、申诉、靓号指派）、`trustProxy`/Argon2id 并发保护、全链路并发压测核心读写接口 P95 < 300ms、`pg_dump` 备份脚本 | Docker | code | 未开始 |
 
 ### 第三段 · V1.3 服务器与域名上线（涉及付费，每项开工前先问用户）
 
@@ -210,8 +210,9 @@
 | `reviews/code-v1.2-3.md` L-5/L-6 | 群聊回应方成员拉黑停留群内与 `met` 发起人精确判定；广场下拉回推 `delta<=0` 归零 | **已收口（V1.2-3b）** |
 | `reviews/code-v1.2-3.md` L-1/L-2 | WebP RIFF FourCC 严格扫描防像素字节碰撞；`confirmImageUpload` 冷静期一致性与并发覆盖/孤儿清理（L-3 `setPostMark` 先锁后查、L-4 `loadPostImagesMap` `/demo/` 已于 V1.2-4 收口） | 后续后端打磨 |
 | `reviews/code-v1.2-3b.md` L-1~L-4 | `SignalCard` `busy` 禁点撤回；`site.ts` `wishBuddy` 透传；群聊未发言 409 与 `useBuddyToast` 全成员监听；`buddyWishSchema` 严格 `z.string().optional()` | **已收口（V1.2-4）** |
-| `reviews/code-v1.2-4.md` M-1~M-3 | `searchUsers` 含空格/ZWJ 昵称 bigram 分段口径对齐；`emitReactionNotification` 并发点赞+标已读有界重试防 `23505`；陌生人私信 24h 去重上限改独立 Redis/表计数防拉黑+解拉黑重置 | **`V1.2-4b` 或 `V1.2-7` 收口** |
+| `reviews/code-v1.2-4.md` M-1~M-3 | `searchUsers` 含空格/ZWJ 昵称 bigram 分段口径对齐；`emitReactionNotification` 并发点赞+标已读有界重试防 `23505`；陌生人私信 24h 去重上限改独立 Redis/表计数防拉黑+解拉黑重置 | **`V1.2-4b` 开头收口** |
 | `reviews/code-v1.2-4.md` L-1~L-4 | `createComment` 前置截断 `mentionIds`；`listDirectConversations`/`getDmUnread` 改单条 SQL `LATERAL` 消 N+1；`loginExistingAccountTx` 入口一并按 `id ASC` 锁 `[guestId, ownerId]`；`gs_normalize_search_text` 补 Unicode Tags `\U000E0000-\U000E007F` | 后续后端/增量迁移顺手打磨 |
+| V1.2-4 全量审阅观察 | `P6` `#tag` 在 `PostCard` 露出并在 `SearchPage` 透传 `{ tag }` 精准筛选；`NotificationsPanel` 调 `markNotificationsRead` 透传列表首条 `updatedAt` 作 `upTo`（同步扩 `DataApi` 可选参数）；补充真浏览器连 Docker `api` 的核心烟雾测试 `tests/e2e/api-smoke.spec.ts` | **`V1.2-4b` 开头一并收口** |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---
@@ -221,7 +222,8 @@
 - 2026-11-24：本机 Docker → 香港内测 → 国内备案迁回；首批手机号 + 邮箱登录，`user_auth_identities` 预留微信 / Apple（微信公众号登录后期做）；引力号方案 B；路线 1 契约 + 内存先行。
 - 2026-11-25：里程碑按依赖重排为 V1.1 本机 / V1.2 Docker / V1.3 上线；本机用已安装的 Docker Desktop；私信梯度改为「陌生人一条消息请求、回复后续聊，互关与搭子无限制」，聊天图片视频放 `V1.2-6`；测试与审查分级收缩；不做多 Agent 自动编排；E2E 改为三档分层（大版本收口才跑全量）；**`V1.2-5` 实时网关与 `V1.2-6` 视频 Worker 确定采用 C++20 独立微服务**（仅本机/CI 编译，转码并发锁 1）；**`V1.3-1` 内测采用香港云服务器 2C2G 月付过渡**（保障域名直连可信 HTTPS，待备案就绪零改写迁回阿里云大陆）。
 - 2026-11-26：确认广场两阶段个性化推荐演进与信号实战增强 16 项拆分（`P0` / `S1`–`S5` / `P1`–`P7` / `R1`–`R6` / `G1`–`G2`）：新增 `V1.2-4b`（PG + Redis 轻量画像与四路召回/去重/打散，严禁坐标与性别年龄，配负反馈与算法关闭开关）与 `V2.0-4`（万级 DAU 触发 `pgvector` + 协同过滤 + 精排与 A/B 实验，北极星定为次周留存 + 转信号/成局率）；信号侧补齐 `V1.2-2` 多人共享临时房/退出释放名额/续时、`V1.3-2` 按需评估今日预约信号、`V2.0-2/3` 离线 Push。
-- 2026-11-26（`V1.2` 技术选型拍板）：TS 后端 `Fastify 5` + `Zod`（`pino` 脱敏）、`pg` 连接池 + 纯 SQL 迁移、`@node-rs/argon2`（`19MB/t=2/p=1`）、Redis Session + HttpOnly Cookie + 自定义头 CSRF（中间件预留 `Bearer` 给 `V2.0`）、双架构原生 Docker 镜像（PG16+PostGIS / Redis 7 / MinIO / Mailpit，API 默认 `8787`）、`pnpm-workspace.yaml` 管 `server/` + `pnpm test:api`、`@aws-sdk/client-s3` + `sharp`（`V1.2-3`）、`pg_bigm`（`V1.2-4`）、C++20 网关 `uWebSockets` + `redis-plus-plus`（`V1.2-5`）、C++20 视频 Worker 参数化 `ffmpeg/ffprobe` 子进程并发锁 1（`V1.2-6`）。
+- 2026-11-26（`V1.2` 技术选型拍板）：TS 后端 `Fastify 5` + `Zod`（`pino` 脱敏）、`pg` 连接池 + 纯 SQL 迁移、`@node-rs/argon2`（`19MB/t=2/p=1`）、Redis Session + HttpOnly Cookie + 自定义头 CSRF（中间件预留 `Bearer` 给 `V2.0`）、双架构原生 Docker 镜像（PG16+PostGIS / Redis 7 / MinIO / Mailpit，API 默认 `8787`）、`pnpm-workspace.yaml` 管 `server/` + `pnpm test:api`、`@aws-sdk/client-s3` + `sharp`（`V1.2-3`）、`pg_bigm`（`V1.2-4` 实测改为 PG16 原生 `2-gram + 1-gram` GIN）、C++20 网关 `uWebSockets` + `redis-plus-plus`（`V1.2-5`）、C++20 视频 Worker 参数化 `ffmpeg/ffprobe` 子进程并发锁 1（`V1.2-6`）。
+- 2026-11-27（`V1.2-4` 全量审阅排期与专属表情 IP 拍板）：保留 **`V1.2-4b` → `V1.2-5` → `V1.2-6` → `V1.2-7`** 原定顺序不提前 `V1.2-7`；引力切片专属几何表情分两期落地（`V1.2-5` 一期轻量 SVG 短码 `[gs:xxx]`、`V1.2-6` 二期 `type: 'sticker'` 贴纸包）；`code-v1.2-4` M-1~M-3 及 `#tag`/`upTo`/真 `api` 浏览器烟雾小缺口并入 `V1.2-4b` 开头收口。
 
 ## 待用户后续决策
 
