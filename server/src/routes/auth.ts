@@ -279,6 +279,7 @@ export function registerAuthRoutes(
       return reply.status(200).send(null)
     }
     if (queryVisitorId && queryVisitorId !== session.userId) {
+      reply.header('X-GS-CSRF-Token', session.csrfToken)
       return reply.status(200).send(null)
     }
     const account = await accountService.getAccount(session.userId)

@@ -119,6 +119,50 @@ redis.call('PEXPIRE', KEYS[1], windowMs)
 return count + 1
 `
 
+/**
+ * 防三角定位双键去重滑动窗口（docs/data/v1.2-2-signals.md §4）：
+ * 仅当访客键与（非空）IP 键加本次格子后均不超限时才同时写入两键并返回 1；否则零写入返回 0
+ */
+const ORIGIN_SLIDING_WINDOW_LUA = `
+local nowMs = tonumber(ARGV[1])
+local windowMs = tonumber(ARGV[2])
+local visitorLimit = tonumber(ARGV[3])
+local ipLimit = tonumber(ARGV[4])
+local cellHash = ARGV[5]
+local hasIp = ARGV[6] == '1'
+
+local cutoff = tostring(nowMs - windowMs)
+local future = '(' .. tostring(nowMs)
+
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', cutoff)
+redis.call('ZREMRANGEBYSCORE', KEYS[1], future, '+inf')
+local vCount = redis.call('ZCARD', KEYS[1])
+local vExists = redis.call('ZSCORE', KEYS[1], cellHash) ~= false
+local vNext = vCount + (vExists and 0 or 1)
+if vNext > visitorLimit then
+  return 0
+end
+
+if hasIp then
+  redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', cutoff)
+  redis.call('ZREMRANGEBYSCORE', KEYS[2], future, '+inf')
+  local ipCount = redis.call('ZCARD', KEYS[2])
+  local ipExists = redis.call('ZSCORE', KEYS[2], cellHash) ~= false
+  local ipNext = ipCount + (ipExists and 0 or 1)
+  if ipNext > ipLimit then
+    return 0
+  end
+end
+
+redis.call('ZADD', KEYS[1], nowMs, cellHash)
+redis.call('PEXPIRE', KEYS[1], windowMs)
+if hasIp then
+  redis.call('ZADD', KEYS[2], nowMs, cellHash)
+  redis.call('PEXPIRE', KEYS[2], windowMs)
+end
+return 1
+`
+
 export type RedisClient = Redis & {
   gsIssueOtp: (
     unconsumedKey: string,
@@ -154,6 +198,16 @@ export type RedisClient = Redis & {
     mode: 'check' | 'record' | 'consume',
     member: string,
   ) => Promise<number>
+  gsOriginSlidingWindow: (
+    visitorZsetKey: string,
+    ipZsetKey: string,
+    nowMs: string,
+    windowMs: string,
+    visitorLimit: string,
+    ipLimit: string,
+    cellHash: string,
+    hasIp: '0' | '1',
+  ) => Promise<number>
 }
 
 export function attachRedisScripts(client: Redis): RedisClient {
@@ -174,6 +228,12 @@ export function attachRedisScripts(client: Redis): RedisClient {
     extended.defineCommand('gsSlidingWindow', {
       numberOfKeys: 1,
       lua: SLIDING_WINDOW_LUA,
+    })
+  }
+  if (typeof extended.gsOriginSlidingWindow !== 'function') {
+    extended.defineCommand('gsOriginSlidingWindow', {
+      numberOfKeys: 2,
+      lua: ORIGIN_SLIDING_WINDOW_LUA,
     })
   }
   return extended

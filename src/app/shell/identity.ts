@@ -146,6 +146,9 @@ export function persistLocalAccounts(activeAccount?: AccountView | null): void {
     const existing = storage.getProfile()
     const ageConfirmedAt = activeAccount.ageConfirmedAt ?? existing?.ageConfirmedAt ?? new Date().toISOString()
     saveProfile(activeAccount.name, activeAccount.avatarSeed, ageConfirmedAt)
+    if (mode === 'api' && activeAccount.isRegistered) {
+      storage.setRegisteredHint(activeAccount.id)
+    }
   }
 }
 
@@ -203,8 +206,9 @@ export async function restoreVisitor({ id, profile }: ReturningVisitor): Promise
     }
     if (!existingAccount) {
       const priorRegistered = storage.getAccounts().find((acc) => acc.id === id && acc.isRegistered) ?? null
-      if (priorRegistered) {
-        cleanupCompletedAccountDeletion(id, priorRegistered.avatarUrl)
+      const hasRegisteredHint = storage.getRegisteredHint() === id
+      if (priorRegistered || hasRegisteredHint) {
+        cleanupCompletedAccountDeletion(id, priorRegistered?.avatarUrl ?? null)
         throw new DeletedAccountError()
       }
     }
@@ -294,23 +298,42 @@ export function activateAccountSession(account: AccountView): Me {
   const existingProfile = storage.getProfile()
   const ageConfirmedAt = account.ageConfirmedAt ?? existingProfile?.ageConfirmedAt ?? new Date().toISOString()
   saveProfile(account.name, account.avatarSeed, ageConfirmedAt)
+  if (getDataMode() === 'api' && account.isRegistered) {
+    storage.setRegisteredHint(account.id)
+  }
   persistLocalAccounts(account)
   return meFromAccount(account)
 }
 
+let pendingLogout: Promise<void> | null = null
+
 /**
- * 退出当前正式账号：清除 gs.visitorId / gs.visitorKey / gs.profile；
- * local / fallback 保留 gs.accounts 以便重新验证码登录找回；api 模式同时吊销服务端会话 Cookie。
+ * 退出当前正式账号：清除 gs.visitorId / gs.visitorKey / gs.profile / gs.registeredHint；
+ * local / fallback 保留 gs.accounts 以便重新验证码登录找回；
+ * api 模式等待服务端会话 Cookie 吊销（附 1.5s 短超时兜底）后再清本机身份，避免清除新会话竞态（L-1）。
  */
-export function logoutCurrentIdentity(): void {
-  const mode = getDataMode()
-  if (mode === 'api') {
-    void logoutApiSession()
-  } else if (mode !== 'site') {
-    bootstrapLocalAccounts()
-    storage.setAccounts(exportLocalAccounts())
+export async function logoutCurrentIdentity(): Promise<void> {
+  if (pendingLogout) return pendingLogout
+  const run = async (): Promise<void> => {
+    try {
+      const mode = getDataMode()
+      if (mode === 'api') {
+        await Promise.race([
+          logoutApiSession().catch(() => undefined),
+          new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+        ])
+      } else if (mode !== 'site') {
+        bootstrapLocalAccounts()
+        storage.setAccounts(exportLocalAccounts())
+      }
+    } finally {
+      storage.clearIdentity()
+    }
   }
-  storage.clearIdentity()
+  pendingLogout = run().finally(() => {
+    pendingLogout = null
+  })
+  return pendingLogout
 }
 
 /**

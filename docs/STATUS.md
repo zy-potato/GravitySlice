@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.2-2`（信号、回应与接头房间）**——`V1.2-1`（后端基座与账号会话）已于 2026-11-27 完成全部门禁、真实容器契约与 `code-reviewer` 复审收口；5 个 Docker 服务（`imresamu/postgis:16-3.5`、`redis:7-alpine`、`rustfs/rustfs:latest`、`axllent/mailpit:latest`、`api`）已通过 `docker compose up -d --wait` 健康就绪。下一步进入 `V1.2-2`（PostGIS `ST_DWithin` + GiST、200m/100m 吸附、ACID 防超员事务、`S1`–`S3` 及顺手收口 `code-v1.2-1` M-2/M-3/L-1~L-2）。
+> **下一个开工小里程碑：`V1.2-3`（广场内容与图片存储）**——`V1.2-2`（信号、回应与接头房间）已于 2026-11-27 完成全部门禁、23 条真实容器契约与 `code-reviewer` 复审收口；5 个 Docker 服务（`imresamu/postgis:16-3.5`、`redis:7-alpine`、`rustfs/rustfs:latest`、`axllent/mailpit:latest`、`api`）均处于健康就绪状态。下一步进入 `V1.2-3`（帖子、评论回复、同感收藏、举报、转信号、RustFS 预签名直传 + `sharp` EXIF 复检与 `P1`–`P4`，并注意 `api` 首包当前余量约 `0.46KB`，需先拆包/精简 `stubs.ts`）。
 
 ---
 
@@ -41,7 +41,7 @@
 | 小里程碑 | 范围 | 需要什么 | 审查 | 状态 |
 | --- | --- | --- | --- | --- |
 | **V1.2-1 后端基座与账号会话** | `docker-compose.yml`（PostgreSQL 16 + PostGIS、Redis、RustFS、Mailpit、`api`）、`pnpm-workspace.yaml`、`server/` 骨架、纯 SQL 迁移、健康检查；账号与会话（HMAC-SHA256 + pepper 盲索引、AES-256-GCM 投递密文、`@node-rs/argon2`、Redis Lua 原子 OTP/滑窗双层锁、HttpOnly Cookie + CSRF + Bearer 预留）、`adminReservedSliceId` 仅管理员脚本/Token 可用、DB `slice_id` 不可改触发器；`HttpApi` 跑通 14 条真实容器契约、`VITE_DATA_MODE=api` 全口径首包 148.8KB gzip < 150KB | Docker | code | **已完成**（2026-11-27） |
-| **V1.2-2 信号、回应与接头房间** | `ST_DWithin` + GiST、200m / 100m 双端吸附、ACID 事务替代补偿逻辑、部分唯一索引（一人一切片一信号）、Redis 滑窗频控与防三角定位；`S1` 多人局（`need > 1`）共享临时接头房（2h 只读不沉淀）、`S2` 撤回举手与退出接头事务释放名额、`S3` 发起人续时（限 1 次） | Docker | code | 未开始 |
+| **V1.2-2 信号、回应与接头房间** | `ST_DWithin` + GiST、200m / 100m 双端吸附、ACID 事务替代补偿逻辑、部分唯一索引（一人一切片一信号）、Redis ZSet+Lua 滑窗防三角定位；`S1` 多人局（`need > 1`）共享临时接头房（2h 只读不沉淀）、`S2` 撤回举手与退出接头事务释放名额、`S3` 发起人续时（限 1 次）；`HttpApi` 按域拆至 `src/data/http/`；顺手收口 `code-v1.2-1` M-2/M-3/L-1/L-2 | Docker | code | **已完成**（2026-11-27） |
 | **V1.2-3 广场内容与图片存储** | 帖子、评论回复、同感收藏、举报、转信号；图片预签名直传 MinIO + 服务端 EXIF 复检 + 缩略图；`P1` 广场真游标分页与下拉换新、`P2` 负反馈（`post_feedback`）与「个性化内容推荐」开关、`P3` 线下局返图回流广场（零坐标/不未经同意暴露同行者）、`P4` 帖子卡片「附近正在约」模糊联动 | Docker | code | 未开始 |
 | **V1.2-4 社交、通知、私信与搜索后端** | 关注图谱、互动通知（含聚合）、私信与消息请求、隐私中心开关、黑名单；搜索后端（中文分词方案在开工时评估：`pg_bigm` / `zhparser` / Meilisearch）；`P5` 评论点赞 / 作者赞过 / `@互关或搭子`、`P6` 广场轻量 `#自由话题标签`（≤5 个/帖，过敏感词） | Docker | code | 未开始 |
 | **V1.2-4b 广场轻量个性化推荐（阶段 1）** | `R1` 隐私合规轻量用户画像（PG + Redis，基于切片 / `#标签` / 互动 / 模糊常驻城市 / 关系，严禁精确 GPS 与性别年龄）；`R2` 四路召回（同城热门 / 偏好切片 / 二度关系 / 新帖探索）+ Redis 曝光去重 + 个性打分 + 重排打散（同作者不连出、同切片最多连 2 条、15%–20% 新帖探索），关闭开关回退全局衰减热度；`R3` 推荐区分度与零坐标自动化验证 | Docker | code | 未开始 |
@@ -66,6 +66,13 @@
 | **V2.0-3 微信小程序与冷启动工具** | 微信一键登录 + `S5` 订阅消息（举手 / 同意 / 接头 / 评论）、公众号与微信群分享回流、校园/园区密度运营 | 未开始 |
 | **V2.0-4 规模化推荐升级（阶段 2，万级 DAU 触发）** | `R5` `pgvector` 语义向量召回 + ItemCF/Swing 协同过滤；`R6` 轻量精排模型（LightGBM）与 A/B 灰度实验（北极星：次周留存 + 转信号/促成线下局转化率，而非纯停留时长） | 未开始 |
 
+
+#### V1.2-2 任务表（2026-11-27 开工；契约 [docs/data/v1.2-2-signals.md](data/v1.2-2-signals.md)；按 `COLLABORATION.md §5.1` 由主会话连贯开发+测试，单开 `code-reviewer` 对抗审；高风险——坐标/PostGIS/并发事务/S1–S3）
+
+| 编号 | 负责人 | 可写目录 | 产出 | 验收命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T1 | 主会话（Active Lead） | `docs/data/v1.2-2-signals.md`、`docs/DATA.md`、`server/**`、`src/data/**`、`src/demo/partner.ts`、`src/app/{dataMode,storage,shell/identity,shell/AppRoot}.*`、`tests/**` | `0002_signals_meet.sql`（部分 GiST / 部分唯一索引 / S1–S3 表）；`gsOriginSlidingWindow` Lua 限流 + 68 地点白名单；`signal`/`meet`/`safety` 服务与 24 路由；`src/data/http/*` 按域拆包；收口 `code-v1.2-1` M-2/M-3/L-1/L-2；返工收口 H-1/H-2/H-3 与 M-1/M-2/L-2/L-3；23 条真实容器集成测试 + 单测 + 定向/冒烟 E2E；[reports/test-v1.2-2.md](../reports/test-v1.2-2.md) | `typecheck && lint && test && test:api` + E2E + `api` 首包 `<150KB` | **已完成**（单测 68 组 2274 过、API 23/23 过、受影响 E2E 22/22 & 冒烟 58/58 过、首包 149.54KB） |
+| R1 | code-reviewer | `reviews/code-v1.2-2.md` | 独立对抗审查（坐标红线/PostGIS GiST、ACID 锁序、Redis Lua、S1–S3、M-2/M-3/L-1/L-2）；复审 H-1/H-2/H-3 修复 diff | — | **复审通过（可合并）**（H-1~H-3 & M-1/M-2/L-2/L-3 已关闭；余 M-3/L-1/L-4 记入遗留小项） |
 
 #### V1.2-1 任务表（2026-11-26 开工；契约 `docs/DATA.md §41`；档位：**高风险**（凭证、账号与会话）→ `code-reviewer` 必审；小里程碑收尾跑全量单测 + `test:api` + 定向/冒烟 E2E）
 
@@ -182,10 +189,10 @@
 | `reviews/code-v1.1-7.md` M-2/M-3 | 换筛选窗口期 `loadMore` 用旧游标配新筛选；分页模式下从详情返回丢失已翻页（`local` 恒单页不触发） | `V1.2-3`（`P1` 真游标分页时必修） |
 | `reviews/code-v1.1-7.md` L-1~L-6 | 分块错误与运行时错误文案区分；`LazySheet` 注释；动态 import 的头像 / 草稿清理失败补偿；`aria-setsize` 有下一页时写 `-1`；跨 40 门槛整列重挂丢焦点；换页待定反馈 | `V1.2-3` 顺手 |
 | `reviews/code-v1.2-1.md` M-1 | `server/src/app.ts` `trustProxy: true` 应改为可配置 `GS_TRUST_PROXY`（默认 `loopback, linklocal, uniquelocal`），防直连伪造 `X-Forwarded-For` 绕过按 IP 喷洒锁 | `V1.2-7` / `V1.3-1` 上线前必修 |
-| `reviews/code-v1.2-1.md` M-2 | `createHttpApi` 增加可选 `getCsrfToken` 读取 `gs_csrf` Cookie 兜底，且 `GET /api/account/me` 返回 `null` 但有会话时仍回传 `X-GS-CSRF-Token` | `V1.2-2` 顺手 |
-| `reviews/code-v1.2-1.md` M-3 | `rebindIdentity` 与 `completePasswordLogin` 单次票据改为事务提交前 / OTP 校验后原子 `DEL` 消费，消除并发重放窗口 | `V1.2-2` 顺手 |
-| `reviews/code-v1.2-1.md` L-1/L-2 | `logoutAccount` 等待 `logoutApiSession()`（附短超时）避免清除新 Cookie 竞态；`api` 模式记录轻量已注销 ID 标记以支持 7 天期满回访 `DeletedAccountError` | `V1.2-2` 顺手 |
-| `reviews/code-v1.2-1.md` L-3 | 高并发 Argon2id（19MiB/次）增加最大并发度保护防 2C2G 容器 OOM（注：`auth.ts` 冗余 `revokeSession` 分支已于 H-1 修复时合并） | `V1.2-7` 压测一并收口 |
+| `reviews/code-v1.2-1.md` L-3 | 高并发 Argon2id（19MiB/次）增加最大并发度保护防 2C2G 容器 OOM（注：`auth.ts` 冗余 `revokeSession` 分支已于 H-1 修复时合并；M-2/M-3/L-1/L-2 已于 `V1.2-2` 收口） | `V1.2-7` 压测一并收口 |
+| `reviews/code-v1.2-2.md` M-3 | `api` 模式 `gs.registeredHint` 在长久过期/清 Cookie 时会与真正注销完成均返回 `null` 而触发 `DeletedAccountError`，后续可由 `/api/account/me` 或轻端点区分 `expired` 与 `deleted` | `V1.2-4` / `V1.2-7` |
+| `reviews/code-v1.2-2.md` L-1 | `respond` 持 `signals FOR UPDATE` 锁期间调 Redis 频控（可前置或拆轻量检查），及 `withdrawResponse` 已结束信号边界文档/内存对齐 | 后续后端打磨 |
+| `reviews/code-v1.2-2.md` L-4 | `VITE_DATA_MODE=api` 首包实测 `149.54KB` gzip（余量 ~472B），`V1.2-3` 新增广场/评论 HttpApi 前须按路由/域动态 `import()` 拆包或精简 `stubs.ts` | `V1.2-3` 开工前/中必修 |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

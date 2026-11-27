@@ -339,6 +339,7 @@ export function withDemoPartner(
       return signal
     },
     collapseSignal: (...a) => api.collapseSignal(...a),
+    extendSignal: (...a) => api.extendSignal(...a),
     getSignal: (...a) => api.getSignal(...a),
     listMySignals: (...a) => api.listMySignals(...a),
     async respond(visitorId, signalId) {
@@ -346,6 +347,7 @@ export function withDemoPartner(
       after(() => afterRespond(visitorId, signalId, response))
       return response
     },
+    withdrawResponse: (...a) => api.withdrawResponse(...a),
     listResponses: (...a) => api.listResponses(...a),
     async accept(visitorId, responseId) {
       const room = await api.accept(visitorId, responseId)
@@ -363,6 +365,7 @@ export function withDemoPartner(
       after(() => afterSend(visitorId, roomId))
       return message
     },
+    leaveMeetRoom: (...a) => api.leaveMeetRoom(...a),
     report: (...a) => api.report(...a),
     block: (...a) => api.block(...a),
     async wishBuddy(visitorId, roomId) {

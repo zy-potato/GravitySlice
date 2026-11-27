@@ -87,3 +87,28 @@
      - 框架：检索与投递分离——检索列 `identifier_hash` 用 `HMAC-SHA256(pepper, provider:normalized)` 实现等值唯一索引与抗彩虹表穷举；投递列 `identifier_enc` 用随机 12 字节 IV 的 AES-256-GCM 密文存储，仅在发验证码时由应用内存瞬时解密且配置 `pino` 日志 redact 脱敏；密钥全走服务端环境变量，数据库与日志永不出现明文。
    - **Q3：高并发下怎么防止同一个 6 位短信/邮件验证码被重放消费两次？Redis 滑窗限流怎么防止并发边界穿透？**
      - 框架：用 Redis Lua 脚本把「读取 Hash → 判断过期与 attempts>=5 → 校验摘要 → DEL 消费」合并为单条原子指令（比 `WATCH/MULTI` 乐观锁少网络往返且高并发不重试）；滑窗限流用 `ZSet`（score=时间戳，member=唯一随机串），在 Lua 内先 `ZREMRANGEBYSCORE` 清理过期窗口再 `ZCARD` 判断并 `ZADD` + `PEXPIRE`，实现零竞态滑动窗口。
+
+
+### V1.2-2 · 信号、回应与接头房间（2026-11-27）
+
+1. **必读源码路径（精确到核心片段）**：
+   - [server/migrations/0002_signals_meet.sql](file:///Users/zy/Personal/引力切片GravitySlice/server/migrations/0002_signals_meet.sql#L25-L83)：部分 GiST 空间索引 `idx_signals_geom_gist`（`WHERE status = 'active'`）、部分唯一索引 `idx_signals_active_user_slice`（一人一切片一信号）与 `idx_meet_rooms_group_signal` / `idx_meet_rooms_pair_signal_responder`（S1 共享房与 1v1 独立房互不干扰）。
+   - [server/src/redis/client.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/redis/client.ts#L126-L166)：`ORIGIN_SLIDING_WINDOW_LUA`（`gsOriginSlidingWindow` 双键原子去重滑动窗口限流防三角定位）。
+   - [server/src/services/signal.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/signal.service.ts#L345-L370) 与 [L817-L935](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/signal.service.ts#L817-L935)：`ST_DWithin(..., false)` + 200m/100m 双端吸附、`accept` 事务 `signals FOR UPDATE` 防超员与 S1 共享房创建。
+   - [server/src/services/safety.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/safety.service.ts#L192-L316)：`block` / `wishBuddy` / `removeBuddy` 统一 `users ORDER BY id ASC FOR UPDATE` → `signals ORDER BY id ASC FOR UPDATE` → `buddy_wishes`/`buddies` 全局锁序防死锁，以及 `block` 同步释放 `signal_responses` 防 `unblock` 后超员。
+2. **核心原理与设计取舍**：
+   - **PostGIS 部分 GiST（R-Tree 变体）空间索引 + `ST_DWithin` vs 经纬度 B-tree 包围盒**：`geom geography(Point, 4326)` 用 `ST_SetSRID(ST_MakePoint(lng, lat), 4326)::geography`（经度在前）建部分 GiST 索引（只索引 `status = 'active'` 活跃信号，索引体积小、不随历史信号膨胀），用 `ST_DWithin(geom, origin, radius * 1.005, false)` 生成 `geom && _st_expand(...)` 边界框走 R-Tree 粗筛，再在应用层用 `haversineMeters` 精确截断并映射 8 档距离，绝不把坐标写入响应与日志。
+   - **两代防超员方案演进对比（无事务占位表 `accept_slots + raise_id` vs PG ACID `FOR UPDATE` + 全局锁序）**：比赛版 `sites/` 受限于无事务 REST 网关，只能用 `accept_slots(signal_id, slot_no)` 唯一约束 + 轮次令牌 `raise_id` + 失败回滚补偿；独立后端直接在 PG 事务内用 `SELECT * FROM signals WHERE id = $1 FOR UPDATE` 串行化同一信号上的 `accept` / `leaveMeetRoom` / `block` / `collapseSignal` / `extendSignal`，且全服务强制全局锁序 `users(升序) → signals(升序) → signal_responses → meet_rooms → meet_room_members → buddy_wishes → buddies`，从根源消除 `40P01` 死锁与并发超员。
+   - **Redis ZSet + Lua 双键去重滑窗防三角定位**：`member` 为 `HMAC-SHA256(pepper, "gs-cell-v1:lat100,lng100")` 前 16 位十六进制，Redis 不存任何明文坐标或 IP；Lua 脚本内先 `ZREMRANGEBYSCORE` 清理 10 分钟前过期格，再用 `ZSCORE` 判断该格是否已查过（同格刷新时间不扣次），**同时**确认访客键 `≤ 8` 与 IP 键 `≤ 40` 后才写入两键；服务端启动自算 68 个内置地点 100m 格白名单直接豁免。
+3. **动手验证命令（可在当前 Docker 容器直接执行）**：
+   - 验证部分 GiST 索引与样本 `EXPLAIN (ANALYZE, BUFFERS)` 命中计划（在事务内回滚）：
+     `docker compose exec -T postgres psql -U gravityslice -d gravityslice -c "SELECT indexname, indexdef FROM pg_indexes WHERE tablename IN ('signals','meet_rooms');" && docker compose exec -T postgres psql -U gravityslice -d gravityslice -c "BEGIN; WITH u AS (INSERT INTO users (id,is_registered,status,name,avatar_seed,is_demo,created_at,updated_at) SELECT gen_random_uuid(),false,'guest','t','ab12cd34',false,now(),now() FROM generate_series(1,300) RETURNING id) INSERT INTO signals (id,visitor_id,slice,lat_grid,lng_grid,geom,place_label,note,need,ttl_minutes,status,is_demo,extended_count,expires_at,created_at) SELECT gen_random_uuid(),id,'coffee',30.0+(row_number() over())*0.02,120.0+(row_number() over())*0.02,ST_SetSRID(ST_MakePoint(120.0+(row_number() over())*0.02,30.0+(row_number() over())*0.02),4326)::geography,'p','',1,60,'active',false,0,now()+interval '1h',now() FROM u; ANALYZE signals; EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM signals WHERE status='active' AND slice='coffee' AND ST_DWithin(geom, ST_SetSRID(ST_MakePoint(121.47,31.23),4326)::geography, 502.5, false); ROLLBACK;"`
+   - 观察测试库或开发库 Redis 防三角定位盲化键（确认零明文坐标/IP）：
+     `docker compose exec -T redis redis-cli --scan --pattern "gs:rl:origin:*"`
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：为什么 PostGIS 建索引要加 `WHERE status = 'active'`？为什么单行测试表上 `EXPLAIN` 没走 GiST？**
+     - 框架：部分索引只收录活跃信号，历史过期/撤回信号不占 R-Tree 节点，查询热集常驻内存；PG 优化器基于统计信息估算代价，表仅几行时 B-tree 或 Seq Scan 代价低于 GiST 边界框过滤 + 二次精确核验；一旦经过 `ANALYZE` 且活跃信号达数百行以上，规划器自动选择 `Index Scan using idx_signals_geom_gist`（`Index Cond: geom && _st_expand(...)`）。
+   - **Q2：高并发抢最后一个接头名额时，`FOR UPDATE`、乐观锁与 Redis 预扣库存怎么选？如果业务同时有拉黑、退出、互点搭子，怎么防止数据库死锁？**
+     - 框架：社交名额 `need ≤ 9`、单条信号 QPS 低且需与拉黑/过期/退出强一致，PG 行锁 `signals FOR UPDATE` 实现最简且 ACID 零补偿；但多事务交叉修改 `(userA, userB)` 与多信号时会产生 `40P01` 死锁，我们通过全链路固定锁序（`users` 按 UUID 升序 → `signals` 按 UUID 升序 → `signal_responses` → `meet_rooms` → `buddy_wishes/buddies`）构建无环锁定图，同时解决并发互点 `wishBuddy` 在 `READ COMMITTED` 下互相看不见未提交行导致的漏配对问题。
+   - **Q3：如何用 Redis 防「改变查询原点位置 + 半径交集」的三角定位攻击？为什么不用固定时间窗口计数或令牌桶？**
+     - 框架：固定窗口存在临界点双倍突刺，普通请求计数会把用户正常原地刷新当成切换位置；我们采用 `ZSet + Lua` 实现「去重滑动窗口」，`score` 存毫秒时间戳、`member` 存 `HMAC(pepper, lat100,lng100)` 前 16 位，`ZSCORE` 判定同格重复刷新仅续期不加次，并在 Lua 内原子联合判定访客键（8 格/10m）与盲化 IP 键（40 格/10m），同时服务端预计算内置地标格白名单豁免正常选点，兼顾防探测与零坐标落库。

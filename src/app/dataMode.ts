@@ -90,10 +90,28 @@ function watchUnauthorized(api: DataApi): DataApi {
   return wrapped as DataApi
 }
 
+function readCsrfCookie(): string | null {
+  if (typeof document === 'undefined') return null
+  for (const part of document.cookie.split(';')) {
+    const idx = part.indexOf('=')
+    if (idx <= 0) continue
+    if (part.slice(0, idx).trim() === 'gs_csrf') {
+      const val = part.slice(idx + 1).trim()
+      try {
+        return val ? decodeURIComponent(val) : null
+      } catch {
+        return val || null
+      }
+    }
+  }
+  return null
+}
+
 const httpApi: HttpDataApi | null = API_BUILD
   ? createHttpApi({
       baseUrl: '/api',
       getVisitorId: () => storage.getVisitorId(),
+      getCsrfToken: readCsrfCookie,
     })
   : null
 

@@ -1,0 +1,329 @@
+import crypto from 'node:crypto'
+import type { Pool, PoolClient } from 'pg'
+import {
+  SLICES,
+  type MeetRoomView,
+  type ResponseStatus,
+  type SignalStatus,
+  type SignalView,
+  type SliceKey,
+  type TtlMinutes,
+  type VisitorPublic,
+} from '@/data/constants'
+import { DataError } from '@/data/errors'
+
+import type { RedisClient } from '../redis/client'
+
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const ROOM_READONLY_MS = 2 * 60 * 60_000
+export const MY_ROOMS_LIMIT = 50
+export const ROOM_MESSAGES_LIMIT = 200
+export const SIGNAL_AUTO_REMOVE_REPORTS = 3
+
+export type Queryable = Pool | PoolClient
+
+export interface UserRow {
+  id: string
+  name: string
+  avatar_seed: string
+  avatar_url: string | null
+  slice_id: string | null
+  age_confirmed_at: Date | string | null
+  is_demo: boolean
+  status: 'guest' | 'active' | 'pending_deletion'
+}
+
+export interface SignalRow {
+  id: string
+  visitor_id: string
+  slice: SliceKey
+  lat_grid: number
+  lng_grid: number
+  place_label: string
+  note: string
+  need: number
+  ttl_minutes: TtlMinutes
+  status: SignalStatus
+  is_demo: boolean
+  source_post_id: string | null
+  extended_count: number
+  extended_at: Date | string | null
+  expires_at: Date | string
+  ended_at: Date | string | null
+  created_at: Date | string
+}
+
+export interface SignalResponseRow {
+  id: string
+  signal_id: string
+  responder_id: string
+  status: 'pending' | 'accepted' | 'declined' | 'withdrawn' | 'left'
+  created_at: Date | string
+  updated_at: Date | string
+}
+
+export interface MeetRoomRow {
+  id: string
+  signal_id: string
+  initiator_id: string
+  responder_id: string | null
+  is_group: boolean
+  slice: SliceKey
+  place_label: string
+  last_sender_id: string | null
+  last_text: string | null
+  last_at: Date | string | null
+  created_at: Date | string
+}
+
+export interface MeetRoomMemberRow {
+  room_id: string
+  user_id: string
+  role: 'initiator' | 'responder'
+  status: 'active' | 'left' | 'removed_by_block'
+  spoke: boolean
+  joined_at: Date | string
+  left_at: Date | string | null
+}
+
+export interface MeetMessageRow {
+  id: string
+  room_id: string
+  sender_id: string
+  text: string
+  created_at: Date | string
+}
+
+export function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_PATTERN.test(value)
+}
+
+export function toIso(value: Date | string | null | undefined): string | null {
+  if (value === null || value === undefined) return null
+  if (value instanceof Date) return value.toISOString()
+  const ms = Date.parse(value)
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString()
+}
+
+export function toIsoRequired(value: Date | string): string {
+  return toIso(value) ?? new Date(0).toISOString()
+}
+
+export function toVisitorPublic(row: {
+  id: string
+  name: string
+  avatar_seed: string
+  is_demo?: boolean
+  slice_id?: string | null
+  avatar_url?: string | null
+}): VisitorPublic {
+  return {
+    id: row.id,
+    name: row.name,
+    avatarSeed: row.avatar_seed,
+    isDemo: Boolean(row.is_demo),
+    ...(row.slice_id ? { sliceId: row.slice_id } : {}),
+    ...(row.avatar_url ? { avatarUrl: row.avatar_url } : {}),
+  }
+}
+
+export function mapViewerResponseStatus(
+  rawStatus: string | null | undefined,
+): ResponseStatus | null {
+  if (rawStatus === 'pending' || rawStatus === 'accepted' || rawStatus === 'declined') {
+    return rawStatus
+  }
+  return null
+}
+
+export async function requireActiveUser(
+  queryable: Queryable,
+  userId: string,
+  forUpdate = false,
+): Promise<UserRow> {
+  if (!isUuid(userId)) {
+    throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+  }
+  const lock = forUpdate ? ' FOR UPDATE' : ''
+  const res = await queryable.query<UserRow>(
+    `SELECT id, name, avatar_seed, avatar_url, slice_id, age_confirmed_at, is_demo, status
+     FROM users
+     WHERE id = $1 AND is_demo = false${lock}`,
+    [userId],
+  )
+  const user = res.rows[0]
+  if (!user) {
+    throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+  }
+  return user
+}
+
+export async function lazyExpireSignals(
+  queryable: Queryable,
+  nowIso: string,
+  scope?: { signalId?: string; visitorId?: string },
+): Promise<void> {
+  if (scope?.signalId) {
+    if (!isUuid(scope.signalId)) return
+    await queryable.query(
+      `UPDATE signals
+       SET status = 'expired', ended_at = expires_at
+       WHERE id = $1 AND status = 'active' AND expires_at <= $2::timestamptz`,
+      [scope.signalId, nowIso],
+    )
+    return
+  }
+  if (scope?.visitorId) {
+    if (!isUuid(scope.visitorId)) return
+    await queryable.query(
+      `UPDATE signals
+       SET status = 'expired', ended_at = expires_at
+       WHERE visitor_id = $1 AND status = 'active' AND expires_at <= $2::timestamptz`,
+      [scope.visitorId, nowIso],
+    )
+    return
+  }
+  await queryable.query(
+    `UPDATE signals
+     SET status = 'expired', ended_at = expires_at
+     WHERE status = 'active' AND expires_at <= $1::timestamptz`,
+    [nowIso],
+  )
+}
+
+export async function areUsersBlocked(
+  queryable: Queryable,
+  aId: string,
+  bId: string,
+): Promise<boolean> {
+  if (!isUuid(aId) || !isUuid(bId)) return false
+  const res = await queryable.query<{ ok: number }>(
+    `SELECT 1 AS ok
+     FROM blocks
+     WHERE (blocker_id = $1 AND blocked_id = $2)
+        OR (blocker_id = $2 AND blocked_id = $1)
+     LIMIT 1`,
+    [aId, bId],
+  )
+  return res.rows.length > 0
+}
+
+export async function consumeRateBucket(
+  redis: RedisClient,
+  key: string,
+  nowMs: number,
+  windowMs: number,
+  limit: number,
+  reason: string,
+): Promise<void> {
+  const res = await redis.gsSlidingWindow(
+    key,
+    String(nowMs),
+    String(windowMs),
+    String(limit),
+    'consume',
+    `${nowMs}:${crypto.randomUUID()}`,
+  )
+  if (res < 0) {
+    throw new DataError(reason, 'rate_limited')
+  }
+}
+
+export function sliceNameOf(slice: SliceKey): string {
+  return SLICES.find((item) => item.key === slice)?.name ?? ''
+}
+
+export function buildSignalView(
+  row: SignalRow,
+  initiator: VisitorPublic,
+  counts: {
+    responseCount: number
+    acceptedCount: number
+    myResponse: ResponseStatus | null
+    initiatorIsBuddy: boolean
+  },
+): SignalView {
+  return {
+    id: row.id,
+    slice: row.slice,
+    initiator,
+    placeLabel: row.place_label,
+    note: row.note,
+    need: row.need,
+    remaining: Math.max(0, row.need - counts.acceptedCount),
+    ttlMinutes: row.ttl_minutes,
+    status: row.status,
+    isDemo: Boolean(row.is_demo),
+    responseCount: counts.responseCount,
+    myResponse: counts.myResponse,
+    initiatorIsBuddy: counts.initiatorIsBuddy,
+    expiresAt: toIsoRequired(row.expires_at),
+    endedAt: toIso(row.ended_at),
+    createdAt: toIsoRequired(row.created_at),
+    sourcePostId: row.source_post_id ?? null,
+    ...(row.extended_count > 0 ? { extended: true } : {}),
+  }
+}
+
+export function computeReadOnly(signalStatus: SignalStatus, endedAtIso: string | null, nowMs: number): {
+  readOnly: boolean
+  readOnlyAt: string | null
+} {
+  if (!endedAtIso) {
+    if (signalStatus === 'active') return { readOnly: false, readOnlyAt: null }
+    return { readOnly: false, readOnlyAt: null }
+  }
+  const roMs = Date.parse(endedAtIso) + ROOM_READONLY_MS
+  return {
+    readOnly: nowMs > roMs,
+    readOnlyAt: new Date(roMs).toISOString(),
+  }
+}
+
+export function orderedBuddyPair(x: string, y: string): [string, string] {
+  return x < y ? [x, y] : [y, x]
+}
+
+export type MeetRoomViewBuilderInput = {
+  room: MeetRoomRow
+  signalStatus: SignalStatus
+  signalEndedAt: string | null
+  signalIsDemo: boolean
+  role: 'initiator' | 'responder'
+  peer: VisitorPublic
+  lastMessage: MeetRoomView['lastMessage']
+  met: boolean
+  myWish: boolean
+  isBuddy: boolean
+  nowMs: number
+  members?: VisitorPublic[]
+  memberCount?: number
+}
+
+export function buildMeetRoomView(input: MeetRoomViewBuilderInput): MeetRoomView {
+  const { readOnly, readOnlyAt } = computeReadOnly(input.signalStatus, input.signalEndedAt, input.nowMs)
+  const base: MeetRoomView = {
+    id: input.room.id,
+    signalId: input.room.signal_id,
+    role: input.role,
+    peer: input.peer,
+    slice: input.room.slice,
+    placeLabel: input.room.place_label,
+    isDemo: input.signalIsDemo || input.peer.isDemo,
+    signalStatus: input.signalStatus,
+    readOnly,
+    readOnlyAt,
+    lastMessage: input.lastMessage,
+    lastActivityAt: input.lastMessage?.createdAt ?? toIsoRequired(input.room.created_at),
+    createdAt: toIsoRequired(input.room.created_at),
+    met: input.met,
+    myWish: input.myWish,
+    isBuddy: input.isBuddy,
+  }
+  if (input.room.is_group) {
+    base.isGroup = true
+    if (input.members) base.members = input.members
+    if (input.memberCount !== undefined) base.memberCount = input.memberCount
+  }
+  return base
+}

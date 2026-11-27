@@ -554,6 +554,11 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       await call<{ ok: true }>('POST', `/signals/${seg(signalId)}/collapse`, { as: visitorId })
     },
 
+    async extendSignal(visitorId, signalId, addMinutes) {
+      if (await isDemoSignal(visitorId, signalId)) return demo.extendSignal(visitorId, signalId, addMinutes)
+      throw new DataError('当前站点模式暂不支持信号续时', 'not_implemented')
+    },
+
     async getSignal(viewerId, signalId) {
       try {
         const local = await demo.getSignal(viewerId, signalId)
@@ -579,6 +584,11 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         return response
       }
       return call<SignalResponse>('POST', `/signals/${seg(signalId)}/responses`, { as: visitorId })
+    },
+
+    async withdrawResponse(visitorId, signalId) {
+      if (await isDemoSignal(visitorId, signalId)) return demo.withdrawResponse(visitorId, signalId)
+      throw new DataError('当前站点模式暂不支持撤回举手', 'not_implemented')
     },
 
     async listResponses(viewerId, signalId) {
@@ -663,6 +673,11 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         throw new DataError(REASON.roomNotFound, 'not_found')
       }
       return call<MeetMessage>('POST', `/rooms/${seg(roomId)}/messages`, { as: visitorId, body: { text } })
+    },
+
+    async leaveMeetRoom(visitorId, roomId) {
+      if (await isDemoRoom(visitorId, roomId)) return demo.leaveMeetRoom(visitorId, roomId)
+      throw new DataError('当前站点模式暂不支持退出接头', 'not_implemented')
     },
 
     async report(visitorId, input) {

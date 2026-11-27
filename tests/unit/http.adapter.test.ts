@@ -1,16 +1,16 @@
 /**
- * V1.2-1 HttpApi 适配器单测（DATA §41.4）：
- * 用 mock fetch 验证 84+1 方法暴露、写请求安全头与 CSRF 同步、Bearer Token、
- * 错误还原（含 field: 'password' 与 401/429）、404 not_found、网络/非 JSON 降级及未后端化方法安全兜底。
+ * V1.2-2 HttpApi 适配器单测（DATA §41.4 & v1.2-2-signals.md）：
+ * 用 mock fetch 验证 87+1 方法暴露、写请求安全头与 CSRF 同步（含 M-2 getCsrfToken 兜底）、Bearer Token、
+ * 信号/回应/接头房间/S2-S3/安全路由映射、错误还原、404 not_found、网络/非 JSON 降级及未后端化方法安全兜底。
  */
 import { describe, expect, it, vi } from 'vitest'
 
 import { ACHIEVEMENT_KEYS, DataError, createHttpApi, type AccountView, type Visitor } from '@/data'
 
 const EXPECTED_API_KEYS = [
-  'ensureVisitor', 'getVisitor', 'updateVisitorName', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'getSignal',
-  'listMySignals', 'respond', 'listResponses', 'accept', 'decline', 'getMeetRoom', 'getMeetRoomById', 'listMyMeetRooms',
-  'getMeetRoomSnapshot', 'listMeetMessages', 'sendMeetMessage', 'report', 'block',
+  'ensureVisitor', 'getVisitor', 'updateVisitorName', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'extendSignal', 'getSignal',
+  'listMySignals', 'respond', 'withdrawResponse', 'listResponses', 'accept', 'decline', 'getMeetRoom', 'getMeetRoomById', 'listMyMeetRooms',
+  'getMeetRoomSnapshot', 'listMeetMessages', 'sendMeetMessage', 'leaveMeetRoom', 'report', 'block',
   'wishBuddy', 'listBuddies', 'removeBuddy', 'searchPlaces',
   'createPost', 'listPosts', 'getPost', 'deletePost',
   'setPostLike', 'setPostFavorite', 'listMarkedPosts',
@@ -87,10 +87,10 @@ async function catchDataError(p: Promise<unknown>): Promise<DataError> {
 }
 
 describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
-  it('完整暴露 DataApi 84 个方法 + logout()，全部为函数', () => {
+  it('完整暴露 DataApi 87 个方法 + logout()，全部为函数', () => {
     const api = createHttpApi({ fetch: vi.fn<typeof fetch>() })
     expect(Object.keys(api).sort()).toEqual(EXPECTED_API_KEYS)
-    expect(EXPECTED_API_KEYS).toHaveLength(85)
+    expect(EXPECTED_API_KEYS).toHaveLength(88)
     for (const fn of Object.values(api)) {
       expect(typeof fn).toBe('function')
     }
@@ -346,17 +346,6 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
     const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse(SAMPLE_ACCOUNT, 200))
     const api = createHttpApi({ fetch: fetchMock })
 
-    expect(await api.getNearbySignals('v1', {} as never)).toEqual([])
-    expect(await api.getSignal('v1', 's1')).toBeNull()
-    expect(await api.listMySignals('v1')).toEqual([])
-    expect(await api.listResponses('v1', 's1')).toEqual([])
-    expect(await api.getMeetRoom('v1', 's1')).toBeNull()
-    expect(await api.getMeetRoomById('v1', 'r1')).toBeNull()
-    expect(await api.listMyMeetRooms('v1')).toEqual([])
-    expect(await api.getMeetRoomSnapshot('v1', 'r1')).toBeNull()
-    expect(await api.listMeetMessages('v1', 'r1')).toEqual([])
-    expect(await api.listBuddies('v1')).toEqual([])
-    expect(await api.searchPlaces('v1', 'coffee')).toEqual([])
     expect(await api.listPosts('v1', {})).toEqual({ items: [], nextCursor: null })
     expect(await api.getPost('v1', 'p1')).toBeNull()
     expect(await api.listMarkedPosts('v1', 'liked')).toEqual([])
@@ -432,16 +421,6 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
     const fetchMock = vi.fn<typeof fetch>()
     const api = createHttpApi({ fetch: fetchMock })
     const writeCalls: Array<[string, () => Promise<unknown>]> = [
-      ['emitSignal', () => api.emitSignal('v1', {} as never)],
-      ['collapseSignal', () => api.collapseSignal('v1', 's1')],
-      ['respond', () => api.respond('v1', 's1')],
-      ['accept', () => api.accept('v1', 'r1')],
-      ['decline', () => api.decline('v1', 'r1')],
-      ['sendMeetMessage', () => api.sendMeetMessage('v1', 'm1', 'hi')],
-      ['report', () => api.report('v1', { targetType: 'signal', targetId: 's1', reason: 'spam' })],
-      ['block', () => api.block('v1', 'u2')],
-      ['wishBuddy', () => api.wishBuddy('v1', 'm1')],
-      ['removeBuddy', () => api.removeBuddy('v1', 'u2')],
       ['createPost', () => api.createPost('v1', {})],
       ['deletePost', () => api.deletePost('v1', 'p1')],
       ['setPostLike', () => api.setPostLike('v1', 'p1', true)],
@@ -457,7 +436,6 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
       ['ignoreDirectRequest', () => api.ignoreDirectRequest('v1', 'd1')],
       ['deleteDirectConversation', () => api.deleteDirectConversation('v1', 'd1')],
       ['setDmRequestPolicy', () => api.setDmRequestPolicy('v1', 'everyone')],
-      ['unblock', () => api.unblock('v1', 'u2')],
       ['setPrivacySettings', () => api.setPrivacySettings('v1', {})],
       ['editPost', () => api.editPost('v1', 'p1', {})],
       ['recordPostView', () => api.recordPostView('v1', 'p1')],
@@ -467,5 +445,33 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
       expect(err.code, name).toBe('not_implemented')
     }
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('M-2 兜底与 V1.2-2 信号/S2-S3 路由正确映射', async () => {
+    const seenHeaders: Record<string, string>[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      seenHeaders.push({ ...((init?.headers ?? {}) as Record<string, string>) })
+      const url = String(input)
+      if (url.endsWith('/responses/me?visitorId=v1') || url.endsWith('/leave')) {
+        return new Response(null, { status: 204 })
+      }
+      if (url.endsWith('/signals/s1/extend')) {
+        return jsonResponse({ id: 's1', extended: true }, 200)
+      }
+      if (url.endsWith('/signals/nearby')) {
+        return jsonResponse({ items: [] }, 200)
+      }
+      return jsonResponse({}, 200)
+    })
+
+    const api = createHttpApi({ fetch: fetchMock, getCsrfToken: () => 'cookie-csrf-fallback' })
+    await api.getNearbySignals('v1', { slice: 'coffee', origin: { lat: 31.2, lng: 121.4 }, radiusMeters: 2000 })
+    expect(seenHeaders[0]!['x-gs-csrf-token']).toBe('cookie-csrf-fallback')
+
+    const extended = await api.extendSignal('v1', 's1', 30)
+    expect(extended).toMatchObject({ id: 's1', extended: true })
+    await api.withdrawResponse('v1', 's1')
+    await api.leaveMeetRoom('v1', 'r1')
+    expect(fetchMock).toHaveBeenCalledTimes(4)
   })
 })

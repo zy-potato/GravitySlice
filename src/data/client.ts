@@ -17,7 +17,7 @@ export function configureData(api: DataApi): void {
   current = api
 }
 
-/** 界面唯一入口：稳定对象，每次调用转发给当前实现（84 个方法） */
+/** 界面唯一入口：稳定对象，每次调用转发给当前实现（87 个方法） */
 export const data: DataApi = {
   ensureVisitor: (...a) => active().ensureVisitor(...a),
   getVisitor: (...a) => active().getVisitor(...a),
@@ -25,9 +25,11 @@ export const data: DataApi = {
   getNearbySignals: (...a) => active().getNearbySignals(...a),
   emitSignal: (...a) => active().emitSignal(...a),
   collapseSignal: (...a) => active().collapseSignal(...a),
+  extendSignal: (...a) => active().extendSignal(...a),
   getSignal: (...a) => active().getSignal(...a),
   listMySignals: (...a) => active().listMySignals(...a),
   respond: (...a) => active().respond(...a),
+  withdrawResponse: (...a) => active().withdrawResponse(...a),
   listResponses: (...a) => active().listResponses(...a),
   accept: (...a) => active().accept(...a),
   decline: (...a) => active().decline(...a),
@@ -37,6 +39,7 @@ export const data: DataApi = {
   getMeetRoomSnapshot: (...a) => active().getMeetRoomSnapshot(...a),
   listMeetMessages: (...a) => active().listMeetMessages(...a),
   sendMeetMessage: (...a) => active().sendMeetMessage(...a),
+  leaveMeetRoom: (...a) => active().leaveMeetRoom(...a),
   report: (...a) => active().report(...a),
   block: (...a) => active().block(...a),
   wishBuddy: (...a) => active().wishBuddy(...a),

@@ -106,6 +106,7 @@ import {
   SESSION_RESPONSES_MAX,
   SESSION_SIGNALS_MAX,
   SESSION_WISHED_MAX,
+  SIGNAL_EXTEND_MINUTES,
   SIGNAL_NOTE_MAX,
   SITE_IMAGE_REF,
   SLICES,
@@ -960,6 +961,7 @@ export function createMemoryStore(
 
   const visitors = new Map<string, Visitor>()
   const signals = new Map<string, Signal>()
+  const extendedSignals = new Set<string>()
   const responses = new Map<string, Response>()
   const rooms = new Map<string, MeetRoom>()
   const messages = new Map<string, MeetMessage>()
@@ -3397,6 +3399,7 @@ export function createMemoryStore(
       endedAt: signal.endedAt,
       createdAt: signal.createdAt,
       sourcePostId: sourcePostIdFor(signal, viewerId ?? signal.visitorId),
+      ...(extendedSignals.has(signal.id) ? { extended: true } : {}),
     }
   }
 
@@ -3761,6 +3764,21 @@ export function createMemoryStore(
       signal.endedAt = iso()
     },
 
+    extendSignal(visitorId: string, signalId: string, addMinutes: 30 = SIGNAL_EXTEND_MINUTES): SignalView {
+      if (addMinutes !== SIGNAL_EXTEND_MINUTES) {
+        throw new DataError('每次续时固定为 30 分钟', 'invalid_input', 'ttl')
+      }
+      expireOverdue()
+      requireVisitor(visitorId)
+      const signal = requireSignal(signalId)
+      if (signal.visitorId !== visitorId) throw new DataError('只有发起人能为信号续时', 'forbidden')
+      if (signal.status !== 'active') throw new DataError('信号已结束，无法续时', 'conflict')
+      if (extendedSignals.has(signal.id)) throw new DataError('每条信号最多续时 1 次', 'conflict')
+      signal.expiresAt = new Date(Date.parse(signal.expiresAt) + SIGNAL_EXTEND_MINUTES * 60_000).toISOString()
+      extendedSignals.add(signal.id)
+      return toView(signal, visitorId)
+    },
+
     getSignal(viewerId: string, signalId: string): SignalView | null {
       expireOverdue()
       const signal = signals.get(signalId)
@@ -3811,6 +3829,19 @@ export function createMemoryStore(
       }
       responses.set(response.id, response)
       return { ...response }
+    },
+
+    withdrawResponse(visitorId: string, signalId: string): void {
+      expireOverdue()
+      requireVisitor(visitorId)
+      const existing = findResponse(signalId, visitorId)
+      if (!existing) return
+      if (existing.status === 'accepted') {
+        throw new DataError('对方已同意加入，如需退出请前往接头房间', 'conflict')
+      }
+      if (existing.status === 'pending') {
+        responses.delete(existing.id)
+      }
     },
 
     listResponses(viewerId: string, signalId: string): ResponseView[] {
@@ -3945,6 +3976,23 @@ export function createMemoryStore(
       // met 首次成立：写碰面记录并评估成就（DATA §38.2）；已成立的房间不重复
       if (!wasMet && isMet(room)) recordMeetup(room)
       return { ...message }
+    },
+
+    leaveMeetRoom(visitorId: string, roomId: string): void {
+      expireOverdue()
+      const room = requireRoomParty(roomId, visitorId)
+      if (room.initiatorId === visitorId) {
+        throw new DataError('发起人不能退出接头，可选择结束信号', 'forbidden')
+      }
+      const signal = signals.get(room.signalId)
+      if (!signal || signal.status !== 'active') {
+        throw new DataError('信号已结束，无需退出接头', 'conflict')
+      }
+      const existing = findResponse(room.signalId, visitorId)
+      if (existing && existing.status === 'accepted') {
+        responses.delete(existing.id)
+      }
+      rooms.delete(room.id)
     },
 
     report(visitorId: string, input: ReportInput): Report {

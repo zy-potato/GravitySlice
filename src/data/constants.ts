@@ -40,6 +40,9 @@ export type RadiusMeters = 500 | 2000 | 5000 | 50000 // 50000 = 同城
 export const CITY_RADIUS_METERS = 50000 as const satisfies RadiusMeters
 export const RADIUS_OPTIONS: readonly RadiusMeters[] = [500, 2000, 5000, CITY_RADIUS_METERS]
 
+export const SIGNAL_EXTEND_MINUTES = 30
+export const SIGNAL_MAX_EXTENDS = 1
+
 export type SignalStatus = 'active' | 'collapsed' | 'expired' | 'removed'
 export type ResponseStatus = 'pending' | 'accepted' | 'declined'
 export type ReportTargetType = 'signal' | 'visitor' | 'post' | 'comment' | 'dm_message'
@@ -148,6 +151,8 @@ export interface SignalView {
    * 每次读取按查看者计算（删帖、举报隐藏、任一方向拉黑、演示帖已清掉都读成 null）；站点信号恒为 null（§27.4）
    */
   sourcePostId: string | null
+  /** S3：是否已续过时（V1.2-2 新增，可选） */
+  extended?: boolean
 }
 
 export interface NearbySignal extends SignalView {
@@ -191,6 +196,12 @@ export interface MeetRoomView {
   myWish: boolean
   /** 查看者与对方互为搭子 */
   isBuddy: boolean
+  /** S1：多人局共享房标记（V1.2-2 新增，可选） */
+  isGroup?: boolean
+  /** S1：多人局在房未拉黑成员（不含本人，可选） */
+  members?: VisitorPublic[]
+  /** S1：多人局在房总人数（含发起人，可选） */
+  memberCount?: number
 }
 
 /** 房间页一次拿到房间与消息（DATA §17.1） */
@@ -1552,10 +1563,12 @@ export interface DataStore {
   getNearbySignals(viewerId: string, query: NearbyQuery): NearbySignal[]
   emitSignal(visitorId: string, input: EmitSignalInput): SignalView
   collapseSignal(visitorId: string, signalId: string): void
+  extendSignal(visitorId: string, signalId: string, addMinutes?: 30): SignalView
   getSignal(viewerId: string, signalId: string): SignalView | null
   listMySignals(visitorId: string): SignalView[]
 
   respond(visitorId: string, signalId: string): Response
+  withdrawResponse(visitorId: string, signalId: string): void
   listResponses(visitorId: string, signalId: string): ResponseView[]
   accept(visitorId: string, responseId: string): MeetRoom
   decline(visitorId: string, responseId: string): Response
@@ -1566,6 +1579,7 @@ export interface DataStore {
   getMeetRoomSnapshot(visitorId: string, roomId: string): MeetRoomSnapshot | null
   listMeetMessages(visitorId: string, roomId: string): MeetMessage[]
   sendMeetMessage(visitorId: string, roomId: string, text: string): MeetMessage
+  leaveMeetRoom(visitorId: string, roomId: string): void
 
   report(visitorId: string, input: ReportInput): Report
   block(visitorId: string, targetVisitorId: string): Block

@@ -9,8 +9,14 @@ import { createMailer, type Mailer, type OtpObserver } from './mailer'
 import { attachRedisScripts, createRedisClient, type RedisClient } from './redis/client'
 import { registerAuthRoutes } from './routes/auth'
 import { registerHealthRoutes } from './routes/health'
+import { registerMeetRoutes } from './routes/meet'
+import { registerSafetyRoutes } from './routes/safety'
+import { registerSignalRoutes } from './routes/signals'
 import { initPasswordSecurity } from './security/password'
 import { createAccountService } from './services/account.service'
+import { createMeetService } from './services/meet.service'
+import { createSafetyService } from './services/safety.service'
+import { createSignalService } from './services/signal.service'
 
 export interface BuildServerDeps {
   config?: ServerConfig
@@ -61,6 +67,10 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
                 'req.headers.authorization',
                 "req.headers['x-gs-csrf-token']",
                 "req.headers['x-gs-admin-token']",
+                'req.remoteAddress',
+                'req.ip',
+                '*.remoteAddress',
+                '*.ip',
                 'req.body.password',
                 'req.body.code',
                 'req.body.identifier',
@@ -70,6 +80,11 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
                 'req.body.loginTicket',
                 'req.body.rebindTicket',
                 'req.body.token',
+                'req.body.lat',
+                'req.body.lng',
+                'req.body.origin',
+                'req.query.lat',
+                'req.query.lng',
                 '*.password',
                 '*.passwordHash',
                 '*.code',
@@ -80,6 +95,9 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
                 '*.loginTicket',
                 '*.rebindTicket',
                 '*.token',
+                '*.lat',
+                '*.lng',
+                '*.origin',
               ],
               censor: '[REDACTED]',
             },
@@ -122,9 +140,15 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     mailer,
     otpObserver: deps.otpObserver,
   })
+  const signalService = createSignalService({ pool, redis, config, now })
+  const meetService = createMeetService({ pool, redis, now })
+  const safetyService = createSafetyService({ pool, redis, now })
 
   registerHealthRoutes(app, { pool, redis })
   registerAuthRoutes(app, { accountService, redis, config, now })
+  registerSignalRoutes(app, { signalService, redis, config })
+  registerMeetRoutes(app, { meetService, redis, config })
+  registerSafetyRoutes(app, { safetyService, redis, config })
 
   app.addHook('onClose', async () => {
     if (ownsMailer && mailer) mailer.close()

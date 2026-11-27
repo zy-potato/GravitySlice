@@ -337,15 +337,16 @@ export function AppRoot() {
   )
 
   const logoutAccount = useCallback(() => {
-    logoutCurrentIdentity()
-    retireIdentity()
-    resetPlazaSession()
-    toast.dismiss()
-    setComposeOpen(false)
-    setPickerOpen(false)
-    setWelcomeNotice('已退出当前账号。可以重新进入，或点右上角登录其他账号。')
-    navigate('/', { replace: true })
-    setPhase({ kind: 'welcome' })
+    void logoutCurrentIdentity().finally(() => {
+      retireIdentity()
+      resetPlazaSession()
+      toast.dismiss()
+      setComposeOpen(false)
+      setPickerOpen(false)
+      setWelcomeNotice('已退出当前账号。可以重新进入，或点右上角登录其他账号。')
+      navigate('/', { replace: true })
+      setPhase({ kind: 'welcome' })
+    })
   }, [navigate])
 
   const renameMe = useCallback(

@@ -1,0 +1,508 @@
+import crypto from 'node:crypto'
+import type { Pool } from 'pg'
+import {
+  BUDDIES_LIMIT,
+  REPORT_REASON_MAX,
+  type Block,
+  type BuddyState,
+  type BuddyView,
+  type Report,
+  type ReportInput,
+} from '@/data/constants'
+import { DataError } from '@/data/errors'
+
+import { withTransaction } from '../db/pool'
+import type { RedisClient } from '../redis/client'
+import {
+  areUsersBlocked,
+  consumeRateBucket,
+  isUuid,
+  lazyExpireSignals,
+  orderedBuddyPair,
+  requireActiveUser,
+  SIGNAL_AUTO_REMOVE_REPORTS,
+  toIsoRequired,
+  toVisitorPublic,
+  type MeetRoomMemberRow,
+  type MeetRoomRow,
+  type SignalRow,
+} from './signal.shared'
+
+const REPORT_WINDOW_MS = 10 * 60_000
+const REPORT_LIMIT = 10
+const BLOCK_WINDOW_MS = 10 * 60_000
+const BLOCK_LIMIT = 20
+const BUDDY_WINDOW_MS = 10 * 60_000
+const BUDDY_LIMIT = 30
+
+interface ReportRow {
+  id: string
+  reporter_id: string
+  target_type: ReportInput['targetType']
+  target_id: string
+  reason: string
+  created_at: Date | string
+}
+
+interface BlockRow {
+  blocker_id: string
+  blocked_id: string
+  created_at: Date | string
+}
+
+export interface SafetyServiceDeps {
+  pool: Pool
+  redis: RedisClient
+  now: () => number
+}
+
+export function createSafetyService(deps: SafetyServiceDeps) {
+  const { pool, redis, now } = deps
+
+  return {
+    async report(visitorId: string, input: ReportInput): Promise<{ report: Report; created: boolean }> {
+      await requireActiveUser(pool, visitorId)
+      const nowMs = now()
+      const nowIso = new Date(nowMs).toISOString()
+      await lazyExpireSignals(pool, nowIso)
+
+      if (
+        input?.targetType !== 'signal' &&
+        input?.targetType !== 'visitor' &&
+        input?.targetType !== 'post' &&
+        input?.targetType !== 'comment' &&
+        input?.targetType !== 'dm_message'
+      ) {
+        throw new DataError('未知的举报目标类型', 'invalid_input')
+      }
+      if (typeof input.reason !== 'string') {
+        throw new DataError('请求内容无效', 'invalid_input')
+      }
+      if ([...input.reason].length > REPORT_REASON_MAX) {
+        throw new DataError(`举报理由不能超过 ${REPORT_REASON_MAX} 字`, 'invalid_input')
+      }
+      if (input.targetType === 'post' || input.targetType === 'comment' || input.targetType === 'dm_message') {
+        throw new DataError('该功能将在后续独立后端阶段接入', 'not_implemented')
+      }
+      if (!isUuid(input.targetId)) {
+        throw new DataError('举报目标不存在', 'not_found')
+      }
+
+      if (input.targetType === 'visitor' && input.targetId === visitorId) {
+        throw new DataError('不能举报自己', 'forbidden')
+      }
+
+      return withTransaction(pool, async (client) => {
+        if (input.targetType === 'signal') {
+          const sRes = await client.query<SignalRow>(`SELECT * FROM signals WHERE id = $1 FOR UPDATE`, [
+            input.targetId,
+          ])
+          const signal = sRes.rows[0]
+          if (!signal) {
+            throw new DataError('举报目标不存在', 'not_found')
+          }
+          if (signal.visitor_id === visitorId) {
+            throw new DataError('不能举报自己发起的信号', 'forbidden')
+          }
+        } else {
+          const uRes = await client.query<{ id: string }>(`SELECT id FROM users WHERE id = $1`, [input.targetId])
+          if (!uRes.rows[0]) {
+            throw new DataError('举报目标不存在', 'not_found')
+          }
+        }
+
+        const existingRes = await client.query<ReportRow>(
+          `SELECT * FROM reports WHERE reporter_id = $1 AND target_type = $2 AND target_id = $3`,
+          [visitorId, input.targetType, input.targetId],
+        )
+        if (existingRes.rows[0]) {
+          const row = existingRes.rows[0]
+          return {
+            report: {
+              id: row.id,
+              reporterId: row.reporter_id,
+              targetType: row.target_type,
+              targetId: row.target_id,
+              reason: row.reason,
+              createdAt: toIsoRequired(row.created_at),
+            },
+            created: false,
+          }
+        }
+
+        await consumeRateBucket(
+          redis,
+          `gs:rl:report:${visitorId}`,
+          nowMs,
+          REPORT_WINDOW_MS,
+          REPORT_LIMIT,
+          '举报得太频繁了，稍后再试',
+        )
+
+        const insRes = await client.query<ReportRow>(
+          `INSERT INTO reports (id, reporter_id, target_type, target_id, reason, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
+           ON CONFLICT (reporter_id, target_type, target_id) DO NOTHING
+           RETURNING *`,
+          [crypto.randomUUID(), visitorId, input.targetType, input.targetId, input.reason, nowIso],
+        )
+        let row = insRes.rows[0]
+        let created = true
+        if (!row) {
+          created = false
+          row = (
+            await client.query<ReportRow>(
+              `SELECT * FROM reports WHERE reporter_id = $1 AND target_type = $2 AND target_id = $3`,
+              [visitorId, input.targetType, input.targetId],
+            )
+          ).rows[0]!
+        }
+
+        if (input.targetType === 'signal') {
+          const cntRes = await client.query<{ cnt: number }>(
+            `SELECT COUNT(DISTINCT reporter_id)::int AS cnt
+             FROM reports
+             WHERE target_type = 'signal' AND target_id = $1`,
+            [input.targetId],
+          )
+          if ((cntRes.rows[0]?.cnt ?? 0) >= SIGNAL_AUTO_REMOVE_REPORTS) {
+            await client.query(
+              `UPDATE signals
+               SET status = 'removed', ended_at = COALESCE(ended_at, $2::timestamptz)
+               WHERE id = $1 AND status <> 'removed'`,
+              [input.targetId, nowIso],
+            )
+          }
+        }
+
+        return {
+          report: {
+            id: row.id,
+            reporterId: row.reporter_id,
+            targetType: row.target_type,
+            targetId: row.target_id,
+            reason: row.reason,
+            createdAt: toIsoRequired(row.created_at),
+          },
+          created,
+        }
+      })
+    },
+
+    async block(visitorId: string, targetVisitorId: string): Promise<{ block: Block; created: boolean }> {
+      await requireActiveUser(pool, visitorId)
+      if (!isUuid(targetVisitorId)) {
+        throw new DataError('访客不存在', 'not_found')
+      }
+      if (visitorId === targetVisitorId) {
+        throw new DataError('不能拉黑自己', 'forbidden')
+      }
+      const nowMs = now()
+      const nowIso = new Date(nowMs).toISOString()
+
+      return withTransaction(pool, async (client) => {
+        const [aId, bId] = orderedBuddyPair(visitorId, targetVisitorId)
+        // 严格遵循锁序：先按固定序锁双方 users 行串行化 (A, B) 对的 block/wishBuddy/removeBuddy，再锁 signals，最后操作 buddies
+        const lockedUsers = await client.query<{ id: string }>(
+          `SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR UPDATE`,
+          [[aId, bId]],
+        )
+        if (!lockedUsers.rows.some((r) => r.id === targetVisitorId)) {
+          throw new DataError('访客不存在', 'not_found')
+        }
+
+        // 先查是否已存在（幂等不计频控）
+        const existingRes = await client.query<BlockRow>(
+          `SELECT * FROM blocks WHERE blocker_id = $1 AND blocked_id = $2`,
+          [visitorId, targetVisitorId],
+        )
+        const existing = existingRes.rows[0]
+        if (!existing) {
+          await consumeRateBucket(
+            redis,
+            `gs:rl:block:${visitorId}`,
+            nowMs,
+            BLOCK_WINDOW_MS,
+            BLOCK_LIMIT,
+            '操作太频繁了，稍后再试',
+          )
+        }
+
+        let blockRow: BlockRow
+        let created = false
+        if (existing) {
+          blockRow = existing
+        } else {
+          const ins = await client.query<BlockRow>(
+            `INSERT INTO blocks (blocker_id, blocked_id, created_at)
+             VALUES ($1, $2, $3::timestamptz)
+             ON CONFLICT (blocker_id, blocked_id) DO NOTHING
+             RETURNING *`,
+            [visitorId, targetVisitorId, nowIso],
+          )
+          if (ins.rows[0]) {
+            blockRow = ins.rows[0]
+            created = true
+          } else {
+            blockRow = (
+              await client.query<BlockRow>(`SELECT * FROM blocks WHERE blocker_id = $1 AND blocked_id = $2`, [
+                visitorId,
+                targetVisitorId,
+              ])
+            ).rows[0]!
+          }
+        }
+
+        // 按 id 升序锁住双方涉及的信号，移出房间成员并同步释放 signal_responses 占座状态（防 unblock 后超员，H-1）
+        const affectedSignals = await client.query<{ id: string; visitor_id: string }>(
+          `SELECT s.id, s.visitor_id
+           FROM signals s
+           WHERE EXISTS (
+             SELECT 1 FROM signal_responses r
+             WHERE r.signal_id = s.id
+               AND (
+                 (s.visitor_id = $1 AND r.responder_id = $2)
+                 OR (s.visitor_id = $2 AND r.responder_id = $1)
+               )
+           )
+           ORDER BY s.id ASC
+           FOR UPDATE`,
+          [visitorId, targetVisitorId],
+        )
+
+        for (const sig of affectedSignals.rows) {
+          const responderId = sig.visitor_id === visitorId ? targetVisitorId : visitorId
+          await client.query(
+            `UPDATE meet_room_members m
+             SET status = 'removed_by_block', left_at = $3::timestamptz
+             FROM meet_rooms mr
+             WHERE m.room_id = mr.id
+               AND mr.signal_id = $1
+               AND m.user_id = $2
+               AND m.status = 'active'`,
+            [sig.id, responderId, nowIso],
+          )
+          await client.query(
+            `UPDATE signal_responses
+             SET status = 'left', updated_at = $3::timestamptz
+             WHERE signal_id = $1 AND responder_id = $2 AND status = 'accepted'`,
+            [sig.id, responderId, nowIso],
+          )
+        }
+
+        // 最后先删双方意愿，再删搭子行（DATA §18.9 删除顺序，已受 users FOR UPDATE 串行保护）
+        await client.query(
+          `DELETE FROM buddy_wishes
+           WHERE (wisher_id = $1 AND target_id = $2) OR (wisher_id = $2 AND target_id = $1)`,
+          [visitorId, targetVisitorId],
+        )
+        await client.query(`DELETE FROM buddies WHERE a_id = $1 AND b_id = $2`, [aId, bId])
+
+        return {
+          block: {
+            blockerId: blockRow.blocker_id,
+            blockedId: blockRow.blocked_id,
+            createdAt: toIsoRequired(blockRow.created_at),
+          },
+          created,
+        }
+      })
+    },
+
+    async unblock(visitorId: string, targetVisitorId: string): Promise<void> {
+      await requireActiveUser(pool, visitorId)
+      if (!isUuid(targetVisitorId)) return
+      await pool.query(`DELETE FROM blocks WHERE blocker_id = $1 AND blocked_id = $2`, [
+        visitorId,
+        targetVisitorId,
+      ])
+    },
+
+    async wishBuddy(visitorId: string, roomId: string): Promise<BuddyState> {
+      await requireActiveUser(pool, visitorId)
+      const nowMs = now()
+      const nowIso = new Date(nowMs).toISOString()
+      await lazyExpireSignals(pool, nowIso)
+
+      if (!isUuid(roomId)) {
+        throw new DataError('接头房间不存在', 'not_found')
+      }
+
+      return withTransaction(pool, async (client) => {
+        const rRes = await client.query<MeetRoomRow>(`SELECT * FROM meet_rooms WHERE id = $1`, [roomId])
+        const room = rRes.rows[0]
+        if (!room) throw new DataError('接头房间不存在', 'not_found')
+
+        const probeMembers = (
+          await client.query<MeetRoomMemberRow>(
+            `SELECT * FROM meet_room_members WHERE room_id = $1 ORDER BY joined_at ASC, user_id ASC`,
+            [room.id],
+          )
+        ).rows
+        const probeMe = probeMembers.find((m) => m.user_id === visitorId && m.status === 'active')
+        if (!probeMe) throw new DataError('接头房间不存在', 'not_found')
+
+        let peerId: string | undefined
+        if (!room.is_group) {
+          peerId = room.initiator_id === visitorId ? room.responder_id! : room.initiator_id
+        } else if (probeMe.role === 'responder') {
+          peerId = room.initiator_id
+        } else {
+          // 共享房发起人默认向最近活跃且未拉黑的一名在房成员表达意愿
+          const candidate = [...probeMembers]
+            .reverse()
+            .find((m) => m.user_id !== visitorId && m.status === 'active')
+          peerId = candidate?.user_id
+        }
+        if (!peerId || peerId === visitorId) {
+          throw new DataError('接头房间不存在', 'not_found')
+        }
+
+        // 先按固定序锁双方 users 行，串行化互点 wishBuddy 与 block / removeBuddy（H-2）
+        const [aId, bId] = orderedBuddyPair(visitorId, peerId)
+        await client.query(`SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR UPDATE`, [
+          [aId, bId],
+        ])
+
+        if (await areUsersBlocked(client, visitorId, peerId)) {
+          throw new DataError('接头房间不存在', 'not_found')
+        }
+        const members = (
+          await client.query<MeetRoomMemberRow>(
+            `SELECT * FROM meet_room_members WHERE room_id = $1 ORDER BY joined_at ASC, user_id ASC`,
+            [room.id],
+          )
+        ).rows
+        const meMember = members.find((m) => m.user_id === visitorId && m.status === 'active')
+        const peerMember = members.find((m) => m.user_id === peerId && m.status === 'active')
+        if (!meMember || !peerMember) {
+          throw new DataError('接头房间不存在', 'not_found')
+        }
+        const buddyRes = await client.query<{ a_id: string }>(
+          `SELECT a_id FROM buddies WHERE a_id = $1 AND b_id = $2`,
+          [aId, bId],
+        )
+        if (buddyRes.rows[0]) {
+          return { wished: true, isBuddy: true }
+        }
+
+        if (!meMember.spoke || !peerMember.spoke) {
+          throw new DataError('双方都说过话后才能约下次', 'conflict')
+        }
+
+        const existingWish = await client.query<{ wisher_id: string }>(
+          `SELECT wisher_id FROM buddy_wishes WHERE wisher_id = $1 AND target_id = $2`,
+          [visitorId, peerId],
+        )
+        if (!existingWish.rows[0]) {
+          await consumeRateBucket(
+            redis,
+            `gs:rl:buddy:${visitorId}`,
+            nowMs,
+            BUDDY_WINDOW_MS,
+            BUDDY_LIMIT,
+            '操作太频繁了，稍后再试',
+          )
+          await client.query(
+            `INSERT INTO buddy_wishes (wisher_id, target_id, room_id, created_at)
+             VALUES ($1, $2, $3, $4::timestamptz)
+             ON CONFLICT (wisher_id, target_id) DO NOTHING`,
+            [visitorId, peerId, room.id, nowIso],
+          )
+        }
+
+        const peerWish = await client.query<{ wisher_id: string }>(
+          `SELECT wisher_id FROM buddy_wishes WHERE wisher_id = $1 AND target_id = $2`,
+          [peerId, visitorId],
+        )
+        if (!peerWish.rows[0]) {
+          return { wished: true, isBuddy: false }
+        }
+
+        await client.query(
+          `INSERT INTO buddies (a_id, b_id, room_id, created_at)
+           VALUES ($1, $2, $3, $4::timestamptz)
+           ON CONFLICT (a_id, b_id) DO NOTHING`,
+          [aId, bId, room.id, nowIso],
+        )
+        return { wished: true, isBuddy: true }
+      })
+    },
+
+    async listBuddies(visitorId: string): Promise<BuddyView[]> {
+      await requireActiveUser(pool, visitorId)
+
+      type BuddyJoinRow = {
+        peer_id: string
+        since: Date | string
+        name: string
+        avatar_seed: string
+        avatar_url: string | null
+        slice_id: string | null
+        is_demo: boolean
+      }
+      const res = await pool.query<BuddyJoinRow>(
+        `SELECT CASE WHEN bd.a_id = $1 THEN bd.b_id ELSE bd.a_id END AS peer_id,
+                bd.created_at AS since,
+                u.name, u.avatar_seed, u.avatar_url, u.slice_id, u.is_demo
+         FROM buddies bd
+         JOIN users u ON u.id = (CASE WHEN bd.a_id = $1 THEN bd.b_id ELSE bd.a_id END)
+         WHERE (bd.a_id = $1 OR bd.b_id = $1)
+           AND NOT EXISTS (
+             SELECT 1 FROM blocks b
+             WHERE (b.blocker_id = $1 AND b.blocked_id = u.id)
+                OR (b.blocker_id = u.id AND b.blocked_id = $1)
+           )
+         ORDER BY bd.created_at DESC
+         LIMIT $2`,
+        [visitorId, BUDDIES_LIMIT],
+      )
+
+      return res.rows.map((row) => ({
+        peer: toVisitorPublic({
+          id: row.peer_id,
+          name: row.name,
+          avatar_seed: row.avatar_seed,
+          avatar_url: row.avatar_url,
+          slice_id: row.slice_id,
+          is_demo: row.is_demo,
+        }),
+        since: toIsoRequired(row.since),
+        isDemo: Boolean(row.is_demo),
+      }))
+    },
+
+    async removeBuddy(visitorId: string, peerId: string): Promise<void> {
+      await requireActiveUser(pool, visitorId)
+      if (!isUuid(peerId) || peerId === visitorId) return
+
+      await withTransaction(pool, async (client) => {
+        const [aId, bId] = orderedBuddyPair(visitorId, peerId)
+        await client.query(`SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR UPDATE`, [
+          [aId, bId],
+        ])
+        const existing = await client.query<{ a_id: string }>(
+          `SELECT a_id FROM buddies WHERE a_id = $1 AND b_id = $2 FOR UPDATE`,
+          [aId, bId],
+        )
+        if (existing.rows[0]) {
+          // 是搭子：先删双方意愿，再删搭子行
+          await client.query(
+            `DELETE FROM buddy_wishes
+             WHERE (wisher_id = $1 AND target_id = $2) OR (wisher_id = $2 AND target_id = $1)`,
+            [visitorId, peerId],
+          )
+          await client.query(`DELETE FROM buddies WHERE a_id = $1 AND b_id = $2`, [aId, bId])
+        } else {
+          // 不是搭子：只清本人对此人的意愿，不动对方意愿
+          await client.query(`DELETE FROM buddy_wishes WHERE wisher_id = $1 AND target_id = $2`, [
+            visitorId,
+            peerId,
+          ])
+        }
+      })
+    },
+  }
+}
+
+export type SafetyService = ReturnType<typeof createSafetyService>

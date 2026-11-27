@@ -270,7 +270,22 @@ export async function createTestServer(options: { withOtpObserver?: boolean } = 
     async resetState() {
       nowMs = Date.now()
       otps.length = 0
-      await pool.query('TRUNCATE users, user_auth_identities, admin_audit_logs CASCADE')
+      await pool.query(
+        `TRUNCATE
+          users,
+          user_auth_identities,
+          admin_audit_logs,
+          signals,
+          signal_responses,
+          meet_rooms,
+          meet_room_members,
+          meet_messages,
+          blocks,
+          reports,
+          buddy_wishes,
+          buddies
+         CASCADE`,
+      )
       await redis.flushdb()
       await clearMailpitMessages()
     },

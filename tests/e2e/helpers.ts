@@ -18,6 +18,7 @@ export const ALLOWED_KEYS = [
   'gs.visitorId',
   'gs.visitorKey',
   'gs.profile',
+  'gs.registeredHint',
   'gs.accounts',
   'gs.follows',
   'gs.origin',

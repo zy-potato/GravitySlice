@@ -47,6 +47,7 @@ const KEYS = {
   visitorId: 'gs.visitorId',
   visitorKey: 'gs.visitorKey',
   profile: 'gs.profile',
+  registeredHint: 'gs.registeredHint',
   accounts: 'gs.accounts',
   follows: 'gs.follows',
   /** 本机文字私信与请求策略（仅 local / fallback 模式读写，DATA §35.5） */
@@ -187,11 +188,21 @@ export const storage = {
     write(KEYS.profile, profile)
   },
 
+  /** api 模式轻量已注销回访提示标记（仅存正式账号小写 UUID v4，不含凭证/坐标） */
+  getRegisteredHint(): string | null {
+    const value = readRaw(KEYS.registeredHint)
+    return isVisitorId(value) ? value : null
+  },
+  setRegisteredHint(id: string) {
+    if (isVisitorId(id)) write(KEYS.registeredHint, id)
+  },
+
   /** 身份失效（站点 401，DATA §11.2 第 5 步）：id、密钥、资料缓存一起清掉，下次进入用全新身份 */
   clearIdentity() {
     remove(KEYS.visitorId)
     remove(KEYS.visitorKey)
     remove(KEYS.profile)
+    remove(KEYS.registeredHint)
   },
 
   getOrigin(): StoredOrigin | null {

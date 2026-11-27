@@ -1255,6 +1255,10 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
       validateCodeFormat(input.code)
       await verifyAndConsumeOtp(activeProvider, newHash, 'rebind_bind_new', input.code, visitorId)
+      const consumedTicket = await redis.del(rebindTicketKey(ticketHash))
+      if (consumedTicket !== 1) {
+        throw new DataError('换绑验证已过期，请重新验证原账号', 'unauthorized')
+      }
 
       const nowIso = iso()
       const encrypted = encryptText(config.encKeyHex, normalized)
@@ -1268,12 +1272,16 @@ export function createAccountService(deps: AccountServiceDeps) {
             activeProvider,
           )
         }
-        await client.query(
+        const upd = await client.query<{ id: string }>(
           `UPDATE user_auth_identities
            SET identifier_hash = $2, masked_identifier = $3, identifier_enc = $4, verified_at = $5::timestamptz
-           WHERE id = $1 AND user_id = $6`,
-          [bound.id, newHash, newMasked, encrypted, nowIso, visitorId],
+           WHERE id = $1 AND user_id = $6 AND identifier_hash = $7
+           RETURNING id`,
+          [bound.id, newHash, newMasked, encrypted, nowIso, visitorId, bound.identifier_hash],
         )
+        if (upd.rows.length === 0) {
+          throw new DataError('换绑验证已过期，请重新验证原账号', 'unauthorized')
+        }
         const updated = (await getUserAndIdentities(visitorId, client))!
         return toAccountView(updated.user, updated.identities, now())
       })
@@ -1640,6 +1648,10 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
 
       await verifyAndConsumeOtp(bound.provider, bound.identifier_hash, 'password_login', input.code, ticket.user.id)
+      const consumedTicket = await redis.del(pwTicketKey(ticket.ticketHash))
+      if (consumedTicket !== 1) {
+        throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+      }
       const result = await loginExistingAccountTx(ticket.user.id, {
         guestVisitorId: input.guestVisitorId,
         mergeGuestData: input.mergeGuestData,

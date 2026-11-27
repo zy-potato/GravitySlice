@@ -10,15 +10,15 @@ import { isAvatarSeed, isVisitorId, isVisitorKey, newAvatarSeed, newId, newVisit
 describe('createLocalApi', () => {
   const T0 = Date.UTC(2026, 10, 9, 4, 0, 0)
 
-  it('对象上没有 seed / prune，其余 84 个方法都在', () => {
+  it('对象上没有 seed / prune，其余 87 个方法都在', () => {
     const api = createLocalApi(createMemoryStore({ now: () => T0 })) as unknown as Record<string, unknown>
     expect('seed' in api).toBe(false)
     expect('prune' in api).toBe(false)
     expect(Object.keys(api).sort()).toEqual(
       [
-        'ensureVisitor', 'getVisitor', 'updateVisitorName', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'getSignal',
-        'listMySignals', 'respond', 'listResponses', 'accept', 'decline', 'getMeetRoom', 'getMeetRoomById', 'listMyMeetRooms',
-        'getMeetRoomSnapshot', 'listMeetMessages', 'sendMeetMessage', 'report', 'block',
+        'ensureVisitor', 'getVisitor', 'updateVisitorName', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'extendSignal', 'getSignal',
+        'listMySignals', 'respond', 'withdrawResponse', 'listResponses', 'accept', 'decline', 'getMeetRoom', 'getMeetRoomById', 'listMyMeetRooms',
+        'getMeetRoomSnapshot', 'listMeetMessages', 'sendMeetMessage', 'leaveMeetRoom', 'report', 'block',
         'wishBuddy', 'listBuddies', 'removeBuddy', 'searchPlaces',
         'createPost', 'listPosts', 'getPost', 'deletePost',
         'setPostLike', 'setPostFavorite', 'listMarkedPosts',
@@ -74,9 +74,9 @@ describe('createLocalApi', () => {
     const store = createMemoryStore({ now: () => T0 })
     const api = createLocalApi(store)
     const names = [
-      'ensureVisitor', 'getVisitor', 'updateVisitorName', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'getSignal',
-      'listMySignals', 'respond', 'listResponses', 'accept', 'decline', 'getMeetRoom', 'getMeetRoomById', 'listMyMeetRooms',
-      'getMeetRoomSnapshot', 'listMeetMessages', 'sendMeetMessage', 'report', 'block',
+      'ensureVisitor', 'getVisitor', 'updateVisitorName', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'extendSignal', 'getSignal',
+      'listMySignals', 'respond', 'withdrawResponse', 'listResponses', 'accept', 'decline', 'getMeetRoom', 'getMeetRoomById', 'listMyMeetRooms',
+      'getMeetRoomSnapshot', 'listMeetMessages', 'sendMeetMessage', 'leaveMeetRoom', 'report', 'block',
       'wishBuddy', 'listBuddies', 'removeBuddy', 'searchPlaces',
       'createPost', 'listPosts', 'getPost', 'deletePost',
       'setPostLike', 'setPostFavorite', 'listMarkedPosts',
@@ -244,6 +244,18 @@ describe('src/app/storage.ts 新键', () => {
     expect(storage.getVisitorId()).toBe(id)
   })
 
+  it('gs.registeredHint：仅收小写 UUID v4，clearIdentity 同步清除（code-v1.2-1 L-2）', async () => {
+    const storage = await load()
+    expect(storage.getRegisteredHint()).toBeNull()
+    mem.set('gs.registeredHint', 'not-a-uuid')
+    expect(storage.getRegisteredHint()).toBeNull()
+    const id = newId()
+    storage.setRegisteredHint(id)
+    expect(storage.getRegisteredHint()).toBe(id)
+    storage.clearIdentity()
+    expect(storage.getRegisteredHint()).toBeNull()
+  })
+
   it('gs.profile：合法往返', async () => {
     const storage = await load()
     expect(storage.getProfile()).toBeNull()
@@ -361,5 +373,52 @@ describe('src/components/avatar.ts 头像几何', () => {
   it('AVATAR_COMBINATIONS 与旋转表一致（6 色 × 28 档 = 168）', async () => {
     const { AVATAR_COMBINATIONS } = await import('@/components/avatar')
     expect(AVATAR_COMBINATIONS).toBe(168)
+  })
+})
+
+describe('logoutCurrentIdentity 异常兜底（code-v1.2-2 H-3）', () => {
+  it('api 模式 logoutApiSession 抛错时仍必清 gs.* 且不向外抛出异常', async () => {
+    const storeMap = new Map<string, string>()
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (k: string) => storeMap.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storeMap.set(k, v)
+        },
+        removeItem: (k: string) => {
+          storeMap.delete(k)
+        },
+      },
+    })
+    vi.resetModules()
+    vi.doMock('@/app/dataMode', () => ({
+      getDataMode: () => 'api',
+      logoutApiSession: async () => {
+        throw new Error('network boom')
+      },
+      emitLocalWrite: () => undefined,
+    }))
+    try {
+      const { storage } = await import('@/app/storage')
+      const { logoutCurrentIdentity } = await import('@/app/shell/identity')
+      const id = newId()
+      storage.setVisitorId(id)
+      storage.setVisitorKey(newVisitorKey())
+      storage.setProfile({
+        name: '测试用户',
+        avatarSeed: 'ab12cd34',
+        ageConfirmedAt: '2026-11-27T00:00:00.000Z',
+      })
+      storage.setRegisteredHint(id)
+
+      await expect(logoutCurrentIdentity()).resolves.toBeUndefined()
+      expect(storage.getVisitorId()).toBeNull()
+      expect(storage.getVisitorKey()).toBeNull()
+      expect(storage.getProfile()).toBeNull()
+      expect(storage.getRegisteredHint()).toBeNull()
+    } finally {
+      vi.doUnmock('@/app/dataMode')
+      vi.resetModules()
+    }
   })
 })

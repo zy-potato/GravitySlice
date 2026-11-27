@@ -317,6 +317,9 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     async collapseSignal(visitorId, signalId) {
       await unwrap(await raw('POST', `/api/signals/${signalId}/collapse`, { identity: need(visitorId), body: {} }))
     },
+    async extendSignal() {
+      throw new DataError('当前站点模式暂不支持信号续时', 'not_implemented')
+    },
     async getSignal(viewerId, signalId) {
       const res = await raw('GET', `/api/signals/${signalId}`, { identity: need(viewerId) })
       if (res.status === 404) return null
@@ -328,6 +331,9 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     },
     async respond(visitorId, signalId) {
       return (await unwrap(await raw('POST', `/api/signals/${signalId}/responses`, { identity: need(visitorId), body: {} }))) as never
+    },
+    async withdrawResponse() {
+      throw new DataError('当前站点模式暂不支持撤回举手', 'not_implemented')
     },
     async listResponses(viewerId, signalId) {
       const out = (await unwrap(await raw('GET', `/api/signals/${signalId}/responses`, { identity: need(viewerId) }))) as {
@@ -360,6 +366,9 @@ export function createSiteHarness(options: HarnessOptions): SiteHarness {
     },
     async sendMeetMessage(visitorId, roomId, text) {
       return (await unwrap(await raw('POST', `/api/rooms/${roomId}/messages`, { identity: need(visitorId), body: { text } }))) as never
+    },
+    async leaveMeetRoom() {
+      throw new DataError('当前站点模式暂不支持退出接头', 'not_implemented')
     },
     async report(visitorId, input) {
       return (await unwrap(await raw('POST', '/api/reports', { identity: need(visitorId), body: input }))) as never
