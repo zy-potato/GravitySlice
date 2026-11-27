@@ -90,6 +90,7 @@ export const PostCard = memo(function PostCard({
     post.images.length > 1 ? `共 ${post.images.length} 张图` : null,
     // 有同感按钮时数量由按钮念，链接里不重复
     !onToggleLike && post.likeCount > 0 ? `${post.likeCount} 人有同感` : null,
+    post.nearbyActive && post.slice ? '附近正在约' : null,
     post.editedAt ? '已编辑' : null,
     showViews && post.viewCount !== null ? `${post.viewCount} 次浏览` : null,
   ]
@@ -164,6 +165,15 @@ export const PostCard = memo(function PostCard({
             {hasBadges ? (
               <span className="mb-2 flex min-w-0 flex-wrap items-center gap-1">
                 <RelationBadges isBuddy={relation?.isBuddy} isMutual={relation?.isMutual} />
+              </span>
+            ) : null}
+            {post.nearbyActive && post.slice ? (
+              <span
+                data-testid="post-card-nearby-active"
+                className="mb-1.5 inline-flex items-center gap-1.5 text-xs text-accent"
+              >
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent motion-safe:animate-pulse" />
+                <span>附近正在约</span>
               </span>
             ) : null}
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary">

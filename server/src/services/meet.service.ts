@@ -190,11 +190,25 @@ export function createMeetService(deps: MeetServiceDeps) {
     viewerId: string,
   ): Promise<MeetMessage[]> {
     // S1 共享房内互拉黑成员互隐对方消息；1v1 房间无拉黑才可见
-    const res = await queryable.query<MeetMessageRow & { seq: string }>(
-      `SELECT id, seq, room_id, sender_id, text, created_at
+    // 群聊 JOIN users 带回发送者公开信息，确保成员退出后历史发言仍能准确区分作者
+    const res = await queryable.query<
+      MeetMessageRow & {
+        seq: string
+        u_name: string
+        u_avatar_seed: string
+        u_avatar_url: string | null
+        u_slice_id: string | null
+        u_is_demo: boolean
+      }
+    >(
+      `SELECT id, seq, room_id, sender_id, text, created_at,
+              u_name, u_avatar_seed, u_avatar_url, u_slice_id, u_is_demo
        FROM (
-         SELECT m.id, m.seq, m.room_id, m.sender_id, m.text, m.created_at
+         SELECT m.id, m.seq, m.room_id, m.sender_id, m.text, m.created_at,
+                u.name AS u_name, u.avatar_seed AS u_avatar_seed,
+                u.avatar_url AS u_avatar_url, u.slice_id AS u_slice_id, u.is_demo AS u_is_demo
          FROM meet_messages m
+         JOIN users u ON u.id = m.sender_id
          WHERE m.room_id = $1
            AND NOT EXISTS (
              SELECT 1 FROM blocks b
@@ -214,6 +228,18 @@ export function createMeetService(deps: MeetServiceDeps) {
       senderId: m.sender_id,
       text: m.text,
       createdAt: toIsoRequired(m.created_at),
+      ...(ctx.room.is_group
+        ? {
+            sender: toVisitorPublic({
+              id: m.sender_id,
+              name: m.u_name,
+              avatar_seed: m.u_avatar_seed,
+              avatar_url: m.u_avatar_url,
+              slice_id: m.u_slice_id,
+              is_demo: m.u_is_demo,
+            }),
+          }
+        : {}),
     }))
   }
 
@@ -255,13 +281,19 @@ export function createMeetService(deps: MeetServiceDeps) {
     if (prefetchedMessages) {
       const last = prefetchedMessages[prefetchedMessages.length - 1]
       if (last) {
-        lastMessage = { senderId: last.senderId, text: last.text, createdAt: last.createdAt }
+        lastMessage = {
+          senderId: last.senderId,
+          text: last.text,
+          createdAt: last.createdAt,
+          ...(ctx.room.is_group && last.sender ? { senderName: last.sender.name } : {}),
+        }
       }
     } else if (ctx.room.is_group) {
-      // S1 共享房内互隐拉黑成员消息，因此按查看者实时查最新可见消息
-      const lastRes = await queryable.query<MeetMessageRow>(
-        `SELECT m.id, m.room_id, m.sender_id, m.text, m.created_at
+      // S1 共享房内互隐拉黑成员消息，因此按查看者实时查最新可见消息并带发送者昵称
+      const lastRes = await queryable.query<MeetMessageRow & { u_name: string }>(
+        `SELECT m.id, m.room_id, m.sender_id, m.text, m.created_at, u.name AS u_name
          FROM meet_messages m
+         JOIN users u ON u.id = m.sender_id
          WHERE m.room_id = $1
            AND NOT EXISTS (
              SELECT 1 FROM blocks b
@@ -276,6 +308,7 @@ export function createMeetService(deps: MeetServiceDeps) {
       if (last) {
         lastMessage = {
           senderId: last.sender_id,
+          senderName: last.u_name,
           text: last.text,
           createdAt: toIsoRequired(last.created_at),
         }
@@ -309,9 +342,7 @@ export function createMeetService(deps: MeetServiceDeps) {
         )
       : undefined
 
-    const activeCount = ctx.room.is_group
-      ? ctx.allMembers.filter((m) => m.status === 'active').length
-      : undefined
+    const activeCount = ctx.room.is_group ? ctx.visiblePeers.length + 1 : undefined
 
     return buildMeetRoomView({
       room: ctx.room,
@@ -518,6 +549,34 @@ export function createMeetService(deps: MeetServiceDeps) {
           `UPDATE meet_room_members SET spoke = true WHERE room_id = $1 AND user_id = $2 AND spoke = false`,
           [roomId, visitorId],
         )
+        // P3 / meetCount 联动：若信号源自某篇广场帖子且本次发消息后房间达成首次真实碰面，原子记入 post_meetups（room_id 主键幂等）
+        if (signal.source_post_id && !signal.is_demo) {
+          const membersNow = (
+            await client.query<MeetRoomMemberRow>(
+              `SELECT * FROM meet_room_members WHERE room_id = $1 AND status = 'active'`,
+              [roomId],
+            )
+          ).rows
+          const metNow = ctx.room.is_group
+            ? membersNow.some((m) => m.role === 'initiator' && m.spoke) &&
+              membersNow.some((m) => m.role === 'responder' && m.spoke)
+            : membersNow.length >= 2 && membersNow.every((m) => m.spoke)
+          if (metNow) {
+            const meetupIns = await client.query<{ room_id: string }>(
+              `INSERT INTO post_meetups (room_id, post_id, met_at)
+               SELECT $1, $2, $3::timestamptz
+               WHERE EXISTS (SELECT 1 FROM posts WHERE id = $2)
+               ON CONFLICT (room_id) DO NOTHING
+               RETURNING room_id`,
+              [roomId, signal.source_post_id, nowIso],
+            )
+            if (meetupIns.rows.length > 0) {
+              await client.query(`UPDATE posts SET meet_count = meet_count + 1 WHERE id = $1`, [
+                signal.source_post_id,
+              ])
+            }
+          }
+        }
         await client.query(
           `UPDATE meet_rooms
            SET last_sender_id = $2, last_text = $3, last_at = $4::timestamptz
@@ -533,6 +592,18 @@ export function createMeetService(deps: MeetServiceDeps) {
         senderId: inserted.sender_id,
         text: inserted.text,
         createdAt: toIsoRequired(inserted.created_at),
+        ...(ctx.room.is_group
+          ? {
+              sender: toVisitorPublic({
+                id: ctx.meMember.user_id,
+                name: ctx.meMember.u_name,
+                avatar_seed: ctx.meMember.u_avatar_seed,
+                avatar_url: ctx.meMember.u_avatar_url,
+                slice_id: ctx.meMember.u_slice_id,
+                is_demo: ctx.meMember.u_is_demo,
+              }),
+            }
+          : {}),
       }
     },
 

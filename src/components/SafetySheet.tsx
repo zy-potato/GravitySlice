@@ -60,6 +60,8 @@ export interface SafetySheetProps {
   onBlock: () => Promise<boolean>
   /** 可选：删除对话（仅私信对话「更多」使用），提供时在菜单显示「删除会话」及二次确认 */
   onDeleteConversation?: () => Promise<boolean>
+  /** 可选：对帖子标记「不感兴趣」（V1.2-3 P2），提供时在帖子菜单显示 */
+  onFeedback?: () => Promise<boolean>
   /** 是否支持解除拉黑（local/fallback 为 true，site 模式为 false） */
   canUnblock?: boolean
   /** 删除视图时当前会话是否为陌生人消息请求（影响删除说明文案，design-v1.1-3 L-4） */
@@ -83,6 +85,7 @@ export function SafetySheet({
   onReport,
   onBlock,
   onDeleteConversation,
+  onFeedback,
   canUnblock = true,
   isRequest = false,
   returnFallback,
@@ -238,6 +241,16 @@ export function SafetySheet({
             {view === 'menu' ? (
               <>
                 <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
+                  {onFeedback && isPost ? (
+                    <li>
+                      <MenuRow
+                        testId="post-feedback-not-interested"
+                        label="不感兴趣"
+                        detail="减少推荐这类内容，并从广场隐藏"
+                        onClick={() => void run('feedback', onFeedback)}
+                      />
+                    </li>
+                  ) : null}
                   <li>
                     <MenuRow
                       testId="safety-report"

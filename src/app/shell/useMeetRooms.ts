@@ -106,7 +106,12 @@ export function useMeetRooms(visitorId: string | null) {
     (signalId: string, peerId?: string): string | null => {
       for (const room of roomsOf(state)) {
         if (room.signalId !== signalId) continue
-        if (peerId === undefined ? room.role === 'responder' : room.role === 'initiator' && room.peer.id === peerId) {
+        if (
+          peerId === undefined
+            ? room.role === 'responder'
+            : room.role === 'initiator' &&
+              (room.peer.id === peerId || Boolean(room.isGroup && room.members?.some((m) => m.id === peerId)))
+        ) {
           return room.id
         }
       }
@@ -118,20 +123,34 @@ export function useMeetRooms(visitorId: string | null) {
   return useMemo(() => ({ state, refresh, remember, findRoom }), [state, refresh, remember, findRoom])
 }
 
-/** 列表内容是否相同（会变的是最后一条消息、只读与信号状态） */
+/** 列表内容是否相同（会变的是最后一条消息、只读、信号状态与群成员变化） */
 function sameRooms(a: readonly MeetRoomView[], b: readonly MeetRoomView[]): boolean {
   return (
     a.length === b.length &&
     a.every((room, i) => {
       const other = b[i]
+      if (!other) return false
+      const aMembers = room.members ?? []
+      const bMembers = other.members ?? []
       return (
-        other !== undefined &&
         room.id === other.id &&
         room.lastActivityAt === other.lastActivityAt &&
         room.lastMessage?.text === other.lastMessage?.text &&
+        room.lastMessage?.senderId === other.lastMessage?.senderId &&
+        room.lastMessage?.senderName === other.lastMessage?.senderName &&
         room.readOnly === other.readOnly &&
         room.readOnlyAt === other.readOnlyAt &&
         room.signalStatus === other.signalStatus &&
+        Boolean(room.isGroup) === Boolean(other.isGroup) &&
+        room.memberCount === other.memberCount &&
+        aMembers.length === bMembers.length &&
+        aMembers.every(
+          (m, idx) =>
+            m.id === bMembers[idx]?.id &&
+            m.name === bMembers[idx]?.name &&
+            m.avatarSeed === bMembers[idx]?.avatarSeed &&
+            m.avatarUrl === bMembers[idx]?.avatarUrl,
+        ) &&
         // 碰面记录、「搭子」徽章与「下次还约」读这三项（DATA §18.8）：解除搭子后只有 isBuddy 变，漏比就不会更新
         room.met === other.met &&
         room.isBuddy === other.isBuddy &&

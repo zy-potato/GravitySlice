@@ -197,7 +197,9 @@ export interface TestServerContext {
   close: () => Promise<void>
 }
 
-export async function createTestServer(options: { withOtpObserver?: boolean } = {}): Promise<TestServerContext> {
+export async function createTestServer(
+  options: { withOtpObserver?: boolean; amapKey?: string; amapFetch?: typeof fetch } = {},
+): Promise<TestServerContext> {
   const config = loadConfig({
     nodeEnv: 'test',
     databaseUrl: TEST_DATABASE_URL,
@@ -210,6 +212,10 @@ export async function createTestServer(options: { withOtpObserver?: boolean } = 
     smtpHost: '127.0.0.1',
     smtpPort: 1025,
     smtpFrom: 'no-reply@gravityslice.local',
+    s3Endpoint: process.env.S3_ENDPOINT ?? 'http://127.0.0.1:9000',
+    s3PublicEndpoint: process.env.S3_PUBLIC_ENDPOINT ?? 'http://127.0.0.1:9000',
+    s3Bucket: process.env.S3_BUCKET ?? 'gs-media-test',
+    amapKey: options.amapKey ?? '',
     cookieSecureOverride: false,
   })
 
@@ -230,6 +236,7 @@ export async function createTestServer(options: { withOtpObserver?: boolean } = 
   const app = await buildServer({
     pool,
     redis,
+    amapFetch: options.amapFetch,
     now,
     config,
     mailer,
@@ -283,7 +290,16 @@ export async function createTestServer(options: { withOtpObserver?: boolean } = 
           blocks,
           reports,
           buddy_wishes,
-          buddies
+          buddies,
+          posts,
+          post_images,
+          post_marks,
+          post_comments,
+          post_conversions,
+          post_meetups,
+          post_views,
+          post_feedback,
+          user_privacy_settings
          CASCADE`,
       )
       await redis.flushdb()

@@ -27,6 +27,12 @@ import {
   type MeetRoomRow,
   type SignalRow,
 } from './signal.shared'
+import {
+  canViewerSeePost,
+  COMMENT_AUTO_HIDE_REPORTS,
+  POST_AUTO_HIDE_REPORTS,
+  visibleCommentWhereSql,
+} from './plaza.shared'
 
 const REPORT_WINDOW_MS = 10 * 60_000
 const REPORT_LIMIT = 10
@@ -81,7 +87,7 @@ export function createSafetyService(deps: SafetyServiceDeps) {
       if ([...input.reason].length > REPORT_REASON_MAX) {
         throw new DataError(`举报理由不能超过 ${REPORT_REASON_MAX} 字`, 'invalid_input')
       }
-      if (input.targetType === 'post' || input.targetType === 'comment' || input.targetType === 'dm_message') {
+      if (input.targetType === 'dm_message') {
         throw new DataError('该功能将在后续独立后端阶段接入', 'not_implemented')
       }
       if (!isUuid(input.targetId)) {
@@ -93,7 +99,8 @@ export function createSafetyService(deps: SafetyServiceDeps) {
       }
 
       return withTransaction(pool, async (client) => {
-        // 对信号举报先加信号行锁（FOR UPDATE）保证并发举报统计与自动下架阈值的线性化
+        let commentPostId: string | null = null
+        // 统一锁序：对信号/帖子/评论加行锁（FOR UPDATE）保证并发举报统计与自动隐藏阈值的线性化
         if (input.targetType === 'signal') {
           const sRes = await client.query<SignalRow>(`SELECT * FROM signals WHERE id = $1 FOR UPDATE`, [
             input.targetId,
@@ -105,6 +112,52 @@ export function createSafetyService(deps: SafetyServiceDeps) {
           if (signal.visitor_id === visitorId) {
             throw new DataError('不能举报自己发起的信号', 'forbidden')
           }
+        } else if (input.targetType === 'post') {
+          const pRes = await client.query<{ id: string; author_id: string }>(
+            `SELECT id, author_id FROM posts WHERE id = $1 FOR UPDATE`,
+            [input.targetId],
+          )
+          const post = pRes.rows[0]
+          if (!post) throw new DataError('举报目标不存在', 'not_found')
+          if (post.author_id === visitorId) {
+            throw new DataError('不能举报自己的帖子', 'forbidden')
+          }
+          const visible = await canViewerSeePost(client, post.id, visitorId)
+          if (!visible) throw new DataError('举报目标不存在', 'not_found')
+        } else if (input.targetType === 'comment') {
+          // 先无锁探测所属 post_id，严格遵循全局锁序 posts FOR UPDATE -> post_comments FOR UPDATE，消除 AB-BA 死锁（40P01）
+          const cProbe = await client.query<{ post_id: string }>(`SELECT post_id FROM post_comments WHERE id = $1`, [
+            input.targetId,
+          ])
+          const probePostId = cProbe.rows[0]?.post_id
+          if (!probePostId) throw new DataError('举报目标不存在', 'not_found')
+          const pLock = await client.query<{ id: string }>(`SELECT id FROM posts WHERE id = $1 FOR UPDATE`, [
+            probePostId,
+          ])
+          if (!pLock.rows[0]) throw new DataError('举报目标不存在', 'not_found')
+
+          const cRes = await client.query<{ id: string; post_id: string; author_id: string; parent_id: string | null }>(
+            `SELECT id, post_id, author_id, parent_id FROM post_comments WHERE id = $1 FOR UPDATE`,
+            [input.targetId],
+          )
+          const comment = cRes.rows[0]
+          if (!comment) throw new DataError('举报目标不存在', 'not_found')
+          if (comment.author_id === visitorId) {
+            throw new DataError('不能举报自己的评论', 'forbidden')
+          }
+          const postVisible = await canViewerSeePost(client, comment.post_id, visitorId)
+          if (!postVisible) throw new DataError('举报目标不存在', 'not_found')
+          const cVisRes = await client.query<{ ok: number }>(
+            `SELECT 1 AS ok FROM post_comments c
+             WHERE c.id = $1 AND ${visibleCommentWhereSql('c', '$2::uuid')}
+               AND (
+                 c.parent_id IS NULL
+                 OR EXISTS (SELECT 1 FROM post_comments p WHERE p.id = c.parent_id AND ${visibleCommentWhereSql('p', '$2::uuid')})
+               )`,
+            [comment.id, visitorId],
+          )
+          if (cVisRes.rows.length === 0) throw new DataError('举报目标不存在', 'not_found')
+          commentPostId = comment.post_id
         } else {
           const uRes = await client.query<{ id: string }>(`SELECT id FROM users WHERE id = $1`, [input.targetId])
           if (!uRes.rows[0]) {
@@ -173,6 +226,36 @@ export function createSafetyService(deps: SafetyServiceDeps) {
                SET status = 'removed', ended_at = COALESCE(ended_at, $2::timestamptz)
                WHERE id = $1 AND status <> 'removed'`,
               [input.targetId, nowIso],
+            )
+          }
+        } else if (input.targetType === 'post') {
+          const cntRes = await client.query<{ cnt: number }>(
+            `SELECT COUNT(DISTINCT reporter_id)::int AS cnt
+             FROM reports
+             WHERE target_type = 'post' AND target_id = $1`,
+            [input.targetId],
+          )
+          if ((cntRes.rows[0]?.cnt ?? 0) >= POST_AUTO_HIDE_REPORTS) {
+            await client.query(`UPDATE posts SET auto_hidden = true WHERE id = $1 AND auto_hidden = false`, [
+              input.targetId,
+            ])
+          }
+        } else if (input.targetType === 'comment' && commentPostId) {
+          const cntRes = await client.query<{ cnt: number }>(
+            `SELECT COUNT(DISTINCT reporter_id)::int AS cnt
+             FROM reports
+             WHERE target_type = 'comment' AND target_id = $1`,
+            [input.targetId],
+          )
+          if ((cntRes.rows[0]?.cnt ?? 0) >= COMMENT_AUTO_HIDE_REPORTS) {
+            await client.query(`UPDATE post_comments SET auto_hidden = true WHERE id = $1 AND auto_hidden = false`, [
+              input.targetId,
+            ])
+            await client.query(
+              `UPDATE posts
+               SET comment_count = (SELECT COUNT(*)::int FROM post_comments WHERE post_id = $1 AND auto_hidden = false)
+               WHERE id = $1`,
+              [commentPostId],
             )
           }
         }

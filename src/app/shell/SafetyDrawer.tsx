@@ -32,6 +32,8 @@ export interface SafetyDrawerProps {
   onReported?: () => void
   /** 可选：删除对话操作（仅私信对话使用） */
   onDeleteConversation?: () => Promise<boolean>
+  /** 可选：对帖子标记「不感兴趣」（V1.2-3 P2） */
+  onFeedback?: () => Promise<boolean>
   /** 是否处于陌生人消息请求态（用于删除提示文案） */
   isRequest?: boolean
   /** 拉黑后触发按钮所在的行会被移除：关闭时焦点的兜底目标（见 SafetySheet） */
@@ -54,6 +56,7 @@ export function SafetyDrawer({
   onBlocked,
   onReported,
   onDeleteConversation,
+  onFeedback,
   isRequest = false,
   returnFallback,
 }: SafetyDrawerProps) {
@@ -116,6 +119,7 @@ export function SafetyDrawer({
       onReport={report}
       onBlock={block}
       onDeleteConversation={onDeleteConversation}
+      onFeedback={onFeedback}
       canUnblock={canUnblock}
       isRequest={isRequest}
       returnFallback={returnFallback}

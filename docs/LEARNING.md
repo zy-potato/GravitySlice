@@ -118,3 +118,29 @@
      - 框架：社交名额 `need ≤ 9`、单条信号 QPS 低且需与拉黑/过期/退出强一致，PG 行锁 `signals FOR UPDATE` 实现最简且 ACID 零补偿；但多事务交叉修改 `(userA, userB)` 与多信号时会产生 `40P01` 死锁，我们通过全链路固定锁序（`users` 按 UUID 升序 → `signals` 按 UUID 升序 → `signal_responses` → `meet_rooms` → `buddy_wishes/buddies`）构建无环锁定图，同时解决并发互点 `wishBuddy` 在 `READ COMMITTED` 下互相看不见未提交行导致的漏配对问题。
    - **Q3：如何用 Redis 防「改变查询原点位置 + 半径交集」的三角定位攻击？为什么不用固定时间窗口计数或令牌桶？**
      - 框架：固定窗口存在临界点双倍突刺，普通请求计数会把用户正常原地刷新当成切换位置；我们采用 `ZSet + Lua` 实现「去重滑动窗口」，`score` 存毫秒时间戳、`member` 存 `HMAC(pepper, lat100,lng100)` 前 16 位，`ZSCORE` 判定同格重复刷新仅续期不加次，并在 Lua 内原子联合判定访客键（8 格/10m）与盲化 IP 键（40 格/10m），同时服务端预计算内置地标格白名单豁免正常选点，兼顾防探测与零坐标落库。
+
+### V1.2-3 · 广场内容、RustFS/Sharp 媒体、键集游标与高德代理（2026-11-27）
+
+1. **必读源码路径（精确到核心片段）**：
+   - [server/migrations/0003_plaza.sql](file:///Users/zy/Personal/引力切片GravitySlice/server/migrations/0003_plaza.sql#L1-L161)：`posts` 零坐标表与 `idx_posts_latest` / `idx_posts_hot` / `idx_posts_city_latest` 部分复合索引、`post_images` 状态机（`presigned -> ready -> attached`）、`post_comments`（两层结构）、`post_views`（24h 主键去重）、`post_feedback` / `user_privacy_settings`。
+   - [server/src/storage/s3.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/storage/s3.ts#L1-L160) & [server/src/services/media.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/media.service.ts#L105-L205)：双 `S3Client` 内外端点分离（`rustfs:9000` vs `127.0.0.1:9000` 匹配 SigV4 `Host` 签名）、魔数校验 + `sharp().rotate()` 去全部元数据重解码 WebP 主图与 480w 缩略图 + 二次扫描 `assertCleanWebp` + 删除 `staging/` 原图。
+   - [server/src/services/plaza.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/plaza.service.ts#L340-L545) & [server/src/services/comment.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/comment.service.ts#L233-L320)：HMAC-SHA256 签名游标 + 行值比较 `(like_count, created_at, id) < (...)` 键集分页，及 `posts FOR UPDATE -> post_comments FOR UPDATE` 统一全局锁序。
+   - [server/src/services/places.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/places.service.ts#L170-L256) & [server/src/services/geo.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/geo.ts#L1-L120)：高德服务端代理（`AMAP_KEY` 隔离、仅传关键词与可选城市、GCJ-02→WGS-84 迭代反解 + `snapToGrid(100)`、无 Key 回退内置 68 地点）。
+2. **核心原理与设计取舍**：
+   - **S3 预签名直传（Staging）+ `confirm` 重解码剥离 EXIF vs 经 Node 网关中转原图**：前端直传 RustFS `staging/` 让大文件流不占 Fastify 内存与事件循环，但绝不信任客户端压缩结果；`confirm` 阶段由服务端拉回原图、强制 `sharp` 重解码成无 metadata WebP 主图+缩略图并立刻清理 `staging/`，实现「上传零带宽穿透 + 入库零 EXIF/GPS 泄漏 + 未发帖不可外访（404）」三赢。
+   - **键集游标（Keyset Cursor）+ HMAC 签名 vs `OFFSET`**：广场流并发发帖与点赞高频变化时，`OFFSET` 不仅 `O(N)` 扫表退化还会翻页漂移/重复；采用 `(created_at DESC, id DESC)` / `(like_count DESC, created_at DESC, id DESC)` 配合部分索引 `WHERE auto_hidden = false` 实现 `O(log N)` 稳定翻页，并把筛选条件（`tab/cityId/slice/sort/personalize`）写进 HMAC 签名游标防跨筛选重放与篡改。
+   - **GCJ-02 → WGS-84 + `100m` 吸附与无密钥回退**：高德 Web 服务返回火星坐标（GCJ-02）若直接拼给 `WGS-84` 地图或 PostGIS 会产生几百米偏移；代理层只转发关键词+城市名、用固定点迭代将 GCJ-02 反算回 WGS-84 并按 100m 原点格网吸附，同时在异常路径捕获上游 `URL` 避免日志/响应泄露 `AMAP_KEY`。
+   - **AB-BA `FOR UPDATE` 死锁治理**：审查暴露 `deleteComment`/`report` 先锁 `post_comments` 再锁 `posts`，与 `createComment` 锁序相反；统一「先无锁探测 `post_id`，再严格按 `posts FOR UPDATE -> post_comments FOR UPDATE` 加锁」构建无环等待图消除 `40P01`。
+3. **动手验证命令（可在当前 Docker 容器直接执行）**：
+   - 验证 `0003_plaza.sql` 部分键集索引与 `EXPLAIN` 命中 `idx_posts_latest`：
+     `docker compose exec -T postgres psql -U gravityslice -d gravityslice -c "SELECT indexname, indexdef FROM pg_indexes WHERE tablename IN ('posts','post_images','post_comments');" && docker compose exec -T postgres psql -U gravityslice -d gravityslice -c "BEGIN; SET LOCAL enable_seqscan = off; EXPLAIN SELECT id FROM posts WHERE auto_hidden = false ORDER BY created_at DESC, id DESC LIMIT 20; ROLLBACK;"`
+   - 验证 RustFS 桶内只有去 EXIF 的 `posts/*.webp`，无残留 `staging/*`：
+     `pnpm exec vitest run --config vitest.api.config.ts tests/api/plaza.api.test.ts`
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：为什么不能把 S3 预签名直传后的 URL 直接当成品入库？内外网分离部署时预签名常见坑是什么？**
+     - 框架：直传省带宽但无法阻止恶意或带 GPS EXIF/畸形载荷的原图入库，必须由 `staging/` -> `confirm` 重解码剥离 metadata 后再转 `ready -> attached`；AWS SigV4 把请求头 `Host` 纳入签名摘要，Docker 内服务用内网 `rustfs:9000` 而浏览器走外网域名/端口时若只用一个 `S3Client`，必然触发 `SignatureDoesNotMatch`，需拆分读写与签发两套 `Endpoint`。
+   - **Q2：键集分页怎么解决「排序字段不是严格唯一（如时间或点赞数相同）」时的漏数据与跳页？为什么还要加 HMAC 签名？**
+     - 框架：用联合排序键 `(like_count DESC, created_at DESC, id DESC)` 引入主键 `id` 做全序破平，确保任意两行绝不相等；游标绑定筛选维度并带 `HMAC-SHA256` 签名（常量时间比对 `timingSafeEqual`），防止客户端伪造超大/超小分数、篡改锚点时间戳或跨筛选复用游标绕过限制。
+   - **Q3：`POST/DELETE` 评论并发发生 `40P01` 死锁怎么排查并根治？**
+     - 框架：A 事务持 `posts(P)` 等 `post_comments(C)`，B 事务持 `C` 等 `P`；要么在所有事务中对同类资源全局排序（`posts -> post_comments`），遇到只传子表 id 的入口先做一次无锁 `SELECT post_id` 探测再统一按父→子顺序加 `FOR UPDATE` 锁并复核存在性，从源头保证锁等待图无环。
+

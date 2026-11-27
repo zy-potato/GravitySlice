@@ -986,6 +986,26 @@ function PostBody({
           open={safetyOpen}
           onOpenChange={setSafetyOpen}
           target={target}
+          onFeedback={
+            !post.isMine
+              ? async () => {
+                  try {
+                    await data.submitPostFeedback(visitorId, post.id, 'not_interested')
+                    patchSessionList((items) => items.filter((item) => item.id !== post.id))
+                    dropSearchPost(post.id)
+                    toast.success('已减少此类内容推荐', { id: 'post-feedback' })
+                    onGone()
+                    return true
+                  } catch (error) {
+                    toast.error(error instanceof DataError ? error.reason : '操作失败，请稍后重试', {
+                      id: 'post-feedback',
+                      position: 'top-center',
+                    })
+                    return false
+                  }
+                }
+              : undefined
+          }
           onReported={() => {
             patchSessionList((items) => items.filter((item) => item.id !== post.id))
             dropSearchPost(post.id)

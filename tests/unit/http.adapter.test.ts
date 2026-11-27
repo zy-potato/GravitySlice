@@ -1,11 +1,12 @@
 /**
- * V1.2-2 HttpApi 适配器单测（DATA §41.4 & v1.2-2-signals.md）：
- * 用 mock fetch 验证 87+1 方法暴露、写请求安全头与 CSRF 同步（含 M-2 getCsrfToken 兜底）、Bearer Token、
- * 信号/回应/接头房间/S2-S3/安全路由映射、错误还原、404 not_found、网络/非 JSON 降级及未后端化方法安全兜底。
+ * V1.2-2 / V1.2-3 HttpApi 适配器单测（DATA §41.4 & v1.2-2-signals.md & v1.2-3-plaza.md）：
+ * 用 mock fetch 验证 88+1 方法暴露、写请求安全头与 CSRF 同步（含 M-2 getCsrfToken 兜底）、Bearer Token、
+ * 信号/回应/接头房间/S2-S3/广场/图片直传/负反馈/隐私设置路由映射、错误还原、404 not_found、网络/非 JSON 降级及未后端化方法安全兜底。
  */
 import { describe, expect, it, vi } from 'vitest'
 
 import { ACHIEVEMENT_KEYS, DataError, createHttpApi, type AccountView, type Visitor } from '@/data'
+import { createApiPostImageUploader } from '@/data/http/upload'
 
 const EXPECTED_API_KEYS = [
   'ensureVisitor', 'getVisitor', 'updateVisitorName', 'getNearbySignals', 'emitSignal', 'collapseSignal', 'extendSignal', 'getSignal',
@@ -25,7 +26,7 @@ const EXPECTED_API_KEYS = [
   'getDirectPeerState', 'listDirectConversations', 'getDirectConversation', 'listDirectMessages', 'sendDirectMessage',
   'markDirectConversationRead', 'ignoreDirectRequest', 'deleteDirectConversation', 'getDmUnread', 'getDmRequestPolicy', 'setDmRequestPolicy',
   'unblock', 'listBlockedUsers', 'getPrivacySettings', 'setPrivacySettings', 'searchUsers', 'searchPosts',
-  'editPost', 'recordPostView', 'getMyFootprint',
+  'editPost', 'recordPostView', 'getMyFootprint', 'submitPostFeedback',
   'setPassword', 'startPasswordLogin', 'completePasswordLogin',
   'logout',
 ].sort()
@@ -87,10 +88,10 @@ async function catchDataError(p: Promise<unknown>): Promise<DataError> {
 }
 
 describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
-  it('完整暴露 DataApi 87 个方法 + logout()，全部为函数', () => {
+  it('完整暴露 DataApi 88 个方法 + logout()，全部为函数', () => {
     const api = createHttpApi({ fetch: vi.fn<typeof fetch>() })
     expect(Object.keys(api).sort()).toEqual(EXPECTED_API_KEYS)
-    expect(EXPECTED_API_KEYS).toHaveLength(88)
+    expect(EXPECTED_API_KEYS).toHaveLength(89)
     for (const fn of Object.values(api)) {
       expect(typeof fn).toBe('function')
     }
@@ -346,11 +347,6 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
     const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse(SAMPLE_ACCOUNT, 200))
     const api = createHttpApi({ fetch: fetchMock })
 
-    expect(await api.listPosts('v1', {})).toEqual({ items: [], nextCursor: null })
-    expect(await api.getPost('v1', 'p1')).toBeNull()
-    expect(await api.listMarkedPosts('v1', 'liked')).toEqual([])
-    expect(await api.listComments('v1', 'p1')).toEqual({ threads: [], nextCursor: null, total: 0 })
-    expect(await api.listReplies('v1', 'c1')).toEqual({ replies: [], nextCursor: null })
     expect(await api.listUserPosts('v1', 'u1')).toEqual({ items: [], nextCursor: null })
     expect(await api.listFollows('v1', 'u1', 'following')).toEqual({ items: [], nextCursor: null, total: 0 })
     expect(await api.getSocialCounts('v1')).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0 })
@@ -385,7 +381,6 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
     expect(await api.getDmUnread('v1')).toEqual({ normal: 0, requests: 0 })
     expect(await api.getDmRequestPolicy('v1')).toBe('everyone')
     expect(await api.listBlockedUsers('v1')).toEqual({ items: [], nextCursor: null, total: 0 })
-    expect(await api.getPrivacySettings('v1')).toEqual({ hideFollowLists: false, hideFromNicknameSearch: false })
     expect(await api.searchUsers('v1', 'abc')).toEqual({ items: [], nextCursor: null })
     expect(await api.searchPosts('v1', 'abc')).toEqual({ items: [], nextCursor: null })
     expect(await api.getMyFootprint('v1')).toEqual({
@@ -421,12 +416,6 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
     const fetchMock = vi.fn<typeof fetch>()
     const api = createHttpApi({ fetch: fetchMock })
     const writeCalls: Array<[string, () => Promise<unknown>]> = [
-      ['createPost', () => api.createPost('v1', {})],
-      ['deletePost', () => api.deletePost('v1', 'p1')],
-      ['setPostLike', () => api.setPostLike('v1', 'p1', true)],
-      ['setPostFavorite', () => api.setPostFavorite('v1', 'p1', true)],
-      ['createComment', () => api.createComment('v1', { postId: 'p1', text: 'hi' })],
-      ['deleteComment', () => api.deleteComment('v1', 'c1')],
       ['followUser', () => api.followUser('v1', 'u2')],
       ['unfollowUser', () => api.unfollowUser('v1', 'u2')],
       ['markNotificationsRead', () => api.markNotificationsRead('v1', 'all')],
@@ -436,9 +425,6 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
       ['ignoreDirectRequest', () => api.ignoreDirectRequest('v1', 'd1')],
       ['deleteDirectConversation', () => api.deleteDirectConversation('v1', 'd1')],
       ['setDmRequestPolicy', () => api.setDmRequestPolicy('v1', 'everyone')],
-      ['setPrivacySettings', () => api.setPrivacySettings('v1', {})],
-      ['editPost', () => api.editPost('v1', 'p1', {})],
-      ['recordPostView', () => api.recordPostView('v1', 'p1')],
     ]
     for (const [name, invoke] of writeCalls) {
       const err = await catchDataError(invoke())
@@ -473,5 +459,100 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
     await api.withdrawResponse('v1', 's1')
     await api.leaveMeetRoom('v1', 'r1')
     expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('V1.2-3 广场、评论、负反馈与个性化开关路由正确映射', async () => {
+    const calls: { url: string; method: string; body?: string }[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined })
+      if (url.endsWith('/feedback') || url.endsWith('/view')) {
+        return new Response(null, { status: 204 })
+      }
+      if (url.includes('/privacy/settings')) {
+        return jsonResponse({ hideFollowLists: false, hideFromNicknameSearch: false, personalizeEnabled: false }, 200)
+      }
+      if (url.endsWith('/comments')) {
+        return jsonResponse({ threads: [], nextCursor: null, total: 0 }, 200)
+      }
+      if (url.includes('/posts?')) {
+        return jsonResponse({ items: [], nextCursor: null }, 200)
+      }
+      return jsonResponse({ id: 'p1' }, 200)
+    })
+
+    const api = createHttpApi({ fetch: fetchMock })
+    await api.listPosts('v1', { tab: 'local', cityId: 'sh', slice: 'coffee', sort: 'hot', cursor: 'cur_1', limit: 15 })
+    await api.createPost('v1', { text: '下午好', slice: 'coffee', cityId: 'sh' })
+    await api.editPost('v1', 'p1', { text: '改一下' })
+    await api.recordPostView('v1', 'p1')
+    await api.submitPostFeedback('v1', 'p1', 'not_interested')
+    await api.getPrivacySettings('v1')
+    await api.setPrivacySettings('v1', { personalizeEnabled: false })
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'GET /api/posts?visitorId=v1&tab=local&cityId=sh&slice=coffee&sort=hot&cursor=cur_1&limit=15',
+      'POST /api/posts',
+      'PATCH /api/posts/p1',
+      'POST /api/posts/p1/view',
+      'POST /api/posts/p1/feedback',
+      'GET /api/privacy/settings?visitorId=v1',
+      'PATCH /api/privacy/settings',
+    ])
+    expect(JSON.parse(calls[4]!.body!)).toEqual({ visitorId: 'v1', reason: 'not_interested' })
+    expect(JSON.parse(calls[6]!.body!)).toEqual({ personalizeEnabled: false, visitorId: 'v1' })
+  })
+
+  it('createApiPostImageUploader 走 presign -> PUT -> confirm 直传链路并处理 413', async () => {
+    const reqs: Array<{ method: string; url: string }> = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      reqs.push({ method, url })
+      if (url.endsWith('/media/presign')) {
+        return jsonResponse(
+          {
+            mediaId: 'm1',
+            uploadUrl: 'http://127.0.0.1:9000/gs-media/staging/m1',
+            expiresIn: 300,
+            requiredHeaders: { 'content-type': 'image/jpeg' },
+          },
+          200,
+        )
+      }
+      if (url.startsWith('http://127.0.0.1:9000/')) {
+        return new Response(null, { status: 200 })
+      }
+      if (url.endsWith('/media/m1/confirm')) {
+        return jsonResponse({ ref: '/api/media/m1', thumbRef: '/api/media/m1?variant=thumb', width: 800, height: 600 }, 200)
+      }
+      return jsonResponse({}, 404)
+    })
+
+    const upload = createApiPostImageUploader({ fetch: fetchMock })
+    const result = await upload('v1', new Uint8Array([0xff, 0xd8, 0xff]), 'image/jpeg')
+    expect(result).toEqual({ ref: '/api/media/m1', width: 800, height: 600 })
+    expect(reqs).toEqual([
+      { method: 'POST', url: '/api/media/presign' },
+      { method: 'PUT', url: 'http://127.0.0.1:9000/gs-media/staging/m1' },
+      { method: 'POST', url: '/api/media/m1/confirm' },
+    ])
+
+    const failFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/media/presign')) {
+        return jsonResponse({
+          mediaId: 'm2',
+          uploadUrl: 'http://127.0.0.1:9000/gs-media/staging/m2',
+          expiresIn: 300,
+          requiredHeaders: { 'content-type': 'image/webp' },
+        })
+      }
+      return new Response(null, { status: 413 })
+    })
+    const uploadTooBig = createApiPostImageUploader({ fetch: failFetch })
+    const err = await catchDataError(uploadTooBig('v1', new Uint8Array([1, 2]), 'image/webp'))
+    expect(err.code).toBe('payload_too_large')
   })
 })

@@ -11,24 +11,31 @@ interface ChunkErrorBoundaryProps {
   variant?: 'page' | 'sheet'
   /** 换了这个值就清掉错误（换页时传 pathname），其余情况保持错误态，避免反复抛 */
   resetKey?: string
-  /** sheet：抽屉已经关上时不再显示失败提示（打开才会再次尝试并提示） */
+  /** sheet：抽屉已经关上时不再显示失败提示（失败后再次打开仍会显示提示，刷新才能恢复） */
   active?: boolean
 }
 
 interface ChunkErrorBoundaryState {
   failed: boolean
+  isChunkError: boolean
   key: string | undefined
 }
 
+function isChunkLoadError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  if (error.name === 'ChunkLoadError') return true
+  return /dynamically imported module|importing a module script|failed to fetch/i.test(error.message)
+}
+
 /**
- * 懒加载分块与页面渲染异常的就近兜底（DATA §40.4）：部署后旧分块已删、网络中断等，不让整页白屏。
+ * 懒加载分块与页面渲染异常的就近兜底（DATA §40.4）：部署后旧分块已删、网络中断或运行时异常，不让整页白屏。
  * 「刷新重试」整页刷新：React.lazy 会缓存失败结果，只有刷新才能拿到新的入口与分块。
  */
 export class ChunkErrorBoundary extends Component<ChunkErrorBoundaryProps, ChunkErrorBoundaryState> {
-  state: ChunkErrorBoundaryState = { failed: false, key: this.props.resetKey }
+  state: ChunkErrorBoundaryState = { failed: false, isChunkError: false, key: this.props.resetKey }
 
-  static getDerivedStateFromError(): Partial<ChunkErrorBoundaryState> {
-    return { failed: true }
+  static getDerivedStateFromError(error: unknown): Partial<ChunkErrorBoundaryState> {
+    return { failed: true, isChunkError: isChunkLoadError(error) }
   }
 
   static getDerivedStateFromProps(
@@ -36,7 +43,7 @@ export class ChunkErrorBoundary extends Component<ChunkErrorBoundaryProps, Chunk
     state: ChunkErrorBoundaryState,
   ): Partial<ChunkErrorBoundaryState> | null {
     if (props.resetKey === state.key) return null
-    return { failed: false, key: props.resetKey }
+    return { failed: false, isChunkError: false, key: props.resetKey }
   }
 
   render() {
@@ -64,7 +71,9 @@ export class ChunkErrorBoundary extends Component<ChunkErrorBoundaryProps, Chunk
           <h1 tabIndex={-1} className="mt-3 text-base font-medium outline-none">
             这一页没加载出来
           </h1>
-          <p className="mt-1 text-sm text-text-secondary text-pretty">可能是网络不稳，或应用刚更新过。</p>
+          <p className="mt-1 text-sm text-text-secondary text-pretty">
+            {this.state.isChunkError ? '可能是网络不稳，或应用刚更新过。' : '页面遇到一点小状况，刷新即可恢复。'}
+          </p>
           <Button variant="secondary" className="mt-6 px-6" onClick={() => window.location.reload()}>
             刷新重试
           </Button>

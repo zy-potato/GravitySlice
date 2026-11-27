@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useReduceMotion } from '@/components/motionPreference'
 import { ChevronLeft, CloudOff, DoorClosed, MoreHorizontal } from 'lucide-react'
+import { Drawer } from 'vaul'
+import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
-import { DataError, data, type MeetMessage, type MeetRoomView } from '@/data'
+import { DataError, data, type MeetMessage, type MeetRoomView, type VisitorPublic } from '@/data'
 import { persistLocalSession } from '@/app/plaza/localPosts'
 import { QUICK_POLL } from '@/app/shell/quickPoll'
 import type { SafetyTarget } from '@/app/shell/SafetyDrawer'
@@ -16,6 +18,7 @@ import { EmptyState } from '@/components/EmptyState'
 import { formatClock } from '@/components/format'
 import { MeetComposer } from '@/components/MeetComposer'
 import { MeetMessageList } from '@/components/MeetMessageList'
+import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
 import { useNow } from '@/components/useNow'
@@ -90,10 +93,13 @@ export function MeetRoomRoute() {
  */
 function MeetRoomPage({ roomId }: { roomId: string }) {
   useIdlePreload(SafetyDrawer.preload)
-  const { visitorId, refreshMeetRooms } = useShell()
+  const { visitorId, me, location, refreshMeetRooms } = useShell()
   const navigate = useNavigate()
   const [state, setState] = useState<RoomState>({ status: 'loading' })
-  const [safetyOpen, setSafetyOpen] = useState(false)
+  const [safetyTarget, setSafetyTarget] = useState<SafetyTarget | null>(null)
+  const [groupSheetOpen, setGroupSheetOpen] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  const leavingRef = useRef(false)
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
   const [wishing, setWishing] = useState(false)
@@ -218,7 +224,46 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
     }
   }, [visitorId, roomId, reload])
 
+  const leaveGroup = useCallback(async () => {
+    if (leavingRef.current) return
+    leavingRef.current = true
+    setLeaving(true)
+    try {
+      await data.leaveMeetRoom(visitorId, roomId)
+      setGroupSheetOpen(false)
+      void refreshMeetRooms()
+      toast('已退出本次接头')
+      navigate('/messages?tab=rooms', { replace: true })
+    } catch (error) {
+      toast.error(error instanceof DataError ? error.reason : '退出失败，请重试', { id: 'meet-leave' })
+    } finally {
+      leavingRef.current = false
+      setLeaving(false)
+    }
+  }, [visitorId, roomId, refreshMeetRooms, navigate])
+
   const room = state.status === 'ready' ? state.room : null
+  const isGroup = Boolean(room?.isGroup)
+  const membersList = useMemo(() => {
+    if (!room) return []
+    const items = room.members ?? []
+    return items.length > 0 ? items : room.isGroup ? [] : [room.peer]
+  }, [room])
+  const membersById = useMemo(() => {
+    const map = new Map<string, VisitorPublic>()
+    if (room) {
+      for (const m of room.members ?? []) map.set(m.id, m)
+      if (!map.has(room.peer.id)) map.set(room.peer.id, room.peer)
+    }
+    return map
+  }, [room])
+  const initiatorId = room ? (room.role === 'initiator' ? visitorId : room.peer.id) : null
+  const memberCount = room ? (room.memberCount ?? (room.members ? room.members.length + 1 : 2)) : 0
+  const groupAvatars = useMemo(() => {
+    if (!room || !isGroup) return []
+    return (membersList.length > 0 ? membersList : [room.peer]).slice(0, 3)
+  }, [room, isGroup, membersList])
+
   useBuddyToast(room, visitorId)
   // 已经进了房间：「对方同意了 · 去接头」那条提示没用了，收起来（手机上它浮在底部，会盖住「下次还约」）
   const roomSignalId = room?.signalId
@@ -231,7 +276,27 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
     <div className="flex min-h-dvh flex-col">
       <RoomHeader>
         {room ? (
-          <VisitorAvatar seed={room.peer.avatarSeed} avatarUrl={room.peer.avatarUrl} size={32} />
+          isGroup ? (
+            <button
+              type="button"
+              onClick={() => setGroupSheetOpen(true)}
+              data-testid="room-members-trigger"
+              aria-label={`查看群聊成员（${memberCount}人）`}
+              className="focus-ring flex shrink-0 cursor-pointer items-center rounded-card py-1 pr-1"
+            >
+              {groupAvatars.map((m, idx) => (
+                <VisitorAvatar
+                  key={m.id}
+                  seed={m.avatarSeed}
+                  avatarUrl={m.avatarUrl}
+                  size={20}
+                  className={cx('ring-2 ring-bg', idx > 0 && '-ml-1.5')}
+                />
+              ))}
+            </button>
+          ) : (
+            <VisitorAvatar seed={room.peer.avatarSeed} avatarUrl={room.peer.avatarUrl} size={32} />
+          )
         ) : state.status === 'loading' ? (
           <span className="size-8 shrink-0 motion-safe:animate-pulse rounded-full bg-subtle" />
         ) : null}
@@ -239,16 +304,28 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
           <div className="flex min-w-0 items-center gap-2">
             <h1 tabIndex={-1} className="min-w-0 truncate text-base font-semibold outline-none">
               {room ? (
-                <>
-                  <span className="sr-only">和</span>
-                  {room.peer.name}
-                  <span className="sr-only">接头</span>
-                </>
+                isGroup ? (
+                  `${sliceMeta(room.slice).name}群聊`
+                ) : (
+                  <>
+                    <span className="sr-only">和</span>
+                    {room.peer.name}
+                    <span className="sr-only">接头</span>
+                  </>
+                )
               ) : (
                 '接头房间'
               )}
             </h1>
-            {room?.isBuddy ? <BuddyBadge /> : null}
+            {room && isGroup ? (
+              <span
+                data-testid="room-member-count"
+                className="inline-flex h-5 shrink-0 items-center rounded-full bg-subtle px-2 text-xs leading-none text-text-secondary tnum"
+              >
+                {memberCount}人
+              </span>
+            ) : null}
+            {room?.isBuddy && !isGroup ? <BuddyBadge /> : null}
             {room?.isDemo ? <DemoBadge /> : null}
           </div>
           {room ? (
@@ -257,13 +334,22 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
               <span className="shrink-0">{sliceMeta(room.slice).name}</span>
               <span aria-hidden>·</span>
               <span className="truncate">{room.placeLabel}</span>
+              {isGroup && membersList.length > 0 ? (
+                <>
+                  <span aria-hidden>·</span>
+                  <span className="truncate">{membersList.map((m) => m.name).join('、')}</span>
+                </>
+              ) : null}
             </p>
           ) : null}
         </div>
         {room ? (
           <button
             type="button"
-            onClick={() => setSafetyOpen(true)}
+            onClick={() => {
+              if (isGroup) setGroupSheetOpen(true)
+              else setSafetyTarget(roomSafetyTarget(room))
+            }}
             aria-label="更多"
             aria-haspopup="dialog"
             data-testid="room-more"
@@ -273,13 +359,45 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
           </button>
         ) : null}
       </RoomHeader>
-      <LazySheet open={safetyOpen}>
+      {room && isGroup ? (
+        <GroupRoomSheet
+          open={groupSheetOpen}
+          onOpenChange={setGroupSheetOpen}
+          room={room}
+          me={me}
+          initiatorId={initiatorId}
+          leaving={leaving}
+          onLeave={() => void leaveGroup()}
+          onSelectMemberSafety={(member) => {
+            setGroupSheetOpen(false)
+            setSafetyTarget({
+              kind: 'visitor',
+              visitorId: member.id,
+              name: member.name,
+              avatarSeed: member.avatarSeed,
+              avatarUrl: member.avatarUrl,
+              isDemo: member.isDemo,
+              subtitle: member.id === initiatorId ? '群聊发起人' : '群聊同行成员',
+            })
+          }}
+        />
+      ) : null}
+      <LazySheet open={safetyTarget !== null}>
         <SafetyDrawer
-          open={safetyOpen}
-          onOpenChange={setSafetyOpen}
-          target={room ? roomSafetyTarget(room) : null}
-          // 拉黑后这间房对双方都不可见：退回「消息」（替换历史，返回键不再回到这里）
-          onBlocked={() => navigate('/messages?tab=rooms', { replace: true })}
+          open={safetyTarget !== null}
+          onOpenChange={(next) => {
+            if (!next) setSafetyTarget(null)
+          }}
+          target={safetyTarget}
+          // 群聊发起人拉黑某位成员后仍留在群里继续与其余成员对话；其余情况（1v1 或回应方拉黑发起人）退回「消息」
+          onBlocked={() => {
+            if (room?.isGroup && room.role === 'initiator') {
+              void reload()
+              void refreshMeetRooms()
+              return
+            }
+            navigate('/messages?tab=rooms', { replace: true })
+          }}
         />
       </LazySheet>
 
@@ -288,10 +406,18 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
           room={state.room}
           messages={state.messages}
           myId={visitorId}
+          membersById={membersById}
+          initiatorId={initiatorId}
           sending={sending}
           onSend={send}
           wishing={wishing}
           onWish={() => void wish()}
+          onRecap={() =>
+            navigate('/plaza', {
+              // P3：仅传递切片与粗城市，零坐标、零同行人昵称/ID、零房间 ID
+              state: { recapFromMeet: { slice: state.room.slice, cityId: location.origin?.city?.id ?? null } },
+            })
+          }
         />
       ) : (
         <div className="flex-1 px-4 pt-4" aria-busy={state.status === 'loading'}>
@@ -323,17 +449,35 @@ interface RoomBodyProps {
   room: MeetRoomView
   messages: MeetMessage[]
   myId: string
+  membersById: ReadonlyMap<string, VisitorPublic>
+  initiatorId: string | null
   sending: boolean
   onSend: (text: string) => Promise<boolean>
   wishing: boolean
   onWish: () => void
+  onRecap: () => void
 }
 
 /** 消息区 + 底部输入区 */
-function RoomBody({ room, messages, myId, sending, onSend, wishing, onWish }: RoomBodyProps) {
+function RoomBody({
+  room,
+  messages,
+  myId,
+  membersById,
+  initiatorId,
+  sending,
+  onSend,
+  wishing,
+  onWish,
+  onRecap,
+}: RoomBodyProps) {
   const sliceName = sliceMeta(room.slice).name
+  const isGroup = Boolean(room.isGroup)
+  const count = room.memberCount ?? (room.members ? room.members.length + 1 : 2)
   useStickToBottom(messages, myId)
-  const announcement = usePeerAnnouncement(messages, myId, room.peer.name)
+  const announcement = usePeerAnnouncement(messages, myId, (msg) =>
+    msg.sender?.name ?? membersById.get(msg.senderId)?.name ?? room.peer.name,
+  )
 
   return (
     <>
@@ -343,17 +487,26 @@ function RoomBody({ room, messages, myId, sending, onSend, wishing, onWish }: Ro
       </p>
       <div className="flex-1 px-4 pt-4 pb-6">
         <p className="mx-auto max-w-[22rem] pb-2 text-center text-xs text-text-secondary text-pretty">
-          你们约了「{sliceName}」，在「{room.placeLabel}」碰头。这里只有你们两个人看得到，信号结束 2 小时后只能查看。
+          {isGroup
+            ? `你们约了「${sliceName}」，在「${room.placeLabel}」碰头。这里仅本次同行成员（${count}人）可见，信号结束 2 小时后只能查看。`
+            : `你们约了「${sliceName}」，在「${room.placeLabel}」碰头。这里只有你们两个人看得到，信号结束 2 小时后只能查看。`}
         </p>
         {messages.length > 0 ? (
-          <MeetMessageList messages={messages} myId={myId} peerName={room.peer.name} />
+          <MeetMessageList
+            messages={messages}
+            myId={myId}
+            peerName={room.peer.name}
+            isGroup={isGroup}
+            membersById={membersById}
+            initiatorId={initiatorId}
+          />
         ) : (
           <p data-testid="meet-empty" className="pt-6 text-center text-sm text-text-secondary text-pretty">
             还没人说话。点下面的短语，一下就能发出去。
           </p>
         )}
       </div>
-      <ComposerArea room={room} sending={sending} onSend={onSend} wishing={wishing} onWish={onWish} />
+      <ComposerArea room={room} sending={sending} onSend={onSend} wishing={wishing} onWish={onWish} onRecap={onRecap} />
     </>
   )
 }
@@ -369,22 +522,38 @@ function ComposerArea({
   onSend,
   wishing,
   onWish,
-}: Pick<RoomBodyProps, 'room' | 'sending' | 'onSend' | 'wishing' | 'onWish'>) {
+  onRecap,
+}: Pick<RoomBodyProps, 'room' | 'sending' | 'onSend' | 'wishing' | 'onWish' | 'onRecap'>) {
   const now = useNow()
   const readOnly = isReadOnly(room, now)
   const note =
     !readOnly && room.readOnlyAt !== null ? `信号已结束，${formatClock(room.readOnlyAt)} 后这里只能查看` : null
+  const showBuddyPrompt = !(room.isGroup && room.role === 'initiator' && (room.members?.length ?? 0) === 0)
 
   return (
     <div className="sticky bottom-0 z-20 border-t border-line bg-bg px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
-      <BuddyPrompt
-        met={room.met}
-        myWish={room.myWish}
-        isBuddy={room.isBuddy}
-        peerName={room.peer.name}
-        busy={wishing}
-        onWish={onWish}
-      />
+      {room.met ? (
+        <div className="mb-2 flex justify-end">
+          <button
+            type="button"
+            data-testid="meet-post-recap"
+            onClick={onRecap}
+            className="focus-ring inline-flex min-h-8 cursor-pointer items-center rounded-full bg-subtle px-3 text-xs text-text-secondary transition-[transform,background-color] duration-press ease-soft hover:text-text active:scale-[0.97]"
+          >
+            发篇返图到广场
+          </button>
+        </div>
+      ) : null}
+      {showBuddyPrompt ? (
+        <BuddyPrompt
+          met={room.met}
+          myWish={room.myWish}
+          isBuddy={room.isBuddy}
+          peerName={room.peer.name}
+          busy={wishing}
+          onWish={onWish}
+        />
+      ) : null}
       {readOnly ? (
         <p
           role="status"
@@ -485,9 +654,17 @@ function useStickToBottom(messages: MeetMessage[], myId: string) {
  * 对方新消息的读屏播报文案：首次加载的历史消息不念，自己发的不念，之后对方每来一条念「代号：内容」。
  * 消息靠轮询出现，没有这句读屏用户不知道对方回了话。
  */
-function usePeerAnnouncement(messages: MeetMessage[], myId: string, peerName: string): string {
+function usePeerAnnouncement(
+  messages: MeetMessage[],
+  myId: string,
+  senderNameOf: (msg: MeetMessage) => string,
+): string {
   const [text, setText] = useState('')
   const lastId = useRef<string | null | undefined>(undefined)
+  const senderNameRef = useRef(senderNameOf)
+  useEffect(() => {
+    senderNameRef.current = senderNameOf
+  })
 
   useEffect(() => {
     const last = messages.at(-1)
@@ -496,10 +673,10 @@ function usePeerAnnouncement(messages: MeetMessage[], myId: string, peerName: st
     if (lastId.current === id) return
     lastId.current = id
     if (first || !last || last.senderId === myId) return
-    const next = `${peerName}：${last.text}`
+    const next = `${senderNameRef.current(last)}：${last.text}`
     // 对方连续发两条文字完全相同的消息时交替附带零宽空格，确保 role=status 文本变化触发读屏重播（M3-2）
     setText((prev) => (prev === next ? `${next}\u200b` : next))
-  }, [messages, myId, peerName])
+  }, [messages, myId])
 
   return text
 }
@@ -516,6 +693,8 @@ function roomSafetyTarget(room: MeetRoomView): SafetyTarget {
 }
 
 function sameRoom(a: MeetRoomView, b: MeetRoomView): boolean {
+  const aMembers = a.members ?? []
+  const bMembers = b.members ?? []
   return (
     a.readOnly === b.readOnly &&
     a.readOnlyAt === b.readOnlyAt &&
@@ -526,7 +705,17 @@ function sameRoom(a: MeetRoomView, b: MeetRoomView): boolean {
     a.placeLabel === b.placeLabel &&
     a.met === b.met &&
     a.myWish === b.myWish &&
-    a.isBuddy === b.isBuddy
+    a.isBuddy === b.isBuddy &&
+    Boolean(a.isGroup) === Boolean(b.isGroup) &&
+    a.memberCount === b.memberCount &&
+    aMembers.length === bMembers.length &&
+    aMembers.every(
+      (m, i) =>
+        m.id === bMembers[i]?.id &&
+        m.name === bMembers[i]?.name &&
+        m.avatarSeed === bMembers[i]?.avatarSeed &&
+        m.avatarUrl === bMembers[i]?.avatarUrl,
+    )
   )
 }
 
@@ -559,5 +748,117 @@ function useBuddyToast(room: MeetRoomView | null, visitorId: string) {
 }
 
 function sameMessages(a: readonly MeetMessage[], b: readonly MeetMessage[]): boolean {
-  return a.length === b.length && a.every((item, i) => item.id === b[i]?.id)
+  return (
+    a.length === b.length &&
+    a.every(
+      (item, i) => item.id === b[i]?.id && item.sender?.name === b[i]?.sender?.name,
+    )
+  )
+}
+
+interface GroupRoomSheetProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  room: MeetRoomView
+  me: { id: string; name: string; avatarSeed: string; avatarUrl?: string | null }
+  initiatorId: string | null
+  leaving: boolean
+  onLeave: () => void
+  onSelectMemberSafety: (member: VisitorPublic) => void
+}
+
+function GroupRoomSheet({
+  open,
+  onOpenChange,
+  room,
+  me,
+  initiatorId,
+  leaving,
+  onLeave,
+  onSelectMemberSafety,
+}: GroupRoomSheetProps) {
+  const members = room.members ?? []
+  const count = room.memberCount ?? members.length + 1
+  const canLeave = room.role === 'responder' && room.signalStatus === 'active'
+
+  return (
+    <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
+      <Drawer.Portal>
+        <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
+        <Drawer.Content
+          data-testid="group-room-sheet"
+          className={cx(SHEET_POSITION, SHEET_SURFACE)}
+        >
+          <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
+          <header className="px-4 pt-3 pb-3">
+            <Drawer.Title asChild>
+              <h2 className="text-base font-semibold">群聊成员（{count}人）</h2>
+            </Drawer.Title>
+            <Drawer.Description className="mt-1 text-xs text-text-secondary">
+              {sliceMeta(room.slice).name} · {room.placeLabel}
+            </Drawer.Description>
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(20px+env(safe-area-inset-bottom))]">
+            <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
+              <li className="flex min-h-12 items-center gap-3 px-4 py-2.5">
+                <VisitorAvatar seed={me.avatarSeed} avatarUrl={me.avatarUrl} size={32} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-sm font-medium">{me.name}</span>
+                    <span className="inline-flex h-4 items-center rounded-full bg-subtle px-1.5 text-[11px] leading-none text-text-secondary">
+                      我
+                    </span>
+                    {room.role === 'initiator' ? (
+                      <span className="inline-flex h-4 items-center rounded-full bg-subtle px-1.5 text-[11px] leading-none text-text-secondary">
+                        发起人
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </li>
+              {members.map((member) => (
+                <li
+                  key={member.id}
+                  data-testid="group-member-row"
+                  data-member-id={member.id}
+                  className="flex min-h-12 items-center gap-3 px-4 py-2.5"
+                >
+                  <VisitorAvatar seed={member.avatarSeed} avatarUrl={member.avatarUrl} size={32} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-sm font-medium">{member.name}</span>
+                      {member.id === initiatorId ? (
+                        <span className="inline-flex h-4 items-center rounded-full bg-subtle px-1.5 text-[11px] leading-none text-text-secondary">
+                          发起人
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="group-member-safety"
+                    onClick={() => onSelectMemberSafety(member)}
+                    className="focus-ring inline-flex min-h-8 shrink-0 cursor-pointer items-center rounded-full bg-subtle px-3 text-xs text-text-secondary hover:text-text"
+                  >
+                    举报 / 拉黑
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {canLeave ? (
+              <Button
+                variant="secondary"
+                className="mt-4 w-full text-danger"
+                data-testid="group-leave-room"
+                disabled={leaving}
+                onClick={onLeave}
+              >
+                {leaving ? '正在退出…' : '退出本次接头'}
+              </Button>
+            ) : null}
+          </div>
+        </Drawer.Content>
+      </Drawer.Portal>
+    </Drawer.Root>
+  )
 }

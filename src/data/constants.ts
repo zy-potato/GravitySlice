@@ -99,6 +99,8 @@ export interface MeetMessage {
   senderId: string
   text: string
   createdAt: string
+  /** S1 多人共享房：发送者公开资料（含已离开成员历史消息，V1.2-3 群聊补全） */
+  sender?: VisitorPublic
 }
 
 export interface Report {
@@ -165,6 +167,8 @@ export interface ResponseView extends Response {
 
 export interface MeetRoomLastMessage {
   senderId: string
+  /** S1 多人共享房：发送者昵称 */
+  senderName?: string
   text: string
   createdAt: string
 }
@@ -338,7 +342,12 @@ export interface PostView {
   viewCount: number | null
   /** 「促成 N 次线下局」：预置值 + 经该帖转出的真实信号所开房间中的真实碰面记录数；所有人可见 */
   meetCount: number
+  /** P4 模糊联动（v1.2-3）：同城同切片当前存在其他未拉黑活跃信号时为 true；绝不泄露距离/数量/坐标 */
+  nearbyActive?: boolean
 }
+
+export type PostFeedbackReason = 'not_interested' | 'less_like_this'
+export const POST_FEEDBACK_REASONS: readonly PostFeedbackReason[] = ['not_interested', 'less_like_this']
 
 /** 评论视图（DATA §26.1）：红线——不含坐标，也不含举报数、是否被隐藏、谁举报过 */
 export interface CommentView {
@@ -451,6 +460,8 @@ export interface PostQuery {
   sort?: 'latest' | 'hot'
   cursor?: string | null
   tab?: PlazaFeedTab
+  /** 可选每页条数（V1.2-3 P1）：api 模式缺省 20，夹在 1..POSTS_PAGE_SIZE */
+  limit?: number
 }
 
 export interface PostPage {
@@ -1136,10 +1147,12 @@ export const USER_SEARCH_LIMIT_MAX = 50
 export const USER_SEARCH_MINUTE_LIMIT = 20
 export const USER_SEARCH_WINDOW_MS = 60_000
 
-/** 用户隐私开关（默认值全 false；仅含两个布尔字段，不含任何坐标或凭证） */
+/** 用户隐私开关（默认值全 false；personalizeEnabled 缺省视为 true；不含任何坐标或凭证） */
 export interface PrivacySettings {
   hideFollowLists: boolean
   hideFromNicknameSearch: boolean
+  /** P2 个性化内容推荐总开关（缺省视为 true；关闭后发现流回退全局衰减热度排序） */
+  personalizeEnabled?: boolean
 }
 
 export type PrivacySettingsPatch = Partial<PrivacySettings>
@@ -1671,7 +1684,10 @@ export interface DataStore {
   /** 限时编辑、浏览数与组局足迹（DATA §38.2） */
   editPost(viewerId: string, postId: string, patch: EditPostInput): PostView
   recordPostView(viewerId: string, postId: string): void
-  getMyFootprint(viewerId: string): FootprintView
+  getMyFootprint(visitorId: string): FootprintView
+
+  /** 广场内容负反馈（V1.2-3 P2）：不感兴趣 / 减少此类内容 */
+  submitPostFeedback(visitorId: string, postId: string, reason: PostFeedbackReason): void
 
   /** 仅测试/演示数据注入：绕过敏感词，保留结构校验；站点实现不得提供本方法 */
   seed(input: SeedInput): SeedResult

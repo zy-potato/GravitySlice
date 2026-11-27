@@ -322,12 +322,16 @@ export async function assertPrivacy(
       `${key} 须为对象`,
     ).toBe(true)
     const rec = parsedPrivacy as Record<string, unknown>
-    expect(Object.keys(rec).sort(), `${key} 只允许 hideFollowLists 与 hideFromNicknameSearch 两键`).toEqual([
+    const allowedKeys = Object.keys(rec).filter((k) => k !== 'personalizeEnabled').sort()
+    expect(allowedKeys, `${key} 只允许 hideFollowLists 与 hideFromNicknameSearch（及可选 personalizeEnabled）`).toEqual([
       'hideFollowLists',
       'hideFromNicknameSearch',
     ])
     expect(typeof rec.hideFollowLists, `${key}.hideFollowLists 须为布尔值`).toBe('boolean')
     expect(typeof rec.hideFromNicknameSearch, `${key}.hideFromNicknameSearch 须为布尔值`).toBe('boolean')
+    if ('personalizeEnabled' in rec) {
+      expect(typeof rec.personalizeEnabled, `${key}.personalizeEnabled 须为布尔值`).toBe('boolean')
+    }
   }
   for (const [key, raw] of Object.entries(ls)) {
     if (!key.startsWith('gs.footprint.') && !key.startsWith('gs.postViews.') && !key.startsWith('gs.systemNotify.')) continue

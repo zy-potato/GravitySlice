@@ -510,6 +510,14 @@ export function PrivacySettingsPage() {
                   onChange={(next) => void togglePrivacy('hideFromNicknameSearch', next)}
                   testId="privacy-hide-search"
                 />
+                <SwitchRow
+                  label="个性化内容推荐"
+                  hint="关闭后广场「发现」流将回退按全局热度与时间排序"
+                  checked={currentPrivacy.personalizeEnabled ?? true}
+                  disabled={privacyDisabled || Boolean(privacySaving.personalizeEnabled)}
+                  onChange={(next) => void togglePrivacy('personalizeEnabled', next)}
+                  testId="privacy-personalize"
+                />
               </div>
               {isSite ? (
                 <p data-testid="privacy-visibility-disabled-note" className="mt-2 px-4 text-xs text-text-secondary text-pretty">

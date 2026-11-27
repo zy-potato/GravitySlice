@@ -13,9 +13,35 @@ import { emitLocalWrite } from '@/app/shell/localWrites'
 import { purgeDeletedVisitorLocalData } from '@/app/plaza/localPosts'
 import { storage, type StoredProfile } from '@/app/storage'
 
-/** 头像媒体清理（含图片压缩模块）不进首包：用到时才加载（DATA §40.4） */
+/** 头像媒体清理（含图片压缩模块）不进首包：用到时才加载（DATA §40.4）；失败记入待清理队列，下次启动补清（code-v1.1-7 L-3） */
 function deleteAvatarMediaLater(avatarUrl: string): Promise<void> {
-  return import('@/app/me/avatarMedia').then((m) => m.deleteAvatarMedia(avatarUrl))
+  return import('@/app/me/avatarMedia')
+    .then((m) => m.deleteAvatarMedia(avatarUrl))
+    .catch(() => {
+      if (avatarUrl.startsWith('idb:')) {
+        const next = new Set(storage.getPendingAvatarCleanup())
+        next.add(avatarUrl)
+        storage.setPendingAvatarCleanup([...next])
+      }
+    })
+}
+
+function flushPendingAvatarCleanup(): void {
+  const pending = storage.getPendingAvatarCleanup()
+  if (pending.length === 0) return
+  void import('@/app/me/avatarMedia')
+    .then(async (m) => {
+      const remaining: string[] = []
+      for (const url of pending) {
+        try {
+          await m.deleteAvatarMedia(url)
+        } catch {
+          remaining.push(url)
+        }
+      }
+      storage.setPendingAvatarCleanup(remaining)
+    })
+    .catch(() => undefined)
 }
 
 /** 界面里「我」的身份：只有公开字段（id、昵称/代号、几何种子、可选自定义头像与引力号），密钥不进 React 状态 */
@@ -57,6 +83,7 @@ export function bootstrapLocalAccounts(): void {
   const mode = getDataMode()
   if (mode === 'site' || mode === 'api' || accountsBootstrapped) return
   accountsBootstrapped = true
+  flushPendingAvatarCleanup()
   const stored = storage.getAccounts()
   const nowMs = Date.now()
   const currentVisitorId = storage.getVisitorId()

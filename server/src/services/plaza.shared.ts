@@ -1,0 +1,497 @@
+import crypto from 'node:crypto'
+import type { PoolClient } from 'pg'
+import {
+  PLACE_CITY_MAX,
+  POST_ASPECT_DEFAULT,
+  POST_EDIT_MAX,
+  POST_EDIT_WINDOW_MS,
+  POST_IMAGE_SIDE_MAX,
+  POST_IMAGES_MAX,
+  POST_REF_MAX,
+  POST_TEXT_MAX,
+  POST_TITLE_MAX,
+  SEARCHED_PLACE_NAME_MAX,
+  SLICES,
+  closestPostAspect,
+  isPostAspect,
+  normalizePostText,
+  sensitiveText,
+  type CreatePostInput,
+  type PostAspect,
+  type PostImage,
+  type PostView,
+  type SearchedPlace,
+  type SliceKey,
+  type VisitorPublic,
+} from '@/data/constants'
+import { DataError } from '@/data/errors'
+import { CITIES, PLACES } from '@/lib/places'
+import { containsSensitive } from '@/lib/sensitive'
+import { STRIPPED_CHARS } from '@/lib/searchText'
+
+import { hmacSha256Hex } from '../security/crypto'
+import { isUuid, toIso, toIsoRequired, toVisitorPublic, type Queryable } from './signal.shared'
+
+export const POST_INVALID = '内容有误，换一个再试'
+export const POST_HOURLY_LIMIT = 10
+export const POST_HOURLY_WINDOW_MS = 60 * 60_000
+export const POST_AUTO_HIDE_REPORTS = 3
+export const COMMENT_AUTO_HIDE_REPORTS = 3
+export const API_POSTS_PAGE_DEFAULT = 20
+
+const DEMO_IMAGE_REF = /^\/demo\/plaza\/[a-z0-9-]+\.(webp|svg)$/
+export const API_IMAGE_REF = /^\/api\/post-images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\?variant=thumb)?$/i
+
+export interface PostRow {
+  id: string
+  author_id: string
+  title: string | null
+  text: string
+  aspect: PostAspect
+  slice: SliceKey | null
+  city_id: string | null
+  place_id: string | null
+  searched_place_name: string | null
+  searched_place_city: string | null
+  place_label: string | null
+  like_count: number
+  comment_count: number
+  signal_count: number
+  meet_count: number
+  view_count: number
+  edit_count: number
+  edited_at: Date | string | null
+  auto_hidden: boolean
+  is_demo: boolean
+  created_at: Date | string
+}
+
+export interface PostImageRow {
+  id: string
+  uploader_id: string
+  post_id: string | null
+  position: number | null
+  status: 'presigned' | 'ready' | 'attached'
+  mime_type: string
+  staging_key: string
+  object_key: string | null
+  thumb_key: string | null
+  width: number
+  height: number
+  byte_size: number
+  created_at: Date | string
+  confirmed_at: Date | string | null
+}
+
+/**
+ * 帖子对查看者是否可见的统一 SQL 谓词（DATA §25.1）：
+ * 作者本人恒可见；否则要求未被自动隐藏（<3 人举报）、本人未举报过且与作者无双向拉黑。
+ */
+export function visiblePostWhereSql(alias: string, viewerParam: string): string {
+  return `(
+    ${alias}.author_id = ${viewerParam}
+    OR (
+      ${alias}.auto_hidden = false
+      AND NOT EXISTS (
+        SELECT 1 FROM blocks b
+        WHERE (b.blocker_id = ${viewerParam} AND b.blocked_id = ${alias}.author_id)
+           OR (b.blocker_id = ${alias}.author_id AND b.blocked_id = ${viewerParam})
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM reports r
+        WHERE r.reporter_id = ${viewerParam} AND r.target_type = 'post' AND r.target_id = ${alias}.id
+      )
+    )
+  )`
+}
+
+/**
+ * 评论对查看者是否可见的统一 SQL 谓词（DATA §26.1）：
+ * 评论作者可见自己的评论（上层仍需确保帖子及父评论对其可见）；他人要求未被自动隐藏、未举报、无拉黑。
+ */
+export function visibleCommentWhereSql(alias: string, viewerParam: string): string {
+  return `(
+    ${alias}.author_id = ${viewerParam}
+    OR (
+      ${alias}.auto_hidden = false
+      AND NOT EXISTS (
+        SELECT 1 FROM blocks b
+        WHERE (b.blocker_id = ${viewerParam} AND b.blocked_id = ${alias}.author_id)
+           OR (b.blocker_id = ${alias}.author_id AND b.blocked_id = ${viewerParam})
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM reports r
+        WHERE r.reporter_id = ${viewerParam} AND r.target_type = 'comment' AND r.target_id = ${alias}.id
+      )
+    )
+  )`
+}
+
+export async function canViewerSeePost(queryable: Queryable, postId: string, viewerId: string): Promise<PostRow | null> {
+  if (!isUuid(postId) || !isUuid(viewerId)) return null
+  const res = await queryable.query<PostRow>(
+    `SELECT p.* FROM posts p WHERE p.id = $1 AND ${visiblePostWhereSql('p', '$2::uuid')}`,
+    [postId, viewerId],
+  )
+  return res.rows[0] ?? null
+}
+
+export function signCursor(pepper: string, payload: Record<string, unknown>): string {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url')
+  const sig = hmacSha256Hex(pepper, `gs-cursor-v1:${body}`).slice(0, 32)
+  return `${body}.${sig}`
+}
+
+export function verifyCursor<T extends Record<string, unknown>>(pepper: string, raw: unknown): T | null {
+  if (typeof raw !== 'string' || !raw) return null
+  const dot = raw.indexOf('.')
+  if (dot <= 0 || dot === raw.length - 1) return null
+  const body = raw.slice(0, dot)
+  const sig = raw.slice(dot + 1)
+  const expected = hmacSha256Hex(pepper, `gs-cursor-v1:${body}`).slice(0, 32)
+  if (sig.length !== expected.length) return null
+  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null
+  try {
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as unknown
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+    return parsed as T
+  } catch {
+    return null
+  }
+}
+
+export function extractApiImageId(ref: string): string | null {
+  const m = API_IMAGE_REF.exec(ref)
+  return m?.[1]?.toLowerCase() ?? null
+}
+
+export interface NormalizedPostPayload {
+  title: string | null
+  text: string
+  slice: SliceKey | null
+  aspect: PostAspect
+  cityId: string | null
+  placeId: string | null
+  searchedPlaceName: string | null
+  searchedPlaceCity: string | null
+  placeLabel: string | null
+  images: Array<{ ref: string; width: number; height: number; apiImageId: string | null }>
+  apiImageIds: string[]
+}
+
+function normalizeSearchedPlace(raw: unknown): SearchedPlace | null {
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new DataError(POST_INVALID, 'invalid_input')
+  const rec = raw as Record<string, unknown>
+  if (typeof rec.name !== 'string') throw new DataError(POST_INVALID, 'invalid_input')
+  const name = rec.name.replace(STRIPPED_CHARS, '').replace(/\s+/g, ' ').trim()
+  const rawCity = rec.city === undefined || rec.city === null ? '' : typeof rec.city === 'string' ? rec.city : null
+  if (rawCity === null) throw new DataError(POST_INVALID, 'invalid_input')
+  const city = rawCity.replace(STRIPPED_CHARS, '').replace(/\s+/g, ' ').trim()
+  if (!name || [...name].length > SEARCHED_PLACE_NAME_MAX || [...city].length > PLACE_CITY_MAX) {
+    throw new DataError(POST_INVALID, 'invalid_input')
+  }
+  const hit = containsSensitive(sensitiveText(name)) ?? (city ? containsSensitive(sensitiveText(city)) : null)
+  if (hit) {
+    throw new DataError(`地点包含敏感词「${hit}」，请换一个`, 'invalid_input', 'place')
+  }
+  return { name, city }
+}
+
+export function validateCreatePostInput(input: CreatePostInput): NormalizedPostPayload {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new DataError(POST_INVALID, 'invalid_input')
+  }
+  if (input.title !== undefined && input.title !== null && typeof input.title !== 'string') {
+    throw new DataError(POST_INVALID, 'invalid_input')
+  }
+  if (input.text !== undefined && typeof input.text !== 'string') {
+    throw new DataError(POST_INVALID, 'invalid_input')
+  }
+  if (input.video !== undefined && input.video !== null) {
+    throw new DataError('视频上传将在后续版本开放', 'not_implemented')
+  }
+
+  const normalized = normalizePostText({ title: input.title ?? null, text: input.text ?? '' })
+  if (normalized.titleLength > POST_TITLE_MAX) {
+    throw new DataError(`标题最多 ${POST_TITLE_MAX} 字`, 'invalid_input', 'title')
+  }
+  if (normalized.textLength > POST_TEXT_MAX) {
+    throw new DataError(`最多 ${POST_TEXT_MAX} 字`, 'invalid_input', 'text')
+  }
+
+  const rawImages = input.images ?? []
+  if (!Array.isArray(rawImages)) throw new DataError(POST_INVALID, 'invalid_input')
+  if (rawImages.length > POST_IMAGES_MAX) {
+    throw new DataError(`最多 ${POST_IMAGES_MAX} 张图`, 'invalid_input', 'images')
+  }
+  if (!normalized.title && !normalized.text && rawImages.length === 0) {
+    throw new DataError('写点什么，或者加一张图', 'invalid_input')
+  }
+
+  const images: NormalizedPostPayload['images'] = []
+  const seenApiIds = new Set<string>()
+  const apiImageIds: string[] = []
+  for (const img of rawImages) {
+    if (typeof img !== 'object' || img === null || Array.isArray(img)) {
+      throw new DataError(POST_INVALID, 'invalid_input')
+    }
+    if (
+      typeof img.ref !== 'string' ||
+      img.ref.length === 0 ||
+      img.ref.length > POST_REF_MAX ||
+      !Number.isInteger(img.width) ||
+      !Number.isInteger(img.height) ||
+      img.width < 1 ||
+      img.width > POST_IMAGE_SIDE_MAX ||
+      img.height < 1 ||
+      img.height > POST_IMAGE_SIDE_MAX
+    ) {
+      throw new DataError(POST_INVALID, 'invalid_input')
+    }
+    const apiId = extractApiImageId(img.ref)
+    if (!apiId && !DEMO_IMAGE_REF.test(img.ref)) {
+      throw new DataError(POST_INVALID, 'invalid_input')
+    }
+    if (apiId) {
+      if (seenApiIds.has(apiId)) throw new DataError('图片重复引用', 'invalid_input', 'images')
+      seenApiIds.add(apiId)
+      apiImageIds.push(apiId)
+    }
+    images.push({
+      ref: apiId ? `/api/post-images/${apiId}` : img.ref,
+      width: img.width,
+      height: img.height,
+      apiImageId: apiId,
+    })
+  }
+
+  let slice: SliceKey | null = null
+  if (input.slice !== undefined && input.slice !== null) {
+    if (typeof input.slice !== 'string' || !SLICES.some((s) => s.key === input.slice)) {
+      throw new DataError(POST_INVALID, 'invalid_input')
+    }
+    slice = input.slice
+  }
+
+  let aspect: PostAspect
+  if (input.aspect !== undefined) {
+    if (!isPostAspect(input.aspect)) throw new DataError(POST_INVALID, 'invalid_input')
+    aspect = input.aspect
+  } else if (images[0]) {
+    aspect = closestPostAspect(images[0].width, images[0].height)
+  } else {
+    aspect = POST_ASPECT_DEFAULT
+  }
+
+  const searched = normalizeSearchedPlace(input.searchedPlace)
+  if (searched && input.placeId) {
+    throw new DataError(POST_INVALID, 'invalid_input')
+  }
+
+  let cityId: string | null = null
+  let placeId: string | null = null
+  let searchedPlaceName: string | null = null
+  let searchedPlaceCity: string | null = null
+  let placeLabel: string | null = null
+
+  if (searched) {
+    searchedPlaceName = searched.name
+    searchedPlaceCity = searched.city
+    const cityKey = searched.city.replace(/市$/, '')
+    const matchedCity = cityKey ? CITIES.find((c) => c.name.replace(/市$/, '') === cityKey) : undefined
+    cityId = matchedCity?.id ?? null
+    placeLabel = matchedCity
+      ? `${matchedCity.name} · ${searched.name}`
+      : searched.city
+        ? `${searched.city} · ${searched.name}`
+        : searched.name
+  } else if (input.placeId !== undefined && input.placeId !== null) {
+    if (typeof input.placeId !== 'string') throw new DataError(POST_INVALID, 'invalid_input')
+    const place = PLACES.find((p) => p.id === input.placeId)
+    if (!place) throw new DataError(POST_INVALID, 'invalid_input')
+    const city = CITIES.find((c) => c.id === place.cityId)
+    cityId = place.cityId
+    placeId = place.id
+    placeLabel = city ? `${city.name} · ${place.name}` : place.name
+  } else if (input.cityId !== undefined && input.cityId !== null) {
+    if (typeof input.cityId !== 'string') throw new DataError(POST_INVALID, 'invalid_input')
+    const city = CITIES.find((c) => c.id === input.cityId)
+    if (!city) throw new DataError(POST_INVALID, 'invalid_input')
+    cityId = city.id
+    placeLabel = city.name
+  }
+
+  // 敏感词校验在结构校验之后（DATA §25.1）
+  if (normalized.title) {
+    const hit = containsSensitive(sensitiveText(normalized.title))
+    if (hit) throw new DataError(`标题包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'title')
+  }
+  if (normalized.text) {
+    const hit = containsSensitive(sensitiveText(normalized.text))
+    if (hit) throw new DataError(`正文包含敏感词「${hit}」，请修改后重试`, 'invalid_input', 'text')
+  }
+
+  return {
+    title: normalized.title || null,
+    text: normalized.text,
+    slice,
+    aspect,
+    cityId,
+    placeId,
+    searchedPlaceName,
+    searchedPlaceCity,
+    placeLabel,
+    images,
+    apiImageIds,
+  }
+}
+
+export async function loadPostImagesMap(
+  queryable: Queryable,
+  postIds: readonly string[],
+): Promise<Map<string, PostImage[]>> {
+  const map = new Map<string, PostImage[]>()
+  if (postIds.length === 0) return map
+  const res = await queryable.query<{ id: string; post_id: string; width: number; height: number }>(
+    `SELECT id, post_id, width, height
+     FROM post_images
+     WHERE post_id = ANY($1::uuid[]) AND status = 'attached'
+     ORDER BY post_id ASC, position ASC`,
+    [postIds],
+  )
+  for (const row of res.rows) {
+    const list = map.get(row.post_id) ?? []
+    list.push({
+      ref: `/api/post-images/${row.id}`,
+      width: row.width,
+      height: row.height,
+    })
+    map.set(row.post_id, list)
+  }
+  return map
+}
+
+export interface PostViewRow extends PostRow {
+  author_name: string
+  author_avatar_seed: string
+  author_avatar_url: string | null
+  author_slice_id: string | null
+  author_is_demo: boolean
+  author_status: 'guest' | 'active' | 'pending_deletion'
+  viewer_liked: boolean
+  viewer_favorited: boolean
+  visible_comment_count?: number
+}
+
+export function buildPostView(
+  row: PostViewRow,
+  images: PostImage[],
+  viewerId: string,
+  nowMs: number,
+  nearbyActive?: boolean,
+): PostView {
+  const isMine = row.author_id === viewerId
+  const createdMs = Date.parse(toIsoRequired(row.created_at))
+  const editableUntilMs = createdMs + POST_EDIT_WINDOW_MS
+  const authorEditable = row.author_status === 'guest' || row.author_status === 'active'
+  const canEdit =
+    isMine &&
+    !row.is_demo &&
+    authorEditable &&
+    row.edit_count < POST_EDIT_MAX &&
+    nowMs < editableUntilMs
+
+  const author: VisitorPublic = toVisitorPublic({
+    id: row.author_id,
+    name: row.author_name,
+    avatar_seed: row.author_avatar_seed,
+    avatar_url: row.author_avatar_url,
+    slice_id: row.author_slice_id,
+    is_demo: row.author_is_demo,
+  })
+
+  const view: PostView = {
+    id: row.id,
+    author,
+    title: row.title,
+    text: row.text,
+    images,
+    video: null,
+    slice: row.slice,
+    cityId: row.city_id,
+    placeId: row.place_id,
+    placeLabel: row.place_label,
+    likeCount: row.like_count,
+    liked: Boolean(row.viewer_liked),
+    favorited: Boolean(row.viewer_favorited),
+    isDemo: Boolean(row.is_demo),
+    isMine,
+    createdAt: toIsoRequired(row.created_at),
+    aspect: row.aspect,
+    commentCount: row.visible_comment_count ?? row.comment_count,
+    signalCount: row.signal_count,
+    editedAt: toIso(row.edited_at),
+    editableUntil: canEdit ? new Date(editableUntilMs).toISOString() : null,
+    editsLeft: canEdit ? POST_EDIT_MAX - row.edit_count : null,
+    viewCount: isMine ? row.view_count : null,
+    meetCount: row.meet_count,
+  }
+  if (nearbyActive) {
+    view.nearbyActive = true
+  }
+  return view
+}
+
+/**
+ * 统计指定帖子对某位查看者可见的评论总数（一级 + 所属一级可见的二级回复）
+ */
+export async function countVisibleCommentsForPost(
+  queryable: Queryable,
+  postId: string,
+  viewerId: string,
+): Promise<number> {
+  const res = await queryable.query<{ cnt: number }>(
+    `SELECT COUNT(*)::int AS cnt
+     FROM post_comments c
+     WHERE c.post_id = $1
+       AND ${visibleCommentWhereSql('c', '$2::uuid')}
+       AND (
+         c.parent_id IS NULL
+         OR EXISTS (
+           SELECT 1 FROM post_comments p
+           WHERE p.id = c.parent_id AND ${visibleCommentWhereSql('p', '$2::uuid')}
+         )
+       )`,
+    [postId, viewerId],
+  )
+  return res.rows[0]?.cnt ?? 0
+}
+
+/**
+ * 惰性回收超过 1 小时的未挂载临时图片（staging 对象与数据库元信息一并清除）
+ */
+export async function cleanupOrphanImages(
+  client: PoolClient,
+  nowMs: number,
+): Promise<string[]> {
+  const cutoffIso = new Date(nowMs - 60 * 60_000).toISOString()
+  const res = await client.query<{ id: string; staging_key: string; object_key: string | null; thumb_key: string | null }>(
+    `DELETE FROM post_images
+     WHERE id IN (
+       SELECT id FROM post_images
+       WHERE status IN ('presigned', 'ready') AND created_at < $1::timestamptz
+       ORDER BY created_at ASC
+       LIMIT 30
+     )
+     RETURNING id, staging_key, object_key, thumb_key`,
+    [cutoffIso],
+  )
+  const keys: string[] = []
+  for (const row of res.rows) {
+    if (row.staging_key) keys.push(row.staging_key)
+    if (row.object_key) keys.push(row.object_key)
+    if (row.thumb_key) keys.push(row.thumb_key)
+  }
+  return keys
+}

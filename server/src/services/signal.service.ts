@@ -55,6 +55,7 @@ import {
   type SignalResponseRow,
   type SignalRow,
 } from './signal.shared'
+import { canViewerSeePost, visiblePostWhereSql } from './plaza.shared'
 
 const SIGNAL_GRID_METERS = 200
 const ORIGIN_GRID_METERS = 100
@@ -207,12 +208,34 @@ export function createSignalService(deps: SignalServiceDeps) {
       [signalRow.id, signalRow.visitor_id, viewerId],
     )
     const row = cRes.rows[0]!
-    return buildSignalView(signalRow, initiator, {
+    const visiblePosts = await resolveVisibleSourcePostIds(queryable, [signalRow.source_post_id], viewerId)
+    const scopedRow =
+      signalRow.source_post_id && !visiblePosts.has(signalRow.source_post_id)
+        ? { ...signalRow, source_post_id: null }
+        : signalRow
+    return buildSignalView(scopedRow, initiator, {
       responseCount: row.response_count,
       acceptedCount: row.accepted_count,
       myResponse: viewerId === signalRow.visitor_id ? null : mapViewerResponseStatus(row.my_response_status),
       initiatorIsBuddy: Boolean(row.initiator_is_buddy),
     })
+  }
+
+  /** 批量折算信号引用的 sourcePostId 对当前查看者的可见性（无引用批次对 posts 表零查询，DATA §30.2） */
+  async function resolveVisibleSourcePostIds(
+    queryable: Queryable,
+    rawIds: readonly (string | null)[],
+    viewerId: string,
+  ): Promise<Set<string>> {
+    const ids = [...new Set(rawIds.filter((id): id is string => typeof id === 'string' && isUuid(id)))]
+    const visible = new Set<string>()
+    if (ids.length === 0 || !isUuid(viewerId)) return visible
+    const res = await queryable.query<{ id: string }>(
+      `SELECT p.id FROM posts p WHERE p.id = ANY($1::uuid[]) AND ${visiblePostWhereSql('p', '$2::uuid')}`,
+      [ids, viewerId],
+    )
+    for (const r of res.rows) visible.add(r.id)
+    return visible
   }
 
   /** 在信号行锁内统计当前有效已接纳人数（实时剔除双向拉黑成员，确保 block 后释放名额一致） */
@@ -369,6 +392,11 @@ export function createSignalService(deps: SignalServiceDeps) {
         [viewerId, slice, nowIso, origin.lng, origin.lat, query.radiusMeters * 1.005],
       )
 
+      const visibleSourcePosts = await resolveVisibleSourcePostIds(
+        pool,
+        res.rows.map((r) => r.source_post_id),
+        viewerId,
+      )
       const result: NearbySignal[] = []
       for (const row of res.rows) {
         const meters = haversineMeters(origin.lat, origin.lng, row.lat_grid, row.lng_grid)
@@ -381,7 +409,11 @@ export function createSignalService(deps: SignalServiceDeps) {
           slice_id: row.init_slice_id,
           is_demo: row.init_is_demo,
         })
-        const view = buildSignalView(row, initiator, {
+        const scopedRow =
+          row.source_post_id && !visibleSourcePosts.has(row.source_post_id)
+            ? { ...row, source_post_id: null }
+            : row
+        const view = buildSignalView(scopedRow, initiator, {
           responseCount: row.response_count,
           acceptedCount: row.accepted_count,
           myResponse: mapViewerResponseStatus(row.my_response_status),
@@ -488,6 +520,13 @@ export function createSignalService(deps: SignalServiceDeps) {
             )
           }
 
+          // 若信号由广场帖子转化而来：核验原帖存在且对发起人可见才建立引用并登记 post_conversions，否则降级无引用照发（DATA §27.1）
+          let verifiedSourcePostId: string | null = null
+          if (sourcePostId) {
+            const visiblePost = await canViewerSeePost(client, sourcePostId, visitorId)
+            if (visiblePost) verifiedSourcePostId = visiblePost.id
+          }
+
           const insRes = await client.query<SignalRow>(
             `INSERT INTO signals (
                id, visitor_id, slice, lat_grid, lng_grid, geom,
@@ -510,11 +549,22 @@ export function createSignalService(deps: SignalServiceDeps) {
               note,
               input.need,
               input.ttlMinutes,
-              sourcePostId,
+              verifiedSourcePostId,
               expiresAtIso,
               createdAtIso,
             ],
           )
+          if (verifiedSourcePostId) {
+            await client.query(
+              `INSERT INTO post_conversions (signal_id, post_id, visitor_id, created_at)
+               VALUES ($1, $2, $3, $4::timestamptz)
+               ON CONFLICT (signal_id) DO NOTHING`,
+              [signalId, verifiedSourcePostId, visitorId, createdAtIso],
+            )
+            await client.query(`UPDATE posts SET signal_count = signal_count + 1 WHERE id = $1`, [
+              verifiedSourcePostId,
+            ])
+          }
           return insRes.rows[0]!
         })
       } catch (err) {
@@ -654,14 +704,25 @@ export function createSignalService(deps: SignalServiceDeps) {
         [visitorId],
       )
 
+      const visibleSourcePosts = await resolveVisibleSourcePostIds(
+        pool,
+        res.rows.map((r) => r.source_post_id),
+        visitorId,
+      )
       const initiator = toVisitorPublic(user)
       return res.rows.map((row) =>
-        buildSignalView(row, initiator, {
-          responseCount: row.response_count,
-          acceptedCount: row.accepted_count,
-          myResponse: null,
-          initiatorIsBuddy: false,
-        }),
+        buildSignalView(
+          row.source_post_id && !visibleSourcePosts.has(row.source_post_id)
+            ? { ...row, source_post_id: null }
+            : row,
+          initiator,
+          {
+            responseCount: row.response_count,
+            acceptedCount: row.accepted_count,
+            myResponse: null,
+            initiatorIsBuddy: false,
+          },
+        ),
       )
     },
 

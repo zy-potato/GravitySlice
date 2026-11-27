@@ -9,19 +9,28 @@ import { createMailer, type Mailer, type OtpObserver } from './mailer'
 import { attachRedisScripts, createRedisClient, type RedisClient } from './redis/client'
 import { registerAuthRoutes } from './routes/auth'
 import { registerHealthRoutes } from './routes/health'
+import { registerMediaRoutes } from './routes/media'
 import { registerMeetRoutes } from './routes/meet'
+import { registerPlazaRoutes } from './routes/plaza'
 import { registerSafetyRoutes } from './routes/safety'
 import { registerSignalRoutes } from './routes/signals'
 import { initPasswordSecurity } from './security/password'
 import { createAccountService } from './services/account.service'
+import { createCommentService } from './services/comment.service'
 import { createMeetService } from './services/meet.service'
+import { createMediaService } from './services/media.service'
+import { createPlacesService } from './services/places.service'
+import { createPlazaService } from './services/plaza.service'
 import { createSafetyService } from './services/safety.service'
 import { createSignalService } from './services/signal.service'
+import { createS3Storage, type S3Storage } from './storage/s3'
 
 export interface BuildServerDeps {
   config?: ServerConfig
   pool?: Pool
   redis?: RedisClient
+  s3?: S3Storage
+  amapFetch?: typeof fetch
   now?: () => number
   mailer?: Mailer
   otpObserver?: OtpObserver
@@ -49,6 +58,8 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
 
   const pool = deps.pool ?? createPool(config.databaseUrl)
   const redis = deps.redis ? attachRedisScripts(deps.redis) : createRedisClient(config.redisUrl)
+  const ownsS3 = !deps.s3
+  const s3 = deps.s3 ?? createS3Storage(config)
   const now = deps.now ?? (() => Date.now())
   const mailer = deps.mailer ?? (deps.otpObserver ? undefined : createMailer(config))
 
@@ -85,6 +96,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
                 'req.body.origin',
                 'req.query.lat',
                 'req.query.lng',
+                'req.query.q',
                 '*.password',
                 '*.passwordHash',
                 '*.code',
@@ -98,6 +110,9 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
                 '*.lat',
                 '*.lng',
                 '*.origin',
+                '*.amapKey',
+                '*.uploadUrl',
+                '*.s3SecretKey',
               ],
               censor: '[REDACTED]',
             },
@@ -143,14 +158,21 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   const signalService = createSignalService({ pool, redis, config, now })
   const meetService = createMeetService({ pool, redis, now })
   const safetyService = createSafetyService({ pool, redis, now })
+  const placesService = createPlacesService({ pool, redis, config, now, fetchImpl: deps.amapFetch })
+  const mediaService = createMediaService({ pool, redis, s3, now })
+  const plazaService = createPlazaService({ pool, redis, s3, config, now })
+  const commentService = createCommentService({ pool, redis, config, now })
 
   registerHealthRoutes(app, { pool, redis })
   registerAuthRoutes(app, { accountService, redis, config, now })
-  registerSignalRoutes(app, { signalService, redis, config })
+  registerSignalRoutes(app, { signalService, placesService, redis, config })
   registerMeetRoutes(app, { meetService, redis, config })
   registerSafetyRoutes(app, { safetyService, redis, config })
+  registerMediaRoutes(app, { mediaService, redis, config })
+  registerPlazaRoutes(app, { plazaService, commentService, redis, config })
 
   app.addHook('onClose', async () => {
+    if (ownsS3) await s3.close().catch(() => undefined)
     if (ownsMailer && mailer) mailer.close()
     if (ownsRedis) await redis.quit().catch(() => undefined)
     if (ownsPool) await pool.end().catch(() => undefined)

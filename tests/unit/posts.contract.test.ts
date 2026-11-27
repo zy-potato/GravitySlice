@@ -796,4 +796,47 @@ describe('站点适配器：帖子走站点（DATA §29.2）', () => {
       code: 'invalid_input',
     })
   })
+
+  describe('负反馈与个性化开关（V1.2-3 P2）', () => {
+    it('local 支持 submitPostFeedback 并在 listPosts 中立即屏蔽该帖，同时保留撤回/再次隐藏幂等性', async () => {
+      const ctx = memoryImpl().create()
+      const author = await ctx.mk('发帖人')
+      const viewer = await ctx.mk('浏览者')
+      const p1 = await ctx.api.createPost(author, { text: '不想看的第一条', slice: 'coffee', cityId: 'sh' })
+      const p2 = await ctx.api.createPost(author, { text: '保留的第二条', slice: 'coffee', cityId: 'sh' })
+
+      const before = await ctx.api.listPosts(viewer, { tab: 'discover' })
+      expect(before.items.map((p) => p.id)).toContain(p1.id)
+
+      await expect(ctx.api.submitPostFeedback(viewer, p1.id, 'not_interested')).resolves.toBeUndefined()
+      await expect(ctx.api.submitPostFeedback(viewer, p1.id, 'less_like_this')).resolves.toBeUndefined()
+
+      const after = await ctx.api.listPosts(viewer, { tab: 'discover' })
+      expect(after.items.map((p) => p.id)).not.toContain(p1.id)
+      expect(after.items.map((p) => p.id)).toContain(p2.id)
+
+      // 自己的帖子也遵守该屏蔽或作者不屏蔽他人视角（他人仍可见）
+      const authorFeed = await ctx.api.listPosts(author, { tab: 'discover' })
+      expect(authorFeed.items.map((p) => p.id)).toContain(p1.id)
+    })
+
+    it('setPrivacySettings 支持 personalizeEnabled 持久化', async () => {
+      const ctx = memoryImpl().create()
+      const me = await ctx.mk()
+      expect((await ctx.api.getPrivacySettings(me)).personalizeEnabled).toBeUndefined()
+      const updated = await ctx.api.setPrivacySettings(me, { personalizeEnabled: false })
+      expect(updated.personalizeEnabled).toBe(false)
+      expect((await ctx.api.getPrivacySettings(me)).personalizeEnabled).toBe(false)
+      const reEnabled = await ctx.api.setPrivacySettings(me, { personalizeEnabled: true })
+      expect(reEnabled.personalizeEnabled).toBe(true)
+    })
+
+    it('site 模式下 submitPostFeedback 明确报 not_implemented', async () => {
+      const ctx = siteImpl().create()
+      const me = await ctx.mk()
+      expect(await reasonOf(ctx.api.submitPostFeedback(me, 'p-any', 'not_interested'))).toMatchObject({
+        code: 'not_implemented',
+      })
+    })
+  })
 })

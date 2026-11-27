@@ -92,5 +92,6 @@ export function createLocalApi(store: DataStore): DataApi {
     editPost: async (...a) => store.editPost(...a),
     recordPostView: async (...a) => store.recordPostView(...a),
     getMyFootprint: async (...a) => store.getMyFootprint(...a),
+    submitPostFeedback: async (...a) => store.submitPostFeedback(...a),
   }
 }

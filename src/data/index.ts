@@ -742,6 +742,7 @@ export function restoreLocalPrivacySettings(visitorId: string, raw: unknown): bo
   const patch: PrivacySettingsPatch = {}
   if (typeof input.hideFollowLists === 'boolean') patch.hideFollowLists = input.hideFollowLists
   if (typeof input.hideFromNicknameSearch === 'boolean') patch.hideFromNicknameSearch = input.hideFromNicknameSearch
+  if (typeof input.personalizeEnabled === 'boolean') patch.personalizeEnabled = input.personalizeEnabled
   return store.importPrivacySettings(visitorId, patch)
 }
 

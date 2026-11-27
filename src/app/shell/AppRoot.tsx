@@ -509,14 +509,15 @@ export function AppRoot() {
   }
 
   const { origin, locating, locate, choosePlace, chooseSearched } = location
-  const siteMode = useDataMode() === 'site'
+  const dataMode = useDataMode()
+  const canSearchPlaces = dataMode === 'site' || dataMode === 'api'
   const originCityName = origin?.city?.name
   const searchMore = useMemo(
     () =>
-      siteMode && visitorId
+      canSearchPlaces && visitorId
         ? (query: string) => data.searchPlaces(visitorId, query, originCityName ? { city: originCityName } : undefined)
         : undefined,
-    [siteMode, visitorId, originCityName],
+    [canSearchPlaces, visitorId, originCityName],
   )
 
   return (

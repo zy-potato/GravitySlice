@@ -78,6 +78,8 @@ const KEYS = {
   postViewsPrefix: 'gs.postViews.',
   /** 后接访客 id：「系统通知横幅」开关（只存布尔，DATA §38.5） */
   systemNotifyPrefix: 'gs.systemNotify.',
+  /** 待重试清理的本地头像媒体引用队列（code-v1.1-7 L-3，仅放 idb: 引用） */
+  pendingAvatarCleanup: 'gs.pendingAvatarCleanup',
 } as const
 
 function readRaw(key: string): string | null {
@@ -436,16 +438,24 @@ export const storage = {
     const value = read(KEYS.privacyPrefix + visitorId)
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
     const v = value as Record<string, unknown>
-    if (typeof v.hideFollowLists !== 'boolean' && typeof v.hideFromNicknameSearch !== 'boolean') return null
+    if (
+      typeof v.hideFollowLists !== 'boolean' &&
+      typeof v.hideFromNicknameSearch !== 'boolean' &&
+      typeof v.personalizeEnabled !== 'boolean'
+    ) {
+      return null
+    }
     return {
       hideFollowLists: v.hideFollowLists === true,
       hideFromNicknameSearch: v.hideFromNicknameSearch === true,
+      ...(typeof v.personalizeEnabled === 'boolean' ? { personalizeEnabled: v.personalizeEnabled } : {}),
     }
   },
   setPrivacySettings(visitorId: string, settings: PrivacySettings) {
     write(KEYS.privacyPrefix + visitorId, {
       hideFollowLists: settings.hideFollowLists === true,
       hideFromNicknameSearch: settings.hideFromNicknameSearch === true,
+      ...(typeof settings.personalizeEnabled === 'boolean' ? { personalizeEnabled: settings.personalizeEnabled } : {}),
     } satisfies PrivacySettings)
   },
 
@@ -526,6 +536,16 @@ export const storage = {
   setSystemNotify(visitorId: string, enabled: boolean) {
     if (enabled) write(KEYS.systemNotifyPrefix + visitorId, true)
     else remove(KEYS.systemNotifyPrefix + visitorId)
+  },
+
+  /** 待补清的本地头像引用（code-v1.1-7 L-3） */
+  getPendingAvatarCleanup(): string[] {
+    const raw = read(KEYS.pendingAvatarCleanup)
+    return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string' && v.startsWith('idb:')) : []
+  },
+  setPendingAvatarCleanup(urls: string[]) {
+    if (urls.length === 0) remove(KEYS.pendingAvatarCleanup)
+    else write(KEYS.pendingAvatarCleanup, urls.slice(0, 50))
   },
 
   /** 清理单个访客在本机的附表缓存（游客合并登录或账号彻底注销后调用，DATA §32.5）；草稿箱在 IndexedDB，见 drafts.ts */

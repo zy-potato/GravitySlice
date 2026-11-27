@@ -1156,6 +1156,10 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
         achievements: ACHIEVEMENT_KEYS.map((key) => ({ key, unlockedAt: null, isDemo: false })),
       }
     },
+
+    async submitPostFeedback() {
+      throw new DataError('当前站点模式暂不支持此操作', 'not_implemented')
+    },
   }
   return api
 }

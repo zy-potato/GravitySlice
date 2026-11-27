@@ -107,12 +107,21 @@ export function PlazaPage() {
    * 用渲染期对比路由 state 接住（不在 effect 里 setState），读完把 state 清掉，刷新或返回不会再打开一次。
    */
   const routeLocation = useLocation()
-  const routeDraft = (routeLocation.state as { openDraft?: unknown } | null)?.openDraft
+  const routeState = routeLocation.state as {
+    openDraft?: unknown
+    recapFromMeet?: { slice?: SliceKey; cityId?: string | null }
+  } | null
+  const routeDraft = routeState?.openDraft
+  const routeRecap = routeState?.recapFromMeet
   const [draftToLoad, setDraftToLoad] = useState<string | null>(null)
+  const [recapToLoad, setRecapToLoad] = useState<{ slice: SliceKey; cityId: string | null } | null>(null)
   const [seenRouteKey, setSeenRouteKey] = useState<string | null>(null)
-  if (typeof routeDraft === 'string' && seenRouteKey !== routeLocation.key) {
+  if ((typeof routeDraft === 'string' || routeRecap?.slice) && seenRouteKey !== routeLocation.key) {
     setSeenRouteKey(routeLocation.key)
-    setDraftToLoad(routeDraft)
+    if (typeof routeDraft === 'string') setDraftToLoad(routeDraft)
+    if (routeRecap?.slice) {
+      setRecapToLoad({ slice: routeRecap.slice, cityId: routeRecap.cityId ?? null })
+    }
     setComposeOpen(true)
   }
   const { pathname: routePath, search: routeSearch } = routeLocation
@@ -120,6 +129,14 @@ export function PlazaPage() {
     setDraftToLoad(null)
     navigate({ pathname: routePath, search: routeSearch }, { replace: true, state: null })
   }, [navigate, routePath, routeSearch])
+  const onRecapApplied = useCallback(() => {
+    setRecapToLoad(null)
+    navigate({ pathname: routePath, search: routeSearch }, { replace: true, state: null })
+  }, [navigate, routePath, routeSearch])
+  // P1 顶部下拉换新手势（仅 scrollY === 0 下拉 >= 56px 触发 refresh()）
+  const pullStartY = useRef<number | null>(null)
+  const [pullOffset, setPullOffset] = useState(0)
+  const pullOffsetRef = useRef(0)
   /** 打开发帖抽屉的时刻：「同时发起信号」按它判断哪些信号还在进行中（同发起抽屉，不订阅秒级时钟） */
   const [composeOpenedAt, setComposeOpenedAt] = useState(0)
   /** 发布成功后关抽屉，焦点交给新帖子的卡片 */
@@ -279,7 +296,30 @@ export function PlazaPage() {
     .join('的')
 
   return (
-    <div>
+    <div
+      onTouchStart={(e) => {
+        if (window.scrollY <= 0 && e.touches[0]) {
+          pullStartY.current = e.touches[0].clientY
+        }
+      }}
+      onTouchMove={(e) => {
+        if (pullStartY.current === null || !e.touches[0] || window.scrollY > 0) return
+        const delta = e.touches[0].clientY - pullStartY.current
+        if (delta > 0) {
+          const clamped = Math.min(72, Math.round(delta * 0.45))
+          pullOffsetRef.current = clamped
+          setPullOffset(clamped)
+        }
+      }}
+      onTouchEnd={() => {
+        if (pullStartY.current !== null && pullOffsetRef.current >= 56) {
+          feed.refresh()
+        }
+        pullStartY.current = null
+        pullOffsetRef.current = 0
+        setPullOffset(0)
+      }}
+    >
       <PageHeader title="广场">
         <div className="flex items-center gap-2">
           {/* 搜索入口（DATA §37.4）：只有图标的中性按钮，读屏名「搜索帖子和用户」 */}
@@ -312,6 +352,16 @@ export function PlazaPage() {
         </p>
 
         <PlazaFilters value={filters} panelId="plaza-feed-panel" onChange={updateFilters} />
+
+        {pullOffset > 12 || feed.refreshing ? (
+          <p
+            role="status"
+            data-testid="plaza-refresh-indicator"
+            className="mt-2 text-center text-xs text-text-secondary"
+          >
+            {feed.refreshing ? '正在刷新广场…' : pullOffset >= 56 ? '松手换一批' : '下拉换新'}
+          </p>
+        ) : null}
 
         <p role="status" className="sr-only">
           {feed.status === 'ready' ? (feed.items.length > 0 ? `共 ${feed.items.length} 篇帖子` : '没有帖子') : ''}
@@ -433,6 +483,7 @@ export function PlazaPage() {
               relations={relations}
               onOpen={rememberOpened}
               onToggleLike={toggleLike}
+              hasMore={feed.nextCursor !== null}
             />
           )}
           {feed.status === 'ready' && feed.items.length > 0 ? <FeedSentinel feed={feed} /> : null}
@@ -454,6 +505,8 @@ export function PlazaPage() {
         <PostComposer
           draftToLoad={draftToLoad}
           onDraftLoaded={onDraftLoaded}
+          recapFromMeet={recapToLoad}
+          onRecapApplied={onRecapApplied}
           open={composeOpen}
           onOpenChange={setComposeOpen}
           visitorId={visitorId}

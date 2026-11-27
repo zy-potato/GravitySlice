@@ -5,6 +5,7 @@ import { DataError } from '@/data/errors'
 
 import type { ServerConfig } from '../config'
 import type { RedisClient } from '../redis/client'
+import type { PlacesService } from '../services/places.service'
 import type { SignalService } from '../services/signal.service'
 import { parseBody, requireReadSession, requireWriteSession } from './helpers'
 
@@ -44,11 +45,12 @@ export function registerSignalRoutes(
   app: FastifyInstance,
   deps: {
     signalService: SignalService
+    placesService: PlacesService
     redis: RedisClient
     config: ServerConfig
   },
 ): void {
-  const { signalService, redis, config } = deps
+  const { signalService, placesService, redis, config } = deps
   const authDeps = { redis, config }
 
   // 1. POST /api/signals/nearby (防止坐标进 URL Query)
@@ -181,7 +183,7 @@ export function registerSignalRoutes(
     const session = await requireReadSession(req, reply, authDeps, query.visitorId)
     const options: PlaceSearchOptions | undefined =
       typeof query.city === 'string' && query.city !== '' ? { city: query.city } : undefined
-    const items = await signalService.searchPlaces(session.userId, query.q ?? '', options)
+    const items = await placesService.searchPlaces(session.userId, query.q ?? '', options)
     return reply.status(200).send({ items })
   })
 }

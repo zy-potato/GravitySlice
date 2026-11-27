@@ -444,6 +444,7 @@ export function withDemoPartner(
     editPost: (...a) => api.editPost(...a),
     recordPostView: (...a) => api.recordPostView(...a),
     getMyFootprint: (...a) => api.getMyFootprint(...a),
+    submitPostFeedback: (...a) => api.submitPostFeedback(...a),
     disposeDemoPartner() {
       if (disposed) return
       cancelAll()

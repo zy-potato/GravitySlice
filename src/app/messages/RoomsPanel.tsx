@@ -97,7 +97,7 @@ export function RoomsPanel({ now }: { now: number }) {
     <div data-testid="rooms-panel">
       {body}
       <p className="mt-2 px-4 text-xs text-text-secondary text-pretty">
-        房间只有你们两个人看得到，信号结束 2 小时后只能查看。
+        房间仅同行成员可见，信号结束 2 小时后只能查看。
       </p>
     </div>
   )

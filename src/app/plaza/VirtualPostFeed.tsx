@@ -65,6 +65,8 @@ interface VirtualFeedProps {
   showViews?: boolean
   /** 列表身份（筛选 key）：从详情返回时按它取回上次的实测布局，滚动位置能落回原处 */
   layoutKey: string
+  /** 是否还有下一页（code-v1.1-7 L-4）：有下一页时 aria-setsize 写 -1 */
+  hasMore?: boolean
 }
 
 /** 从详情返回的那一次：滚动目标（PlazaPage 用完即清），作为首帧的初始偏移，避免先在顶部渲染一屏再跳 */
@@ -99,7 +101,7 @@ function useSaveLayoutOnLeave(take: () => VirtualItem[], layoutKey: string, layo
  * 手机双列瀑布流的虚拟版（DATA §40.3）：只挂可视区与上下缓冲区的卡片，两条泳道（lanes=2）按实测高度放进当时最矮的一列。
  * 条目绝对定位，外层 ul 撑出总高；DOM 顺序 = 列表顺序（读屏与 Tab 顺序同排序），li 带 aria-setsize / aria-posinset。
  */
-export function VirtualMasonryFeed({ posts, freshId, relations, onOpen, onToggleLike, showViews, layoutKey }: VirtualFeedProps) {
+export function VirtualMasonryFeed({ posts, freshId, relations, onOpen, onToggleLike, showViews, layoutKey, hasMore }: VirtualFeedProps) {
   const listRef = useRef<HTMLUListElement>(null)
   const scrollMargin = useScrollMargin(listRef, true)
   const width = useListWidth(listRef)
@@ -134,7 +136,7 @@ export function VirtualMasonryFeed({ posts, freshId, relations, onOpen, onToggle
             key={item.key}
             ref={virtualizer.measureElement}
             data-index={item.index}
-            aria-setsize={posts.length}
+            aria-setsize={hasMore ? -1 : posts.length}
             aria-posinset={item.index + 1}
             className="absolute top-0 w-1/2 min-w-0"
             style={{
@@ -167,7 +169,7 @@ export function VirtualMasonryFeed({ posts, freshId, relations, onOpen, onToggle
  * ≥768 卡片网格的虚拟版（DATA §40.3）：按「行」虚拟化（每行 3 / 2 张），每行第一张的 li 实测行高（网格里同一行等高）。
  * 不用绝对定位：上下用 padding 撑住已卸载的行，网格本身照常排版，列宽、行间距与全量渲染完全一致。
  */
-export function VirtualGridFeed({ posts, freshId, relations, onOpen, onToggleLike, showViews, layoutKey }: VirtualFeedProps) {
+export function VirtualGridFeed({ posts, freshId, relations, onOpen, onToggleLike, showViews, layoutKey, hasMore }: VirtualFeedProps) {
   const listRef = useRef<HTMLUListElement>(null)
   const scrollMargin = useScrollMargin(listRef, true)
   const width = useListWidth(listRef)
@@ -201,7 +203,7 @@ export function VirtualGridFeed({ posts, freshId, relations, onOpen, onToggleLik
           key={post.id}
           ref={col === 0 ? virtualizer.measureElement : undefined}
           data-index={col === 0 ? row.index : undefined}
-          aria-setsize={posts.length}
+          aria-setsize={hasMore ? -1 : posts.length}
           aria-posinset={index + 1}
           className="min-w-0"
         >
@@ -242,8 +244,16 @@ export function VirtualGridFeed({ posts, freshId, relations, onOpen, onToggleLik
  */
 export function PlazaFeedList(props: VirtualFeedProps) {
   const wide = useWideLayout()
-  if (props.posts.length <= VIRTUAL_MIN_ITEMS) {
-    const { layoutKey: _layoutKey, ...rest } = props
+  // L-5：同一筛选下跨过 40 条门槛进入虚拟态后锁定，防止删除/拉黑导致 41→40 时整列重挂丢焦点
+  const [latchedKey, setLatchedKey] = useState<string | null>(null)
+  if (props.posts.length > VIRTUAL_MIN_ITEMS && latchedKey !== props.layoutKey) {
+    setLatchedKey(props.layoutKey)
+  } else if (latchedKey !== null && latchedKey !== props.layoutKey && props.posts.length <= VIRTUAL_MIN_ITEMS) {
+    setLatchedKey(null)
+  }
+  const useVirtual = props.posts.length > VIRTUAL_MIN_ITEMS || latchedKey === props.layoutKey
+  if (!useVirtual) {
+    const { layoutKey: _layoutKey, hasMore: _hasMore, ...rest } = props
     return <PostFeed {...rest} />
   }
   return wide ? <VirtualGridFeed {...props} /> : <VirtualMasonryFeed {...props} />

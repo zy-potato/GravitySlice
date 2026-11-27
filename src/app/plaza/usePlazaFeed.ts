@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { DataError, data, type PostView } from '@/data'
 import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { listKey, plazaSession, syncDemoPosts, type PlazaFilters } from '@/app/plaza/plazaSession'
@@ -13,6 +13,14 @@ function simulateError(): boolean {
 
 function reasonOf(error: unknown): string {
   return error instanceof DataError ? error.reason : '网络开小差了，请稍后重试'
+}
+
+/**
+ * code-v1.1-7 M-3：命中会话缓存返回时合并新第一页与已翻过的后续页，保留已加载页及游标，避免滚动恢复错位。
+ */
+function mergeFirstPage(fresh: PostView[], existing: PostView[]): PostView[] {
+  const seen = new Set(fresh.map((item) => item.id))
+  return [...fresh, ...existing.filter((item) => !seen.has(item.id))]
 }
 
 export interface PlazaFeedQuery {
@@ -51,10 +59,9 @@ export interface PlazaFeed {
 const EMPTY: PostView[] = []
 
 /**
- * 广场列表（DATA §40.2）：第一页 + nextCursor 翻页 + 刷新，供 PlazaPage 使用。
- * 筛选（发现 / 同城 / 关注、城市、话题、排序）或演示开关变化等同 refresh()；每次请求带序号（ticket），只认最新一次，
- * 换筛选时在途的第一页与下一页都作废。会话缓存 plazaSession.lastList 按 listKey 记住列表与游标，从详情返回立刻有内容。
- * 下拉刷新手势不在本轮（V1.2-3 再接）；refresh() 先被「重试」与外部失效复用。
+ * 广场列表（DATA §40.2、V1.2-3 P1）：第一页 + nextCursor 翻页 + 下拉刷新。
+ * 修复 code-v1.1-7 M-2（换筛选窗口期禁止带旧游标 loadMore，被作废请求不重置新加载锁）
+ * 与 M-3（命中缓存返回保留已翻页与游标）。
  */
 export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
   const { visitorId, filters, demoHidden, demoCityId, epoch } = query
@@ -78,13 +85,21 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
   const [refreshing, setRefreshing] = useState(false)
   const [refreshTick, setRefreshTick] = useState(0)
   const ticket = useRef(0)
+  const loadingMoreRef = useRef(false)
+  const prevRef = useRef<{ key: string; epoch: string; refreshTick: number } | null>(null)
 
   // 第一页：进入、筛选变化、外部失效、refresh()
   useEffect(() => {
+    const prev = prevRef.current
+    const forceReplace =
+      prev !== null && (prev.refreshTick !== refreshTick || prev.epoch !== epoch || prev.key !== key)
+    prevRef.current = { key, epoch, refreshTick }
+
     const mine = ++ticket.current
     const alive = () => ticket.current === mine
+    loadingMoreRef.current = false
     const slow = setTimeout(() => {
-      if (alive()) setState((prev) => ({ ...prev, status: 'loading' }))
+      if (alive()) setState((prevState) => ({ ...prevState, status: 'loading' }))
     }, SLOW_MS)
     const load = simulateError()
       ? Promise.reject(new DataError('网络开小差了，请稍后重试'))
@@ -101,12 +116,17 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
       .then(
         (page) => {
           if (!alive()) return
-          plazaSession.lastList = { key, tab: filters.tab, items: page.items, nextCursor: page.nextCursor }
+          const sessionCached = plazaSession.lastList?.key === key ? plazaSession.lastList : null
+          const shouldPreservePages = !forceReplace && sessionCached !== null && sessionCached.items.length > page.items.length
+          const mergedItems = shouldPreservePages ? mergeFirstPage(page.items, sessionCached.items) : page.items
+          const nextCursor = shouldPreservePages ? (sessionCached.nextCursor ?? page.nextCursor) : page.nextCursor
+          plazaSession.lastList = { key, tab: filters.tab, items: mergedItems, nextCursor }
           setMoreError(null)
-          setState({ key, items: page.items, nextCursor: page.nextCursor, status: 'ready', reason: '' })
+          setLoadingMore(false)
+          setState({ key, items: mergedItems, nextCursor, status: 'ready', reason: '' })
         },
         (error: unknown) => {
-          if (alive()) setState((prev) => ({ ...prev, key, status: 'error', reason: reasonOf(error) }))
+          if (alive()) setState((prevState) => ({ ...prevState, key, status: 'error', reason: reasonOf(error) }))
         },
       )
       .finally(() => {
@@ -117,18 +137,26 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
       clearTimeout(slow)
       // 作废：之后回来的第一页与下一页都不再落地
       if (ticket.current === mine) ticket.current += 1
+      loadingMoreRef.current = false
     }
   }, [visitorId, demoCityId, demoHidden, filters.tab, filters.cityId, filters.slice, filters.sort, key, epoch, refreshTick])
 
   const latest = useRef(state)
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = state
   })
-  const loadingMoreRef = useRef(false)
 
   const loadMore = useCallback(() => {
     const current = latest.current
-    if (current.status !== 'ready' || current.nextCursor === null || loadingMoreRef.current) return
+    // M-2：仅当 state.key 与当前筛选 key 完全匹配时才允许取下一页，防止换筛选瞬间带旧游标发请求
+    if (
+      current.key !== key ||
+      current.status !== 'ready' ||
+      current.nextCursor === null ||
+      loadingMoreRef.current
+    ) {
+      return
+    }
     const mine = ticket.current
     const cursor = current.nextCursor
     loadingMoreRef.current = true
@@ -146,6 +174,7 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
         (page) => {
           if (ticket.current !== mine) return
           setState((prev) => {
+            if (prev.key !== key) return prev
             const ids = new Set(prev.items.map((item) => item.id))
             const items = [...prev.items, ...page.items.filter((item) => !ids.has(item.id))]
             plazaSession.lastList = { key: prev.key, tab: filters.tab, items, nextCursor: page.nextCursor }
@@ -157,10 +186,13 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
         },
       )
       .finally(() => {
-        loadingMoreRef.current = false
-        setLoadingMore(false)
+        // M-2：仅最新有效请求可释放锁，避免被作废请求提前解除新筛选的加载锁
+        if (ticket.current === mine) {
+          loadingMoreRef.current = false
+          setLoadingMore(false)
+        }
       })
-  }, [visitorId, filters.tab, filters.cityId, filters.slice, filters.sort])
+  }, [visitorId, filters.tab, filters.cityId, filters.slice, filters.sort, key])
 
   const refresh = useCallback(() => {
     setRefreshing(latest.current.status === 'ready')
@@ -174,14 +206,15 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
     if (plazaSession.lastList) plazaSession.lastList = { ...plazaSession.lastList, items: update(plazaSession.lastList.items) }
   }, [])
 
-  // 筛选换了、新结果未到：仍显示旧列表（与原先一致），骨架由 SLOW_MS 定时器决定
+  // 渲染期同步兜底（M-2）：换筛选后新第一页尚未回来前把 nextCursor 视为 null，避免哨兵误触发
+  const keyMatches = state.key === key
   return {
     items: state.status === 'ready' ? state.items : EMPTY,
-    nextCursor: state.status === 'ready' ? state.nextCursor : null,
+    nextCursor: state.status === 'ready' && keyMatches ? state.nextCursor : null,
     status: state.status,
     reason: state.reason,
-    loadingMore,
-    moreError,
+    loadingMore: keyMatches ? loadingMore : false,
+    moreError: keyMatches ? moreError : null,
     refreshing,
     loadMore,
     refresh,

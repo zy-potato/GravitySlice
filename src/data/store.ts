@@ -80,6 +80,7 @@ import {
   POST_AUTO_HIDE_REPORTS,
   POST_EDIT_MAX,
   POST_EDIT_WINDOW_MS,
+  POST_FEEDBACK_REASONS,
   POST_HOURLY_LIMIT,
   POST_IMAGE_SIDE_MAX,
   POST_IMAGES_MAX,
@@ -195,6 +196,7 @@ import {
   type PlaceSearchOptions,
   type PlazaFeedTab,
   type PostAspect,
+  type PostFeedbackReason,
   type PostImage,
   type PostMarkKind,
   type PostPage,
@@ -985,6 +987,8 @@ export function createMemoryStore(
   const postLikes = new Map<string, Map<string, string>>()
   const postFavorites = new Map<string, Map<string, string>>()
   const postHides = new Map<string, Set<string>>()
+  /** 广场帖子负反馈（V1.2-3 P2）：用户 id → 隐藏/减少推荐的帖子 id 集合 */
+  const postFeedbacks = new Map<string, Map<string, PostFeedbackReason>>()
   /** 评论（DATA §26.1） */
   const comments = new Map<string, Comment>()
   /**
@@ -1023,7 +1027,11 @@ export function createMemoryStore(
   const userSearchRateEvents = new Map<string, number[]>()
   /** 帖子搜索频控（DATA §37.2）：与用户搜索分开的独立桶，只在内存不落盘 */
   const postSearchRateEvents = new Map<string, number[]>()
-  const PRIVACY_SETTING_KEYS: readonly (keyof PrivacySettings)[] = ['hideFollowLists', 'hideFromNicknameSearch']
+  const PRIVACY_SETTING_KEYS: readonly (keyof PrivacySettings)[] = [
+    'hideFollowLists',
+    'hideFromNicknameSearch',
+    'personalizeEnabled',
+  ]
   const SLICE_ID_SEARCH_RE = /^(XL|GS)\d{8}$/i
 
   const defaultPrivacySettings = (): PrivacySettings => ({
@@ -1315,6 +1323,7 @@ export function createMemoryStore(
     }
     followRateEvents.delete(targetId)
     privacySettings.delete(targetId)
+    postFeedbacks.delete(targetId)
     userSearchRateEvents.delete(targetId)
     postSearchRateEvents.delete(targetId)
     // 互动通知（DATA §34.3）：删除其作为收件人的全部通知与设置，并从他人通知的 actorIds 中移除
@@ -2476,6 +2485,10 @@ export function createMemoryStore(
     postFavorites.delete(postId)
     postHides.delete(postId)
     postReporters.delete(postId)
+    for (const [uid, map] of postFeedbacks) {
+      map.delete(postId)
+      if (map.size === 0) postFeedbacks.delete(uid)
+    }
     for (const [id, report] of reports) {
       if (report.targetType === 'post' && report.targetId === postId) reports.delete(id)
     }
@@ -4196,10 +4209,12 @@ export function createMemoryStore(
       const cityId = tab === 'local' ? (query.cityId ?? null) : null
       const slice = query.slice ?? null
       const items: Post[] = []
+      const feedbackSet = postFeedbacks.get(viewerId)
       for (const post of posts.values()) {
         if (cityId !== null && post.cityId !== cityId) continue
         if (slice !== null && post.slice !== slice) continue
         if (tab === 'following' && !follows.has(`${viewerId}:${post.authorId}`)) continue
+        if (feedbackSet?.has(post.id)) continue
         if (!canSeePost(post, viewerId)) continue
         items.push(post)
       }
@@ -6361,8 +6376,10 @@ export function createMemoryStore(
 
       // ⑤ 候选集 + ⑥ AND 匹配 + ⑦ 排序档位
       const entries: PostSearchEntry[] = []
+      const feedbackSet = postFeedbacks.get(viewerId)
       for (const post of posts.values()) {
         if (slice !== null && post.slice !== slice) continue
+        if (feedbackSet?.has(post.id)) continue
         if (!canSeePost(post, viewerId)) continue
         if (post.authorId !== viewerId) {
           const authorAcc = accounts.get(post.authorId)
@@ -6915,6 +6932,20 @@ export function createMemoryStore(
       }
     },
 
+    submitPostFeedback(visitorId: string, postId: string, reason: PostFeedbackReason): void {
+      requirePostVisitor(visitorId)
+      if (!POST_FEEDBACK_REASONS.includes(reason)) {
+        throw new DataError('内容有误，换一个再试', 'invalid_input')
+      }
+      const post = requireVisiblePost(postId, visitorId)
+      let byUser = postFeedbacks.get(visitorId)
+      if (!byUser) {
+        byUser = new Map()
+        postFeedbacks.set(visitorId, byUser)
+      }
+      byUser.set(post.id, reason)
+    },
+
     exportFootprint(visitorId: string): StoredFootprintState {
       settleOverdueDeletions()
       if (typeof visitorId !== 'string' || !visitors.has(visitorId)) return { meetups: [], achievements: [] }
@@ -7398,6 +7429,7 @@ export function createMemoryStore(
       for (const id of visitorIds) {
         for (const msgId of dropDmsForVisitor(id)) removedDmMessageIds.add(msgId)
         privacySettings.delete(id)
+        postFeedbacks.delete(id)
         userSearchRateEvents.delete(id)
         postSearchRateEvents.delete(id)
         purgeAccountRecordOnly(id)

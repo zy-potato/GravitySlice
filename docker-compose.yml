@@ -92,6 +92,13 @@ services:
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
       SMTP_FROM: ${SMTP_FROM:-no-reply@gravityslice.local}
+      S3_ENDPOINT: http://rustfs:9000
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://127.0.0.1:${GS_S3_PORT:-9000}}
+      S3_BUCKET: ${S3_BUCKET:-gs-media}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      GS_S3_ACCESS_KEY: ${GS_S3_ACCESS_KEY:-gravityslice}
+      GS_S3_SECRET_KEY: ${GS_S3_SECRET_KEY:-gravityslice123}
+      AMAP_KEY: ${AMAP_KEY:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     ports:
       - '${GS_API_PORT:-8787}:8787'

@@ -149,12 +149,24 @@ if (httpApi) {
 }
 
 /**
- * site 模式发帖图片的上传（DATA §29.3）：上传不在 DataApi 里，与站点适配器同一个地址前缀与密钥来源；
- * local 与 api（V1.2-3 再接 RustFS 直传）构建为 null。返回的 ref 是规范形式，原样放进 createPost。
+ * site / api 模式发帖图片的上传（DATA §29.3、v1.2-3-plaza.md）：
+ * - site 模式：经站点函数上传分块
+ * - api 模式：按需动态加载 http/upload，通过 RustFS 预签名直传 + 服务端去 EXIF/GPS 复检
+ * - local 模式：null
  */
 export const uploadSitePostImage: SitePostImageUploader | null = SITE_BUILD
   ? createSitePostImageUploader({ baseUrl: SITE_API_BASE, getKey: siteKeyOf })
-  : null
+  : API_BUILD
+    ? async (visitorId, body, contentType) => {
+        const { createApiPostImageUploader } = await import('@/data/http/upload')
+        const uploader = createApiPostImageUploader({
+          baseUrl: '/api',
+          getVisitorId: () => storage.getVisitorId(),
+          getCsrfToken: readCsrfCookie,
+        })
+        return uploader(visitorId, body, contentType)
+      }
+    : null
 
 /** api 模式下吊销服务端 Redis 会话并清除会话 Cookie；其余模式为空操作 */
 export async function logoutApiSession(): Promise<void> {

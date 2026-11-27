@@ -188,6 +188,8 @@ export function PostComposer({
   signalPreview,
   draftToLoad = null,
   onDraftLoaded,
+  recapFromMeet = null,
+  onRecapApplied,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -209,11 +211,13 @@ export function PostComposer({
   /** 从「我的 → 草稿箱」点进来续写的那篇：抽屉打开后读进来，读完调 onDraftLoaded */
   draftToLoad?: string | null
   onDraftLoaded?: () => void
+  /** P3：从接头房间「发篇返图到广场」进入时预填（仅含切片与粗城市，零坐标/零同行人信息） */
+  recapFromMeet?: { slice: SliceKey; cityId: string | null } | null
+  onRecapApplied?: () => void
 }) {
   const returnFocus = useReturnFocus(open)
-  /** site 模式（DATA §29.5）：没有视频入口、图片压小并逐张上传、地点可以搜索；api 为独立后端远端模式（V1.2-1 暂不支持视频与外部地点搜索）；fallback 按本机走 */
+  /** site 模式（DATA §29.5）：没有视频入口、图片压小并逐张上传、地点可以搜索；api 为独立后端远端模式（V1.2-3 开放 RustFS 图片直传与高德地点搜索）；fallback 按本机走 */
   const mode = useDataMode()
-  const siteMode = mode === 'site'
   const remoteMode = mode === 'site' || mode === 'api'
   const ids = { images: useId(), imageFile: useId(), videoFile: useId(), mediaNote: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId(), placeNote: useId() }
   const titleRef = useRef<HTMLHeadingElement>(null)
@@ -805,6 +809,19 @@ export function PostComposer({
     }, 0)
     return () => clearTimeout(timer)
   }, [open, draftToLoad, onDraftLoaded])
+
+  // P3：线下局返图回流预填切片与城市（零坐标、零同行人信息）
+  useEffect(() => {
+    if (!open || !recapFromMeet) return
+    const timer = setTimeout(() => {
+      setSlice(recapFromMeet.slice)
+      setPlaceChoice({ cityId: recapFromMeet.cityId, placeId: null })
+      setSearched(null)
+      setPickNote('已为你预填本次切片与城市，发帖不含坐标或同行人信息')
+      onRecapApplied?.()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [open, recapFromMeet, onRecapApplied])
 
   /**
    * 「清空」（design-v1.1-6 M-2）：先把现在的内容静默存进草稿箱（与上次存的一样就不重存），再清掉抽屉，
@@ -1881,8 +1898,8 @@ export function PostComposer({
                           : null}
                       </SelectField>
                     </div>
-                    {siteMode ? (
-                      // 内置城市与地点之外（DATA §29.5）：进「选地点」视图搜高德；与发起抽屉的「搜索更多地点」同一说法
+                    {remoteMode ? (
+                      // 内置城市与地点之外（DATA §29.5、v1.2-3）：site 与 api 模式进「选地点」视图搜高德；发帖只存名称与城市、零坐标
                       <button
                         ref={placeEntryRef}
                         type="button"

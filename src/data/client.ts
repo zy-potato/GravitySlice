@@ -106,4 +106,5 @@ export const data: DataApi = {
   editPost: (...a) => active().editPost(...a),
   recordPostView: (...a) => active().recordPostView(...a),
   getMyFootprint: (...a) => active().getMyFootprint(...a),
+  submitPostFeedback: (...a) => active().submitPostFeedback(...a),
 }

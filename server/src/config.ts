@@ -1,5 +1,5 @@
 /**
- * 服务端环境变量配置（DATA §41.1、§41.3）。
+ * 服务端环境变量配置（DATA §41.1、§41.3、v1.2-3-plaza.md）。
  * 严禁读取 .env 文件；只读 process.env，本机开发提供安全非生产缺省值。
  */
 export interface ServerConfig {
@@ -16,6 +16,13 @@ export interface ServerConfig {
   smtpHost: string
   smtpPort: number
   smtpFrom: string
+  s3Endpoint: string
+  s3PublicEndpoint: string
+  s3Bucket: string
+  s3Region: string
+  s3AccessKey: string
+  s3SecretKey: string
+  amapKey: string
   logLevel: string
   cookieSecureOverride?: boolean
 }
@@ -67,6 +74,16 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
           ? false
           : undefined
 
+  const s3Endpoint = (overrides.s3Endpoint ?? process.env.S3_ENDPOINT?.trim() ?? 'http://127.0.0.1:9000').replace(
+    /\/+$/,
+    '',
+  )
+  const s3PublicEndpoint = (
+    overrides.s3PublicEndpoint ??
+    process.env.S3_PUBLIC_ENDPOINT?.trim() ??
+    s3Endpoint
+  ).replace(/\/+$/, '')
+
   return {
     nodeEnv,
     host: overrides.host ?? process.env.HOST ?? '0.0.0.0',
@@ -84,6 +101,13 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     smtpHost: overrides.smtpHost ?? process.env.SMTP_HOST ?? '127.0.0.1',
     smtpPort: overrides.smtpPort ?? (Number.isInteger(smtpPortRaw) && smtpPortRaw > 0 ? smtpPortRaw : 1025),
     smtpFrom: overrides.smtpFrom ?? process.env.SMTP_FROM ?? 'no-reply@gravityslice.local',
+    s3Endpoint,
+    s3PublicEndpoint,
+    s3Bucket: overrides.s3Bucket ?? process.env.S3_BUCKET?.trim() ?? 'gs-media',
+    s3Region: overrides.s3Region ?? process.env.S3_REGION?.trim() ?? 'us-east-1',
+    s3AccessKey: overrides.s3AccessKey ?? process.env.GS_S3_ACCESS_KEY?.trim() ?? 'gravityslice',
+    s3SecretKey: overrides.s3SecretKey ?? process.env.GS_S3_SECRET_KEY?.trim() ?? 'gravityslice123',
+    amapKey: overrides.amapKey ?? process.env.AMAP_KEY?.trim() ?? '',
     logLevel: overrides.logLevel ?? process.env.LOG_LEVEL ?? 'info',
     cookieSecureOverride,
   }

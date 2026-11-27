@@ -39,6 +39,7 @@ export default defineConfig({
         ? [
             { find: /^@\/data$/, replacement: fileURLToPath(new URL('./src/data/index.api.ts', import.meta.url)) },
             { find: /^@\/demo$/, replacement: fileURLToPath(new URL('./src/demo/index.api.ts', import.meta.url)) },
+            { find: /^@\/app\/plaza\/localPosts$/, replacement: fileURLToPath(new URL('./src/app/plaza/localPosts.api.ts', import.meta.url)) },
           ]
         : []),
       { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
