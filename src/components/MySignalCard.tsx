@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { clsx as cx } from 'clsx'
 import type { SliceKey } from '@/data'
 import { Button } from '@/components/Button'
+import { useGsEmoji } from '@/components/useGsEmoji'
 import { Countdown } from '@/components/SignalCard'
 import { SourcePostLink } from '@/components/SourcePostLink'
 import { SliceIcon } from '@/components/SliceIcon'
@@ -80,6 +81,7 @@ export function MySignalCard({
   const meta = sliceMeta(slice)
   const status =
     statusText === undefined ? (responseCount > 0 ? `${responseCount} 人想加入` : '等附近的人回应') : (statusText ?? '等附近的人回应')
+  const gs = useGsEmoji(note)
   const [confirming, setConfirming] = useState(false)
   const [ending, setEnding] = useState(false)
   const [extending, setExtending] = useState(false)
@@ -135,7 +137,9 @@ export function MySignalCard({
 
       {sourceHref ? <SourcePostLink href={sourceHref} /> : null}
 
-      <p className="text-base [overflow-wrap:anywhere]">{note || placeLabel}</p>
+      <p className="text-base [overflow-wrap:anywhere]">
+        {gs ? gs.GsEmojiText({ text: note || placeLabel }) : note || placeLabel}
+      </p>
 
       <p className="-ml-4 mt-1 flex flex-wrap text-xs text-text-secondary tnum [clip-path:inset(0_0_0_16px)]">
         {note ? (

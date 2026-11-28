@@ -39,7 +39,8 @@ import { containsLinkOrContact } from '@/lib/dmFilter'
 import { containsSensitive } from '@/lib/sensitive'
 
 import type { ServerConfig } from '../config'
-import { withTransaction } from '../db/pool'
+import { onCommit, withTransaction } from '../db/pool'
+import { publishRealtime } from '../realtime/publisher'
 import type { RedisClient } from '../redis/client'
 import { signCursor, verifyCursor } from './plaza.shared'
 import {
@@ -748,6 +749,10 @@ export function createDmService(deps: DmServiceDeps) {
         const view = await buildConvView(client, updConv.rows[0]!, viewerId, peerRow)
         if (!view) throw new DataError('发送失败，请重试', 'internal')
 
+        // V1.2-5：提交后推 dm 瘦事件给对方与发送者本人（多端同步）；只带 convId，正文由 HTTP 拉取并重新鉴权
+        const convId = conv.id
+        onCommit(client, () => publishRealtime(redis, [targetVisitorId, viewerId], 'dm', { convId }))
+
         return {
           conversation: view,
           message: {
@@ -798,6 +803,11 @@ export function createDmService(deps: DmServiceDeps) {
          WHERE id = $1`,
         [conversationId, isA, readAtIso, readSeq],
       )
+      // 已读水位真正前进才通知「本人」其他端同步未读数（重复标已读不刷屏）。
+      // 绝不推给对方：HTTP 侧不暴露对方已读水位，推给对方等于制造已读回执侧信道（code-v1.2-5 H-1）
+      if (readSeq > Number(isA ? conv.read_seq_a : conv.read_seq_b)) {
+        publishRealtime(redis, [viewerId], 'dm', { convId: conversationId })
+      }
 
       return this.getDmUnread(viewerId)
     },
@@ -830,6 +840,8 @@ export function createDmService(deps: DmServiceDeps) {
             iso(),
           ])
         }
+        // 只通知本人其他端刷新：绝不通知请求发起方，防「被忽略」时序探测
+        onCommit(client, () => publishRealtime(redis, [viewerId], 'dm', { convId: conversationId }))
       })
     },
 
@@ -879,6 +891,8 @@ export function createDmService(deps: DmServiceDeps) {
            WHERE id = $1`,
           [conversationId, isA, cutoffIso, cutoffSeq, shouldIgnore],
         )
+        // 删除只影响本人视图：仅通知本人其他端，不通知对方
+        onCommit(client, () => publishRealtime(redis, [viewerId], 'dm', { convId: conversationId }))
       })
     },
 

@@ -35,7 +35,8 @@ import { CITIES, PLACES } from '@/lib/places'
 import { containsSensitive } from '@/lib/sensitive'
 
 import type { ServerConfig } from '../config'
-import { withTransaction } from '../db/pool'
+import { onCommit, withTransaction } from '../db/pool'
+import { publishRealtime } from '../realtime/publisher'
 import type { RedisClient } from '../redis/client'
 import { hmacSha256Hex } from '../security/crypto'
 import { markRecommendProfileDirty } from './recommend.shared'
@@ -144,6 +145,15 @@ export interface SignalServiceDeps {
   redis: RedisClient
   config: ServerConfig
   now: () => number
+}
+
+/** V1.2-5：信号当前回应者（pending / accepted），用于结束、续时后的实时通知 */
+async function listLiveResponderIds(client: PoolClient, signalId: string): Promise<string[]> {
+  const res = await client.query<{ responder_id: string }>(
+    `SELECT responder_id FROM signal_responses WHERE signal_id = $1 AND status IN ('pending', 'accepted')`,
+    [signalId],
+  )
+  return res.rows.map((r) => r.responder_id)
 }
 
 export function createSignalService(deps: SignalServiceDeps) {
@@ -627,6 +637,9 @@ export function createSignalService(deps: SignalServiceDeps) {
           `UPDATE signals SET status = 'collapsed', ended_at = $2::timestamptz WHERE id = $1`,
           [signalId, nowIso],
         )
+        // V1.2-5：提交后通知当前回应者（pending / accepted）信号已结束
+        const responders = await listLiveResponderIds(client, signalId)
+        onCommit(client, () => publishRealtime(redis, responders, 'signal', { signalId }))
       })
     },
 
@@ -664,6 +677,8 @@ export function createSignalService(deps: SignalServiceDeps) {
            RETURNING *`,
           [signalId, nowIso],
         )
+        const responders = await listLiveResponderIds(client, signalId)
+        onCommit(client, () => publishRealtime(redis, responders, 'signal', { signalId }))
         return res.rows[0]!
       })
 
@@ -799,6 +814,10 @@ export function createSignalService(deps: SignalServiceDeps) {
           '回应得太频繁了，稍后再试',
         )
 
+        // V1.2-5：回应状态真正变化（新建或重新激活）才在提交后通知信号发起人
+        const initiatorId = signal.visitor_id
+        onCommit(client, () => publishRealtime(redis, [initiatorId], 'signal', { signalId }))
+
         if (existing) {
           const updRes = await client.query<SignalResponseRow>(
             `UPDATE signal_responses
@@ -846,6 +865,8 @@ export function createSignalService(deps: SignalServiceDeps) {
             `UPDATE signal_responses SET status = 'withdrawn', updated_at = $2::timestamptz WHERE id = $1`,
             [existing.id, nowIso],
           )
+          const initiatorId = signal.visitor_id
+          onCommit(client, () => publishRealtime(redis, [initiatorId], 'signal', { signalId }))
         }
       })
     },
@@ -1054,6 +1075,15 @@ export function createSignalService(deps: SignalServiceDeps) {
           [room.id, response.responder_id, nowIso],
         )
 
+        // V1.2-5：提交后通知被接受的回应者与发起人：meet（进房）+ signal（回应列表变化）
+        const acceptRecipients = [response.responder_id, signal.visitor_id]
+        const acceptedRoomId = room.id
+        const acceptedSignalId = signal.id
+        onCommit(client, () => {
+          publishRealtime(redis, acceptRecipients, 'meet', { roomId: acceptedRoomId })
+          publishRealtime(redis, acceptRecipients, 'signal', { signalId: acceptedSignalId })
+        })
+
         return {
           id: room.id,
           signalId: room.signal_id,
@@ -1107,6 +1137,10 @@ export function createSignalService(deps: SignalServiceDeps) {
           `UPDATE signal_responses SET status = 'declined', updated_at = $2::timestamptz WHERE id = $1 RETURNING *`,
           [response.id, nowIso],
         )
+        // V1.2-5：仅通知被婉拒的回应者
+        const declinedResponderId = response.responder_id
+        const declinedSignalId = signal.id
+        onCommit(client, () => publishRealtime(redis, [declinedResponderId], 'signal', { signalId: declinedSignalId }))
         return toResponseApi(updRes.rows[0]!)
       })
     },

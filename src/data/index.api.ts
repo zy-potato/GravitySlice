@@ -25,6 +25,22 @@ import { DataError } from './errors'
 export * from './constants'
 export { configureData, data } from './client'
 export * from './http'
+export type {
+  RealtimeClient,
+  RealtimeEvent,
+  RealtimeEventMeta,
+  RealtimeEventType,
+  RealtimeListener,
+  RealtimeRef,
+  RealtimeStatus,
+} from './realtime'
+
+/**
+ * V1.2-5 实时客户端（api 模式单例）：实现经 import() 动态加载，不进入 api 首包（预算 < 150KB gzip）。
+ * 契约 §4 的同步 getRealtimeClient() 因首包余量不足改为异步加载。
+ */
+export const loadRealtimeClient = (): Promise<import('./realtime').RealtimeClient | null> =>
+  import('./realtime').then((m) => m.getApiRealtimeClient())
 
 export type SitePostImageBody = Blob | ArrayBuffer | Uint8Array
 export type SitePostImageUploader = (

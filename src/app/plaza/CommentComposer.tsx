@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { COMMENT_TEXT_MAX, normalizeCommentText } from '@/data'
 import { Button } from '@/components/Button'
+import { useGsEmojiPicker } from '@/components/useGsEmojiPicker'
 
 /** 写到这么多字才显示「n / 200」（接近上限才出现，DATA §26.3） */
 const COUNT_FROM = COMMENT_TEXT_MAX - 20
@@ -63,6 +64,13 @@ export function CommentComposer({
   const over = length > COMMENT_TEXT_MAX
   const blocked = sending || length === 0 || over
   const showCount = length >= COUNT_FROM
+  const emoji = useGsEmojiPicker({
+    targetRef: textareaRef,
+    value,
+    onChange,
+    fits: (next) => normalizeCommentText(next).length <= COMMENT_TEXT_MAX,
+    limitText: `最多 ${COMMENT_TEXT_MAX} 字`,
+  })
 
   // 随内容长高：先归零再量 scrollHeight，封顶后内部滚动
   useLayoutEffect(() => {
@@ -91,6 +99,50 @@ export function CommentComposer({
   }
 
   const describedBy = [replyName ? hintId : null, error ? errorId : null, countId].filter(Boolean).join(' ')
+
+  const field = (
+    <textarea
+      ref={textareaRef}
+      id={inputId}
+      name="comment"
+      rows={1}
+      maxLength={2000}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      onKeyDown={onKeyDown}
+      aria-label={replyName ? `回复${replyName}` : '写评论'}
+      aria-describedby={describedBy}
+      aria-invalid={Boolean(error) || over || undefined}
+      placeholder={replyName ? '写下你的回复' : '说点什么'}
+      enterKeyHint="send"
+      autoComplete="off"
+      data-testid="comment-input"
+      className={cx(
+        'focus-ring block min-h-11 min-w-0 resize-none rounded-card bg-subtle px-3 py-[9px] text-base outline-none',
+        variant === 'rail' ? 'w-full' : 'flex-1',
+        'overflow-y-auto overscroll-contain [overflow-wrap:anywhere] placeholder:text-text-secondary',
+        'transition-[box-shadow] duration-micro',
+        (error || over) && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
+      )}
+    />
+  )
+  const send = (
+    <Button
+      type="submit"
+      variant={blocked && !sending ? 'secondary' : 'primary'}
+      aria-disabled={blocked || undefined}
+      aria-busy={sending || undefined}
+      data-testid="comment-send"
+      // 点按钮不抢输入框焦点：手机上键盘不收，失败了可以接着改
+      onMouseDown={(event) => event.preventDefault()}
+      className={cx(
+        'px-4 aria-disabled:cursor-default aria-disabled:active:scale-100',
+        sending ? 'opacity-40' : blocked && 'text-text-secondary',
+      )}
+    >
+      发送
+    </Button>
+  )
 
   return (
     <div
@@ -121,47 +173,26 @@ export function CommentComposer({
         </div>
       ) : null}
       {mentionTray}
-      <form onSubmit={submit} className="flex items-end gap-2">
-        {mentionTrigger}
-        <textarea
-          ref={textareaRef}
-          id={inputId}
-          name="comment"
-          rows={1}
-          maxLength={2000}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={onKeyDown}
-          aria-label={replyName ? `回复${replyName}` : '写评论'}
-          aria-describedby={describedBy}
-          aria-invalid={Boolean(error) || over || undefined}
-          placeholder={replyName ? '写下你的回复' : '说点什么'}
-          enterKeyHint="send"
-          autoComplete="off"
-          data-testid="comment-input"
-          className={cx(
-            'focus-ring block min-h-11 min-w-0 flex-1 resize-none rounded-card bg-subtle px-3 py-[9px] text-base outline-none',
-            'overflow-y-auto overscroll-contain [overflow-wrap:anywhere] placeholder:text-text-secondary',
-            'transition-[box-shadow] duration-micro',
-            (error || over) && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
-          )}
-        />
-        <Button
-          type="submit"
-          variant={blocked && !sending ? 'secondary' : 'primary'}
-          aria-disabled={blocked || undefined}
-          aria-busy={sending || undefined}
-          data-testid="comment-send"
-          // 点按钮不抢输入框焦点：手机上键盘不收，失败了可以接着改
-          onMouseDown={(event) => event.preventDefault()}
-          className={cx(
-            'px-4 aria-disabled:cursor-default aria-disabled:active:scale-100',
-            sending ? 'opacity-40' : blocked && 'text-text-secondary',
-          )}
-        >
-          发送
-        </Button>
-      </form>
+      {emoji.panel ? <div className="mb-1.5">{emoji.panel}</div> : null}
+      {variant === 'rail' ? (
+        // 电脑右栏约 320 宽：@ / 表情 / 发送放到输入框下方一行，输入框独占整行（design-v1.2-5 中 2）
+        <form onSubmit={submit} className="flex flex-col gap-1.5">
+          {field}
+          <div className="flex items-center gap-2">
+            {mentionTrigger}
+            {emoji.button}
+            <span className="flex-1" />
+            {send}
+          </div>
+        </form>
+      ) : (
+        <form onSubmit={submit} className="flex items-end gap-2">
+          {mentionTrigger}
+          {emoji.button}
+          {field}
+          {send}
+        </form>
+      )}
       {/* 错误在左、计数在右；都没有时这一行不占高度 */}
       <div className={cx('flex items-start gap-3 text-xs', (error || showCount) && 'pt-1')}>
         <p id={errorId} role="alert" data-testid="comment-error" className="min-w-0 flex-1 text-danger text-pretty">

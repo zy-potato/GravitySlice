@@ -22,6 +22,7 @@ import { PostPicture } from '@/app/plaza/PostPicture'
 import { focalPosition, formatDuration } from '@/app/plaza/postLayout'
 import { Button } from '@/components/Button'
 import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
+import { useGsEmojiPicker } from '@/components/useGsEmojiPicker'
 import { useReturnFocus } from '@/components/useReturnFocus'
 
 /** 编辑窗口说明（DATA §38.5）：「24 小时内可编辑，还能改 N 次」 */
@@ -165,6 +166,18 @@ export function PostEditSheet({
 
   const { titleLength, textLength } = normalizePostText({ title, text })
   const tooLong = textLength > POST_TEXT_MAX
+  const emoji = useGsEmojiPicker({
+    targetRef: textRef,
+    value: text,
+    onChange: (next) => {
+      setText(next)
+      if (error) setError(null)
+      if (fieldError?.field === 'text') setFieldError(null)
+    },
+    fits: (next) => normalizePostText({ title, text: next }).textLength <= POST_TEXT_MAX,
+    limitText: `最多 ${POST_TEXT_MAX} 字`,
+    disabled: saving,
+  })
   const hasMedia = post.images.length > 0 || post.video !== null
 
   function changeTitle(value: string) {
@@ -362,6 +375,10 @@ export function PostEditSheet({
                 {fieldError.reason}
               </FieldError>
             ) : null}
+            <div className="-mr-1.5 mt-1 flex flex-col items-end gap-1">
+              {emoji.button}
+              {emoji.panel}
+            </div>
 
             <FieldLabel id={ids.slice} className="mt-6">
               话题（选填）

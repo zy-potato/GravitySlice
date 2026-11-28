@@ -16,6 +16,7 @@ import { CardLikeButton } from '@/app/plaza/PostActions'
 import { PostPicture } from '@/app/plaza/PostPicture'
 import { TextCover } from '@/app/plaza/TextCover'
 import { DemoBadge } from '@/components/DemoBadge'
+import { GsEmojiText, gsEmojiToPlain } from '@/components/gsEmojiText'
 import { RelationBadges } from '@/components/RelationBadges'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
@@ -82,7 +83,7 @@ export const PostCard = memo(function PostCard({
   const label = [
     post.isDemo ? '演示' : null,
     // 截断处的标点去掉，免得后面接分隔符读成「。，」
-    [...caption].slice(0, 40).join('').replace(/[，。！？、；：,.!?;:\s]+$/u, '') || (video ? '视频帖子' : '图片帖子'),
+    [...gsEmojiToPlain(caption)].slice(0, 40).join('').replace(/[，。！？、；：,.!?;:\s]+$/u, '') || (video ? '视频帖子' : '图片帖子'),
     post.author.name,
     relation?.isBuddy ? '搭子' : null,
     relation?.isMutual ? '互关' : null,
@@ -154,7 +155,7 @@ export const PostCard = memo(function PostCard({
               data-testid="post-card-caption"
               className={cx('line-clamp-2 text-sm font-medium break-words', grid && 'min-h-11')}
             >
-              {caption}
+              <GsEmojiText text={caption} />
             </span>
           ) : null}
           <span className={cx('flex flex-col', grid ? 'mt-auto pt-2' : 'mt-2')}>

@@ -100,7 +100,8 @@ export function SearchPage() {
   const originPoint = location.origin?.point ?? null
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
 
-  const sameSession = searchSession.visitorId === visitorId
+  // 同一访客、同一搜索词才沿用上次的切片 / 排序 / 标签；换了词（含不带 tag= 进入）一律从默认开始（code-v1.2-4b M-1）
+  const sameSession = searchSession.visitorId === visitorId && searchSession.query === urlQuery
   const [draft, setDraft] = useState(urlQuery)
   const [shown, setShown] = useState<string | null>(null)
   const [slice, setSlice] = useState<SliceKey | null>(() => (sameSession ? searchSession.slice : null))

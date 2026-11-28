@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify'
 import { DataError } from '@/data/errors'
 
 import type { ServerConfig } from '../config'
+import { publishRealtimeKick } from '../realtime/publisher'
 import type { RedisClient } from '../redis/client'
 import { constantTimeEqualStr, generateOpaqueToken, sha256HexNode } from './crypto'
 
@@ -87,6 +88,8 @@ export async function revokeSession(redis: RedisClient, tokenHash: string, userI
   const tx = redis.multi().del(sessionKey(tokenHash))
   if (userId) tx.srem(userSessionsKey(userId), tokenHash)
   await tx.exec()
+  // V1.2-5：会话已删除后通知实时网关以 4001 关闭该会话的长连接（只发 sha256 摘要，不发明文令牌）
+  publishRealtimeKick(redis, { sessionHash: tokenHash })
 }
 
 export async function revokeUserSessions(
@@ -97,12 +100,17 @@ export async function revokeUserSessions(
   const hashes = await redis.smembers(userSessionsKey(userId))
   if (hashes.length === 0) return
   const tx = redis.multi()
+  const revoked: string[] = []
   for (const hash of hashes) {
     if (exceptTokenHash && hash === exceptTokenHash) continue
     tx.del(sessionKey(hash))
     tx.srem(userSessionsKey(userId), hash)
+    revoked.push(hash)
   }
   await tx.exec()
+  // V1.2-5：全端吊销（注销 / 游客转正）按用户踢线；保留当前端（改密）时逐会话踢，避免误踢正在操作的这一端
+  if (!exceptTokenHash) publishRealtimeKick(redis, { userId })
+  else for (const hash of revoked) publishRealtimeKick(redis, { sessionHash: hash })
 }
 
 function isSecureRequest(req: FastifyRequest, config: ServerConfig): boolean {

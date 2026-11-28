@@ -12,6 +12,7 @@ import {
 import { DataError } from '@/data/errors'
 
 import { withTransaction } from '../db/pool'
+import { publishRealtime } from '../realtime/publisher'
 import type { RedisClient } from '../redis/client'
 import { cleanupNotificationsOnBlock, evaluateBuddyAchievement } from './notification.shared'
 import { markRecommendProfileDirty } from './recommend.shared'
@@ -460,6 +461,9 @@ export function createSafetyService(deps: SafetyServiceDeps) {
       }).then((res) => {
         void markRecommendProfileDirty(redis, visitorId)
         void markRecommendProfileDirty(redis, targetVisitorId)
+        // V1.2-5：事务已提交，只通知拉黑发起人本人（多端刷新私信列表）；
+        // 绝不通知被拉黑方，否则对方可凭「事件到达时刻」探测自己被拉黑（时序侧信道）
+        publishRealtime(redis, [visitorId], 'dm', {})
         return res
       })
     },

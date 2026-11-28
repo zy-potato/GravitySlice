@@ -68,6 +68,20 @@ export * from './api'
 export * from './site'
 export * from './http'
 export { configureData, data } from './client'
+export type {
+  RealtimeClient,
+  RealtimeEvent,
+  RealtimeEventMeta,
+  RealtimeEventType,
+  RealtimeListener,
+  RealtimeRef,
+  RealtimeStatus,
+} from './realtime'
+
+/** V1.2-5：local / site 模式不连实时网关，继续纯轮询（契约 §1.4） */
+export async function loadRealtimeClient(): Promise<import('./realtime').RealtimeClient | null> {
+  return null
+}
 
 /** 默认单例：同步 store 只给 src/demo 与 tests 使用 */
 export const store = createMemoryStore()

@@ -100,12 +100,44 @@ services:
       GS_S3_SECRET_KEY: ${GS_S3_SECRET_KEY:-gravityslice123}
       AMAP_KEY: ${AMAP_KEY:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # V1.2-5：浏览器连接 C++ 实时网关的公开地址（票据响应下发）与 Pub/Sub 频道前缀（须与 realtime 服务一致）
+      GS_REALTIME_PUBLIC_URL: ${GS_REALTIME_PUBLIC_URL:-ws://127.0.0.1:${GS_REALTIME_PORT:-8788}/rt}
+      GS_RT_CHANNEL_PREFIX: ${GS_RT_CHANNEL_PREFIX:-gs:rt}
     ports:
       - '${GS_API_PORT:-8787}:8787'
     healthcheck:
       test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:8787/api/health >/dev/null || exit 1']
       interval: 5s
       timeout: 5s
+      retries: 20
+
+  # V1.2-5：C++20 实时长连接网关（uWebSockets + redis-plus-plus）；只连 Redis，不连 PostgreSQL
+  realtime:
+    build:
+      context: ./server/realtime-gateway
+      target: runtime
+      args:
+        APT_MIRROR: ${GS_APT_MIRROR:-}
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      GS_RT_PORT: 8788
+      GS_RT_REDIS_URL: redis://redis:6379/0
+      GS_RT_CHANNEL_PREFIX: ${GS_RT_CHANNEL_PREFIX:-gs:rt}
+      GS_ALLOWED_ORIGINS: ${GS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:5199,http://127.0.0.1:5199}
+      GS_RT_MAX_CONNS: ${GS_RT_MAX_CONNS:-10000}
+      GS_RT_MAX_PER_USER: ${GS_RT_MAX_PER_USER:-5}
+    ports:
+      - '${GS_REALTIME_PORT:-8788}:8788'
+    mem_limit: 64m
+    # SIGTERM → 以 1001 关闭全部连接后退出；给足 5s 再 SIGKILL
+    stop_grace_period: 5s
+    healthcheck:
+      test: ['CMD', '/usr/local/bin/gs-realtime', '--healthcheck']
+      interval: 5s
+      timeout: 3s
       retries: 20
 
 volumes:

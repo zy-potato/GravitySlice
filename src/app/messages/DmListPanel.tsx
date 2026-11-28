@@ -17,6 +17,7 @@ import { commitDmWrite } from '@/app/plaza/localPosts'
 import { demoPostCityOf } from '@/app/plaza/plazaSession'
 import { prepareLocalSocialData } from '@/app/profile/profileHelpers'
 import { useSocialRelations } from '@/app/profile/useSocialRelations'
+import { useRealtime } from '@/app/shell/realtimeWire'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
 import { DemoBadge, QuietTag } from '@/components/DemoBadge'
@@ -27,6 +28,7 @@ import { RelationBadges } from '@/components/RelationBadges'
 import { UnreadBadge } from '@/components/UnreadBadge'
 import { useMinuteNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
+import { gsEmojiToPlain } from '@/components/gsEmojiText'
 import { AuthDrawer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
 
@@ -170,6 +172,13 @@ export function DmListPanel({
   useLayoutEffect(() => {
     latestRef.current = { load, ready: list.status === 'ready' }
   })
+  // 实时 dm 事件：列表静默合并刷新（未读数不变的新消息也能顶上来，如对方连发、我在别处回复）
+  useRealtime(
+    'dm',
+    useCallback(() => {
+      if (isActiveFormal && latestRef.current.ready) void latestRef.current.load('merge')
+    }, [isActiveFormal]),
+  )
   const unreadKey = `${dmUnread.normal}:${dmUnread.requests}:${socialTick}`
   const prevUnreadKey = useRef(unreadKey)
   useEffect(() => {
@@ -527,7 +536,7 @@ function DmConversationRow({
 
   const isPendingSent = conv.status === 'request' && conv.requestInitiatorId === myId
   const lastText = conv.lastMessage
-    ? `${conv.lastMessage.senderId === myId ? '我：' : ''}${formatSnippet(conv.lastMessage.text)}`
+    ? `${conv.lastMessage.senderId === myId ? '我：' : ''}${formatSnippet(gsEmojiToPlain(conv.lastMessage.text))}`
     : ''
 
   async function doIgnore() {

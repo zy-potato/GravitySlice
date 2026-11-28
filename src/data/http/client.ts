@@ -167,3 +167,10 @@ export function createHttpRequester(options: HttpApiOptions = {}) {
 }
 
 export type HttpRequester = ReturnType<typeof createHttpRequester>
+
+/** 最近一次 createHttpApi 的请求内核（V1.2-5）：实时票据复用同一套 Cookie/CSRF/Bearer 通道 */
+let sharedRequester: HttpRequester | null = null
+export const setSharedHttpRequester = (r: HttpRequester): void => {
+  sharedRequester = r
+}
+export const getSharedHttpRequester = (): HttpRequester | null => sharedRequester

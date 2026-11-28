@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react'
-import { useVirtualizer, useWindowVirtualizer } from '@tanstack/react-virtual'
+import { useVirtualizer, useWindowVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 
 /**
  * 长列表虚拟滚动门槛（DATA §40.3）：条目数不超过它时照常全量渲染（短列表不引入测高抖动），超过才只挂可视区与缓冲区。
@@ -53,6 +53,8 @@ export interface VirtualRows {
   measure: (node: Element | null) => void
   /** 把某个下标滚进可视区（新条目、楼层定位用）；未生效时为空操作 */
   scrollToIndex: (index: number, align?: 'start' | 'center' | 'end' | 'auto') => void
+  /** 已实测条目的高度快照（离开页面时存下，返回时作 initialMeasurements 传回）；未生效时为空数组 */
+  snapshot: () => VirtualItem[]
 }
 
 /**
@@ -68,6 +70,7 @@ export function useVirtualRows({
   listRef,
   scrollerSelector,
   overscan = 6,
+  initialMeasurements,
 }: {
   count: number
   getKey: (index: number) => string
@@ -75,6 +78,11 @@ export function useVirtualRows({
   listRef: RefObject<HTMLElement | null>
   scrollerSelector?: string
   overscan?: number
+  /**
+   * 返回恢复用：上次离开时 snapshot() 存下的实测高度。不传时没滚过的行按 estimate 估，
+   * 估高与实高不同会让虚拟器在行挂上测高后按差值挪动滚动位置，「滚回原处」就差几十像素（通知 70 条桌面端 36px）
+   */
+  initialMeasurements?: readonly VirtualItem[]
 }): VirtualRows {
   const active = count > VIRTUAL_MIN_ITEMS
   const inContainer = Boolean(scrollerSelector)
@@ -85,6 +93,8 @@ export function useVirtualRows({
     getItemKey: (index: number) => getKey(index),
     overscan,
     scrollMargin: margin,
+    // 只在虚拟器首次建测量表时读一次；按条目 key 对上高度，列表合并了新条目也不错位
+    initialMeasurementsCache: initialMeasurements ? [...initialMeasurements] : undefined,
   }
   const windowRows = useWindowVirtualizer<Element>({ ...common, enabled: active && !inContainer })
   // 不用 React Compiler；虚拟器实例的方法每次渲染现取，不做记忆化
@@ -102,6 +112,7 @@ export function useVirtualRows({
       style: undefined,
       measure: noop,
       scrollToIndex: noop,
+      snapshot: () => [],
     }
   }
   const items = virtualizer.getVirtualItems()
@@ -117,6 +128,7 @@ export function useVirtualRows({
     },
     measure: virtualizer.measureElement,
     scrollToIndex: (index, align = 'auto') => virtualizer.scrollToIndex(index, { align }),
+    snapshot: () => virtualizer.takeSnapshot(),
   }
 }
 

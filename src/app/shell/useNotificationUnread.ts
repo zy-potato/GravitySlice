@@ -61,7 +61,7 @@ function sameUnread(a: NotificationUnread, b: NotificationUnread): boolean {
  * - 每次刷新或就地应用后去抖落盘本机通知（local / fallback，≤ 1s）。
  * 失败不提示：红点只是提醒，下一次轮询再来。
  */
-export function useNotificationUnread(visitorId: string | null, originPoint: GridPoint | null) {
+export function useNotificationUnread(visitorId: string | null, originPoint: GridPoint | null, live = false) {
   const [state, setState] = useState<{ owner: string | null; unread: NotificationUnread }>({
     owner: null,
     unread: EMPTY_UNREAD,
@@ -109,13 +109,13 @@ export function useNotificationUnread(visitorId: string | null, originPoint: Gri
     }
   }, [visitorId, apply])
 
-  // 首次 + 15 秒轮询 + 重新可见
+  // 首次 + 15 秒轮询（实时通道 open 时放宽到 60 秒安全网，notify 事件由 AppRoot 接到 refresh）+ 重新可见
   useEffect(() => {
     if (!visitorId) return
     void refresh()
     const timer = setInterval(() => {
       if (!document.hidden) void refresh()
-    }, POLL_MS)
+    }, live ? 60_000 : POLL_MS)
     const onVisible = () => {
       if (!document.hidden) void refresh()
     }
@@ -126,7 +126,7 @@ export function useNotificationUnread(visitorId: string | null, originPoint: Gri
       // 换访客或卸载：在途结果作废
       seq.current += 1
     }
-  }, [visitorId, refresh])
+  }, [visitorId, refresh, live])
 
   // 本机写操作：立即刷新；local / fallback 再短时加快
   useEffect(() => {

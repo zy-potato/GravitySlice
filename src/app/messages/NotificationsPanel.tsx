@@ -23,6 +23,7 @@ import { useVirtualRows } from '@/components/virtual'
 import { EmptyState } from '@/components/EmptyState'
 import { UnreadBadge } from '@/components/UnreadBadge'
 import { formatUnread } from '@/components/unread'
+import type { VirtualItem } from '@tanstack/react-virtual'
 
 const FILTER_LABEL: Record<NotificationFilter, string> = {
   all: '全部',
@@ -101,6 +102,8 @@ const notificationsReturn: {
     freshIds: string[]
     scrollY: number
     itemId: string
+    /** 离开时虚拟列表已实测的行高：返回时原样带回，未挂载的行不再按估高排，滚回原处才对得上 */
+    measurements: VirtualItem[]
   } | null
 } = { current: null }
 
@@ -356,14 +359,15 @@ export function NotificationsPanel({
     getKey: (index) => items[index]!.id,
     estimate: ROW_ESTIMATE,
     listRef,
+    initialMeasurements: restored?.measurements,
   })
-  const listState = useRef({ list, freshIds })
+  const listState = useRef({ list, freshIds, snapshot: rows.snapshot })
   useLayoutEffect(() => {
-    listState.current = { list, freshIds }
+    listState.current = { list, freshIds, snapshot: rows.snapshot }
   })
   const rememberOpened = useCallback(
     (itemId: string) => {
-      const { list: current, freshIds: fresh } = listState.current
+      const { list: current, freshIds: fresh, snapshot } = listState.current
       if (current.status === 'loading') return
       notificationsReturn.current = {
         visitorId,
@@ -375,6 +379,7 @@ export function NotificationsPanel({
         freshIds: [...fresh],
         scrollY: window.scrollY,
         itemId,
+        measurements: snapshot(),
       }
     },
     [visitorId, filter, blockTick],

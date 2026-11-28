@@ -23,6 +23,7 @@ import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
 import { useMinuteNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
+import { gsEmojiToPlain } from '@/components/gsEmojiText'
 
 const press = 'transition-transform duration-press ease-soft active:scale-[0.97]'
 
@@ -143,7 +144,7 @@ function AvatarSlot({ item }: { item: NotificationView }) {
 function PostThumb({ item }: { item: NotificationView }) {
   const post = item.post
   if (!post) return null
-  const snippet = [...post.excerpt.trim()].slice(0, 4).join('')
+  const snippet = [...gsEmojiToPlain(post.excerpt).trim()].slice(0, 4).join('')
   return (
     <span
       aria-hidden
@@ -221,7 +222,7 @@ export const NotificationRow = memo(function NotificationRow({
   const replyButtonRef = useRef<HTMLButtonElement>(null)
 
   const replyTargetName = item.actors[0]?.name ?? ''
-  const postExcerpt = item.post?.excerpt ?? ''
+  const postExcerpt = gsEmojiToPlain(item.post?.excerpt ?? '')
 
   async function follow() {
     if (followBusy) return
@@ -279,7 +280,7 @@ export const NotificationRow = memo(function NotificationRow({
                 data-testid="notification-excerpt"
                 className="mt-0.5 line-clamp-2 text-sm break-words text-text [overflow-wrap:anywhere]"
               >
-                {item.comment.excerpt}
+                {gsEmojiToPlain(item.comment.excerpt)}
               </p>
             ) : null}
             {item.kind === 'reply' && item.replyTarget?.excerpt ? (
@@ -288,7 +289,7 @@ export const NotificationRow = memo(function NotificationRow({
                 className="mt-1.5 border-l-2 border-line-strong pl-2 text-xs break-words text-text-secondary line-clamp-1 [overflow-wrap:anywhere]"
               >
                 <span className="sr-only">你的评论：</span>
-                {item.replyTarget.excerpt}
+                {gsEmojiToPlain(item.replyTarget.excerpt)}
               </p>
             ) : null}
           </>

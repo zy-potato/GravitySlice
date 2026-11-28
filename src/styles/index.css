@@ -1,4 +1,7 @@
 @import 'tailwindcss';
+/* 测试与文档里有大量 `[gs:xxx]` 表情短码样例，会被当成任意属性类生成坏 CSS；它们本来也不该贡献类名 */
+@source not '../../tests';
+@source not '../../docs';
 
 /* motion-safe / motion-reduce 同时认系统偏好与本机设置 <html data-motion="reduce">（DATA §39.3 设置 ⑤） */
 @custom-variant motion-safe {
@@ -296,6 +299,18 @@ section.rounded-card > div:last-child > .focus-ring-inset {
 }
 [data-vaul-overlay][data-vaul-snap-points='false'][data-state='closed'] {
   animation-duration: 160ms;
+}
+
+/* 行内几何表情（V1.2-5，DESIGN §17）：1.25em 随所在文本字号；视觉上从基线下 0.25em 到基线上 1em，
+   与中文字面中心对齐。上下各 -0.125em 外边距让它在行框里只占 1em，任何行高下都不把行撑高 */
+.gs-emoji {
+  display: inline-block;
+  width: 1.25em;
+  height: 1.25em;
+  margin-block: -0.125em;
+  margin-inline: 0.0625em;
+  vertical-align: -0.125em;
+  overflow: visible;
 }
 
 /* 信号元信息行的前导分隔符「·」：装饰性，用 CSS 替代文本 '' 让它不进可访问树；

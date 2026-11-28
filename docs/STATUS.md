@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.2-5`（实时通道：C++20 实时长连接网关 + 一期极简几何短码内置表情 `[gs:xxx]`）**——`V1.2-4b` 已于 2026-11-28 完成全部门禁（单测 70 组 2288 过/28 跳、`VITE_DATA_MODE=api` 首包 **149.31 KB gzip** `< 150 KB`、真实容器 `test:api` 6 组 40/40 过、定向 `test:e2e:local` 96 过/2 跳、真浏览器连 Docker 8787 `test:e2e:api` 4/4 过、`test:e2e:smoke` 58/58 过）及独立 `code-reviewer` 审查 `APPROVE`（0 高 1 中 2 低，已记入遗留小项）；5 个 Docker 服务健康。下一步直接按 `CLAUDE.md`、`docs/ARCHITECTURE.md §6.1` 与 `docs/LEARNING.md §2–§3` 推进 `V1.2-5`。
+> **下一个开工小里程碑：`V1.2-6`（C++20 异步视频安全转码 Worker + 聊天图片视频 + 二期「切片精灵」贴纸包 `type: 'sticker'`）**——`V1.2-5` 已于 2026-11-28 完成：C++20 实时网关 + 16 个一期几何表情；单测 2317 过/28 跳、`test:api` 47 过/1 跳、`ctest` 4/4、容器 ASan/LSan 零报告、`test:e2e:api` 10/10、`test:e2e:local` 全量 595 过（3 失败已处置：1 测试缺陷已修、1 偶发、D-1 已修并 `perf-lists` 12/12 复验）、`test:e2e:smoke` 58/58、api 首包 **149.24KB**；`code-reviewer` 复审 `APPROVE`、`design-reviewer` `APPROVE`。**开工前先评估首包余量（仅剩约 0.76KB）**。
 
 ---
 
@@ -45,7 +45,7 @@
 | **V1.2-3 广场内容、图片存储与高德地点搜索** | 帖子、评论回复、同感收藏、举报、转信号；图片预签名直传 RustFS + 服务端 Sharp 重解码去 EXIF/GPS 复检 + 480w 缩略图；`P1` 广场真游标分页与下拉换新、`P2` 负反馈（`post_feedback`）与「个性化内容推荐」开关、`P3` 线下局返图回流广场（零坐标/不未经同意暴露同行者）、`P4` 帖子卡片「附近正在约」模糊联动；**高德地点搜索服务端代理**（`GET /api/places/search` 接高德 Web 服务：关键字搜索 + 地理编码兜底、`AMAP_KEY` 仅存服务端环境变量、GCJ-02→WGS-84 + 100m 吸附、仅传搜索词与可选城市不传访客 ID/坐标/IP、未配置 Key 回退内置 68 地点；`api` 模式放开 `searchMore` 供信号选点与发帖地点共用，发帖仍只存地点名与城市、零坐标）；**`S1` 多人信号群聊界面与发送者完善**；收口 `code-v1.1-7` M-2/M-3 与 L-1~L-6、`code-v1.2-2` L-4（首包 147.48KB gzip） | Docker | code | **已完成**（2026-11-27） |
 | **V1.2-4 社交、通知、私信与搜索后端** | 关注图谱与 `/u/:sliceId`、互动通知（6 类聚合 + `conversion`/`achievement` + `upTo` 标已读）、私信与陌生人 1 条请求梯度（`seq` 同毫秒全序 + 防绕过）、隐私中心与黑名单清理、`mergeGuestTx` 完整迁移；评估 `postgis:16-3.5` 无 `pg_bigm` 后以 PG16 原生 `2-gram + 1-gram` 生成列 + GIN 落地中文检索与 HMAC 游标、`P5` 评论赞 / 作者赞过 / `@互关或搭子`、`P6` 轻量 `#标签`；`HttpApi` 拆域保持 `148.17KB` gzip `< 150KB`；收口 `code-v1.1-*` 社交通知遗留、`code-v1.2-3` L-3/L-4 与 `code-v1.2-3b` L-1~L-4 | Docker | code | **已完成**（2026-11-27） |
 | **V1.2-4b 广场轻量个性化推荐（阶段 1）** | 开头顺手收口 `code-v1.2-4` M-1~M-3、`P6` `PostCard` 露 `#tag` 与 `SearchPage` 传 `{ tag }`、`NotificationsPanel` 透传 `upTo` 与精简真 `api` 浏览器烟雾；`R1` 隐私合规轻量用户画像（PG + Redis，基于切片 / `#标签` / 互动 / 模糊常驻城市 / 关系，严禁精确 GPS 与性别年龄）；`R2` 四路召回（同城热门 / 偏好切片 / 二度关系 / 新帖探索）+ Redis 曝光去重 + 个性打分 + 重排打散（同作者不连出、同切片最多连 2 条、15%–20% 新帖探索），关闭开关回退全局衰减热度；`R3` 推荐区分度与零坐标自动化验证 | Docker | code | **已完成**（2026-11-28） |
-| **V1.2-5 实时通道** | **C++20 实时长连接网关**（WebSocket / SSE）：接头房间、互动通知、私信毫秒级推送；断线重连 + 轮询兜底；Redis Pub/Sub 扇出（不直连业务库，并预留处罚实时踢线频道）；**一期内置表情**：16–24 个引力切片几何 SVG 行内短码 `[gs:xxx]`（覆盖约局/私信/评论，懒加载选择器不进首包，信号一句话不放大贴纸） | Docker | code | 未开始 |
+| **V1.2-5 实时通道** | **C++20 实时长连接网关**（WebSocket / SSE）：接头房间、互动通知、私信毫秒级推送；断线重连 + 轮询兜底；Redis Pub/Sub 扇出（不直连业务库，并预留处罚实时踢线频道）；**一期内置表情**：16–24 个引力切片几何 SVG 行内短码 `[gs:xxx]`（覆盖约局/私信/评论，懒加载选择器不进首包，信号一句话不放大贴纸） | Docker | code + design | **已完成**（2026-11-28，契约 [v1.2-5-realtime.md](data/v1.2-5-realtime.md)，报告 [test-v1.2-5.md](../reports/test-v1.2-5.md)） |
 | **V1.2-6 视频与聊天媒体** | ≤60 秒短视频上传 + **C++20 异步视频 Worker**（单并发限流转码 720p H.264/AAC + 抽帧 + 强制重封装剥离全部 GPS/容器元数据）；私信、接头房间、搭子聊天可发图片与视频（同样去元数据、频控、可举报）；**二期专属表情包**：扩展消息类型 `type: 'sticker'` 承载「切片精灵」静态/动态 WebP 贴纸（对象存储 + CDN，陌生人首条私信请求继续禁发大图贴纸） | Docker | code + design | 未开始 |
 | **V1.2-7 管理后台与性能基准** | 全部业务实体与两个 C++ 微服务齐备后统一收口：最小管理后台（举报队列含图文/视频预览、阶梯处罚含 Pub/Sub 踢线、申诉、靓号指派）、`trustProxy`/Argon2id 并发保护、全链路并发压测核心读写接口 P95 < 300ms、`pg_dump` 备份脚本 | Docker | code | 未开始 |
 
@@ -66,6 +66,16 @@
 | **V2.0-3 微信小程序与冷启动工具** | 微信一键登录 + `S5` 订阅消息（举手 / 同意 / 接头 / 评论）、公众号与微信群分享回流、校园/园区密度运营 | 未开始 |
 | **V2.0-4 规模化推荐升级（阶段 2，万级 DAU 触发）** | `R5` `pgvector` 语义向量召回 + ItemCF/Swing 协同过滤；`R6` 轻量精排模型（LightGBM）与 A/B 灰度实验（北极星：次周留存 + 转信号/促成线下局转化率，而非纯停留时长） | 未开始 |
 
+
+#### V1.2-5 任务表（2026-11-28 开工；契约 [docs/data/v1.2-5-realtime.md](data/v1.2-5-realtime.md)；用户拍板：一次性票据鉴权、瘦事件 + HTTP 拉取、16 个表情覆盖私信/评论/接头/发帖正文、顺手修 `code-v1.2-4b` M-1；**高风险**——会话凭证与票据、私信推送、C++ 并发与内存安全；网关与表情两条开发线明确可并行）
+
+| 编号 | 负责人 | 可写目录 | 产出 | 验收命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T1 | backend-engineer（Opus） | `server/**`、`docker-compose.yml`（本轮授权）、`src/data/**` | C++20 网关 `server/realtime-gateway/`（uWS + redis-plus-plus、票据握手、Pub/Sub 扇出、心跳/背压/复验/踢线、优雅停机、ASan/LSan、Docker 多阶段）+ compose `realtime` 服务；TS `POST /api/realtime/ticket`、`publisher.ts` 与 §2.3 全部发布点、踢线发布；`src/data/realtime.ts` 纯 TS 重连客户端与 `loadRealtimeClient()`（异步动态加载）；C++ 单测 + `realtime.api.test.ts` + `realtime.test.ts` | `pnpm typecheck && pnpm lint && pnpm test && pnpm test:api` + `ctest` + ASan 容器内运行 | **已交付**（单测 72 组 2316 过/28 跳、`test:api` 7 组 47 过/1 跳（网关端到端设 `GS_RT_GATEWAY_BIN` 后 8/8）、ctest 4/4、容器 ASan/LSan 全场景零报告、6 容器 healthy、推送端到端 5.2–9.6ms） |
+| T2 | frontend-engineer（Opus） | `src/app/**`、`src/components/**`、`src/styles/**`、`public/**`、`src/lib/gsEmoji.ts`（本轮授权） | `gsEmoji.ts` 解析 + 16 个几何 SVG sprite + 行内渲染 + 懒加载选择器（私信/评论/接头/发帖编辑）+ 纯文本出口；`SearchPage` M-1；T1 交付后接入实时客户端与 60s 安全网轮询 | `pnpm typecheck && pnpm lint && pnpm test` + `VITE_DATA_MODE=api` 首包 `< 150KB` | **已交付**（实时接线全部懒块 `shellBackground`/`realtimeWire`/`watchSystemNotify`；H-2 修复后 api 首包 **149.24KB**、local 147.56KB；设计 3 中项已修；单测 2317 过/28 跳；双游客上下文实测回应/接头推送 0.05–0.07s 到达） |
+| T3 | qa-engineer（Sonnet） | `tests/**`、`reports/**`、`playwright.config.ts` | 真浏览器双上下文连 Docker 的实时 E2E（私信/接头即时到达、断线回落轮询）+ 表情 E2E；`reports/test-v1.2-5.md` | `pnpm test:e2e:api` + `pnpm test:e2e:local <受影响 spec>` + `pnpm test:e2e:smoke` | **已交付**（`test:e2e:api` 10/10、表情 E2E 4/4、`test:e2e:local` 全量 595 过、冒烟 58/58；D-1 桌面通知返回滚动偏 36px 由 `virtual.ts` 实测行高快照修复，`perf-lists` 12/12 复验） |
+| R1 | code-reviewer（Opus） | `reviews/code-v1.2-5.md` | 票据/会话安全、零敏感日志、C++ 生命周期与线程边界、背压与泄漏、发布点权限、首包 | — | **复审通过（APPROVE）**（初审高 2 中 2 低 4：H-1 标已读事件推给对方构成已读回执侧信道 → 改仅推本人；H-2 api 首包 150.4KB 超预算 → 实时接线移入懒块后 149.24KB；中「4009 多标签循环挤线」改停泊；复审新增低 2 条：`watchSystemNotify` 补订 `notify` 已顺手修、首包余量登记） |
+| R2 | design-reviewer（Opus） | `reviews/design-v1.2-5.md` | 表情观感/去 AI 味、选择器交互与无障碍、375/1280 | — | **通过（APPROVE）**（0 高 3 中 6 低；3 个中项并入 T2 第二阶段顺手修，低 1–6 记入遗留小项） |
 
 #### V1.2-4b 任务表（2026-11-28 开工；契约 [docs/data/v1.2-4b-recommend.md](data/v1.2-4b-recommend.md)；按 `COLLABORATION.md §5.1` 由主会话连贯开发+测试，单开 `code-reviewer` 对抗审；高风险——隐私合规推荐画像、Redis Lua 曝光去重、关闭开关严格隔离、`code-v1.2-4` M-1~M-3 与 `<150KB` 首包）
 
@@ -222,6 +232,12 @@
 | V1.2-4 全量审阅观察 | `P6` `#tag` 在 `PostCard` 露出并在 `SearchPage` 透传 `{ tag }` 精准筛选；`NotificationsPanel` 调 `markNotificationsRead` 透传列表首条 `updatedAt` 作 `upTo`（同步扩 `DataApi` 可选参数）；补充真浏览器连 Docker `api` 的核心烟雾测试 `tests/e2e/api-smoke.spec.ts` | **已收口（V1.2-4b）** |
 | `reviews/code-v1.2-4b.md` M-1 | `SearchPage.tsx` `sameSession` 需同时核对 `searchSession.query === urlQuery`，避免跨词无 `tag=` URL 进入时继承上一词的 `searchSession.tag` | 后续搜索/前端顺手修 |
 | `reviews/code-v1.2-4b.md` L-1~L-2 | `recommend.service.ts` 快照翻页固定 `+25` 前瞻窗极端删帖提前终止；全冷启动用户 `city_hot` 与 `pref_slice` 重复查询 | 后续后端/推荐打磨 |
+| `reviews/design-v1.2-5.md` 低 1–6 | 表情选择器触屏插入后显示名称、超字数提示撑宽面板、按钮读屏名改「插入表情」、`NotificationRow` 缩略字按短码边界截、接头 40 字上限下短码计数提示、首屏空闲预取 `gsEmojiChunk` 消除「原文闪一下」 | `V1.2-6` 二期贴纸时一并打磨 |
+| `reviews/code-v1.2-5.md` 中 2 | 网关握手中途断开 / 4008 / 1001 停机缺默认自动化：加 compose 网络内可选 `test:rt` 容器内客户端脚本，4008 用不读数据的 raw socket 验证 | `V1.2-7` 压测一并 |
+| `reviews/code-v1.2-5.md` L-1~L-4 | 升级完成前恰逢退出登录的踢线竞态（最多 5 分钟后复验关闭）；`realtime` 端口与 `/metrics` 上线时只经 Caddy 反代 `/rt` 或绑定 `127.0.0.1`；`debian:bookworm(-slim)` 按 digest 锁定；`main.cpp:22` SA_RESTART/EINTR 注释更正 | `V1.3-1` 上线前 |
+| V1.2-5 frontend | 回应方「等对方同意 → 已同意」状态仍走 5s 快速轮询，可把 `signal` 事件接到 `useResponses` / `QUICK_POLL`；local 模式也会下载约 1KB 接线分块（client 为 null 时空转） | `V1.2-6` 顺手 |
+| V1.2-5 首包余量 | `VITE_DATA_MODE=api` 首包 149.24KB，仅余约 0.76KB；后续任何进入首包静态链的改动须先腾挪（候选：拆 `useGsEmoji`、压缩 AppRoot 静态依赖） | `V1.2-6` 开工先评估 |
+| V1.2-5 负责人 | 根目录缺 `.dockerignore`，`api` 构建上下文含整仓（含宿主 `node_modules`、网关源码） | `V1.2-7` / `V1.3-1` 镜像瘦身 |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

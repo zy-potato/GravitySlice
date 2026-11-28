@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { clsx as cx } from 'clsx'
 import type { PostView } from '@/data'
 import { coverTextOf } from '@/app/plaza/postLayout'
+import { GsEmojiText } from '@/components/gsEmojiText'
 
 /** 标题按字数分三档（都按封面宽度等比）：档位只看字数，任何宽度下折行一致。≤4 字一行放得下，5–10 字每行 5 字，20 字 4 行 */
 function titleSize(text: string) {
@@ -54,7 +55,7 @@ export function TextCover({
               : 'line-clamp-7 text-[9cqi] leading-[1.55] font-medium whitespace-pre-line',
           )}
         >
-          {text}
+          <GsEmojiText text={text} />
         </span>
       </span>
       {badge ? <span className="absolute top-[7cqi] left-[10cqi] flex">{badge}</span> : null}

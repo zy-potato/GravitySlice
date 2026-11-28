@@ -48,6 +48,7 @@ import { useRailSlot } from '@/app/shell/railSlot'
 import type { SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
+import { GsEmojiText } from '@/components/gsEmojiText'
 import { DemoBadge } from '@/components/DemoBadge'
 import { EmptyState } from '@/components/EmptyState'
 import { formatActivityAgo, formatRecordTime } from '@/components/format'
@@ -956,12 +957,12 @@ function PostBody({
         ) : null}
         {post.title ? (
           <h2 data-testid="post-title" className="text-lg font-semibold break-words text-pretty">
-            {post.title}
+            <GsEmojiText text={post.title} />
           </h2>
         ) : null}
         {post.text ? (
           <p data-testid="post-text" className={cx('text-base break-words whitespace-pre-wrap', post.title && 'mt-2')}>
-            {post.text}
+            <GsEmojiText text={post.text} />
           </p>
         ) : null}
         {post.tags && post.tags.length > 0 ? (

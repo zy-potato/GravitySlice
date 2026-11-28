@@ -11,6 +11,7 @@ import { HowToPlay } from '@/components/HowToPlay'
 import { Countdown } from '@/components/SignalCard'
 import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
+import { useGsEmoji } from '@/components/useGsEmoji'
 import { useNow } from '@/components/useNow'
 
 function RailSection({ id, title, children }: { id: string; title: string; children: ReactNode }) {
@@ -98,6 +99,8 @@ function MyLiveSignals() {
   const { pathname } = useLocation()
   const now = useNow()
   const live = signalsOf(mySignals).filter((signal) => isLive(signal, now))
+  /** 一句话里有表情短码时，读屏标签换成「[咖啡]」（解析器不在首包，按需加载） */
+  const gs = useGsEmoji(live.map((signal) => signal.note).join(''))
 
   if (live.length === 0) {
     return (
@@ -115,6 +118,7 @@ function MyLiveSignals() {
       <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
         {live.map((signal) => {
           const name = sliceMeta(signal.slice).name
+          const text = signal.note || signal.placeLabel
           const current = pathname === '/' && signal.slice === slice
           const summary = responseSummary(responsesFor(responses, signal), signal.responseCount)
           return (
@@ -122,7 +126,7 @@ function MyLiveSignals() {
               <button
                 type="button"
                 aria-current={current ? 'true' : undefined}
-                aria-label={`我发起的「${name}」：${signal.note || signal.placeLabel}${
+                aria-label={`我发起的「${name}」：${gs ? gs.gsEmojiToPlain(text) : text}${
                   summary ? `，${summary}` : ''
                 }，在附近页查看`}
                 onClick={() => {
@@ -136,7 +140,9 @@ function MyLiveSignals() {
                   <span className="flex-1 text-xs text-text-secondary">{name}</span>
                   <Countdown expiresAt={signal.expiresAt} />
                 </span>
-                <span className="block w-full truncate text-sm">{signal.note || signal.placeLabel}</span>
+                <span className="block w-full truncate text-sm">
+                  {gs ? gs.GsEmojiText({ text }) : text}
+                </span>
                 {summary ? (
                   <span className="block text-xs font-medium tnum" data-testid="rail-response-count">
                     {summary}

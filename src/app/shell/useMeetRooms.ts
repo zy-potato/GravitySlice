@@ -32,7 +32,7 @@ const keyOf = (signalId: string, responderId: string) => `${signalId}\n${respond
  * 每 15 秒轮询，页面隐藏时跳过、回到前台补一次；请求带序号，只认最新一次的结果。
  * 同意成功后 remember(返回的房间)：入口立刻出现，不等轮询。
  */
-export function useMeetRooms(visitorId: string | null) {
+export function useMeetRooms(visitorId: string | null, live = false) {
   const [state, setState] = useState<MeetRoomsState>({ status: 'loading' })
   const [remembered, setRemembered] = useState<ReadonlyMap<string, string>>(() => new Map())
   const seq = useRef(0)
@@ -75,11 +75,12 @@ export function useMeetRooms(visitorId: string | null) {
     [visitorId],
   )
 
+  // 实时通道 open 时轮询放宽到 60 秒安全网（meet 事件由 AppRoot 接到 refresh）
   useEffect(() => {
     if (!visitorId) return
     const timer = setInterval(() => {
       if (!document.hidden) void refresh()
-    }, POLL_MS)
+    }, live ? 60_000 : POLL_MS)
     const onVisible = () => {
       if (!document.hidden) void refresh()
     }
@@ -88,7 +89,7 @@ export function useMeetRooms(visitorId: string | null) {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [visitorId, refresh])
+  }, [visitorId, refresh, live])
 
   const remember = useCallback(
     (room: MeetRoom) => {

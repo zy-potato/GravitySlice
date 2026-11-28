@@ -18,7 +18,7 @@ function sameDmUnread(a: DmUnread, b: DmUnread): boolean {
  * - 本机写操作（localWrites）后立即刷新；未读变更或本机写入后去抖落盘 gs.dm（≤ 1s）。
  * - requests 绝不计入主导航红点，仅在私信「消息请求」入口中性展示。
  */
-export function useDmUnread(visitorId: string | null) {
+export function useDmUnread(visitorId: string | null, live = false) {
   const [state, setState] = useState<{ owner: string | null; unread: DmUnread }>({
     owner: null,
     unread: EMPTY_DM_UNREAD,
@@ -62,12 +62,13 @@ export function useDmUnread(visitorId: string | null) {
     }
   }, [visitorId, apply])
 
+  // 实时通道 open 时轮询放宽到 60 秒安全网（dm 事件由 AppRoot 接到 refresh）
   useEffect(() => {
     if (!visitorId) return
     void refresh()
     const timer = setInterval(() => {
       if (!document.hidden) void refresh()
-    }, POLL_MS)
+    }, live ? 60_000 : POLL_MS)
     const onVisible = () => {
       if (!document.hidden) void refresh()
     }
@@ -77,7 +78,7 @@ export function useDmUnread(visitorId: string | null) {
       document.removeEventListener('visibilitychange', onVisible)
       seq.current += 1
     }
-  }, [visitorId, refresh])
+  }, [visitorId, refresh, live])
 
   useEffect(() => {
     if (!visitorId) return

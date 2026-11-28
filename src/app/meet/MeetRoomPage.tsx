@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { gsEmojiToPlain } from '@/components/gsEmojiText'
 import { useReduceMotion } from '@/components/motionPreference'
 import { ChevronLeft, CloudOff, DoorClosed, MoreHorizontal } from 'lucide-react'
 import { Drawer } from 'vaul'
@@ -8,6 +9,7 @@ import { toast } from 'sonner'
 import { DataError, data, type MeetMessage, type MeetRoomView, type VisitorPublic } from '@/data'
 import { persistLocalSession } from '@/app/plaza/localPosts'
 import { QUICK_POLL } from '@/app/shell/quickPoll'
+import { useRealtime } from '@/app/shell/realtimeWire'
 import type { SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { useShell } from '@/app/shell/ShellContext'
 import { BuddyBadge } from '@/components/BuddyBadge'
@@ -148,13 +150,15 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
 
   // 5 秒轮询：页面隐藏时跳过，回到前台补一次；看不到这间房之后不再轮询。
   // 演示房间的消息在本机内存里、不走网络，每 1 秒查一次：演示伙伴 1.5–3 秒后的开场白与回话及时出现（DATA §16.3）
+  // 实时 meet 事件：只认本房间（resync 时全量拉）；连着时真实房间轮询放宽到 60 秒
+  const live = useRealtime('meet', reload, roomId)
   const polling = state.status === 'ready'
-  const pollMs = state.status === 'ready' && state.room.isDemo ? QUICK_POLL.roomDemoMs : POLL_MS
+  const everyMs = state.status === 'ready' && state.room.isDemo ? QUICK_POLL.roomDemoMs : live ? 60_000 : POLL_MS
   useEffect(() => {
     if (!polling) return
     const timer = setInterval(() => {
       if (!document.hidden) void reload()
-    }, pollMs)
+    }, everyMs)
     const onVisible = () => {
       if (!document.hidden) void reload()
     }
@@ -163,7 +167,7 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [polling, pollMs, reload])
+  }, [polling, everyMs, reload])
 
   const send = useCallback(
     async (text: string): Promise<boolean> => {
@@ -721,7 +725,7 @@ function usePeerAnnouncement(
     if (lastId.current === id) return
     lastId.current = id
     if (first || !last || last.senderId === myId) return
-    const next = `${senderNameRef.current(last)}：${last.text}`
+    const next = `${senderNameRef.current(last)}：${gsEmojiToPlain(last.text)}`
     // 对方连续发两条文字完全相同的消息时交替附带零宽空格，确保 role=status 文本变化触发读屏重播（M3-2）
     setText((prev) => (prev === next ? `${next}\u200b` : next))
   }, [messages, myId])

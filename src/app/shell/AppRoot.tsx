@@ -3,7 +3,6 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { CloudOff } from 'lucide-react'
 import { toast } from 'sonner'
 import {
-  type AchievementKey,
   DataError,
   data,
   type AccountView,
@@ -49,7 +48,6 @@ import type { PostSource } from '@/app/shell/postSignal'
 import { ShellContext, type ShellValue } from '@/app/shell/ShellContext'
 import { useDmUnread } from '@/app/shell/useDmUnread'
 import { footprintPath } from '@/app/me/achievements'
-import { useSystemNotifyWatcher } from '@/app/notify/useSystemNotifyWatcher'
 import { useJoinWatch } from '@/app/shell/useJoinWatch'
 import { useMeetRooms } from '@/app/shell/useMeetRooms'
 import { useMySignals } from '@/app/shell/useMySignals'
@@ -62,6 +60,7 @@ import { EmptyState } from '@/components/EmptyState'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { ComposeDrawer, PlacePickerDrawer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
+
 
 type Phase =
   | { kind: 'welcome' }
@@ -183,6 +182,8 @@ export function AppRoot() {
   useEffect(() => {
     if (visitorId) void restoreLocalPostsOnce(visitorId)
   }, [visitorId])
+  /** 实时通道是否 open（V1.2-5）：open 时外壳各轮询放宽到 60 秒安全网 */
+  const [rtLive, setRtLive] = useState(false)
   const {
     state: mySignals,
     refresh: refreshMySignals,
@@ -190,24 +191,39 @@ export function AppRoot() {
     end: endMySignal,
     extend: extendMySignal,
   } = useMySignals(visitorId)
-  const { state: meetRooms, refresh: refreshMeetRooms, remember: rememberRoom, findRoom: findMeetRoom } = useMeetRooms(visitorId)
+  const { state: meetRooms, refresh: refreshMeetRooms, remember: rememberRoom, findRoom: findMeetRoom } = useMeetRooms(visitorId, rtLive)
   const {
     unread: notificationUnread,
     refresh: refreshNotificationUnread,
     apply: applyNotificationUnread,
-  } = useNotificationUnread(visitorId, location.origin?.point ?? null)
+  } = useNotificationUnread(visitorId, location.origin?.point ?? null, rtLive)
   const {
     unread: dmUnread,
     ready: dmUnreadReady,
     refresh: refreshDmUnread,
     apply: applyDmUnread,
-  } = useDmUnread(visitorId)
+  } = useDmUnread(visitorId, rtLive)
   const navigate = useNavigate()
-  // 系统通知横幅（DATA §38.5）：开着且已授权时，新的成就在后台弹横幅、在前台轻提示；点了进足迹页并高亮
-  useSystemNotifyWatcher(
-    visitorId,
-    useCallback((key: AchievementKey | null) => navigate(footprintPath(key)), [navigate]),
-  )
+  const navigateRef = useRef(navigate)
+  useEffect(() => {
+    navigateRef.current = navigate
+  })
+  // 外壳后台（V1.2-5，模块与实时客户端都按需加载，不进首包）：有会话（含游客）就启动——
+  // 实时通道：事件按类型立即刷新对应的外壳状态，open 时上面几个轮询放宽到 60 秒；local / site 没有客户端，纯轮询。
+  // 系统通知横幅（DATA §38.5）：开着且已授权时，新的成就在后台弹横幅、在前台轻提示；点了进足迹页并高亮。
+  // 换账号 / 退出时先停再按新身份启动；停可能晚于下一次启动（分块还在路上时换号），实时接线内部只认最新一次
+  useEffect(() => {
+    if (!visitorId) return
+    const started = import('@/app/shell/shellBackground').then((m) =>
+      m.startShellBackground(
+        visitorId,
+        [refreshDmUnread, refreshNotificationUnread, refreshMeetRooms, refreshMySignals],
+        setRtLive,
+        (key) => navigateRef.current(footprintPath(key)),
+      ),
+    )
+    return () => void started.then((stop) => stop(), () => undefined)
+  }, [visitorId, refreshDmUnread, refreshNotificationUnread, refreshMeetRooms, refreshMySignals])
   const { pathname } = useLocation()
   const pathnameRef = useRef(pathname)
   useEffect(() => {

@@ -13,6 +13,7 @@ import {
   type ThreadState,
 } from '@/app/plaza/useComments'
 import { Button } from '@/components/Button'
+import { GsEmojiText } from '@/components/gsEmojiText'
 import { DemoBadge, QuietTag } from '@/components/DemoBadge'
 import { formatActivityAgo, formatRecordTime } from '@/components/format'
 import { RelationBadges } from '@/components/RelationBadges'
@@ -167,7 +168,7 @@ function CommentRow({
               ))}
             </span>
           ) : null}
-          {comment.text}
+          <GsEmojiText text={comment.text} />
         </p>
         {confirming ? (
           <div className="state-in mt-2 rounded-card bg-subtle px-3 py-2" data-testid="comment-delete-confirm-row">

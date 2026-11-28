@@ -76,6 +76,7 @@ import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
 import { SwitchRow } from '@/components/SwitchRow'
+import { useGsEmojiPicker } from '@/components/useGsEmojiPicker'
 import { useReturnFocus } from '@/components/useReturnFocus'
 import { scrollBehavior } from '@/components/motionPreference'
 
@@ -329,6 +330,18 @@ export function PostComposer({
 
   const { titleLength, textLength: length } = normalizePostText({ title: postTitle, text })
   const tooLong = length > POST_TEXT_MAX
+  const emoji = useGsEmojiPicker({
+    targetRef: textRef,
+    value: text,
+    onChange: (next) => {
+      setText(next)
+      if (error) setError(null)
+      if (fieldError?.field === 'text') setFieldError(null)
+    },
+    fits: (next) => normalizePostText({ title: postTitle, text: next }).textLength <= POST_TEXT_MAX,
+    limitText: `最多 ${POST_TEXT_MAX} 字`,
+    disabled: submitting,
+  })
   const viewIndex = viewing ? images.findIndex((image) => image.key === viewing) : -1
   const viewed = viewIndex >= 0 ? images[viewIndex] : undefined
   const firstReady = images.find((image): image is ReadyImage => image.status === 'ready')
@@ -1794,6 +1807,10 @@ export function PostComposer({
                     {fieldError.reason}
                   </FieldError>
                 ) : null}
+                <div className="-mr-1.5 mt-1 flex flex-col items-end gap-1">
+                  {emoji.button}
+                  {emoji.panel}
+                </div>
 
                 <FieldLabel id={ids.slice} className="mt-6">
                   话题（选填）

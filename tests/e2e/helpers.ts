@@ -257,6 +257,8 @@ export async function assertPrivacy(
     expect(Array.isArray(parsedAccounts), 'gs.accounts 须为数组').toBe(true)
     const sanitizedForScan = accountsRaw
       .replace(/"identifierHash":"[0-9a-f]{64}"/g, '"identifierHash":"<sha256>"')
+      // pbkdf2 盐 / 摘要是随机十六进制，偶发出现 11 位纯数字串会被手机号正则误报
+      .replace(/"passwordHash":"pbkdf2-sha256\$\d+\$[0-9a-f]+\$[0-9a-f]+"/g, '"passwordHash":"<pbkdf2>"')
       .replace(/"id":"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"/g, '"id":"<uuid>"')
     expect(sanitizedForScan, 'gs.accounts 含明文手机号').not.toMatch(/(?<!\d)1[3-9]\d{9}(?!\d)/)
     // 检查未脱敏邮箱：任何包含 @ 的词段（非 *** 脱敏形式）都不应出现

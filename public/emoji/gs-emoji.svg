@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+<!--
+  引力切片一期内置几何表情（V1.2-5，DESIGN §17）。
+  规格对齐切片图标：24×24 视窗，主体落在 2–22，线宽 1.5，圆端圆角，无填充，颜色 currentColor。
+  实心点统一 fill=currentColor、无描边；只有「引力」的卫星点用品牌强调色（与 BrandMark 同一几何）。
+  分四族：手势（招手、好的、击掌 = 两只镜像手掌指尖相抵 + 三道迸线）与谢谢（一枝郁金香）· 神情（抱歉、哈哈）· 时间与地点（稍等、在路上、到了）· 品牌与六个切片（几何同 src/components/slice-icons.ts）。
+-->
+<defs>
+<symbol id="gs-wave" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M8.5 13.5V7a1.25 1.25 0 0 1 2.5 0v4.5"/>
+  <path d="M11 11.5V5.25a1.25 1.25 0 0 1 2.5 0v6.25"/>
+  <path d="M13.5 11.5V6.5a1.25 1.25 0 0 1 2.5 0v6"/>
+  <path d="M16 12.5V9a1.25 1.25 0 0 1 2.5 0v5a6.5 6.5 0 0 1-6.5 6.5h-.6a5.5 5.5 0 0 1-4.6-2.5l-2.2-3.4a1.35 1.35 0 0 1 2.1-1.7l2.8 2.6"/>
+  <path d="M3.5 7.5a6 6 0 0 1 2-3"/>
+  <path d="M19.5 3a6 6 0 0 1 1.75 2.75"/>
+</g></symbol>
+<symbol id="gs-ok" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M7.5 10.5v9.5"/>
+  <path d="M7.5 10.5h-2a1.5 1.5 0 0 0-1.5 1.5v6.5a1.5 1.5 0 0 0 1.5 1.5h12.2a2 2 0 0 0 2-1.65l1.15-6.5a2 2 0 0 0-2-2.35H14.5l.7-3.6a2.1 2.1 0 0 0-3.9-1.4z"/>
+</g></symbol>
+<symbol id="gs-thanks" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M7.5 4.5l2.25 2.25L12 3l2.25 3.75L16.5 4.5V9a4.5 4.5 0 0 1-9 0z"/>
+  <path d="M12 13.5V21"/>
+  <path d="M12 18.5c-.4-2.4-2.2-3.7-4.75-3.75.4 2.4 2.2 3.7 4.75 3.75z"/>
+  <path d="M12 17c.4-2.4 2.2-3.7 4.75-3.75-.4 2.4-2.2 3.7-4.75 3.75z"/>
+</g></symbol>
+<symbol id="gs-sorry" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M18.6 9.6A8 8 0 1 1 14.4 5.4"/>
+  <path d="M7.5 11.5l2-.75"/>
+  <path d="M14.5 11.5l-2-.75"/>
+  <path d="M9 17a3.5 3.5 0 0 1 5 0"/>
+  <path d="M19 3c-.9 1.15-1.6 2.2-1.6 3a1.6 1.6 0 0 0 3.2 0c0-.8-.7-1.85-1.6-3z"/>
+</g></symbol>
+<symbol id="gs-haha" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0z"/>
+  <path d="M7.5 10.25l1.5-1.5 1.5 1.5"/>
+  <path d="M13.5 10.25l1.5-1.5 1.5 1.5"/>
+  <path d="M8 13.5h8a4 4 0 0 1-8 0z"/>
+</g></symbol>
+<symbol id="gs-wait" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M6 3h12"/>
+  <path d="M6 21h12"/>
+  <path d="M7.5 3c0 4.5 4.5 6 4.5 9s-4.5 4.5-4.5 9"/>
+  <path d="M16.5 3c0 4.5-4.5 6-4.5 9s4.5 4.5 4.5 9"/>
+  <path d="M10 18.5h4"/>
+</g></symbol>
+<symbol id="gs-onway" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M8 19h5a3.5 3.5 0 0 0 0-7h-2a3.5 3.5 0 0 1 0-7h8"/>
+  <path d="M16.5 2.5 19 5l-2.5 2.5"/>
+  <circle cx="5" cy="19" r="1.75" fill="currentColor" stroke="none"/>
+</g></symbol>
+<symbol id="gs-here" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M7 20.5V3.5"/>
+  <path d="M7 4h11l-3 3.75L18 11.5H7"/>
+  <path d="M3.5 20.5h11"/>
+</g></symbol>
+<symbol id="gs-highfive" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="translate(-0.25 0)"><path d="M11.25 21V8.5a1 1 0 0 0-2 0V7a1 1 0 0 0-2 0v1a1 1 0 0 0-2 0v13"/><path d="M5.25 15 3.5 13.25a1 1 0 0 0-1.5 1.25L5.25 19"/></g>
+  <g transform="translate(0.25 0)"><path d="M12.75 21V8.5a1 1 0 0 1 2 0V7a1 1 0 0 1 2 0v1a1 1 0 0 1 2 0v13"/><path d="M18.75 15l1.75-1.75a1 1 0 0 1 1.5 1.25L18.75 19"/></g>
+  <path d="M12 2v2.5"/>
+  <path d="M8.5 2.75l1 1.5"/>
+  <path d="M15.5 2.75l-1 1.5"/>
+</g></symbol>
+<symbol id="gs-gravity" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M20.31 10.23A8.5 8.5 0 1 1 13.77 3.69"/>
+  <circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/>
+  <circle cx="18.01" cy="5.99" r="1.75" fill="var(--accent, currentColor)" stroke="none"/>
+</g></symbol>
+<symbol id="gs-walk" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3 8h9.5a2.5 2.5 0 1 0-2.5-2.5"/>
+  <path d="M3 12h15a2.5 2.5 0 1 1-2.5 2.5"/>
+  <path d="M3 16h7"/>
+</g></symbol>
+<symbol id="gs-coffee" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M4 10h12v4.5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/>
+  <path d="M16 11h1.25a2.75 2.75 0 0 1 0 5.5H16"/>
+  <path d="M8 3.5v3"/>
+  <path d="M12 3.5v3"/>
+</g></symbol>
+<symbol id="gs-meal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3 12h18"/>
+  <path d="M4.5 12a7.5 7.5 0 0 0 15 0"/>
+  <path d="M10 9l8-6"/>
+  <path d="M13 9.5l7-4.5"/>
+</g></symbol>
+<symbol id="gs-hoop" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0z"/>
+  <path d="M12 3v18"/>
+  <path d="M3 12h18"/>
+  <path d="M5.6 5.7c2.6 3.4 2.6 9.2 0 12.6"/>
+  <path d="M18.4 5.7c-2.6 3.4-2.6 9.2 0 12.6"/>
+</g></symbol>
+<symbol id="gs-shuttle" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M4.84 15.18L8.82 19.16L8.02 19.95A2.81 2.81 0 0 1 4.05 15.98z"/>
+  <path d="M4.84 15.18L11.2 3.25"/>
+  <path d="M8.82 19.16L20.75 12.8"/>
+  <path d="M11.2 3.25L20.75 12.8"/>
+  <path d="M6.83 17.17L15.98 8.02"/>
+  <path d="M8.16 8.95L15.05 15.84"/>
+</g></symbol>
+<symbol id="gs-game" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M7 7h10a5 5 0 0 1 5 5v2.5a2.75 2.75 0 0 1-5 1.6L15.8 14.5H8.2L7 16.1a2.75 2.75 0 0 1-5-1.6V12a5 5 0 0 1 5-5z"/>
+  <path d="M6 11h3"/>
+  <path d="M7.5 9.5v3"/>
+  <path d="M15.5 12h.01"/>
+  <path d="M17.5 10h.01"/>
+</g></symbol>
+</defs>
+</svg>

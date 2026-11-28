@@ -14,7 +14,8 @@ import { DataError } from '@/data/errors'
 import { STRIPPED_CHARS } from '@/lib/searchText'
 import { containsSensitive } from '@/lib/sensitive'
 
-import { withTransaction } from '../db/pool'
+import { onCommit, withTransaction } from '../db/pool'
+import { publishRealtime } from '../realtime/publisher'
 import type { RedisClient } from '../redis/client'
 import { recordMeetupAndEvaluateAchievements } from './notification.shared'
 import { markRecommendProfileDirty } from './recommend.shared'
@@ -578,6 +579,13 @@ export function createMeetService(deps: MeetServiceDeps) {
           `UPDATE meet_room_members SET spoke = true WHERE room_id = $1 AND user_id = $2 AND spoke = false`,
           [roomId, visitorId],
         )
+        // V1.2-5：提交后通知房间当前 active 成员（含发送者本人多端），只带 roomId
+        const roomMembers = await client.query<{ user_id: string }>(
+          `SELECT user_id FROM meet_room_members WHERE room_id = $1 AND status = 'active'`,
+          [roomId],
+        )
+        const meetRecipients = roomMembers.rows.map((r) => r.user_id)
+        onCommit(client, () => publishRealtime(redis, meetRecipients, 'meet', { roomId }))
         const dirtyUserIds: string[] = []
         // 足迹、成就与 P3 / meetCount 联动：真实房间达成双方发过言即写入 user_meetups 并评估成就
         if (!signal.is_demo) {
@@ -722,6 +730,13 @@ export function createMeetService(deps: MeetServiceDeps) {
           throw new DataError('信号已结束，无需退出接头', 'conflict')
         }
 
+        // V1.2-5：离开前快照当前 active 成员（含离开者本人），提交后推 meet 事件
+        const roomMembers = await client.query<{ user_id: string }>(
+          `SELECT user_id FROM meet_room_members WHERE room_id = $1 AND status = 'active'`,
+          [room.id],
+        )
+        const meetRecipients = roomMembers.rows.map((r) => r.user_id)
+        onCommit(client, () => publishRealtime(redis, meetRecipients, 'meet', { roomId: room.id }))
         await client.query(
           `UPDATE meet_room_members SET status = 'left', left_at = $3::timestamptz WHERE room_id = $1 AND user_id = $2`,
           [room.id, visitorId, nowIso],

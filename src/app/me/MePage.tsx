@@ -18,6 +18,7 @@ import { SignalResponders } from '@/app/shell/SignalResponders'
 import { responseSummary, responsesFor } from '@/app/shell/useResponses'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
 import { Button } from '@/components/Button'
+import { GsEmojiText } from '@/components/gsEmojiText'
 import { EmptyState } from '@/components/EmptyState'
 import { formatRecordTime } from '@/components/format'
 import { MySignalCard } from '@/components/MySignalCard'
@@ -567,7 +568,9 @@ function PastSignalRow({ signal }: { signal: SignalView }) {
           {ENDED_LABEL[signal.status]} · {formatRecordTime(signal.endedAt ?? signal.expiresAt)}
         </span>
       </div>
-      <p className="text-sm text-text-secondary [overflow-wrap:anywhere]">{signal.note || signal.placeLabel}</p>
+      <p className="text-sm text-text-secondary [overflow-wrap:anywhere]">
+        <GsEmojiText text={signal.note || signal.placeLabel} />
+      </p>
       {signal.note ? <p className="mt-0.5 text-xs text-text-secondary [overflow-wrap:anywhere]">{signal.placeLabel}</p> : null}
     </article>
   )

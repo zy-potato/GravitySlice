@@ -25,6 +25,10 @@ export interface ServerConfig {
   amapKey: string
   logLevel: string
   cookieSecureOverride?: boolean
+  /** V1.2-5：浏览器连接 C++ 实时网关的公开地址（票据响应里下发） */
+  realtimePublicUrl: string
+  /** V1.2-5：Pub/Sub 频道前缀，须与网关 GS_RT_CHANNEL_PREFIX 一致；test:api 默认 gs:rt:test（Pub/Sub 不分 DB） */
+  rtChannelPrefix: string
 }
 
 const DEV_AUTH_PEPPER = 'dev-local-auth-pepper-change-in-production-32bytes'
@@ -110,5 +114,9 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     amapKey: overrides.amapKey ?? process.env.AMAP_KEY?.trim() ?? '',
     logLevel: overrides.logLevel ?? process.env.LOG_LEVEL ?? 'info',
     cookieSecureOverride,
+    realtimePublicUrl:
+      overrides.realtimePublicUrl ?? (process.env.GS_REALTIME_PUBLIC_URL?.trim() || 'ws://127.0.0.1:8788/rt'),
+    rtChannelPrefix:
+      overrides.rtChannelPrefix ?? (process.env.GS_RT_CHANNEL_PREFIX?.trim() || (nodeEnv === 'test' ? 'gs:rt:test' : 'gs:rt')),
   }
 }

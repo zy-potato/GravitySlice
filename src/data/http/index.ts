@@ -1,7 +1,7 @@
 import type { DataApi } from '../constants'
 import { createAuthHttpMethods } from './auth'
 import type { AuthAccountMethods } from './authAccount'
-import { createHttpRequester, type HttpApiOptions } from './client'
+import { createHttpRequester, setSharedHttpRequester, type HttpApiOptions } from './client'
 import type { DmDomainMethods } from './dm'
 import type { PlazaDomainMethods } from './plaza'
 import { createSignalHttpMethods } from './signals'
@@ -46,6 +46,7 @@ function lazyDomain<T extends object>(domainKeys: readonly (keyof T)[], loader: 
  */
 export function createHttpApi(options: HttpApiOptions = {}): HttpDataApi {
   const requester = createHttpRequester(options)
+  setSharedHttpRequester(requester)
   const auth = createAuthHttpMethods(requester)
   const authAccount = lazyDomain<AuthAccountMethods>(AUTH_ACCOUNT_KEYS, () =>
     import('./authAccount').then((m) => m.createAuthAccountHttpMethods(requester)),

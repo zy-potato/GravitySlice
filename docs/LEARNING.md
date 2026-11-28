@@ -193,3 +193,26 @@
      - 框架：如果在每次翻页时重新算全量个性化分数+打散，第二页几乎必与第一页重复或遗漏。我们在首页完成打散后把有序 ID 列表存进 Redis 短快照（10 分钟 TTL），翻页游标仅携带 `HMAC` 签名的 `sessionId + offset`；读取该页切片 ID 后**回 PG 按 `visiblePostWhereSql` 与 `NOT EXISTS post_feedback` 实时复核可见性**，既保证翻页稳定无重漏，又保证拉黑/删帖/负反馈毫秒级过滤。
    - **Q3：如何用 Redis ZSet + Lua 做既能「24 小时曝光去重」又不会让单个用户内存无限增长的设计？**
      - 框架：将 `postId` 作 ZSet member、曝光毫秒时间戳作 score，在 Lua 脚本内原子完成三步：`ZREMRANGEBYSCORE` 清掉 24h 前（及异常未来时间）成员 → 批量 `ZADD` 本页曝光 ID → 若 `ZCARD > 500` 则 `ZREMRANGEBYRANK 0 (total - 501)` 淘汰最老记录并 `PEXPIRE 24h`；把单用户曝光内存严格封顶，同时保留时间戳供候选池不足时按「最早曝光优先」优雅兜底。
+
+### V1.2-5 · C++20 实时长连接网关、一次性票据与 Redis Pub/Sub 扇出（2026-11-28）
+
+1. **必读源码路径**：
+   - `server/realtime-gateway/src/gateway.cpp`：`verifyTicket`（L70，`GETDEL` 原子核销）、`deferToLoop`（L206，`Loop::defer` + eventfd 唤醒跨线程回投）、升级流程 `onAborted` 捕获 `weak_ptr` 防引用环（L274）、`completeUpgrade`/`onOpen`/`onClose`（L317–L352）、成员声明顺序决定析构顺序（L151）。
+   - `server/realtime-gateway/src/redis_bridge.cpp`（L128–L160）：独立订阅线程 `subscribe({evt, kick})` + `consume()` 循环与断线退避重连。
+   - `server/src/routes/realtime.ts`（票据 `SET PX 30000 NX`，只存哈希）、`server/src/realtime/publisher.ts`（L86–L134，`queueRealtime` 经 `onCommit` 提交后发布）。
+   - `src/data/realtime.ts`：指数退避 1s→30s ±20% 抖动、4001 不重连、4009 停泊等 `resume()`、重连后派发 resync。
+   - `server/realtime-gateway/CMakeLists.txt`（L17–L24）：`-DGS_SANITIZE=address` 开 ASan+UBSan（Linux 带 LSan）。
+2. **核心原理与设计取舍**：
+   - **单 Reactor（uWS 事件循环）+ 订阅线程 vs 多线程共享连接表**：连接表只在循环线程读写，Redis 订阅线程只通过 `Loop::defer` 投递闭包，零锁访问连接；defer 队列设上限，超限丢事件由前端 60s 轮询兜底（背压宁丢不胀）。
+   - **一次性票据 vs 网关直接读会话 Cookie**：网关永不接触会话令牌，只认 30s 票据哈希；`GETDEL` 让并发重放只有一个成功（无 TOCTOU）；票据走子协议头不进 URL/访问日志；天然适配 RN/小程序。
+   - **瘦事件 + HTTP 拉取 vs 推送正文**：事件只带 `convId/roomId/signalId`，拉黑、可见性和正文全由 TS 主服务按当前权限返回，网关与 Redis 频道零正文、零权限逻辑重复；代价是多一次 HTTP 往返（实测端到端仍 < 1s）。
+   - **事务提交后发布**：在事务内发布会让客户端在 COMMIT 前拉取到旧数据；`onCommit` 钩子保证先提交后推送，ROLLBACK 丢弃。
+   - **侧信道意识**：标已读事件推给对方会构成「已读回执」时序探测（审查 H1），改为只推本人；拉黑只通知发起人。
+3. **动手验证命令**：
+   - `docker compose ps realtime && docker compose logs --tail 20 realtime`（日志只含关闭码与连接数）
+   - `pnpm exec vitest run tests/unit/realtime.test.ts && pnpm exec vitest run --config vitest.api.config.ts tests/api/realtime.api.test.ts`
+   - 按 §4 Step 3 在 `/tmp` 写 80 行原生 `epoll` 广播 demo，对照 uSockets `epoll_wait` 循环与 `us_wakeup_loop`。
+4. **高频面试追问**：
+   - **Q1：uWS 是单线程事件循环，Redis 订阅在另一个线程，怎么安全地把消息送到连接上？** 框架：连接对象只属于循环线程；跨线程只投递闭包（`defer` 加锁入队 + eventfd 唤醒 `epoll_wait`），闭包在循环线程执行时再按 userId 查表发送；队列有界防止循环卡顿时内存膨胀。
+   - **Q2：HTTP 升级是异步的（要查 Redis），客户端中途断开怎么办？** 框架：`res->onAborted` 必须注册，回调里捕获 `weak_ptr` 标记 aborted；Redis 结果回投后只在 `!aborted && !done` 时访问 `res`，否则访问已释放的响应对象就是 UAF；用 ASan 跑「300 次握手中途断开」验证零泄漏零崩溃。
+   - **Q3：慢客户端拖垮服务端怎么办？** 框架：看 `getBufferedAmount()`，超 64KB 主动 4008 关闭（低于 uWS 自身 128KB 丢帧阈值，保证关闭帧能写出），客户端退避重连后 resync 全量拉取，不在服务端为慢连接无限缓冲。

@@ -6,6 +6,7 @@ import { DataError } from '@/data/errors'
 import { loadConfig, type ServerConfig } from './config'
 import { createPool } from './db/pool'
 import { createMailer, type Mailer, type OtpObserver } from './mailer'
+import { configureRealtimePublisher } from './realtime/publisher'
 import { attachRedisScripts, createRedisClient, type RedisClient } from './redis/client'
 import { registerAuthRoutes } from './routes/auth'
 import { registerDmRoutes } from './routes/dm'
@@ -14,6 +15,7 @@ import { registerMediaRoutes } from './routes/media'
 import { registerMeetRoutes } from './routes/meet'
 import { registerNotificationRoutes } from './routes/notifications'
 import { registerPlazaRoutes } from './routes/plaza'
+import { registerRealtimeRoutes } from './routes/realtime'
 import { registerSafetyRoutes } from './routes/safety'
 import { registerSearchRoutes } from './routes/search'
 import { registerSignalRoutes } from './routes/signals'
@@ -116,6 +118,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
                 '*.loginTicket',
                 '*.rebindTicket',
                 '*.token',
+                '*.ticket',
                 '*.lat',
                 '*.lng',
                 '*.origin',
@@ -156,6 +159,13 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     })
   })
 
+  // V1.2-5：实时事件发布器装配（频道前缀 + 提交后钩子使用的 Redis 句柄）；关闭时解绑
+  const unbindRealtime = configureRealtimePublisher({
+    redis,
+    channelPrefix: config.rtChannelPrefix,
+    logger: app.log,
+  })
+
   const accountService = createAccountService({
     pool,
     redis,
@@ -189,8 +199,10 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   registerNotificationRoutes(app, { notificationService, redis, config })
   registerDmRoutes(app, { dmService, redis, config })
   registerSearchRoutes(app, { searchService, redis, config })
+  registerRealtimeRoutes(app, { redis, config, now })
 
   app.addHook('onClose', async () => {
+    unbindRealtime()
     if (ownsS3) await s3.close().catch(() => undefined)
     if (ownsMailer && mailer) mailer.close()
     if (ownsRedis) await redis.quit().catch(() => undefined)

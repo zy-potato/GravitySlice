@@ -12,6 +12,7 @@ import { SourcePostLink } from '@/components/SourcePostLink'
 import type { SliceMeta } from '@/components/slices'
 import { useMoment } from '@/components/useMoment'
 import { useNow } from '@/components/useNow'
+import { useGsEmoji } from '@/components/useGsEmoji'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
 export interface SignalCardProps {
@@ -108,6 +109,9 @@ export function SignalCard({
   const lit = acceptedLit || freshLit
   /** 元信息行末尾的状态：婉拒 =「这次没约上」；同意且有房间 =「对方已同意」（回应区那一格让给「去接头」） */
   const stateNote = joining ? null : myResponse === 'declined' ? '这次没约上' : entry ? '对方已同意' : null
+  /** 读屏标签里的一句话：短码换成「[咖啡]」 */
+  const gs = useGsEmoji(message)
+  const plain = gs ? gs.gsEmojiToPlain(message) : message
   return (
     <article
       data-signal-id={signalId}
@@ -135,16 +139,18 @@ export function SignalCard({
           {demo ? <DemoBadge className="ml-1" /> : null}
           <span className="flex-1" />
           <Countdown expiresAt={expiresAt} />
-          {onMore ? <MoreButton message={message} onClick={onMore} /> : null}
+          {onMore ? <MoreButton message={plain} onClick={onMore} /> : null}
         </div>
       ) : null}
 
       {sourceHref ? <SourcePostLink href={sourceHref} /> : null}
 
       <div className="flex items-baseline gap-3">
-        <p className="min-w-0 flex-1 text-base [overflow-wrap:anywhere]">{message}</p>
+        <p className="min-w-0 flex-1 text-base [overflow-wrap:anywhere]">
+          {gs ? gs.GsEmojiText({ text: message }) : message}
+        </p>
         {showSlice ? null : <Countdown expiresAt={expiresAt} />}
-        {!showSlice && onMore ? <MoreButton message={message} onClick={onMore} /> : null}
+        {!showSlice && onMore ? <MoreButton message={plain} onClick={onMore} /> : null}
       </div>
 
       <div className="mt-1 flex items-center gap-3">
@@ -185,7 +191,7 @@ export function SignalCard({
         {demo && !showSlice ? <DemoBadge /> : null}
         {showResponse ? (
           <JoinSlot
-            message={message}
+            message={plain}
             state={joining ? 'pending' : myResponse}
             busy={joining}
             withdrawing={withdrawing}

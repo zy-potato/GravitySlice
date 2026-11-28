@@ -11,7 +11,9 @@ import {
   type RefObject,
 } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { GsEmojiText, gsEmojiToPlain } from '@/components/gsEmojiText'
 import { useReduceMotion } from '@/components/motionPreference'
+import { useGsEmojiPicker } from '@/components/useGsEmojiPicker'
 import { ChevronLeft, CloudOff, MessageCircleOff, MoreHorizontal } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
@@ -33,6 +35,7 @@ import { canHistoryBack, errorReason, prepareLocalSocialData } from '@/app/profi
 import { userProfilePath } from '@/app/profile/profilePath'
 import { useSocialRelations } from '@/app/profile/useSocialRelations'
 import type { SafetyTarget } from '@/app/shell/SafetyDrawer'
+import { useRealtime } from '@/app/shell/realtimeWire'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
 import { DemoBadge } from '@/components/DemoBadge'
@@ -314,13 +317,21 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
     }
   }, [reload, blockTick])
 
-  // 5 秒轮询：页面隐藏暂停，回前台立即补拉
+  // 实时 dm 事件：只认本会话（还没有会话时任何私信事件都拉一次，可能就是对方刚开的这段）；300ms 合并
+  const convId = state.status === 'ready' ? state.conversation?.id : undefined
+  const live = useRealtime(
+    'dm',
+    useCallback(() => reload(true), [reload]),
+    convId,
+  )
+
+  // 5 秒轮询（连着实时通道时放宽到 60 秒安全网）：页面隐藏暂停，回前台立即补拉
   const polling = state.status === 'ready'
   useEffect(() => {
     if (!polling) return
     const timer = setInterval(() => {
       if (!document.hidden) void reload(true)
-    }, POLL_MS)
+    }, live ? 60_000 : POLL_MS)
     const onVisible = () => {
       if (!document.hidden) void reload(true)
     }
@@ -329,7 +340,7 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [polling, reload])
+  }, [polling, reload, live])
 
   const loadOlder = useCallback(async () => {
     if (state.status !== 'ready' || !state.conversation || !state.nextCursor || loadingOlder) return
@@ -802,7 +813,7 @@ function DmMessageList({
               )}
             >
               <span className="sr-only">{mine ? '我：' : `${peerName}：`}</span>
-              {message.text}
+              <GsEmojiText text={message.text} />
             </p>
           </li>
         )
@@ -891,6 +902,16 @@ function DmComposer({
   const empty = length === 0
   const sendDisabled = sending || empty || overLimit
   const showFooter = Boolean(displayError) || length > 0
+  const emoji = useGsEmojiPicker({
+    targetRef: textareaRef,
+    value: draft,
+    onChange: (next) => {
+      setDraft(next)
+      if (error) setError(null)
+    },
+    fits: (next) => normalizeDmText(next).length <= maxLength,
+    limitText: mode === 'request' ? `消息请求最多 ${maxLength} 字` : `私信最多 ${maxLength} 字`,
+  })
   const describedBy = [mode === 'request' ? hintId : null, showFooter ? countId : null, displayError ? errorId : null]
     .filter(Boolean)
     .join(' ')
@@ -951,7 +972,9 @@ function DmComposer({
         </p>
       ) : null}
 
+      {emoji.panel}
       <form onSubmit={(event) => void submit(event)} className="flex items-end gap-2">
+        {emoji.button}
         <div className="min-w-0 flex-1">
           <textarea
             ref={textareaRef}
@@ -1079,7 +1102,7 @@ function usePeerAnnouncement(messages: DirectMessageView[], myId: string, peerNa
     if (lastId.current === id) return
     lastId.current = id
     if (first || !last || last.senderId === myId) return
-    const next = `${peerName}：${last.text}`
+    const next = `${peerName}：${gsEmojiToPlain(last.text)}`
     setText((prev) => (prev === next ? `${next}\u200b` : next))
   }, [messages, myId, peerName])
 

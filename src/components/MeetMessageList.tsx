@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { clsx as cx } from 'clsx'
 import type { MeetMessage, VisitorPublic } from '@/data'
+import { GsEmojiText } from '@/components/gsEmojiText'
 import { formatMessageTime } from '@/components/format'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
@@ -86,7 +87,7 @@ export const MeetMessageList = memo(function MeetMessageList({
                   ) : null}
                   <p className="state-in max-w-[80%] origin-left rounded-card border border-line bg-surface px-3 py-2 text-base [overflow-wrap:anywhere]">
                     <span className="sr-only">{senderName}：</span>
-                    {message.text}
+                    <GsEmojiText text={message.text} />
                   </p>
                 </div>
               </div>
@@ -98,7 +99,7 @@ export const MeetMessageList = memo(function MeetMessageList({
                 )}
               >
                 <span className="sr-only">{mine ? '我：' : `${senderName}：`}</span>
-                {message.text}
+                <GsEmojiText text={message.text} />
               </p>
             )}
           </li>

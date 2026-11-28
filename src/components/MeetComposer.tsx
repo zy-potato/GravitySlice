@@ -1,8 +1,9 @@
-import { useId, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { clsx as cx } from 'clsx'
 import { Button } from '@/components/Button'
 import { InlineButton } from '@/components/InlineButton'
 import { MEET_MESSAGE_MAX, MEET_PHRASES, messageLength } from '@/components/meet-phrases'
+import { useGsEmojiPicker } from '@/components/useGsEmojiPicker'
 
 export interface MeetComposerProps {
   /** 发送中：短语与发送按钮都挡住（aria-disabled，焦点不掉） */
@@ -24,6 +25,14 @@ export function MeetComposer({ sending, onSend, note }: MeetComposerProps) {
   const length = messageLength(draft)
   const left = MEET_MESSAGE_MAX - length
   const blocked = sending || length === 0 || left < 0
+  const inputRef = useRef<HTMLInputElement>(null)
+  const emoji = useGsEmojiPicker({
+    targetRef: inputRef,
+    value: draft,
+    onChange: setDraft,
+    fits: (next) => messageLength(next) <= MEET_MESSAGE_MAX,
+    limitText: `最多 ${MEET_MESSAGE_MAX} 字`,
+  })
 
   async function submit(event?: FormEvent) {
     event?.preventDefault()
@@ -59,9 +68,12 @@ export function MeetComposer({ sending, onSend, note }: MeetComposerProps) {
           </li>
         ))}
       </ul>
+      {emoji.panel}
       <form onSubmit={(event) => void submit(event)} className="flex items-center gap-2">
+        {emoji.button}
         <div className="relative min-w-0 flex-1">
           <input
+            ref={inputRef}
             id={inputId}
             name="meet-message"
             value={draft}

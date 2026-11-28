@@ -20,6 +20,7 @@ import {
   type SliceKey,
 } from '@/data/constants'
 
+import { queueRealtime } from '../realtime/publisher'
 import { areUsersBlocked, isUuid, orderedBuddyPair } from './signal.shared'
 
 const DAY_MS = 24 * 60 * 60_000
@@ -91,6 +92,8 @@ export async function emitFollowNotification(
     [notifId, actorId, nowIso],
   )
   await trimRecipientNotifications(client, recipientId, nowIso)
+  // V1.2-5：实际写入成功才登记，事务提交后推 notify 瘦事件（不含发起人/帖子等任何 ID）
+  queueRealtime(client, [recipientId], 'notify')
 }
 
 /** 同感 / 收藏聚合通知：同一人同帖同动作终生一次；存在未读聚合通知则并入并置顶 updated_at */
@@ -161,6 +164,7 @@ export async function emitReactionNotification(
     [targetNotifId, NOTIFICATION_ACTORS_MAX],
   )
   await trimRecipientNotifications(client, recipientId, nowIso)
+  queueRealtime(client, [recipientId], 'notify')
 }
 
 /** 评论 / 回复 / @提及通知（每条一条，不聚合） */
@@ -188,6 +192,7 @@ export async function emitCommentNotification(
     [notifId, actorId, nowIso],
   )
   await trimRecipientNotifications(client, recipientId, nowIso)
+  queueRealtime(client, [recipientId], 'notify')
 }
 
 /** 帖子转信号通知：严禁写 notification_actors（DATA §34.3，防拉黑推断转换人） */
@@ -207,6 +212,7 @@ export async function emitConversionNotification(
     [notifId, recipientId, postId, signalId, nowIso],
   )
   await trimRecipientNotifications(client, recipientId, nowIso)
+  queueRealtime(client, [recipientId], 'notify')
 }
 
 /** 成就解锁通知（幂等唯一：每个账号每枚成就终生只解锁并发 1 条通知） */
@@ -229,13 +235,14 @@ export async function emitAchievementNotification(
   )
   if (achIns.rows.length === 0) return
 
-  await client.query(
+  const notifIns = await client.query(
     `INSERT INTO notifications (id, recipient_id, kind, achievement, read, created_at, updated_at)
      VALUES ($1, $2, 'achievement', $3, false, $4::timestamptz, $4::timestamptz)
      ON CONFLICT (recipient_id, achievement) WHERE kind = 'achievement' AND achievement IS NOT NULL DO NOTHING`,
     [crypto.randomUUID(), recipientId, key, nowIso],
   )
   await trimRecipientNotifications(client, recipientId, nowIso)
+  if ((notifIns.rowCount ?? 0) > 0) queueRealtime(client, [recipientId], 'notify')
 }
 
 /** 拉黑双向清理非 conversion / achievement 通知（DATA §34.3） */

@@ -51,7 +51,8 @@ function useListWidth(ref: RefObject<HTMLElement | null>): number {
 function estimateCard(post: PostView, cardWidth: number, grid: boolean): number {
   const coverRatio = grid || (!post.video && post.images.length === 0) ? 4 / 3 : ASPECT_HEIGHT[post.aspect]
   const cover = cardWidth * coverRatio
-  const caption = post.title ?? post.text
+  // 表情短码按一个字宽估（实测到位后以实测为准）
+  const caption = (post.title ?? post.text).replace(/\[gs:[a-z]{2,10}\]/g, '口')
   const lines = grid ? 2 : caption ? Math.min(2, Math.ceil(([...caption].length * 15) / Math.max(1, cardWidth - 24))) : 0
   return Math.round(cover + 8 + lines * 22 + 8 + 20 + 12)
 }
