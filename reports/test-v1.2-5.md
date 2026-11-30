@@ -49,3 +49,21 @@ mobile 与 desktop 均通过；以上数字来自 desktop 与 mobile 的 c 用�
 
 ## 结论
 **可以交付（D-1 已修复复验）**。原结论：**不可以交付，待 D-1 处理**：新功能（推送、轮询兜底、表情 E2E 与交互）全部通过；全量本机 E2E 剩 1 个桌面端稳定失败（D-1，疑似本轮前端改动回归）。D-1 修复后只需复跑 `perf-lists.spec.ts` 即可转为可交付。
+
+## 补充验证（Antigravity，2026-11-28）
+
+按 `docs/HANDOFF.md`「交给 Antigravity 的测试」4 项逐一执行（工作区代码零改动）：
+
+| # | 项目 / 命令 | 通过 | 失败 | 跳过 | 耗时 | 关键结果 / 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 全量单测 `pnpm test` | 2317 | 0 | 28 | 9.17s | 72/72 测试文件全过；`bundle-budget.test.ts`（4/4）与虚拟列表相关单测零回归 |
+| 2a | 本机冒烟 `pnpm test:e2e:smoke` | 58 | 0 | 0 | 28.3s | `nav-shell` / `visitor-identity` / `account`（mobile+desktop）全过 |
+| 2b | 虚拟列表受影响面 `pnpm test:e2e:local tests/e2e/notifications*.spec.ts tests/e2e/plaza*.spec.ts` | 299 | 0 | 7 | 3.1m | 覆盖 `notifications.spec.ts` + 12 个 `plaza*.spec.ts`，0 失败（7 跳为既有条件跳过） |
+| 3a | 启动 Docker 6 容器 + `pnpm test:api` | 47 | 0 | 1 | 12.56s | 7/7 测试文件全过（1 跳为需 `GS_RT_GATEWAY_BIN` 的网关直连用例）；6 容器均 healthy，`/api/health` 正常 |
+| 3b | `pnpm test:e2e:api` | 10 | 0 | 0 | 20.7s | `api-smoke`（4）+ `realtime-api`（6）（mobile+desktop）全过，实时推送与轮询兜底正常 |
+| 4 | `NODE_ENV=production VITE_DATA_MODE=api vite build` 首包体积 | — | — | — | — | JS 首包 **149.25KB** gzip（152,833 B / 153,600 B），余量 **767 B（0.75KB）**；CSS 另计 13.37KB（13,694 B）；无 `local-backend-*` 分块 |
+
+### 补充验证细节与结论
+- **首包余量提示（`V1.2-6` 前置评估）**：`VITE_DATA_MODE=api` 首包实测 `152,833 B`（`149.25KB`），距离 `150KB`（`153,600 B`）硬预算仅余 **767 B（0.75KB）**；`V1.2-6` 新增贴纸包与聊天媒体上传务必全部走动态 `import()` 懒加载，勿增加首包静态依赖。
+- **失败项**：0 个失败。
+- **补充验证结论**：**全部通过，可以交付**（`V1.2-5` 含 D-1 修复后回归面与真后端实时通道均已闭环）。
