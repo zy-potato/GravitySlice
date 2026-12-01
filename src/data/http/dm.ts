@@ -65,9 +65,9 @@ export function createDmHttpMethods(req: HttpRequester): DmDomainMethods {
       return call<DirectMessagePage>('GET', `/dm/conversations/${seg(conversationId)}/messages?${qs.toString()}`)
     },
 
-    sendDirectMessage: (viewerId, targetVisitorId, text) =>
+    sendDirectMessage: (viewerId, targetVisitorId, text, attachment) =>
       call<SendDirectMessageResult>('POST', '/dm/messages', {
-        body: { visitorId: viewerId, targetVisitorId, text },
+        body: { visitorId: viewerId, targetVisitorId, text, ...(attachment ? { attachment } : {}) },
       }),
 
     markDirectConversationRead: (viewerId, conversationId) =>

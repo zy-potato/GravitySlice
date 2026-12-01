@@ -91,6 +91,10 @@ export interface MeetMessageRow {
   room_id: string
   sender_id: string
   text: string
+  msg_type?: string | null
+  media_id?: string | null
+  media_meta?: unknown
+  sticker_id?: string | null
   created_at: Date | string
 }
 

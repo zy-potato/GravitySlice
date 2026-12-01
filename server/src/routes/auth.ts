@@ -323,7 +323,7 @@ export function registerAuthRoutes(
     const session = await verifyGuestClaimIfPresent(req, body.guestVisitorId)
     const result = await accountService.authenticateWithCode(body as never)
     if (session) {
-      await revokeSession(redis, session.tokenHash, session.userId)
+      await revokeSession(redis, session.tokenHash, session.userId, { deferKickMs: 800 })
     }
     await issueSessionForReply(req, reply, result.account.id, true)
     return reply.status(200).send(result)
@@ -335,7 +335,7 @@ export function registerAuthRoutes(
     const body = parseBody(upgradeGuestSchema, req.body)
     const session = await requireAuthSession(req, body.visitorId)
     const account = await accountService.upgradeGuestAccount(session.userId, body as never)
-    await revokeSession(redis, session.tokenHash, session.userId)
+    await revokeSession(redis, session.tokenHash, session.userId, { deferKickMs: 800 })
     await issueSessionForReply(req, reply, account.id, true)
     return reply.status(200).send(account)
   })
@@ -452,7 +452,7 @@ export function registerAuthRoutes(
     const session = await verifyGuestClaimIfPresent(req, body.guestVisitorId)
     const result = await accountService.completePasswordLogin(body as never)
     if (session) {
-      await revokeSession(redis, session.tokenHash, session.userId)
+      await revokeSession(redis, session.tokenHash, session.userId, { deferKickMs: 800 })
     }
     await issueSessionForReply(req, reply, result.account.id, true)
     return reply.status(200).send(result)

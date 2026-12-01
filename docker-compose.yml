@@ -103,6 +103,8 @@ services:
       # V1.2-5：浏览器连接 C++ 实时网关的公开地址（票据响应下发）与 Pub/Sub 频道前缀（须与 realtime 服务一致）
       GS_REALTIME_PUBLIC_URL: ${GS_REALTIME_PUBLIC_URL:-ws://127.0.0.1:${GS_REALTIME_PORT:-8788}/rt}
       GS_RT_CHANNEL_PREFIX: ${GS_RT_CHANNEL_PREFIX:-gs:rt}
+      # V1.2-6：C++20 异步视频转码 Worker 流前缀（须与 video-worker 一致）
+      GS_VID_STREAM_PREFIX: ${GS_VID_STREAM_PREFIX:-gs:vid}
     ports:
       - '${GS_API_PORT:-8787}:8787'
     healthcheck:
@@ -139,6 +141,38 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # V1.2-6：C++20 异步视频安全转码 Worker（Redis Stream + 参数化 ffmpeg/ffprobe + 单并发锁 1）
+  video-worker:
+    build:
+      context: ./server/video-worker
+      target: runtime
+      args:
+        APT_MIRROR: ${GS_APT_MIRROR:-}
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+    environment:
+      GS_VID_REDIS_URL: redis://redis:6379/0
+      GS_VID_STREAM_PREFIX: ${GS_VID_STREAM_PREFIX:-gs:vid}
+      GS_VID_GROUP: vid-workers
+      GS_VID_S3_ENDPOINT: http://rustfs:9000
+      GS_VID_S3_BUCKET: ${S3_BUCKET:-gs-media}
+      GS_VID_S3_REGION: ${S3_REGION:-us-east-1}
+      GS_VID_S3_ACCESS_KEY: ${GS_S3_ACCESS_KEY:-gravityslice}
+      GS_VID_S3_SECRET_KEY: ${GS_S3_SECRET_KEY:-gravityslice123}
+      GS_VID_FFMPEG_THREADS: 1
+    cpus: '1.0'
+    mem_limit: 512m
+    stop_grace_period: 15s
+    healthcheck:
+      test: ['CMD', '/usr/local/bin/gs-video-worker', '--healthcheck']
+      interval: 10s
+      timeout: 3s
+      retries: 10
 
 volumes:
   gs_pg_data:

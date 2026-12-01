@@ -19,6 +19,7 @@ import {
   type CreatePostInput,
   type PostAspect,
   type PostImage,
+  type PostVideo,
   type PostView,
   type SearchedPlace,
   type SliceKey,
@@ -42,6 +43,8 @@ export const API_POSTS_PAGE_DEFAULT = 20
 
 const DEMO_IMAGE_REF = /^\/demo\/plaza\/[a-z0-9-]+\.(webp|svg)$/
 export const API_IMAGE_REF = /^\/api\/post-images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\?variant=thumb)?$/i
+export const API_VIDEO_REF = /^\/api\/videos\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+export const API_VIDEO_POSTER_REF = /^\/api\/videos\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/poster$/i
 
 export interface PostRow {
   id: string
@@ -166,6 +169,11 @@ export function extractApiImageId(ref: string): string | null {
   return m?.[1]?.toLowerCase() ?? null
 }
 
+export function extractApiVideoId(ref: string): string | null {
+  const m = API_VIDEO_REF.exec(ref)
+  return m?.[1]?.toLowerCase() ?? null
+}
+
 export interface NormalizedPostPayload {
   title: string | null
   text: string
@@ -178,6 +186,7 @@ export interface NormalizedPostPayload {
   placeLabel: string | null
   images: Array<{ ref: string; width: number; height: number; apiImageId: string | null }>
   apiImageIds: string[]
+  video: { apiVideoId: string; focalX: number; focalY: number } | null
   tags: string[]
 }
 
@@ -210,8 +219,30 @@ export function validateCreatePostInput(input: CreatePostInput): NormalizedPostP
   if (input.text !== undefined && typeof input.text !== 'string') {
     throw new DataError(POST_INVALID, 'invalid_input')
   }
+
+  const rawImages = input.images ?? []
+  if (!Array.isArray(rawImages)) throw new DataError(POST_INVALID, 'invalid_input')
+  if (rawImages.length > POST_IMAGES_MAX) {
+    throw new DataError(`最多 ${POST_IMAGES_MAX} 张图`, 'invalid_input', 'images')
+  }
+
+  let parsedVideo: NormalizedPostPayload['video'] = null
   if (input.video !== undefined && input.video !== null) {
-    throw new DataError('视频上传将在后续版本开放', 'not_implemented')
+    if (rawImages.length > 0) {
+      throw new DataError('图文和视频不能同时发', 'invalid_input', 'video')
+    }
+    if (typeof input.video !== 'object' || Array.isArray(input.video)) {
+      throw new DataError(POST_INVALID, 'invalid_input', 'video')
+    }
+    const v = input.video as Partial<PostVideo>
+    const vid = typeof v.ref === 'string' ? extractApiVideoId(v.ref) : null
+    const pm = typeof v.posterRef === 'string' ? API_VIDEO_POSTER_REF.exec(v.posterRef) : null
+    if (!vid || !pm?.[1] || pm[1].toLowerCase() !== vid) {
+      throw new DataError('视频还没准备好或已过期，请重选', 'invalid_input', 'video')
+    }
+    const focalX = typeof v.focalX === 'number' && Number.isFinite(v.focalX) ? Math.max(0, Math.min(1, v.focalX)) : 0.5
+    const focalY = typeof v.focalY === 'number' && Number.isFinite(v.focalY) ? Math.max(0, Math.min(1, v.focalY)) : 0.5
+    parsedVideo = { apiVideoId: vid, focalX, focalY }
   }
 
   const normalized = normalizePostText({ title: input.title ?? null, text: input.text ?? '' })
@@ -221,13 +252,7 @@ export function validateCreatePostInput(input: CreatePostInput): NormalizedPostP
   if (normalized.textLength > POST_TEXT_MAX) {
     throw new DataError(`最多 ${POST_TEXT_MAX} 字`, 'invalid_input', 'text')
   }
-
-  const rawImages = input.images ?? []
-  if (!Array.isArray(rawImages)) throw new DataError(POST_INVALID, 'invalid_input')
-  if (rawImages.length > POST_IMAGES_MAX) {
-    throw new DataError(`最多 ${POST_IMAGES_MAX} 张图`, 'invalid_input', 'images')
-  }
-  if (!normalized.title && !normalized.text && rawImages.length === 0) {
+  if (!normalized.title && !normalized.text && rawImages.length === 0 && !parsedVideo) {
     throw new DataError('写点什么，或者加一张图', 'invalid_input')
   }
 
@@ -350,6 +375,7 @@ export function validateCreatePostInput(input: CreatePostInput): NormalizedPostP
     placeLabel,
     images,
     apiImageIds,
+    video: parsedVideo,
     tags: extractPostTags(normalized.text),
   }
 }
@@ -377,6 +403,40 @@ export async function loadPostImagesMap(
       height: row.height,
     })
     map.set(row.post_id, list)
+  }
+  return map
+}
+
+export async function loadPostVideosMap(
+  queryable: Queryable,
+  postIds: readonly string[],
+): Promise<Map<string, PostVideo>> {
+  const map = new Map<string, PostVideo>()
+  if (postIds.length === 0) return map
+  const res = await queryable.query<{
+    id: string
+    post_id: string
+    width: number
+    height: number
+    duration_ms: number
+    focal_x: number
+    focal_y: number
+  }>(
+    `SELECT id, post_id, width, height, duration_ms, focal_x, focal_y
+     FROM media_videos
+     WHERE post_id = ANY($1::uuid[]) AND purpose = 'post' AND status = 'attached'`,
+    [postIds],
+  )
+  for (const row of res.rows) {
+    map.set(row.post_id, {
+      ref: `/api/videos/${row.id}`,
+      posterRef: `/api/videos/${row.id}/poster`,
+      width: row.width,
+      height: row.height,
+      durationMs: row.duration_ms,
+      focalX: Number(row.focal_x ?? 0.5),
+      focalY: Number(row.focal_y ?? 0.5),
+    })
   }
   return map
 }
@@ -480,6 +540,7 @@ export function buildPostView(
   nowMs: number,
   nearbyActive?: boolean,
   tags?: readonly string[],
+  video: PostVideo | null = null,
 ): PostView {
   const isMine = row.author_id === viewerId
   const createdMs = Date.parse(toIsoRequired(row.created_at))
@@ -507,7 +568,7 @@ export function buildPostView(
     title: row.title,
     text: row.text,
     images,
-    video: null,
+    video,
     slice: row.slice,
     cityId: row.city_id,
     placeId: row.place_id,

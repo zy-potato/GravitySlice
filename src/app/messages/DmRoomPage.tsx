@@ -14,7 +14,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { GsEmojiText, gsEmojiToPlain } from '@/components/gsEmojiText'
 import { useReduceMotion } from '@/components/motionPreference'
 import { useGsEmojiPicker } from '@/components/useGsEmojiPicker'
-import { ChevronLeft, CloudOff, MessageCircleOff, MoreHorizontal } from 'lucide-react'
+import { ChevronLeft, CloudOff, Flag, MessageCircleOff, MoreHorizontal } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import {
@@ -23,11 +23,13 @@ import {
   DataError,
   data,
   normalizeDmText,
+  type ChatMessageAttachmentInput,
   type DirectConversationView,
   type DirectMessageView,
   type DirectPeerState,
   type VisitorPublic,
 } from '@/data'
+import { chatMessagePreviewText } from '@/lib/gsStickers'
 import { containsLinkOrContact } from '@/lib/dmFilter'
 import { commitDmWrite, persistDirectMessages } from '@/app/plaza/localPosts'
 import { demoPostCityOf } from '@/app/plaza/plazaSession'
@@ -38,6 +40,8 @@ import type { SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { useRealtime } from '@/app/shell/realtimeWire'
 import { useShell } from '@/app/shell/ShellContext'
 import { Button } from '@/components/Button'
+import { ChatMediaActions } from '@/components/ChatMediaActions'
+import { ChatMediaBubble } from '@/components/ChatMediaBubble'
 import { DemoBadge } from '@/components/DemoBadge'
 import { EmptyState } from '@/components/EmptyState'
 import { formatMessageTime } from '@/components/format'
@@ -367,13 +371,16 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
   }, [state, visitorId, loadingOlder])
 
   const send = useCallback(
-    async (text: string): Promise<{ ok: true } | { ok: false; error: string }> => {
+    async (
+      text: string,
+      attachment?: ChatMessageAttachmentInput,
+    ): Promise<{ ok: true } | { ok: false; error: string }> => {
       if (state.status !== 'ready' || sendingRef.current) return { ok: false, error: '正在发送，请稍候' }
       sendingRef.current = true
       setSending(true)
       const peerId = state.peer.id
       try {
-        const result = await data.sendDirectMessage(visitorId, peerId, text)
+        const result = await data.sendDirectMessage(visitorId, peerId, text, attachment)
         seq.current += 1
         markedConvIdRef.current = result.conversation.id
         markedMsgIdRef.current = result.message.id
@@ -467,18 +474,24 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
     return null
   }, [state])
 
+  const [reportedMessage, setReportedMessage] = useState<DirectMessageView | null>(null)
+
   const safetyTarget: SafetyTarget | null = useMemo(() => {
     if (!peer) return null
-    if (lastPeerMessage) {
+    const targetMsg = reportedMessage ?? lastPeerMessage
+    if (targetMsg) {
+      const preview = [...gsEmojiToPlain(chatMessagePreviewText(targetMsg)).replace(/\s+/g, ' ').trim()]
+        .slice(0, 24)
+        .join('')
       return {
         kind: 'dm_message',
         visitorId: peer.id,
-        dmMessageId: lastPeerMessage.id,
+        dmMessageId: targetMsg.id,
         name: peer.name,
         avatarSeed: peer.avatarSeed,
         avatarUrl: peer.avatarUrl,
         isDemo: peer.isDemo,
-        message: [...lastPeerMessage.text.replace(/\s+/g, ' ').trim()].slice(0, 24).join(''),
+        message: preview,
       }
     }
     return {
@@ -490,13 +503,20 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
       isDemo: peer.isDemo,
       subtitle: peer.sliceId ? `引力号：${peer.sliceId}` : '私信对方',
     }
-  }, [peer, lastPeerMessage])
+  }, [peer, lastPeerMessage, reportedMessage])
 
   const isIncomingRequest =
     activeConv !== null && activeConv.status === 'request' && activeConv.requestInitiatorId !== visitorId
 
   function openSafety(view: SafetyView) {
+    setReportedMessage(null)
     setSafetyInitialView(view)
+    setSafetyOpen(true)
+  }
+
+  function openMessageReport(message: DirectMessageView) {
+    setReportedMessage(message)
+    setSafetyInitialView('report')
     setSafetyOpen(true)
   }
 
@@ -564,7 +584,10 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
       <LazySheet open={safetyOpen}>
         <SafetyDrawer
           open={safetyOpen}
-          onOpenChange={setSafetyOpen}
+          onOpenChange={(next) => {
+            setSafetyOpen(next)
+            if (!next) setReportedMessage(null)
+          }}
           target={safetyTarget}
           initialView={safetyInitialView}
           isRequest={activeConv?.status === 'request'}
@@ -654,6 +677,7 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
             myId={visitorId}
             sending={sending}
             onSend={send}
+            onReportMessage={openMessageReport}
             onOpenUpgrade={() => {
               toast.dismiss()
               setAuthOpen(true)
@@ -710,6 +734,7 @@ function DmRoomBody({
   myId,
   sending,
   onSend,
+  onReportMessage,
   onOpenUpgrade,
   ignoreStickRef,
 }: {
@@ -722,7 +747,8 @@ function DmRoomBody({
   onLoadOlder: () => void
   myId: string
   sending: boolean
-  onSend: (text: string) => Promise<{ ok: true } | { ok: false; error: string }>
+  onSend: (text: string, attachment?: ChatMessageAttachmentInput) => Promise<{ ok: true } | { ok: false; error: string }>
+  onReportMessage: (message: DirectMessageView) => void
   onOpenUpgrade: () => void
   ignoreStickRef: RefObject<boolean>
 }) {
@@ -755,7 +781,7 @@ function DmRoomBody({
         ) : null}
 
         {messages.length > 0 ? (
-          <DmMessageList messages={messages} myId={myId} peerName={peer.name} />
+          <DmMessageList messages={messages} myId={myId} peerName={peer.name} onReportMessage={onReportMessage} />
         ) : (
           <p data-testid="dm-empty" className="pt-8 text-center text-sm text-text-secondary text-pretty">
             {peerState.mode === 'request'
@@ -768,6 +794,7 @@ function DmRoomBody({
       </div>
 
       <DmComposerArea
+        visitorId={myId}
         peerState={peerState}
         sending={sending}
         onSend={onSend}
@@ -781,10 +808,12 @@ function DmMessageList({
   messages,
   myId,
   peerName,
+  onReportMessage,
 }: {
   messages: DirectMessageView[]
   myId: string
   peerName: string
+  onReportMessage: (message: DirectMessageView) => void
 }) {
   return (
     <ol aria-label="私信消息" data-testid="dm-messages" className="flex flex-col">
@@ -793,28 +822,59 @@ function DmMessageList({
         const mine = message.senderId === myId
         const showTime = !prev || Date.parse(message.createdAt) - Date.parse(prev.createdAt) >= TIME_GAP_MS
         const sameSender = prev !== undefined && prev.senderId === message.senderId && !showTime
+        const msgType = message.type ?? 'text'
+        const hasRichMedia = msgType !== 'text'
+        const showText = message.text.trim().length > 0 || !hasRichMedia
         return (
           <li
             key={message.id}
             data-testid="dm-message"
             data-mine={mine}
             data-request={message.isRequest || undefined}
-            className={cx('flex flex-col', i > 0 && (sameSender ? 'mt-1' : 'mt-3'))}
+            className={cx('group flex flex-col', i > 0 && (sameSender ? 'mt-1' : 'mt-3'))}
           >
             {showTime ? (
               <p className="pt-2 pb-3 text-center text-xs text-text-secondary tnum">
                 {formatMessageTime(message.createdAt)}
               </p>
             ) : null}
-            <p
-              className={cx(
-                'state-in max-w-[80%] rounded-card px-3 py-2 text-base whitespace-pre-wrap [overflow-wrap:anywhere]',
-                mine ? 'origin-right self-end bg-subtle' : 'origin-left self-start border border-line bg-surface',
-              )}
-            >
-              <span className="sr-only">{mine ? '我：' : `${peerName}：`}</span>
-              <GsEmojiText text={message.text} />
-            </p>
+            <div className={cx('flex items-end gap-1.5', mine ? 'justify-end' : 'justify-start')}>
+              <div className={cx('flex max-w-[80%] flex-col gap-1', mine ? 'items-end' : 'items-start')}>
+                {!showText ? <span className="sr-only">{mine ? '我：' : `${peerName}：`}</span> : null}
+                {hasRichMedia ? (
+                  <ChatMediaBubble
+                    type={msgType}
+                    image={message.image}
+                    video={message.video}
+                    stickerId={message.stickerId}
+                    mine={mine}
+                    senderLabel={mine ? '我' : peerName}
+                  />
+                ) : null}
+                {showText ? (
+                  <p
+                    className={cx(
+                      'state-in max-w-full rounded-card px-3 py-2 text-base whitespace-pre-wrap [overflow-wrap:anywhere]',
+                      mine ? 'origin-right bg-subtle' : 'origin-left border border-line bg-surface',
+                    )}
+                  >
+                    <span className="sr-only">{mine ? '我：' : `${peerName}：`}</span>
+                    <GsEmojiText text={message.text} />
+                  </p>
+                ) : null}
+              </div>
+              {!mine ? (
+                <button
+                  type="button"
+                  aria-label="举报这条消息"
+                  data-testid="dm-message-report"
+                  onClick={() => onReportMessage(message)}
+                  className="focus-ring relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary opacity-70 transition-opacity duration-micro after:absolute after:-inset-2 after:content-[''] hover:text-text focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+                >
+                  <Flag size={13} strokeWidth={1.5} aria-hidden />
+                </button>
+              ) : null}
+            </div>
           </li>
         )
       })}
@@ -823,14 +883,16 @@ function DmMessageList({
 }
 
 function DmComposerArea({
+  visitorId,
   peerState,
   sending,
   onSend,
   onOpenUpgrade,
 }: {
+  visitorId: string
   peerState: DirectPeerState
   sending: boolean
-  onSend: (text: string) => Promise<{ ok: true } | { ok: false; error: string }>
+  onSend: (text: string, attachment?: ChatMessageAttachmentInput) => Promise<{ ok: true } | { ok: false; error: string }>
   onOpenUpgrade: () => void
 }) {
   return (
@@ -862,6 +924,7 @@ function DmComposerArea({
         </p>
       ) : (
         <DmComposer
+          visitorId={visitorId}
           mode={peerState.mode}
           maxLength={peerState.maxLength || (peerState.mode === 'request' ? DM_REQUEST_TEXT_MAX : DM_TEXT_MAX)}
           sending={sending}
@@ -873,15 +936,17 @@ function DmComposerArea({
 }
 
 function DmComposer({
+  visitorId,
   mode,
   maxLength,
   sending,
   onSend,
 }: {
+  visitorId: string
   mode: 'request' | 'normal'
   maxLength: number
   sending: boolean
-  onSend: (text: string) => Promise<{ ok: true } | { ok: false; error: string }>
+  onSend: (text: string, attachment?: ChatMessageAttachmentInput) => Promise<{ ok: true } | { ok: false; error: string }>
 }) {
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -902,6 +967,18 @@ function DmComposer({
   const empty = length === 0
   const sendDisabled = sending || empty || overLimit
   const showFooter = Boolean(displayError) || length > 0
+
+  async function sendAttachment(attachment: ChatMessageAttachmentInput): Promise<boolean> {
+    if (sending || mode !== 'normal') return false
+    setError(null)
+    const result = await onSend('', attachment)
+    if (!result.ok) {
+      setError(result.error)
+      return false
+    }
+    return true
+  }
+
   const emoji = useGsEmojiPicker({
     targetRef: textareaRef,
     value: draft,
@@ -911,6 +988,13 @@ function DmComposer({
     },
     fits: (next) => normalizeDmText(next).length <= maxLength,
     limitText: mode === 'request' ? `消息请求最多 ${maxLength} 字` : `私信最多 ${maxLength} 字`,
+    disabled: sending,
+    onPickSticker:
+      mode === 'normal'
+        ? (stickerId) => {
+            void sendAttachment({ type: 'sticker', stickerId })
+          }
+        : undefined,
   })
   const describedBy = [mode === 'request' ? hintId : null, showFooter ? countId : null, displayError ? errorId : null]
     .filter(Boolean)
@@ -974,7 +1058,17 @@ function DmComposer({
 
       {emoji.panel}
       <form onSubmit={(event) => void submit(event)} className="flex items-end gap-2">
-        {emoji.button}
+        <div className="flex shrink-0 items-center">
+          {emoji.button}
+          {mode === 'normal' ? (
+            <ChatMediaActions
+              visitorId={visitorId}
+              disabled={sending}
+              onSendAttachment={sendAttachment}
+              onError={(msg) => setError(msg)}
+            />
+          ) : null}
+        </div>
         <div className="min-w-0 flex-1">
           <textarea
             ref={textareaRef}

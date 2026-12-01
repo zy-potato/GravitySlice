@@ -41,8 +41,20 @@ for (const width of WIDTHS) {
 test('直接打开 /plaza /messages /me 也能渲染并高亮对应项', async ({ page }) => {
   for (const route of ROUTES.slice(1)) {
     await page.goto(route.path)
-    // 直接访问深链：新访客先到首屏则点进入后回到该页，二者都接受
+    // Welcome 是懒加载分块（V1.2-6 首包瘦身），goto 后立刻 isVisible 可能读到空首屏：
+    // 先等「进入」按钮或外壳导航任一出现，再判断走新访客还是回访者分支。
     const enterButton = page.getByRole('button', { name: '进入' })
+    await expect
+      .poll(async () => {
+        const welcome = await enterButton.isVisible().catch(() => false)
+        const shell = await page
+          .getByRole('navigation', { name: '主导航' })
+          .isVisible()
+          .catch(() => false)
+        return welcome || shell
+      })
+      .toBe(true)
+    // 直接访问深链：新访客先到首屏则点进入后回到该页，二者都接受
     if (await enterButton.isVisible().catch(() => false)) {
       await page.goto('/')
       await ageCheckbox(page).check()

@@ -360,8 +360,8 @@ export function withDemoPartner(
     listMyMeetRooms: (...a) => api.listMyMeetRooms(...a),
     getMeetRoomSnapshot: (...a) => api.getMeetRoomSnapshot(...a),
     listMeetMessages: (...a) => api.listMeetMessages(...a),
-    async sendMeetMessage(visitorId, roomId, text) {
-      const message = await api.sendMeetMessage(visitorId, roomId, text)
+    async sendMeetMessage(visitorId, roomId, text, attachment) {
+      const message = await api.sendMeetMessage(visitorId, roomId, text, attachment)
       after(() => afterSend(visitorId, roomId))
       return message
     },

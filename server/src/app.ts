@@ -34,6 +34,7 @@ import { createSafetyService } from './services/safety.service'
 import { createSearchService } from './services/search.service'
 import { createSignalService } from './services/signal.service'
 import { createSocialService } from './services/social.service'
+import { startVideoResultConsumer } from './services/video-consumer'
 import { createS3Storage, type S3Storage } from './storage/s3'
 
 export interface BuildServerDeps {
@@ -46,6 +47,7 @@ export interface BuildServerDeps {
   mailer?: Mailer
   otpObserver?: OtpObserver
   logger?: boolean
+  enableVideoConsumer?: boolean
 }
 
 const CODE_TO_STATUS: Record<string, number> = {
@@ -177,9 +179,18 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   })
   const signalService = createSignalService({ pool, redis, config, now })
   const meetService = createMeetService({ pool, redis, now })
-  const safetyService = createSafetyService({ pool, redis, now })
+  const safetyService = createSafetyService({ pool, redis, s3, now })
   const placesService = createPlacesService({ pool, redis, config, now, fetchImpl: deps.amapFetch, logger: app.log })
-  const mediaService = createMediaService({ pool, redis, s3, now })
+  const mediaService = createMediaService({ pool, redis, s3, config, now })
+  const videoConsumer =
+    deps.enableVideoConsumer === false
+      ? null
+      : startVideoResultConsumer({
+          redisUrl: config.redisUrl,
+          streamPrefix: config.vidStreamPrefix,
+          mediaService,
+          logger: app.log,
+        })
   const recommendService = createRecommendService({ pool, redis, config, now })
   const plazaService = createPlazaService({ pool, redis, s3, config, now, recommendService })
   const commentService = createCommentService({ pool, redis, config, now })
@@ -203,6 +214,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
 
   app.addHook('onClose', async () => {
     unbindRealtime()
+    if (videoConsumer) await videoConsumer.stop().catch(() => undefined)
     if (ownsS3) await s3.close().catch(() => undefined)
     if (ownsMailer && mailer) mailer.close()
     if (ownsRedis) await redis.quit().catch(() => undefined)

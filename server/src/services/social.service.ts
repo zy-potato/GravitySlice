@@ -45,6 +45,7 @@ import {
   buildPostView,
   loadPostImagesMap,
   loadPostTagsMap,
+  loadPostVideosMap,
   signCursor,
   verifyCursor,
   visiblePostWhereSql,
@@ -216,13 +217,22 @@ export function createSocialService(deps: SocialServiceDeps) {
       const hasMore = res.rows.length > limit
       const pageRows = hasMore ? res.rows.slice(0, limit) : res.rows
       const postIds = pageRows.map((r) => r.id)
-      const [imagesMap, tagsMap] = await Promise.all([
+      const [imagesMap, videosMap, tagsMap] = await Promise.all([
         loadPostImagesMap(pool, postIds),
+        loadPostVideosMap(pool, postIds),
         loadPostTagsMap(pool, postIds),
       ])
       const nowMs = now()
       const items = pageRows.map((row) =>
-        buildPostView(row, imagesMap.get(row.id) ?? [], viewerId, nowMs, undefined, tagsMap.get(row.id)),
+        buildPostView(
+          row,
+          imagesMap.get(row.id) ?? [],
+          viewerId,
+          nowMs,
+          undefined,
+          tagsMap.get(row.id),
+          videosMap.get(row.id) ?? null,
+        ),
       )
       const last = pageRows[pageRows.length - 1]
       const nextCursor =

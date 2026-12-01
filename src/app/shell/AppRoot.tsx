@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { CloudOff } from 'lucide-react'
 import { toast } from 'sonner'
@@ -6,6 +6,7 @@ import {
   DataError,
   data,
   type AccountView,
+  type AchievementKey,
   type AuthenticateResult,
   type PlaceHit,
   type RadiusMeters,
@@ -22,7 +23,6 @@ import {
   type FallbackReason,
 } from '@/app/dataMode'
 import { RECENT_PLACES_MAX, storage } from '@/app/storage'
-import { Welcome } from '@/app/home/Welcome'
 import { migrateLocalVisitorData, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { resetPlazaSession } from '@/app/plaza/plazaSession'
 import { invalidateSearchResults } from '@/app/search/searchSession'
@@ -47,7 +47,6 @@ import { hasResponders, revealResponders } from '@/app/shell/reveal'
 import type { PostSource } from '@/app/shell/postSignal'
 import { ShellContext, type ShellValue } from '@/app/shell/ShellContext'
 import { useDmUnread } from '@/app/shell/useDmUnread'
-import { footprintPath } from '@/app/me/achievements'
 import { useJoinWatch } from '@/app/shell/useJoinWatch'
 import { useMeetRooms } from '@/app/shell/useMeetRooms'
 import { useMySignals } from '@/app/shell/useMySignals'
@@ -60,6 +59,10 @@ import { EmptyState } from '@/components/EmptyState'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { ComposeDrawer, PlacePickerDrawer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
+
+const Welcome = lazy(() => import('@/app/home/Welcome').then((m) => ({ default: m.Welcome })))
+const footprintPath = (highlight?: AchievementKey | null) =>
+  highlight ? `/me/footprint?highlight=${encodeURIComponent(highlight)}` : '/me/footprint'
 
 
 type Phase =
@@ -208,22 +211,27 @@ export function AppRoot() {
   useEffect(() => {
     navigateRef.current = navigate
   })
-  // 外壳后台（V1.2-5，模块与实时客户端都按需加载，不进首包）：有会话（含游客）就启动——
-  // 实时通道：事件按类型立即刷新对应的外壳状态，open 时上面几个轮询放宽到 60 秒；local / site 没有客户端，纯轮询。
-  // 系统通知横幅（DATA §38.5）：开着且已授权时，新的成就在后台弹横幅、在前台轻提示；点了进足迹页并高亮。
-  // 换账号 / 退出时先停再按新身份启动；停可能晚于下一次启动（分块还在路上时换号），实时接线内部只认最新一次
+  const apiMode = useDataMode() === 'api'
+  const isRegistered = Boolean(account)
+  const nudgeJoinRef = useRef<() => void>(() => undefined)
+  // 外壳后台（V1.2-5 / V1.2-6）：local/site 模式不加载 realtimeWire；成就横幅按需加载，不进首包。
+  // 原地游客转正（visitorId 不变但 isRegistered 变 true）也重建实时连接，无缝切到新正式会话。
+  // 首屏进入后空闲时顺手预取 GsEmojiText，减少附近 / 右栏首次遇到短码时的闪烁（design-v1.2-5 低 6）
   useEffect(() => {
     if (!visitorId) return
     const started = import('@/app/shell/shellBackground').then((m) =>
       m.startShellBackground(
         visitorId,
-        [refreshDmUnread, refreshNotificationUnread, refreshMeetRooms, refreshMySignals],
+        [refreshDmUnread, refreshNotificationUnread, refreshMeetRooms, refreshMySignals, () => nudgeJoinRef.current()],
         setRtLive,
         (key) => navigateRef.current(footprintPath(key)),
+        apiMode,
       ),
     )
-    return () => void started.then((stop) => stop(), () => undefined)
-  }, [visitorId, refreshDmUnread, refreshNotificationUnread, refreshMeetRooms, refreshMySignals])
+    return () => {
+      void started.then((stop) => stop(), () => undefined)
+    }
+  }, [visitorId, isRegistered, refreshDmUnread, refreshNotificationUnread, refreshMeetRooms, refreshMySignals, apiMode])
   const { pathname } = useLocation()
   const pathnameRef = useRef(pathname)
   useEffect(() => {
@@ -248,10 +256,13 @@ export function AppRoot() {
     showResponders,
   )
   const findMyRoom = useCallback((signalId: string) => findMeetRoom(signalId), [findMeetRoom])
-  const { watchJoin, announceAccepted, settledTick: joinSettledTick } = useJoinWatch(visitorId, {
+  const { watchJoin, announceAccepted, nudgeJoinWatch, settledTick: joinSettledTick } = useJoinWatch(visitorId, {
     refreshMeetRooms,
     findMeetRoom: findMyRoom,
   })
+  useEffect(() => {
+    nudgeJoinRef.current = nudgeJoinWatch
+  }, [nudgeJoinWatch])
 
   const openCompose = useCallback(() => {
     toast.dismiss()
@@ -602,12 +613,14 @@ export function AppRoot() {
           </LazySheet>
         </ShellContext>
       ) : phase.kind === 'welcome' ? (
-        <Welcome
-          onEnter={() => void handleEnter()}
-          entering={entering}
-          notice={welcomeNotice}
-          onAuthenticated={handleWelcomeAuthenticated}
-        />
+        <Suspense fallback={null}>
+          <Welcome
+            onEnter={() => void handleEnter()}
+            entering={entering}
+            notice={welcomeNotice}
+            onAuthenticated={handleWelcomeAuthenticated}
+          />
+        </Suspense>
       ) : phase.kind === 'restore-error' ? (
         <RestoreError
           reason={phase.reason}

@@ -1,6 +1,8 @@
 import { memo } from 'react'
+import { Flag } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import type { MeetMessage, VisitorPublic } from '@/data'
+import { ChatMediaBubble } from '@/components/ChatMediaBubble'
 import { GsEmojiText } from '@/components/gsEmojiText'
 import { formatMessageTime } from '@/components/format'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
@@ -14,6 +16,7 @@ export interface MeetMessageListProps {
   isGroup?: boolean
   membersById?: ReadonlyMap<string, VisitorPublic>
   initiatorId?: string | null
+  onReportMessage?: (message: MeetMessage) => void
 }
 
 /** 与上一条隔了这么久才再标一次时间 */
@@ -32,6 +35,7 @@ export const MeetMessageList = memo(function MeetMessageList({
   isGroup = false,
   membersById,
   initiatorId = null,
+  onReportMessage,
 }: MeetMessageListProps) {
   return (
     <ol aria-label="消息" data-testid="meet-messages" className="flex flex-col">
@@ -43,6 +47,21 @@ export const MeetMessageList = memo(function MeetMessageList({
         const sender = !mine && isGroup ? (message.sender ?? membersById?.get(message.senderId)) : undefined
         const senderName = mine ? '我' : (sender?.name ?? (isGroup ? '同行成员' : peerName))
         const isInitiator = isGroup && Boolean(initiatorId && message.senderId === initiatorId)
+        const msgType = message.type ?? 'text'
+        const hasRichMedia = msgType !== 'text'
+        const showText = message.text.trim().length > 0 || !hasRichMedia
+        const reportBtn =
+          !mine && onReportMessage ? (
+            <button
+              type="button"
+              aria-label="举报这条消息"
+              data-testid="meet-message-report"
+              onClick={() => onReportMessage(message)}
+              className="focus-ring relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary opacity-70 transition-opacity duration-micro after:absolute after:-inset-2 after:content-[''] hover:text-text focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+            >
+              <Flag size={13} strokeWidth={1.5} aria-hidden />
+            </button>
+          ) : null
 
         return (
           <li
@@ -50,7 +69,7 @@ export const MeetMessageList = memo(function MeetMessageList({
             data-testid="meet-message"
             data-mine={mine}
             data-sender-id={message.senderId}
-            className={cx('flex flex-col', i > 0 && (sameSender ? 'mt-1' : 'mt-3'))}
+            className={cx('group flex flex-col', i > 0 && (sameSender ? 'mt-1' : 'mt-3'))}
           >
             {showTime ? (
               <p className="pt-2 pb-3 text-center text-xs text-text-secondary tnum">
@@ -85,22 +104,58 @@ export const MeetMessageList = memo(function MeetMessageList({
                       ) : null}
                     </div>
                   ) : null}
-                  <p className="state-in max-w-[80%] origin-left rounded-card border border-line bg-surface px-3 py-2 text-base [overflow-wrap:anywhere]">
-                    <span className="sr-only">{senderName}：</span>
-                    <GsEmojiText text={message.text} />
-                  </p>
+                  <div className="flex items-end gap-1.5">
+                    <div className="flex max-w-[80%] flex-col items-start gap-1">
+                      {!showText ? <span className="sr-only">{senderName}：</span> : null}
+                      {hasRichMedia ? (
+                        <ChatMediaBubble
+                          type={msgType}
+                          image={message.image}
+                          video={message.video}
+                          stickerId={message.stickerId}
+                          mine={false}
+                          senderLabel={senderName}
+                        />
+                      ) : null}
+                      {showText ? (
+                        <p className="state-in max-w-full origin-left rounded-card border border-line bg-surface px-3 py-2 text-base [overflow-wrap:anywhere]">
+                          <span className="sr-only">{senderName}：</span>
+                          <GsEmojiText text={message.text} />
+                        </p>
+                      ) : null}
+                    </div>
+                    {reportBtn}
+                  </div>
                 </div>
               </div>
             ) : (
-              <p
-                className={cx(
-                  'state-in max-w-[80%] rounded-card px-3 py-2 text-base [overflow-wrap:anywhere]',
-                  mine ? 'origin-right self-end bg-subtle' : 'origin-left self-start border border-line bg-surface',
-                )}
-              >
-                <span className="sr-only">{mine ? '我：' : `${senderName}：`}</span>
-                <GsEmojiText text={message.text} />
-              </p>
+              <div className={cx('flex items-end gap-1.5', mine ? 'justify-end' : 'justify-start')}>
+                <div className={cx('flex max-w-[80%] flex-col gap-1', mine ? 'items-end' : 'items-start')}>
+                  {!showText ? <span className="sr-only">{mine ? '我：' : `${senderName}：`}</span> : null}
+                  {hasRichMedia ? (
+                    <ChatMediaBubble
+                      type={msgType}
+                      image={message.image}
+                      video={message.video}
+                      stickerId={message.stickerId}
+                      mine={mine}
+                      senderLabel={senderName}
+                    />
+                  ) : null}
+                  {showText ? (
+                    <p
+                      className={cx(
+                        'state-in max-w-full rounded-card px-3 py-2 text-base [overflow-wrap:anywhere]',
+                        mine ? 'origin-right bg-subtle' : 'origin-left border border-line bg-surface',
+                      )}
+                    >
+                      <span className="sr-only">{mine ? '我：' : `${senderName}：`}</span>
+                      <GsEmojiText text={message.text} />
+                    </p>
+                  ) : null}
+                </div>
+                {reportBtn}
+              </div>
             )}
           </li>
         )

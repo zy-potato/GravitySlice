@@ -67,6 +67,7 @@ export type RealtimeRefreshers = [
   notifyUnread: () => unknown,
   meetRooms: () => unknown,
   mySignals: () => unknown,
+  nudgeJoinWatch?: () => unknown,
 ]
 /** 事件类型 → 要刷新的外壳状态（下标对应 RealtimeRefreshers） */
 const SHELL_ROUTES: [types: string, targets: number[]][] = [
@@ -74,8 +75,8 @@ const SHELL_ROUTES: [types: string, targets: number[]][] = [
   ['notify', [1]],
   // 新消息 / 成员变化：房间列表
   ['meet', [2]],
-  // 有人想加入 / 撤回 / 被处理：「我的信号」与回应列表立即刷新（不等 15 秒轮询）
-  ['signal', [3]],
+  // 有人想加入 / 撤回 / 被处理：「我的信号」列表 + 回应方等待状态立即刷新（不等轮询）
+  ['signal', [3, 4]],
 ]
 
 /**

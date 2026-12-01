@@ -314,7 +314,9 @@ export async function createTestServer(
           user_meetups,
           user_achievements,
           user_privacy_settings,
-          user_interest_profiles
+          user_interest_profiles,
+          media_videos,
+          chat_images
          CASCADE`,
       )
       await redis.flushdb()

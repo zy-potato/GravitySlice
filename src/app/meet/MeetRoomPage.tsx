@@ -6,7 +6,8 @@ import { ChevronLeft, CloudOff, DoorClosed, MoreHorizontal } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
-import { DataError, data, type MeetMessage, type MeetRoomView, type VisitorPublic } from '@/data'
+import { DataError, data, type ChatMessageAttachmentInput, type MeetMessage, type MeetRoomView, type VisitorPublic } from '@/data'
+import { chatMessagePreviewText } from '@/lib/gsStickers'
 import { persistLocalSession } from '@/app/plaza/localPosts'
 import { QUICK_POLL } from '@/app/shell/quickPoll'
 import { useRealtime } from '@/app/shell/realtimeWire'
@@ -20,6 +21,7 @@ import { EmptyState } from '@/components/EmptyState'
 import { formatClock } from '@/components/format'
 import { MeetComposer } from '@/components/MeetComposer'
 import { MeetMessageList } from '@/components/MeetMessageList'
+import { type SafetyView } from '@/components/SafetySheet'
 import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
@@ -99,6 +101,7 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
   const navigate = useNavigate()
   const [state, setState] = useState<RoomState>({ status: 'loading' })
   const [safetyTarget, setSafetyTarget] = useState<SafetyTarget | null>(null)
+  const [safetyInitialView, setSafetyInitialView] = useState<SafetyView>('menu')
   const [groupSheetOpen, setGroupSheetOpen] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const leavingRef = useRef(false)
@@ -170,12 +173,12 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
   }, [polling, everyMs, reload])
 
   const send = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (text: string, attachment?: ChatMessageAttachmentInput): Promise<boolean> => {
       if (sendingRef.current) return false
       sendingRef.current = true
       setSending(true)
       try {
-        const message = await data.sendMeetMessage(visitorId, roomId, text)
+        const message = await data.sendMeetMessage(visitorId, roomId, text, attachment)
         seq.current += 1
         // 对方（群聊须发起人）已经说过话，这一句发出去就算碰过面（DATA §18.1）：「下次还约」立刻出现，不等轮询
         setState((prev) => {
@@ -392,7 +395,10 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
             type="button"
             onClick={() => {
               if (isGroup) setGroupSheetOpen(true)
-              else setSafetyTarget(roomSafetyTarget(room))
+              else {
+                setSafetyInitialView('menu')
+                setSafetyTarget(roomSafetyTarget(room))
+              }
             }}
             aria-label="更多"
             aria-haspopup="dialog"
@@ -416,6 +422,7 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
           onLeave={() => void leaveGroup()}
           onSelectMemberSafety={(member) => {
             setGroupSheetOpen(false)
+            setSafetyInitialView('menu')
             setSafetyTarget({
               kind: 'visitor',
               visitorId: member.id,
@@ -435,6 +442,7 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
             if (!next) setSafetyTarget(null)
           }}
           target={safetyTarget}
+          initialView={safetyInitialView}
           onLeaveRoom={
             room && !room.isGroup && room.role === 'responder' && room.signalStatus === 'active'
               ? leave1v1Room
@@ -462,6 +470,24 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
           initiatorId={initiatorId}
           sending={sending}
           onSend={send}
+          onReportMessage={(msg) => {
+            const r = state.room
+            const sender = r.isGroup ? (msg.sender ?? membersById.get(msg.senderId)) : r.peer
+            const preview = [...gsEmojiToPlain(chatMessagePreviewText(msg)).replace(/\s+/g, ' ').trim()]
+              .slice(0, 24)
+              .join('')
+            setSafetyInitialView('report')
+            setSafetyTarget({
+              kind: 'meet_message',
+              visitorId: msg.senderId,
+              meetMessageId: msg.id,
+              name: sender?.name ?? r.peer.name,
+              avatarSeed: sender?.avatarSeed ?? 'default',
+              avatarUrl: sender?.avatarUrl,
+              isDemo: Boolean(sender?.isDemo),
+              message: preview,
+            })
+          }}
           wishing={wishing}
           onWish={() => void wish()}
           onRecap={() =>
@@ -504,7 +530,8 @@ interface RoomBodyProps {
   membersById: ReadonlyMap<string, VisitorPublic>
   initiatorId: string | null
   sending: boolean
-  onSend: (text: string) => Promise<boolean>
+  onSend: (text: string, attachment?: ChatMessageAttachmentInput) => Promise<boolean>
+  onReportMessage: (message: MeetMessage) => void
   wishing: boolean
   onWish: () => void
   onRecap: () => void
@@ -519,6 +546,7 @@ function RoomBody({
   initiatorId,
   sending,
   onSend,
+  onReportMessage,
   wishing,
   onWish,
   onRecap,
@@ -551,6 +579,7 @@ function RoomBody({
             isGroup={isGroup}
             membersById={membersById}
             initiatorId={initiatorId}
+            onReportMessage={onReportMessage}
           />
         ) : (
           <p data-testid="meet-empty" className="pt-6 text-center text-sm text-text-secondary text-pretty">
@@ -558,7 +587,7 @@ function RoomBody({
           </p>
         )}
       </div>
-      <ComposerArea room={room} sending={sending} onSend={onSend} wishing={wishing} onWish={onWish} onRecap={onRecap} />
+      <ComposerArea myId={myId} room={room} sending={sending} onSend={onSend} wishing={wishing} onWish={onWish} onRecap={onRecap} />
     </>
   )
 }
@@ -569,13 +598,14 @@ function RoomBody({
  * 订阅共享时钟：本机时间一过 readOnlyAt 就切到只读，不等轮询。
  */
 function ComposerArea({
+  myId,
   room,
   sending,
   onSend,
   wishing,
   onWish,
   onRecap,
-}: Pick<RoomBodyProps, 'room' | 'sending' | 'onSend' | 'wishing' | 'onWish' | 'onRecap'>) {
+}: Pick<RoomBodyProps, 'myId' | 'room' | 'sending' | 'onSend' | 'wishing' | 'onWish' | 'onRecap'>) {
   const now = useNow()
   const readOnly = isReadOnly(room, now)
   const note =
@@ -615,7 +645,7 @@ function ComposerArea({
           信号结束已超过 2 小时，只能查看
         </p>
       ) : (
-        <MeetComposer sending={sending} onSend={onSend} note={note} />
+        <MeetComposer visitorId={myId} sending={sending} onSend={onSend} note={note} />
       )}
     </div>
   )

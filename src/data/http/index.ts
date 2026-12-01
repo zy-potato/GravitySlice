@@ -3,6 +3,7 @@ import { createAuthHttpMethods } from './auth'
 import type { AuthAccountMethods } from './authAccount'
 import { createHttpRequester, setSharedHttpRequester, type HttpApiOptions } from './client'
 import type { DmDomainMethods } from './dm'
+import type { MeetSafetyDomainMethods } from './meetSafety'
 import type { PlazaDomainMethods } from './plaza'
 import { createSignalHttpMethods } from './signals'
 import type { SocialDomainMethods } from './social'
@@ -26,6 +27,9 @@ const SOCIAL_KEYS = keys<SocialDomainMethods>(
 )
 const DM_KEYS = keys<DmDomainMethods>(
   'getDirectPeerState listDirectConversations getDirectConversation listDirectMessages sendDirectMessage markDirectConversationRead ignoreDirectRequest deleteDirectConversation getDmUnread getDmRequestPolicy setDmRequestPolicy',
+)
+const MEET_SAFETY_KEYS = keys<MeetSafetyDomainMethods>(
+  'getMeetRoom getMeetRoomSnapshot getMeetRoomById listMeetMessages sendMeetMessage leaveMeetRoom report block unblock wishBuddy listBuddies removeBuddy searchPlaces',
 )
 
 function lazyDomain<T extends object>(domainKeys: readonly (keyof T)[], loader: () => Promise<T>): T {
@@ -52,6 +56,9 @@ export function createHttpApi(options: HttpApiOptions = {}): HttpDataApi {
     import('./authAccount').then((m) => m.createAuthAccountHttpMethods(requester)),
   )
   const signals = createSignalHttpMethods(requester)
+  const meetSafety = lazyDomain<MeetSafetyDomainMethods>(MEET_SAFETY_KEYS, () =>
+    import('./meetSafety').then((m) => m.createMeetSafetyHttpMethods(requester)),
+  )
   const plaza = lazyDomain<PlazaDomainMethods>(PLAZA_KEYS, () =>
     import('./plaza').then((m) => m.createPlazaHttpMethods(requester)),
   )
@@ -66,6 +73,7 @@ export function createHttpApi(options: HttpApiOptions = {}): HttpDataApi {
     ...auth,
     ...authAccount,
     ...signals,
+    ...meetSafety,
     ...plaza,
     ...social,
     ...dm,

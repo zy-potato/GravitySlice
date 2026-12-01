@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { requestLocation, type LateLocationResult } from '@/lib/geolocation'
+import type { LateLocationResult } from '@/lib/geolocation'
 import { snapToGrid } from '@/lib/grid'
 import { DEFAULT_PLACE, findPlace, type Place } from '@/lib/location'
 import { findCity, nearestCity, placeDisplayName } from '@/lib/places'
@@ -114,6 +114,19 @@ export function useOrigin(initial: () => Origin | null) {
       }
     }
 
+    let requestLocation: typeof import('@/lib/geolocation').requestLocation
+    try {
+      ;({ requestLocation } = await import('@/lib/geolocation'))
+    } catch {
+      // geolocation 分块按需加载（V1.2-6 首包瘦身）：弱网或高负载下加载失败不能让
+      // locate() 变成未处理拒绝（会被零 console error 断言捕获），这里降级为
+      // 「定位不可用」并回落默认地标，用户仍可进入后手动重试。
+      if (attempt !== attemptRef.current) return
+      setLocating(false)
+      setNotice({ kind: 'unavailable', message: '定位模块加载失败，请稍后重试' })
+      setOrigin((prev) => prev ?? restoreOrigin() ?? originFromPlace(DEFAULT_PLACE))
+      return
+    }
     const result = await requestLocation({ onLateResult })
     if (attempt !== attemptRef.current) return
     setLocating(false)

@@ -216,3 +216,27 @@
    - **Q1：uWS 是单线程事件循环，Redis 订阅在另一个线程，怎么安全地把消息送到连接上？** 框架：连接对象只属于循环线程；跨线程只投递闭包（`defer` 加锁入队 + eventfd 唤醒 `epoll_wait`），闭包在循环线程执行时再按 userId 查表发送；队列有界防止循环卡顿时内存膨胀。
    - **Q2：HTTP 升级是异步的（要查 Redis），客户端中途断开怎么办？** 框架：`res->onAborted` 必须注册，回调里捕获 `weak_ptr` 标记 aborted；Redis 结果回投后只在 `!aborted && !done` 时访问 `res`，否则访问已释放的响应对象就是 UAF；用 ASan 跑「300 次握手中途断开」验证零泄漏零崩溃。
    - **Q3：慢客户端拖垮服务端怎么办？** 框架：看 `getBufferedAmount()`，超 64KB 主动 4008 关闭（低于 uWS 自身 128KB 丢帧阈值，保证关闭帧能写出），客户端退避重连后 resync 全量拉取，不在服务端为慢连接无限缓冲。
+
+### V1.2-6 · C++20 异步视频安全转码 Worker、Linux 进程隔离与 ISO-BMFF 零拷贝隐私防线（2026-12-01）
+
+1. **必读源码路径（精确到核心片段）**：
+   - [server/video-worker/src/main.cpp](file:///Users/zy/Personal/引力切片GravitySlice/server/video-worker/src/main.cpp#L28-L120)：`SignalStopBridge`（Linux **Self-Pipe Trick**：`pipe2(O_CLOEXEC|O_NONBLOCK)` + 信号处理函数内仅 `::write` 1 字节 + 独立 `std::jthread` `poll` 唤醒调用 `std::stop_source::request_stop()`）。
+   - [server/video-worker/src/process.cpp](file:///Users/zy/Personal/引力切片GravitySlice/server/video-worker/src/process.cpp#L60-L220)：`runProcess`（参数化 `fork() + setpgid() + execvp()` 零 Shell 注入、子进程恢复 `SIG_DFL` 与空信号掩码、非阻塞管道 `poll()` 限长读取、超时先 `kill(-pid, SIGTERM)` 宽限 2s 再 `SIGKILL + waitpid` 防僵尸与孙进程残留）。
+   - [server/video-worker/src/mp4_privacy.cpp](file:///Users/zy/Personal/引力切片GravitySlice/server/video-worker/src/mp4_privacy.cpp#L45-L215) & [server/video-worker/src/sha256.cpp](file:///Users/zy/Personal/引力切片GravitySlice/server/video-worker/src/sha256.cpp#L57-L135)：`std::span` 零拷贝 ISO-BMFF 盒递归中和与扫描（`boxSize > span.size() - offset` 防 64 位溢出、拦截 `udta/meta/uuid/cmov/XMP_/©xyz/loci/gps`），以及栈上流式 `Sha256Hasher` 零堆分配 `hmacSha256`（AWS SigV4）。
+   - [server/video-worker/src/worker.cpp](file:///Users/zy/Personal/引力切片GravitySlice/server/video-worker/src/worker.cpp#L140-L390) & [server/src/services/video-consumer.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/video-consumer.ts#L1-L145)：Redis Stream 双消费组（`vid-workers` / `api-results`）+ `XAUTOCLAIM` + `XPENDING` 跨重启毒丸隔离（上限 3 次）+ 单并发背压。
+2. **核心原理与设计取舍**：
+   - **Redis Stream（`XREADGROUP` + `XACK` + `XAUTOCLAIM`）vs Redis Pub/Sub（`V1.2-5` 实时推送）**：`V1.2-5` 瘦事件允许「在线即达、离线丢弃由 60s 轮询补齐」，故用轻量 Pub/Sub；而视频转码耗时数秒且涉及 S3 原片清理与 DB 状态流转，绝不能因 Worker 重启丢任务导致帖子永久卡在 `queued`，故采用持久化 Stream 消费组，并用 `XPENDING` 读取持久化 `times_delivered`，即使毒丸码流触发容器 OOM 重启，3 次后仍确定性落 `failed` 并删 `staging_key`。
+   - **为什么 C++20 `std::stop_source::request_stop()` 不能直接写在 `SIGTERM` 信号处理函数里**：`signal-safety(7)` 严禁在信号上下文获取非递归锁；`std::stop_state` 内部通过自旋锁保护 `stop_callback` 链表并同步执行回调（如唤醒 `condition_variable_any` 内部互斥锁），一旦信号打断正在注册/注销回调的主线程就会自死锁。采用 Self-Pipe 把异步信号转化为普通文件描述符可读事件，兼顾 100% 标准合规与 0ms 停机响应。
+   - **双重视频位置剥离（`ffmpeg -map_metadata -1 +bitexact` 重编码 + 自研 ISO-BMFF 盒子原地改 `free` + 二次扫描）**：仅靠前端 `stripVideoLocation` 可被绕过直传 S3，仅靠 `ffmpeg` 不同版本封装器仍可能写出 `udta` 编码器标签；Worker 先重编码抹掉容器/流/章节标签（连带清除原片 GPS 定时轨迹轨道，因为只 `-map 0:v:0 -map 0:a:0?`），再对输出 MP4 原地将残留元数据盒等长抹为全零 `free`（保持 `stco/co64` 样本偏移不变）并通过零拷贝扫描后，才从干净成品抽封面帧，杜绝任何 GPS 经视频或封面泄露。
+   - **单并发硬限流（单循环串行 + `-threads 1` + Docker `cpus: '1.0'` / `mem_limit: 512m`）**：H.264 编码是典型 CPU/内存密集型任务，若放在 Node 主进程或并发拉起多个 `ffmpeg`，在 2C2G 云主机上会瞬间挤占事件循环与 PG/Redis 内存触发 OOM Killer；拆为独立 C++20 Worker 单并发消费天然形成队列削峰。
+3. **动手验证命令（可在当前 Docker 容器直接执行）**：
+   - 观察 Worker Stream 消费组、PEL 挂起数与心跳键：`docker compose exec -T redis redis-cli XINFO GROUPS gs:vid:jobs && docker compose exec -T redis redis-cli GET gs:vid:worker:hb`
+   - 在 Linux 容器内跑 ASan + UBSan + LeakSanitizer（`detect_leaks=1`）单测与 `SIGTERM` 零泄漏验证：`docker build --target asan -t gs-video-worker-asan server/video-worker && docker run --rm -d --name gs-vw-check --network gravityslice_default -e GS_VID_REDIS_URL=redis://redis:6379/1 -e GS_VID_STREAM_PREFIX=gs:vid:check gs-video-worker-asan && sleep 2 && docker kill -s SIGTERM gs-vw-check`
+   - 运行端到端真容器 GPS 剥离、HTTP `Range 206` 与毒丸视频隔离集成测试：`GS_VIDEO_WORKER_IMAGE=gs-video-worker-asan pnpm exec vitest run --config vitest.api.config.ts tests/api/media-video.api.test.ts`
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：在 C++ 服务里调用外部 `ffmpeg` 转码，为什么绝对不能用 `std::system()` 或 `popen()`？自己写 `fork + execvp` 有哪些容易踩的坑？**
+     - 框架：`system()`/`popen()` 会拉起 `/bin/sh -c` 解析命令串，任何可控文件名或参数含 `;`、`$(...)` 即构成远程命令执行（RCE）；`fork + execvp` 直接传 `argv` 指针数组进内核 `execve`，从根源免疫注入。实战四大坑：① 父进程必须关管道写端否则 `read` 永无 EOF；② 子进程须调 `setpgid(0, 0)` 建独立进程组，超时对 `-pid` 发 `SIGTERM -> 2s -> SIGKILL` 才能连孙进程一起清干净，再 `waitpid` 回收防僵尸；③ `execve` 会继承父进程的 `SIG_IGN`（如 `SIGPIPE`）与信号掩码，子进程 `execvp` 前须显式复位 `SIG_DFL`；④ 管道须非阻塞 `poll` + 输出字节封顶（64KB），防子进程狂刷 stderr 塞满管道死锁或撑爆父进程内存。
+   - **Q2：如果用户上传了一个精心构造的畸形 MP4（「毒丸消息」），每次 `ffmpeg` 解析都把 Worker 容器搞 OOM 崩溃重启，Redis Stream 会不会无限死循环重试把整个服务卡死？**
+     - 框架：只靠进程内存 `unordered_map` 记重试次数防不住容器崩溃重启（重启即归零）。在 Redis Stream 消费组中，每次 `XREADGROUP` 或 `XAUTOCLAIM` 投递都会在服务端持久化递增 PEL 的 `times_delivered`；Worker 用 `XAUTOCLAIM` 接管超 180s 未 ACK 的悬挂消息时，立即查 `XPENDING stream group id id 1` 读取持久化投递次数，一旦 `> 3` 次不再拉起 `ffmpeg`，直接向结果流写 `status=failed`、删除 S3 `staging` 原片并 `XACK` 摘除毒丸。
+   - **Q3：在多线程 C++ 程序（主线程 + 心跳线程 + libcurl）里处理 `SIGTERM` 优雅停机有什么讲究？**
+     - 框架：第一，POSIX 规定信号处理函数内只能调 async-signal-safe 函数（不能调 `malloc`、`printf`、`mutex::lock`，甚至 C++20 `std::stop_source::request_stop()` 也因内部自旋锁与同步回调而不安全），标准解法是 **Self-Pipe Trick**（或 Linux `signalfd`）：信号函数只 `write` 1 字节到非阻塞管道，由专门的守护 `jthread` `poll` 管道并在普通线程上下文触发 `stop_source.request_stop()`；第二，`libcurl` 在多线程下必须给每个 `CURL*` 设 `CURLOPT_NOSIGNAL=1L`，防止 DNS/传输超时使用 `SIGALRM` 跨线程打断崩溃。

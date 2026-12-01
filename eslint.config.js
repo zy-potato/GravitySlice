@@ -19,6 +19,9 @@ export default tseslint.config(
       'reviews/tools/**',
       // Claude Code 团队配置（hooks、skills 自带脚本），非产品代码
       '.claude/**',
+      // C++20 独立微服务目录（含 CMake FetchContent 拉取的 _deps 第三方源码）
+      'server/realtime-gateway/**',
+      'server/video-worker/**',
     ],
   },
   js.configs.recommended,

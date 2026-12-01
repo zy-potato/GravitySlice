@@ -24,16 +24,23 @@ import { DataError } from '@/data/errors'
 import type { ServerConfig } from '../config'
 
 export const MEDIA_MAX_BYTES = 5 * 1024 * 1024
+export const VIDEO_MAX_BYTES = 50 * 1024 * 1024
 export const MEDIA_PRESIGN_TTL_SEC = 15 * 60
 export const MEDIA_MAIN_MAX_SIDE = 2048
 export const MEDIA_THUMB_MAX_WIDTH = 480
 
 export type AllowedImageMime = 'image/webp' | 'image/jpeg' | 'image/png'
+export type AllowedVideoMime = 'video/mp4' | 'video/quicktime' | 'video/webm'
 
 const ALLOWED_MIMES: ReadonlySet<string> = new Set(['image/webp', 'image/jpeg', 'image/png'])
+const ALLOWED_VIDEO_MIMES: ReadonlySet<string> = new Set(['video/mp4', 'video/quicktime', 'video/webm'])
 
 export function isAllowedImageMime(value: unknown): value is AllowedImageMime {
   return typeof value === 'string' && ALLOWED_MIMES.has(value)
+}
+
+export function isAllowedVideoMime(value: unknown): value is AllowedVideoMime {
+  return typeof value === 'string' && ALLOWED_VIDEO_MIMES.has(value)
 }
 
 function detectImageSignature(buf: Buffer): AllowedImageMime | null {
@@ -223,7 +230,7 @@ export function createS3Storage(config: ServerConfig) {
   return {
     ensureBucket,
 
-    async presignStagingPut(key: string, contentType: AllowedImageMime): Promise<string> {
+    async presignStagingPut(key: string, contentType: AllowedImageMime | AllowedVideoMime): Promise<string> {
       await ensureBucket()
       const cmd = new PutObjectCommand({
         Bucket: config.s3Bucket,
@@ -231,6 +238,53 @@ export function createS3Storage(config: ServerConfig) {
         ContentType: contentType,
       })
       return getSignedUrl(presignClient, cmd, { expiresIn: MEDIA_PRESIGN_TTL_SEC })
+    },
+
+    async getObjectStreamWithRange(
+      key: string,
+      rangeHeader?: string,
+    ): Promise<{
+      stream: AsyncIterable<Uint8Array>
+      statusCode: 200 | 206
+      contentLength: number | undefined
+      contentRange: string | undefined
+      contentType: string
+    }> {
+      await ensureBucket()
+      const cleanRange =
+        typeof rangeHeader === 'string' && /^bytes=\d*-\d*$/i.test(rangeHeader.trim())
+          ? rangeHeader.trim()
+          : undefined
+      try {
+        const res = await internalClient.send(
+          new GetObjectCommand({
+            Bucket: config.s3Bucket,
+            Key: key,
+            ...(cleanRange ? { Range: cleanRange } : {}),
+          }),
+        )
+        if (!res.Body || typeof res.Body !== 'object') {
+          throw new DataError('视频不存在', 'not_found')
+        }
+        const statusCode: 200 | 206 = cleanRange && res.ContentRange ? 206 : 200
+        return {
+          stream: res.Body as AsyncIterable<Uint8Array>,
+          statusCode,
+          contentLength: typeof res.ContentLength === 'number' ? res.ContentLength : undefined,
+          contentRange: res.ContentRange,
+          contentType: res.ContentType || 'video/mp4',
+        }
+      } catch (err: unknown) {
+        if (err instanceof DataError) throw err
+        const status = (err as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode
+        if (status === 416) {
+          throw new DataError('视频分片范围无效', 'invalid_input')
+        }
+        if (status === 404 || (err as { name?: string })?.name === 'NoSuchKey') {
+          throw new DataError('视频不存在', 'not_found')
+        }
+        throw err
+      }
     },
 
     async getObjectBuffer(key: string, maxBytes = MEDIA_MAX_BYTES): Promise<Buffer> {

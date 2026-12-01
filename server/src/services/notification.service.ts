@@ -43,6 +43,7 @@ import {
   loadCommentLikesMap,
   loadCommentMentionsMap,
   loadPostImagesMap,
+  loadPostVideosMap,
   signCursor,
   verifyCursor,
   visibleCommentWhereSql,
@@ -344,8 +345,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         .filter((r) => r.kind === 'follow')
         .map((r) => actorsByNotif.get(r.id)?.[0]?.id)
         .filter((x): x is string => Boolean(x))
-      const [imagesMap, relationMap] = await Promise.all([
+      const [imagesMap, videosMap, relationMap] = await Promise.all([
         loadPostImagesMap(pool, postIds),
+        loadPostVideosMap(pool, postIds),
         computeSocialRelationsMap(pool, viewerId, followFirstIds),
       ])
 
@@ -367,11 +369,17 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           }
           const imgs: PostImage[] = imagesMap.get(row.post_id) ?? []
           const firstImg = imgs[0] ?? null
+          const postVideo = videosMap.get(row.post_id) ?? null
+          const cover = firstImg
+            ? { ref: firstImg.ref, width: firstImg.width, height: firstImg.height }
+            : postVideo
+              ? { ref: postVideo.posterRef, width: postVideo.width, height: postVideo.height }
+              : null
           post = {
             id: row.post_id,
             excerpt: notificationExcerpt(source),
             slice: row.post_slice,
-            cover: firstImg ? { ref: firstImg.ref, width: firstImg.width, height: firstImg.height } : null,
+            cover,
             isDemo: Boolean(row.post_is_demo),
           }
         }

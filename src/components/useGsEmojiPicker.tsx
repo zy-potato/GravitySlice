@@ -4,6 +4,7 @@ import { clsx as cx } from 'clsx'
 import { GsEmojiPicker, preloadGsEmojiPicker } from '@/components/gsEmojiPickerLazy'
 import { GsEmojiPickerBoundary } from '@/components/GsEmojiPickerBoundary'
 import { gsEmojiShortcode, type GsEmojiCode } from '@/components/gsEmojiText'
+import type { GsStickerId } from '@/lib/gsStickers'
 
 export interface GsEmojiPickerOptions {
   /** 要插入的输入框 */
@@ -16,6 +17,8 @@ export interface GsEmojiPickerOptions {
   limitText: string
   /** 发送 / 保存中：按钮挡住 */
   disabled?: boolean
+  /** V1.2-6：仅 DM/接头房间输入区传入，开启面板内「切片精灵」贴纸标签 */
+  onPickSticker?: (id: GsStickerId) => void
 }
 
 /**
@@ -25,7 +28,7 @@ export interface GsEmojiPickerOptions {
  * - 点按钮、点格子都不抢输入框焦点（手机键盘不收）；键盘打开时焦点进网格第一格，Esc 关并还焦点给按钮。
  * - 存储即原文：插进去的就是 `[gs:code]` 短码，计数、敏感词、搜索都按原文算。
  */
-export function useGsEmojiPicker({ targetRef, value, onChange, fits, limitText, disabled }: GsEmojiPickerOptions) {
+export function useGsEmojiPicker({ targetRef, value, onChange, fits, limitText, disabled, onPickSticker }: GsEmojiPickerOptions) {
   const [open, setOpen] = useState(false)
   const [keyboard, setKeyboard] = useState(false)
   const [note, setNote] = useState<string | null>(null)
@@ -68,7 +71,7 @@ export function useGsEmojiPicker({ targetRef, value, onChange, fits, limitText, 
     }
     const next = value.slice(0, start) + token + value.slice(end)
     if (!fits(next)) {
-      setNote(`${limitText}，放不下这个表情了`)
+      setNote(`放不下了，${limitText}`)
       return
     }
     setNote(null)
@@ -87,7 +90,7 @@ export function useGsEmojiPicker({ targetRef, value, onChange, fits, limitText, 
     <button
       ref={buttonRef}
       type="button"
-      aria-label="表情"
+      aria-label="插入表情"
       aria-expanded={open}
       aria-controls={open ? panelId : undefined}
       aria-disabled={disabled || undefined}
@@ -116,7 +119,14 @@ export function useGsEmojiPicker({ targetRef, value, onChange, fits, limitText, 
   const panel = open ? (
     <GsEmojiPickerBoundary>
       <Suspense fallback={null}>
-        <GsEmojiPicker id={panelId} autoFocus={keyboard} note={note} onPick={insert} onClose={() => close(true)} />
+        <GsEmojiPicker
+          id={panelId}
+          autoFocus={keyboard}
+          note={note}
+          onPick={insert}
+          onPickSticker={onPickSticker}
+          onClose={() => close(true)}
+        />
       </Suspense>
     </GsEmojiPickerBoundary>
   ) : null

@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import type { MeetRoomView } from '@/data'
 import { gsEmojiToPlain } from '@/components/gsEmojiText'
+import { chatMessagePreviewText } from '@/lib/gsStickers'
 import { DemoBadge } from '@/components/DemoBadge'
 import { formatActivityAgo } from '@/components/format'
 import { SliceIcon } from '@/components/SliceIcon'
@@ -122,7 +123,7 @@ export function MeetRoomRow({ room, myId, href, readOnly, now }: MeetRoomRowProp
           className={cx('mt-1 block truncate text-sm', last && !readOnly ? 'text-text' : 'text-text-secondary')}
           data-testid="meet-room-last"
         >
-          {last ? `${lastSenderPrefix}${gsEmojiToPlain(last.text)}` : '还没人说话'}
+          {last ? `${lastSenderPrefix}${gsEmojiToPlain(chatMessagePreviewText(last))}` : '还没人说话'}
         </span>
       </span>
       <ChevronRight size={18} strokeWidth={1.5} className="mt-1.5 shrink-0 text-text-secondary" aria-hidden />

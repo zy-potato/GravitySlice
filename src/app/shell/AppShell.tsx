@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { Link, Outlet, useLocation, useMatch } from 'react-router-dom'
 import { Images, MessageCircle, Plus, Radar, type LucideIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
@@ -6,7 +6,8 @@ import { useDataMode } from '@/app/dataMode'
 import { NAV_PRELOAD } from '@/app/lazyPages'
 import { ComposeDrawer } from '@/app/lazySheets'
 import { useShell } from '@/app/shell/ShellContext'
-import { RightRail } from '@/app/shell/RightRail'
+
+const RightRail = lazy(() => import('@/app/shell/RightRail').then((m) => ({ default: m.RightRail })))
 import { BrandLockup, BrandMark } from '@/components/BrandMark'
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary'
 import { LocalOnlyNote } from '@/components/LocalOnlyNote'
@@ -192,7 +193,9 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
           </ChunkErrorBoundary>
         </div>
       </main>
-      <RightRail />
+      <Suspense fallback={null}>
+        <RightRail />
+      </Suspense>
       {bare ? null : <MobileTabBar inRoom={inConversation} showCompose={!inSettings} />}
     </div>
   )

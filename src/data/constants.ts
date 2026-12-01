@@ -5,6 +5,7 @@
  */
 import type { AuthProvider } from '@/lib/auth'
 import { bandOrder, type DistanceBand } from '@/lib/distance'
+import type { GsStickerId } from '@/lib/gsStickers'
 import { POST_SEARCH_TERMS_MAX, STRIPPED_CHARS } from '@/lib/searchText'
 import type { SliceIdInspection } from '@/lib/sliceId'
 
@@ -46,7 +47,42 @@ export const SIGNAL_MAX_EXTENDS = 1
 
 export type SignalStatus = 'active' | 'collapsed' | 'expired' | 'removed'
 export type ResponseStatus = 'pending' | 'accepted' | 'declined'
-export type ReportTargetType = 'signal' | 'visitor' | 'post' | 'comment' | 'dm_message'
+export type ReportTargetType = 'signal' | 'visitor' | 'post' | 'comment' | 'dm_message' | 'meet_message'
+
+export type ChatMessageType = 'text' | 'image' | 'video' | 'sticker'
+export type MediaPurpose = 'post' | 'chat'
+export type VideoUploadStatus = 'presigned' | 'queued' | 'processing' | 'ready' | 'failed' | 'attached'
+
+export interface ChatImageAttachment {
+  ref: string
+  width: number
+  height: number
+}
+
+export interface ChatVideoAttachment {
+  ref: string
+  posterRef: string
+  width: number
+  height: number
+  durationMs: number
+}
+
+export type ChatMessageAttachmentInput =
+  | { type: 'image'; image: ChatImageAttachment }
+  | { type: 'video'; video: ChatVideoAttachment }
+  | { type: 'sticker'; stickerId: GsStickerId }
+
+export interface VideoStatusView {
+  id: string
+  purpose: MediaPurpose
+  status: VideoUploadStatus
+  ref: string | null
+  posterRef: string | null
+  width: number
+  height: number
+  durationMs: number
+  errorReason: string | null
+}
 
 export interface Visitor {
   id: string
@@ -100,6 +136,11 @@ export interface MeetMessage {
   senderId: string
   text: string
   createdAt: string
+  /** V1.2-6 富媒体消息类型（缺省视作 'text'） */
+  type?: ChatMessageType
+  image?: ChatImageAttachment | null
+  video?: ChatVideoAttachment | null
+  stickerId?: GsStickerId | null
   /** S1 多人共享房：发送者公开资料（含已离开成员历史消息，V1.2-3 群聊补全） */
   sender?: VisitorPublic
 }
@@ -171,6 +212,8 @@ export interface MeetRoomLastMessage {
   /** S1 多人共享房：发送者昵称 */
   senderName?: string
   text: string
+  type?: ChatMessageType
+  stickerId?: GsStickerId | null
   createdAt: string
 }
 
@@ -1075,6 +1118,10 @@ export interface DirectMessageView {
   conversationId: string
   senderId: string
   text: string
+  type?: ChatMessageType
+  image?: ChatImageAttachment | null
+  video?: ChatVideoAttachment | null
+  stickerId?: GsStickerId | null
   createdAt: string
   isRequest: boolean
 }
@@ -1083,6 +1130,8 @@ export interface DirectConversationLastMessage {
   id: string
   senderId: string
   text: string
+  type?: ChatMessageType
+  stickerId?: GsStickerId | null
   createdAt: string
 }
 
@@ -1133,6 +1182,10 @@ export interface StoredDirectMessage {
   id: string
   senderId: string
   text: string
+  type?: ChatMessageType
+  image?: ChatImageAttachment | null
+  video?: ChatVideoAttachment | null
+  stickerId?: GsStickerId | null
   createdAt: string
   isRequest: boolean
 }
@@ -1297,6 +1350,9 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof DirectConversationView
     | keyof DirectConversationPage
     | keyof DirectMessagePage
+    | keyof ChatImageAttachment
+    | keyof ChatVideoAttachment
+    | keyof VideoStatusView
     | keyof DmUnread
     | keyof DirectPeerState
     | keyof SendDirectMessageResult
@@ -1366,6 +1422,9 @@ export type ViewsContainNoRawCredentials = AssertTrue<
     | keyof DirectConversationView
     | keyof DirectConversationPage
     | keyof DirectMessagePage
+    | keyof ChatImageAttachment
+    | keyof ChatVideoAttachment
+    | keyof VideoStatusView
     | keyof DmUnread
     | keyof DirectPeerState
     | keyof SendDirectMessageResult
@@ -1397,7 +1456,7 @@ export type ViewsContainNoRawCredentials = AssertTrue<
 export type EmitField = 'slice' | 'note' | 'placeLabel' | 'need' | 'ttl' | 'place'
 
 /** createPost 拒绝时出错的字段（DATA §25.1）：标题、正文、搜到的地点（§29.1）；'images' 是站点图片已过期或不可用（code C-2） */
-export type PostField = 'title' | 'text' | 'place' | 'images'
+export type PostField = 'title' | 'text' | 'place' | 'images' | 'video'
 
 /** createComment 的输入拒绝（空、超长、敏感词）与频控带的字段（DATA §26.1） */
 export type CommentField = 'comment'
@@ -1614,7 +1673,12 @@ export interface DataStore {
   listMyMeetRooms(visitorId: string): MeetRoomView[]
   getMeetRoomSnapshot(visitorId: string, roomId: string): MeetRoomSnapshot | null
   listMeetMessages(visitorId: string, roomId: string): MeetMessage[]
-  sendMeetMessage(visitorId: string, roomId: string, text: string): MeetMessage
+  sendMeetMessage(
+    visitorId: string,
+    roomId: string,
+    text: string,
+    attachment?: ChatMessageAttachmentInput,
+  ): MeetMessage
   leaveMeetRoom(visitorId: string, roomId: string): void
 
   report(visitorId: string, input: ReportInput): Report
@@ -1688,7 +1752,12 @@ export interface DataStore {
   listDirectConversations(viewerId: string, box: DmBox, options?: PageOptions): DirectConversationPage
   getDirectConversation(viewerId: string, conversationId: string): DirectConversationView | null
   listDirectMessages(viewerId: string, conversationId: string, options?: PageOptions): DirectMessagePage
-  sendDirectMessage(viewerId: string, targetVisitorId: string, text: string): SendDirectMessageResult
+  sendDirectMessage(
+    viewerId: string,
+    targetVisitorId: string,
+    text: string,
+    attachment?: ChatMessageAttachmentInput,
+  ): SendDirectMessageResult
   markDirectConversationRead(viewerId: string, conversationId: string): DmUnread
   ignoreDirectRequest(viewerId: string, conversationId: string): void
   deleteDirectConversation(visitorId: string, conversationId: string): void

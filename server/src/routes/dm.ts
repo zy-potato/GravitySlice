@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import type { DmBox, DmRequestPolicy } from '@/data/constants'
+import type { ChatMessageAttachmentInput, DmBox, DmRequestPolicy } from '@/data/constants'
 import { DataError } from '@/data/errors'
 
 import type { ServerConfig } from '../config'
@@ -12,6 +12,7 @@ const sendDmSchema = z.object({
   visitorId: z.string().optional(),
   targetVisitorId: z.unknown(),
   text: z.unknown(),
+  attachment: z.unknown().optional(),
 })
 
 const actorOnlySchema = z.object({
@@ -81,6 +82,7 @@ export function registerDmRoutes(
       session.userId,
       body.targetVisitorId as string,
       body.text as string,
+      body.attachment as ChatMessageAttachmentInput | undefined,
     )
     return reply.status(201).send(result)
   })

@@ -29,6 +29,7 @@ import { UnreadBadge } from '@/components/UnreadBadge'
 import { useMinuteNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { gsEmojiToPlain } from '@/components/gsEmojiText'
+import { chatMessagePreviewText } from '@/lib/gsStickers'
 import { AuthDrawer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
 
@@ -536,7 +537,7 @@ function DmConversationRow({
 
   const isPendingSent = conv.status === 'request' && conv.requestInitiatorId === myId
   const lastText = conv.lastMessage
-    ? `${conv.lastMessage.senderId === myId ? '我：' : ''}${formatSnippet(gsEmojiToPlain(conv.lastMessage.text))}`
+    ? `${conv.lastMessage.senderId === myId ? '我：' : ''}${formatSnippet(gsEmojiToPlain(chatMessagePreviewText(conv.lastMessage)))}`
     : ''
 
   async function doIgnore() {

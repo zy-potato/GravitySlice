@@ -12,6 +12,7 @@ import {
   POST_TITLE_MAX,
   POSTS_PAGE_SIZE,
   SLICES,
+  closestPostAspect,
   normalizePostText,
   sensitiveText,
   type CreatePostInput,
@@ -46,6 +47,7 @@ import {
   countVisibleCommentsForPost,
   loadPostImagesMap,
   loadPostTagsMap,
+  loadPostVideosMap,
   POST_HOURLY_LIMIT,
   POST_HOURLY_WINDOW_MS,
   POST_INVALID,
@@ -154,15 +156,24 @@ export function createPlazaService(deps: PlazaServiceDeps) {
     const nowMs = now()
     const nowIso = new Date(nowMs).toISOString()
     const postIds = rows.map((r) => r.id)
-    const [imagesMap, tagsMap, nearbyActiveSet] = await Promise.all([
+    const [imagesMap, videosMap, tagsMap, nearbyActiveSet] = await Promise.all([
       loadPostImagesMap(pool, postIds),
+      loadPostVideosMap(pool, postIds),
       loadPostTagsMap(pool, postIds),
       loadNearbyActiveMap(viewerId, rows, fallbackCityId, nowIso),
     ])
     return rows.map((row) => {
       const cid = row.city_id ?? fallbackCityId
       const isNearbyActive = Boolean(row.slice && cid && nearbyActiveSet.has(`${cid}:${row.slice}`))
-      return buildPostView(row, imagesMap.get(row.id) ?? [], viewerId, nowMs, isNearbyActive, tagsMap.get(row.id))
+      return buildPostView(
+        row,
+        imagesMap.get(row.id) ?? [],
+        viewerId,
+        nowMs,
+        isNearbyActive,
+        tagsMap.get(row.id),
+        videosMap.get(row.id) ?? null,
+      )
     })
   }
 
@@ -252,6 +263,30 @@ export function createPlazaService(deps: PlazaServiceDeps) {
           }
         }
 
+        let resolvedAspect = payload.aspect
+        if (payload.video) {
+          const vidRes = await client.query<{
+            id: string
+            uploader_id: string
+            purpose: string
+            post_id: string | null
+            status: string
+            width: number
+            height: number
+          }>(
+            `SELECT id, uploader_id, purpose, post_id, status, width, height
+             FROM media_videos WHERE id = $1 FOR UPDATE`,
+            [payload.video.apiVideoId],
+          )
+          const vRow = vidRes.rows[0]
+          if (!vRow || vRow.uploader_id !== visitorId || vRow.purpose !== 'post' || vRow.status !== 'ready' || vRow.post_id) {
+            throw new DataError('视频还没准备好或已过期，请重选', 'invalid_input', 'video')
+          }
+          if (input.aspect === undefined) {
+            resolvedAspect = closestPostAspect(vRow.width, vRow.height)
+          }
+        }
+
         await client.query(
           `INSERT INTO posts (
              id, author_id, title, text, aspect, slice,
@@ -264,7 +299,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
             visitorId,
             payload.title,
             payload.text,
-            payload.aspect,
+            resolvedAspect,
             payload.slice,
             payload.cityId,
             payload.placeId,
@@ -274,6 +309,15 @@ export function createPlazaService(deps: PlazaServiceDeps) {
             nowIso,
           ],
         )
+
+        if (payload.video) {
+          await client.query(
+            `UPDATE media_videos
+             SET status = 'attached', post_id = $2, focal_x = $3, focal_y = $4
+             WHERE id = $1`,
+            [payload.video.apiVideoId, postId, payload.video.focalX, payload.video.focalY],
+          )
+        }
 
         for (let idx = 0; idx < payload.images.length; idx += 1) {
           const img = payload.images[idx]!
@@ -575,6 +619,10 @@ export function createPlazaService(deps: PlazaServiceDeps) {
           `SELECT staging_key, object_key, thumb_key FROM post_images WHERE post_id = $1`,
           [postId],
         )
+        const vids = await client.query<{ staging_key: string; object_key: string | null; poster_key: string | null }>(
+          `SELECT staging_key, object_key, poster_key FROM media_videos WHERE post_id = $1`,
+          [postId],
+        )
         // 清理相关举报记录（reports 为多态 target_type+target_id 无外键，需手动清理）
         await client.query(`DELETE FROM reports WHERE target_type = 'post' AND target_id = $1`, [postId])
         await client.query(
@@ -592,6 +640,11 @@ export function createPlazaService(deps: PlazaServiceDeps) {
           if (img.staging_key && !img.staging_key.startsWith('/demo/')) keys.push(img.staging_key)
           if (img.object_key && !img.object_key.startsWith('/demo/')) keys.push(img.object_key)
           if (img.thumb_key && !img.thumb_key.startsWith('/demo/')) keys.push(img.thumb_key)
+        }
+        for (const vid of vids.rows) {
+          if (vid.staging_key) keys.push(vid.staging_key)
+          if (vid.object_key) keys.push(vid.object_key)
+          if (vid.poster_key) keys.push(vid.poster_key)
         }
         return keys
       })
@@ -661,7 +714,10 @@ export function createPlazaService(deps: PlazaServiceDeps) {
           throw new DataError(`最多 ${POST_TEXT_MAX} 字`, 'invalid_input', 'text')
         }
         const hasMediaRes = await client.query<{ ok: number }>(
-          `SELECT 1 AS ok FROM post_images WHERE post_id = $1 AND status = 'attached' LIMIT 1`,
+          `SELECT 1 AS ok FROM post_images WHERE post_id = $1 AND status = 'attached'
+           UNION ALL
+           SELECT 1 AS ok FROM media_videos WHERE post_id = $1 AND status = 'attached'
+           LIMIT 1`,
           [postId],
         )
         if (!nextTitle && !normalized.text && hasMediaRes.rows.length === 0) {

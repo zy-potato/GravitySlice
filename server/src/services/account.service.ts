@@ -307,15 +307,34 @@ export function createAccountService(deps: AccountServiceDeps) {
   const iso = (): string => new Date(now()).toISOString()
 
   async function collectUserMediaKeys(queryable: Pool | PoolClient, userId: string): Promise<string[]> {
-    const res = await queryable.query<{ staging_key: string; object_key: string | null; thumb_key: string | null }>(
+    // 同一事务连接 PoolClient 上不可并发调用 query()（pg@9 弃用并抛错），顺序执行三次轻索引扫描
+    const postImgs = await queryable.query<{ staging_key: string; object_key: string | null; thumb_key: string | null }>(
       `SELECT staging_key, object_key, thumb_key FROM post_images WHERE uploader_id = $1`,
       [userId],
     )
+    const chatImgs = await queryable.query<{ staging_key: string; object_key: string | null; thumb_key: string | null }>(
+      `SELECT staging_key, object_key, thumb_key FROM chat_images WHERE uploader_id = $1`,
+      [userId],
+    )
+    const vids = await queryable.query<{ staging_key: string; object_key: string | null; poster_key: string | null }>(
+      `SELECT staging_key, object_key, poster_key FROM media_videos WHERE uploader_id = $1`,
+      [userId],
+    )
     const keys: string[] = []
-    for (const row of res.rows) {
+    for (const row of postImgs.rows) {
       if (row.staging_key && !row.staging_key.startsWith('/demo/')) keys.push(row.staging_key)
       if (row.object_key && !row.object_key.startsWith('/demo/')) keys.push(row.object_key)
       if (row.thumb_key && !row.thumb_key.startsWith('/demo/')) keys.push(row.thumb_key)
+    }
+    for (const row of chatImgs.rows) {
+      if (row.staging_key) keys.push(row.staging_key)
+      if (row.object_key) keys.push(row.object_key)
+      if (row.thumb_key) keys.push(row.thumb_key)
+    }
+    for (const row of vids.rows) {
+      if (row.staging_key) keys.push(row.staging_key)
+      if (row.object_key) keys.push(row.object_key)
+      if (row.poster_key) keys.push(row.poster_key)
     }
     return keys
   }

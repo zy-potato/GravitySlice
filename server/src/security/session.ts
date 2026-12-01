@@ -84,12 +84,23 @@ export async function getSessionByToken(redis: RedisClient, token: string): Prom
   }
 }
 
-export async function revokeSession(redis: RedisClient, tokenHash: string, userId?: string): Promise<void> {
+export async function revokeSession(
+  redis: RedisClient,
+  tokenHash: string,
+  userId?: string,
+  options?: { deferKickMs?: number },
+): Promise<void> {
   const tx = redis.multi().del(sessionKey(tokenHash))
   if (userId) tx.srem(userSessionsKey(userId), tokenHash)
   await tx.exec()
-  // V1.2-5：会话已删除后通知实时网关以 4001 关闭该会话的长连接（只发 sha256 摘要，不发明文令牌）
-  publishRealtimeKick(redis, { sessionHash: tokenHash })
+  // V1.2-5：会话已删除后通知实时网关以 4001 关闭该会话的长连接（只发 sha256 摘要，不发明文令牌）；
+  // 会话轮换（游客转正/登录）时，Redis 会话立即删除，但踢线延迟数百毫秒待 Set-Cookie 响应先抵达浏览器，避免 WS 4001 抢跑触发旧 Cookie 401 轮询
+  const deferMs = options?.deferKickMs ?? 0
+  if (deferMs > 0) {
+    setTimeout(() => publishRealtimeKick(redis, { sessionHash: tokenHash }), deferMs).unref()
+  } else {
+    publishRealtimeKick(redis, { sessionHash: tokenHash })
+  }
 }
 
 export async function revokeUserSessions(

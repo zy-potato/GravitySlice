@@ -666,7 +666,10 @@ export function createSiteApi(options: SiteApiOptions): DataApi {
       return (await call<{ items: MeetMessage[] }>('GET', `/rooms/${seg(roomId)}/messages`, { as: visitorId })).items
     },
 
-    async sendMeetMessage(visitorId, roomId, text) {
+    async sendMeetMessage(visitorId, roomId, text, attachment) {
+      if (attachment) {
+        throw new DataError('比赛站点基线暂不支持媒体/贴纸消息', 'not_implemented')
+      }
       if (await isDemoRoom(visitorId, roomId)) return demo.sendMeetMessage(visitorId, roomId, text)
       // 未确认的房间先 GET 确认，404 就不发 POST：刷新后丢了本机演示库时，演示房间的消息正文也不会出本机
       if (!siteRoomIds.has(siteRoomKey(visitorId, roomId)) && !(await siteSnapshot(visitorId, roomId))) {

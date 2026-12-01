@@ -29,6 +29,10 @@ export interface ServerConfig {
   realtimePublicUrl: string
   /** V1.2-5：Pub/Sub 频道前缀，须与网关 GS_RT_CHANNEL_PREFIX 一致；test:api 默认 gs:rt:test（Pub/Sub 不分 DB） */
   rtChannelPrefix: string
+  /** V1.2-6：C++20 异步视频 Worker Redis Stream 前缀（test:api 默认 gs:vid:test） */
+  vidStreamPrefix: string
+  /** V1.2-6：二期贴纸基础路径（默认 /stickers，可切 CDN） */
+  stickerBaseUrl: string
 }
 
 const DEV_AUTH_PEPPER = 'dev-local-auth-pepper-change-in-production-32bytes'
@@ -118,5 +122,8 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
       overrides.realtimePublicUrl ?? (process.env.GS_REALTIME_PUBLIC_URL?.trim() || 'ws://127.0.0.1:8788/rt'),
     rtChannelPrefix:
       overrides.rtChannelPrefix ?? (process.env.GS_RT_CHANNEL_PREFIX?.trim() || (nodeEnv === 'test' ? 'gs:rt:test' : 'gs:rt')),
+    vidStreamPrefix:
+      overrides.vidStreamPrefix ?? (process.env.GS_VID_STREAM_PREFIX?.trim() || (nodeEnv === 'test' ? 'gs:vid:test' : 'gs:vid')),
+    stickerBaseUrl: overrides.stickerBaseUrl ?? (process.env.GS_STICKER_BASE_URL?.trim() || '/stickers'),
   }
 }

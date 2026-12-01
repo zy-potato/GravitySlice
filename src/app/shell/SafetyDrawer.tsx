@@ -19,6 +19,8 @@ export interface SafetyTarget extends SafetySubject {
   commentId?: string
   /** kind = dm_message 时举报的私信消息 id（DATA §35.3） */
   dmMessageId?: string
+  /** kind = meet_message 时举报的接头消息 id（V1.2-6） */
+  meetMessageId?: string
 }
 
 export interface SafetyDrawerProps {
@@ -77,10 +79,21 @@ export function SafetyDrawer({
     const postId = target.kind === 'post' ? target.postId : undefined
     const commentId = target.kind === 'comment' ? target.commentId : undefined
     const dmMessageId = target.kind === 'dm_message' ? target.dmMessageId : undefined
+    const meetMessageId = target.kind === 'meet_message' ? target.meetMessageId : undefined
     try {
       await data.report(visitorId, {
-        targetType: dmMessageId ? 'dm_message' : commentId ? 'comment' : postId ? 'post' : signalId ? 'signal' : 'visitor',
-        targetId: dmMessageId ?? commentId ?? postId ?? signalId ?? target.visitorId,
+        targetType: meetMessageId
+          ? 'meet_message'
+          : dmMessageId
+            ? 'dm_message'
+            : commentId
+              ? 'comment'
+              : postId
+                ? 'post'
+                : signalId
+                  ? 'signal'
+                  : 'visitor',
+        targetId: meetMessageId ?? dmMessageId ?? commentId ?? postId ?? signalId ?? target.visitorId,
         reason: reason.slice(0, REPORT_REASON_MAX),
       })
       // 举报帖子 / 评论：本人的举报隐藏存进本机，刷新后仍然看不到（DATA §25.2、§26.2）

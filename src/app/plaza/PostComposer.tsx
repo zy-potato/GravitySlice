@@ -34,6 +34,7 @@ import {
 } from '@/data'
 import { newId } from '@/lib/id'
 import { CITIES, findCity, placesInCity, type PlaceKind } from '@/lib/places'
+import { uploadApiVideo } from '@/app/apiMediaUpload'
 import { useDataMode } from '@/app/dataMode'
 import { IMAGE_ACCEPT, ImagePickError, SITE_IMAGE_BUDGET, prepareImage, renderCrop, type RenderedImage } from '@/app/plaza/compress'
 import { CROP_DEFAULT, isDefaultCrop, sameCrop, type Crop } from '@/app/plaza/crop'
@@ -220,6 +221,7 @@ export function PostComposer({
   /** site 模式（DATA §29.5）：没有视频入口、图片压小并逐张上传、地点可以搜索；api 为独立后端远端模式（V1.2-3 开放 RustFS 图片直传与高德地点搜索）；fallback 按本机走 */
   const mode = useDataMode()
   const remoteMode = mode === 'site' || mode === 'api'
+  const videoDisabled = mode === 'site'
   const ids = { images: useId(), imageFile: useId(), videoFile: useId(), mediaNote: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId(), placeNote: useId() }
   const titleRef = useRef<HTMLHeadingElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
@@ -256,6 +258,8 @@ export function PostComposer({
   const titleInputRef = useRef<HTMLInputElement>(null)
   const [submitting, setSubmitting] = useState(false)
   const [renderProgress, setRenderProgress] = useState<string | null>(null)
+  const [videoUploadLabel, setVideoUploadLabel] = useState<string | null>(null)
+  const apiVideoAbortRef = useRef<AbortController | null>(null)
   const [persist, setPersist] = useState<boolean | null>(null)
   const [moveNote, setMoveNote] = useState('')
   /**
@@ -937,6 +941,72 @@ export function PostComposer({
     const ready = list as ReadyImage[]
     try {
       if (remoteMode) {
+        if (readyVideo) {
+          if (!uploadApiVideo) {
+            setError('当前模式暂不支持上传视频')
+            return
+          }
+          const controller = new AbortController()
+          apiVideoAbortRef.current = controller
+          setVideoUploadLabel('正在上传视频…')
+          const rawType =
+            readyVideo.blob.type === 'video/quicktime'
+              ? 'video/quicktime'
+              : readyVideo.blob.type === 'video/webm'
+                ? 'video/webm'
+                : 'video/mp4'
+          let uploadedVideo
+          try {
+            uploadedVideo = await uploadApiVideo(visitorId, readyVideo.blob, rawType, {
+              purpose: 'post',
+              posterMs: readyVideo.posterMs,
+              focalX: readyVideo.focal.x,
+              focalY: readyVideo.focal.y,
+              signal: controller.signal,
+              onPhase: (phase) => {
+                if (mounted.current) {
+                  setVideoUploadLabel(phase === 'uploading' ? '正在上传视频…' : '视频安全转码中…')
+                }
+              },
+            })
+          } catch (failure) {
+            if (!mounted.current) return
+            if (controller.signal.aborted) {
+              setError('已取消上传视频')
+              return
+            }
+            setError(reasonOf(failure, '视频上传失败，请稍后重试'))
+            return
+          } finally {
+            if (apiVideoAbortRef.current === controller) apiVideoAbortRef.current = null
+            if (mounted.current) setVideoUploadLabel(null)
+          }
+          if (!mounted.current) return
+          if (!uploadedVideo.ref || !uploadedVideo.posterRef) {
+            setError('视频处理未完成，请稍后重试')
+            return
+          }
+          const post = await data.createPost(visitorId, {
+            title: heading || null,
+            text: body,
+            video: {
+              ref: uploadedVideo.ref,
+              posterRef: uploadedVideo.posterRef,
+              width: uploadedVideo.width || readyVideo.width,
+              height: uploadedVideo.height || readyVideo.height,
+              durationMs: uploadedVideo.durationMs || readyVideo.durationMs,
+              focalX: readyVideo.focal.x,
+              focalY: readyVideo.focal.y,
+            },
+            aspect,
+            slice,
+            ...placeInput,
+          })
+          resetDraft()
+          dropPublishedDraft()
+          onPublished(post, { savedLocally: true, withSignal: alsoSignal })
+          return
+        }
         // 远端模式（DATA §29.5）：逐张压小并上传，已传成功的不重传；全部成功后再建帖。一张失败就停在那张
         const uploaded: PostImage[] = []
         for (const [index, image] of ready.entries()) {
@@ -1107,11 +1177,13 @@ export function PostComposer({
   })()
 
   const note =
-    (remoteMode
+    (mode === 'site'
       ? '发出后，广场上的人都能看到。图片会压缩后上传。'
-      : persist === false
-      ? '图片、视频和文字只存在这台设备上，只有你自己看得到。这个浏览器存不下来，刷新后这篇帖子就没了。'
-      : '图片、视频和文字只存在这台设备上，只有你自己看得到。') +
+      : mode === 'api'
+        ? '发出后，广场上的人都能看到。图片会压缩、视频会安全转码后上传。'
+        : persist === false
+          ? '图片、视频和文字只存在这台设备上，只有你自己看得到。这个浏览器存不下来，刷新后这篇帖子就没了。'
+          : '图片、视频和文字只存在这台设备上，只有你自己看得到。') +
     // IndexedDB 用不了（无痕窗口）：没有草稿箱，说一句（DATA §38.4）
     (drafts.available === false ? '这个浏览器也存不了草稿，关掉抽屉写的内容不会留到下次。' : '')
   const composerHasContent = draftHasContent({ title: postTitle, text, imageCount: images.length, hasVideo: video !== null })
@@ -1486,7 +1558,7 @@ export function PostComposer({
                 )}
               >
                 <FieldLabel id={ids.images} aside={images.length > 0 ? `${images.length} / ${POST_IMAGES_MAX}` : null}>
-                  {remoteMode ? '图片' : '图片或视频'}
+                  {videoDisabled ? '图片' : '图片或视频'}
                 </FieldLabel>
                 <ul aria-labelledby={ids.images} data-testid="composer-images" className="grid grid-cols-4 gap-2 md:grid-cols-6">
                   {images.map((image, index) => (
@@ -1628,8 +1700,8 @@ export function PostComposer({
                       />
                     </li>
                   ) : null}
-                  {/* 远端模式（site 与现阶段 api）没有视频入口：本地视频只存本机，不上远端（用户 2026-11-21 定） */}
-                  {video || remoteMode ? null : (
+                  {/* site 模式不开放视频入口；local 与 api 模式开放（DATA §29.5 / V1.2-6） */}
+                  {video || videoDisabled ? null : (
                     <li style={{ aspectRatio: ASPECT_CSS[aspect] }}>
                       <EntryTile
                         testId="composer-add-video"
@@ -1644,7 +1716,7 @@ export function PostComposer({
                     </li>
                   )}
                 </ul>
-                {remoteMode ? null : (
+                {videoDisabled ? null : (
                   <input
                     ref={videoInputRef}
                     id={ids.videoFile}
@@ -1671,7 +1743,7 @@ export function PostComposer({
                   onChange={onPick}
                   className="sr-only"
                 />
-                {mediaLocked && !remoteMode ? (
+                {mediaLocked && !videoDisabled ? (
                   <p id={ids.mediaNote} data-testid="composer-media-note" className="mt-2 px-1 text-xs text-text-secondary text-pretty">
                     图片和视频只能选一种
                   </p>
@@ -2003,7 +2075,26 @@ export function PostComposer({
                   </p>
                 ) : null}
 
-                {/* site 模式逐张上传的进度（DATA §29.5）；数字等宽，n 变化时不跳 */}
+                {/* site / api 上传的进度（DATA §29.5 / V1.2-6） */}
+                {videoUploadLabel ? (
+                  <div
+                    role="status"
+                    data-testid="composer-video-upload-progress"
+                    className="flex items-center justify-between gap-2 px-5 pt-2 text-xs text-text-secondary"
+                  >
+                    <span className="flex items-center gap-2">
+                      <LoaderCircle size={14} strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" aria-hidden />
+                      {videoUploadLabel}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => apiVideoAbortRef.current?.abort()}
+                      className="focus-ring cursor-pointer rounded-card px-2 py-1 text-xs text-text-secondary hover:text-text"
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : null}
                 {upload.phase === 'uploading' ? (
                   <p
                     role="status"

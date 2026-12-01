@@ -14,6 +14,7 @@ import { DataError } from '@/data/errors'
 import { withTransaction } from '../db/pool'
 import { publishRealtime } from '../realtime/publisher'
 import type { RedisClient } from '../redis/client'
+import type { S3Storage } from '../storage/s3'
 import { cleanupNotificationsOnBlock, evaluateBuddyAchievement } from './notification.shared'
 import { markRecommendProfileDirty } from './recommend.shared'
 import {
@@ -63,11 +64,12 @@ interface BlockRow {
 export interface SafetyServiceDeps {
   pool: Pool
   redis: RedisClient
+  s3?: Pick<S3Storage, 'deleteObjects'>
   now: () => number
 }
 
 export function createSafetyService(deps: SafetyServiceDeps) {
-  const { pool, redis, now } = deps
+  const { pool, redis, s3, now } = deps
 
   return {
     async report(visitorId: string, input: ReportInput): Promise<{ report: Report; created: boolean }> {
@@ -81,7 +83,8 @@ export function createSafetyService(deps: SafetyServiceDeps) {
         input?.targetType !== 'visitor' &&
         input?.targetType !== 'post' &&
         input?.targetType !== 'comment' &&
-        input?.targetType !== 'dm_message'
+        input?.targetType !== 'dm_message' &&
+        input?.targetType !== 'meet_message'
       ) {
         throw new DataError('未知的举报目标类型', 'invalid_input')
       }
@@ -205,6 +208,23 @@ export function createSafetyService(deps: SafetyServiceDeps) {
             if (dmIso < delIso || (dmIso === delIso && dmSeq <= delSeq)) {
               throw new DataError('举报目标不存在', 'not_found')
             }
+          }
+        } else if (input.targetType === 'meet_message') {
+          const mmRes = await client.query<{ room_id: string; sender_id: string }>(
+            `SELECT room_id, sender_id FROM meet_messages WHERE id = $1`,
+            [input.targetId],
+          )
+          const mm = mmRes.rows[0]
+          if (!mm) throw new DataError('举报目标不存在', 'not_found')
+          if (mm.sender_id === visitorId) {
+            throw new DataError('不能举报自己', 'forbidden')
+          }
+          const memRes = await client.query<{ ok: number }>(
+            `SELECT 1 AS ok FROM meet_room_members WHERE room_id = $1 AND user_id = $2 AND status = 'active' LIMIT 1`,
+            [mm.room_id, visitorId],
+          )
+          if (memRes.rows.length === 0 || (await areUsersBlocked(client, visitorId, mm.sender_id))) {
+            throw new DataError('举报目标不存在', 'not_found')
           }
         } else {
           const uRes = await client.query<{ id: string }>(`SELECT id FROM users WHERE id = $1`, [input.targetId])
@@ -447,24 +467,57 @@ export function createSafetyService(deps: SafetyServiceDeps) {
              )`,
           [aId, bId],
         )
+        // 级联删除私信会话前，收集挂载在该会话上的私域聊天图片与视频对象键，事务提交后同步清理 S3/RustFS
+        const convImgs = await client.query<{ staging_key: string; object_key: string | null; thumb_key: string | null }>(
+          `SELECT ci.staging_key, ci.object_key, ci.thumb_key
+           FROM chat_images ci
+           JOIN direct_conversations dc ON dc.id = ci.conversation_id
+           WHERE dc.a_id = $1 AND dc.b_id = $2`,
+          [aId, bId],
+        )
+        const convVids = await client.query<{ staging_key: string; object_key: string | null; poster_key: string | null }>(
+          `SELECT mv.staging_key, mv.object_key, mv.poster_key
+           FROM media_videos mv
+           JOIN direct_conversations dc ON dc.id = mv.conversation_id
+           WHERE dc.a_id = $1 AND dc.b_id = $2`,
+          [aId, bId],
+        )
+        const chatMediaKeys: string[] = []
+        for (const row of convImgs.rows) {
+          if (row.staging_key) chatMediaKeys.push(row.staging_key)
+          if (row.object_key) chatMediaKeys.push(row.object_key)
+          if (row.thumb_key) chatMediaKeys.push(row.thumb_key)
+        }
+        for (const row of convVids.rows) {
+          if (row.staging_key) chatMediaKeys.push(row.staging_key)
+          if (row.object_key) chatMediaKeys.push(row.object_key)
+          if (row.poster_key) chatMediaKeys.push(row.poster_key)
+        }
+
         await client.query(`DELETE FROM direct_conversations WHERE a_id = $1 AND b_id = $2`, [aId, bId])
         await cleanupNotificationsOnBlock(client, visitorId, targetVisitorId)
 
         return {
-          block: {
-            blockerId: blockRow.blocker_id,
-            blockedId: blockRow.blocked_id,
-            createdAt: toIsoRequired(blockRow.created_at),
+          result: {
+            block: {
+              blockerId: blockRow.blocker_id,
+              blockedId: blockRow.blocked_id,
+              createdAt: toIsoRequired(blockRow.created_at),
+            },
+            created,
           },
-          created,
+          chatMediaKeys,
         }
-      }).then((res) => {
+      }).then(({ result, chatMediaKeys }) => {
+        if (s3 && chatMediaKeys.length > 0) {
+          void s3.deleteObjects(chatMediaKeys)
+        }
         void markRecommendProfileDirty(redis, visitorId)
         void markRecommendProfileDirty(redis, targetVisitorId)
         // V1.2-5：事务已提交，只通知拉黑发起人本人（多端刷新私信列表）；
         // 绝不通知被拉黑方，否则对方可凭「事件到达时刻」探测自己被拉黑（时序侧信道）
         publishRealtime(redis, [visitorId], 'dm', {})
-        return res
+        return result
       })
     },
 

@@ -23,6 +23,7 @@ import {
   DM_TEXT_MAX,
   normalizeDmText,
   sensitiveText,
+  type ChatMessageAttachmentInput,
   type DirectConversationPage,
   type DirectConversationView,
   type DirectMessagePage,
@@ -42,6 +43,12 @@ import type { ServerConfig } from '../config'
 import { onCommit, withTransaction } from '../db/pool'
 import { publishRealtime } from '../realtime/publisher'
 import type { RedisClient } from '../redis/client'
+import {
+  claimChatAttachment,
+  extractChatMediaFields,
+  previewForChatMessage,
+  validateChatAttachment,
+} from './chatMedia.shared'
 import { signCursor, verifyCursor } from './plaza.shared'
 import {
   areUsersBlocked,
@@ -83,6 +90,10 @@ interface DmMessageRow {
   conversation_id: string
   sender_id: string
   text: string
+  msg_type?: string | null
+  media_id?: string | null
+  media_meta?: unknown
+  sticker_id?: string | null
   is_request: boolean
   seq: string | number
   created_at: Date | string
@@ -142,10 +153,13 @@ async function evaluateConversationForViewer(
     return { visibleInInbox: false, visibleInRequests: false, lastMessage: null, unreadCount: 0 }
   }
 
+  const latestMedia = extractChatMediaFields(latest)
   const lastMessage = {
     id: latest.id,
     senderId: latest.sender_id,
     text: latest.text,
+    ...(latestMedia.type ? { type: latestMedia.type } : {}),
+    ...(latestMedia.stickerId ? { stickerId: latestMedia.stickerId } : {}),
     createdAt: toIsoRequired(latest.created_at),
   }
 
@@ -549,6 +563,7 @@ export function createDmService(deps: DmServiceDeps) {
         conversationId: row.conversation_id,
         senderId: row.sender_id,
         text: row.text,
+        ...extractChatMediaFields(row),
         createdAt: toIsoRequired(row.created_at),
         isRequest: Boolean(row.is_request),
       }))
@@ -571,7 +586,9 @@ export function createDmService(deps: DmServiceDeps) {
       viewerId: string,
       targetVisitorId: string,
       rawText: string,
+      attachment?: ChatMessageAttachmentInput,
     ): Promise<SendDirectMessageResult> {
+      const parsedAttachment = validateChatAttachment(attachment)
       const me = await requireActiveUser(pool, viewerId)
       const meReg = await pool.query<{ is_registered: boolean }>(`SELECT is_registered FROM users WHERE id = $1`, [viewerId])
       if (!isFormalActiveUser({ ...me, is_registered: meReg.rows[0]?.is_registered })) {
@@ -645,8 +662,12 @@ export function createDmService(deps: DmServiceDeps) {
           }
         }
 
+        if (isFirstRequest && parsedAttachment) {
+          throw new DataError('对方回复前只能发一条纯文字消息请求', 'forbidden')
+        }
+
         const { text, length } = normalizeDmText(rawText)
-        if (length === 0) {
+        if (!parsedAttachment && length === 0) {
           throw new DataError('私信内容不能为空', 'invalid_input', 'text')
         }
         const maxLen = isFirstRequest ? DM_REQUEST_TEXT_MAX : DM_TEXT_MAX
@@ -657,12 +678,14 @@ export function createDmService(deps: DmServiceDeps) {
             'text',
           )
         }
-        const hit = containsSensitive(sensitiveText(text))
-        if (hit) {
-          throw new DataError(`内容包含敏感词「${hit}」，请修改后再试`, 'invalid_input', 'text')
-        }
-        if (isFirstRequest && containsLinkOrContact(text)) {
-          throw new DataError('消息请求不能包含链接或联系方式', 'invalid_input', 'text')
+        if (length > 0) {
+          const hit = containsSensitive(sensitiveText(text))
+          if (hit) {
+            throw new DataError(`内容包含敏感词「${hit}」，请修改后再试`, 'invalid_input', 'text')
+          }
+          if (isFirstRequest && containsLinkOrContact(text)) {
+            throw new DataError('消息请求不能包含链接或联系方式', 'invalid_input', 'text')
+          }
         }
 
         if (isFirstRequest) {
@@ -691,8 +714,24 @@ export function createDmService(deps: DmServiceDeps) {
         }
 
         const msgId = crypto.randomUUID()
+        const convId = conv?.id ?? crypto.randomUUID()
+        const previewMsgType =
+          parsedAttachment?.kind === 'image'
+            ? 'image'
+            : parsedAttachment?.kind === 'video'
+              ? 'video'
+              : parsedAttachment?.kind === 'sticker'
+                ? 'sticker'
+                : 'text'
+        const previewText = previewForChatMessage({
+          msg_type: previewMsgType,
+          text,
+          sticker_id: parsedAttachment?.kind === 'sticker' ? parsedAttachment.stickerId : null,
+        })
+
         if (!conv) {
-          const convId = crypto.randomUUID()
+          // 必须先插入 direct_conversations 行，再由 claimChatAttachment 绑定 chat_images/media_videos.conversation_id 外键
+          // （互关或搭子首次私信直接发图片/视频时，若先 claim 会触发 PostgreSQL 23503 外键冲突）
           const insConv = await client.query<ConvRow>(
             `INSERT INTO direct_conversations (
                id, a_id, b_id, status, request_initiator_id,
@@ -701,16 +740,29 @@ export function createDmService(deps: DmServiceDeps) {
              )
              VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8, $9::timestamptz, $9::timestamptz, $9::timestamptz)
              RETURNING *`,
-            [convId, aId, bId, nextStatus, nextInitiatorId, msgId, viewerId, text, nowIso],
+            [convId, aId, bId, nextStatus, nextInitiatorId, msgId, viewerId, previewText, nowIso],
           )
           conv = insConv.rows[0]!
         }
 
+        const claimed = await claimChatAttachment(client, viewerId, { conversationId: conv.id }, parsedAttachment)
+
         const msgIns = await client.query<DmMessageRow>(
-          `INSERT INTO direct_messages (id, conversation_id, sender_id, text, is_request, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
+          `INSERT INTO direct_messages (id, conversation_id, sender_id, text, msg_type, media_id, media_meta, sticker_id, is_request, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::timestamptz)
            RETURNING *`,
-          [msgId, conv.id, viewerId, text, isFirstRequest, nowIso],
+          [
+            msgId,
+            conv.id,
+            viewerId,
+            text,
+            claimed.msgType,
+            claimed.mediaId,
+            claimed.mediaMeta ? JSON.stringify(claimed.mediaMeta) : null,
+            claimed.stickerId,
+            isFirstRequest,
+            nowIso,
+          ],
         )
         const msgRow = msgIns.rows[0]!
         const msgSeq = Number(msgRow.seq)
@@ -743,15 +795,14 @@ export function createDmService(deps: DmServiceDeps) {
                updated_at = $5::timestamptz
            WHERE id = $1
            RETURNING *`,
-          [conv.id, nextStatus, nextInitiatorId, isA, nowIso, msgSeq, msgId, viewerId, text],
+          [conv.id, nextStatus, nextInitiatorId, isA, nowIso, msgSeq, msgId, viewerId, previewText],
         )
 
         const view = await buildConvView(client, updConv.rows[0]!, viewerId, peerRow)
         if (!view) throw new DataError('发送失败，请重试', 'internal')
 
         // V1.2-5：提交后推 dm 瘦事件给对方与发送者本人（多端同步）；只带 convId，正文由 HTTP 拉取并重新鉴权
-        const convId = conv.id
-        onCommit(client, () => publishRealtime(redis, [targetVisitorId, viewerId], 'dm', { convId }))
+        onCommit(client, () => publishRealtime(redis, [targetVisitorId, viewerId], 'dm', { convId: conv!.id }))
 
         return {
           conversation: view,
@@ -760,6 +811,7 @@ export function createDmService(deps: DmServiceDeps) {
             conversationId: msgRow.conversation_id,
             senderId: msgRow.sender_id,
             text: msgRow.text,
+            ...extractChatMediaFields(msgRow),
             createdAt: toIsoRequired(msgRow.created_at),
             isRequest: Boolean(msgRow.is_request),
           },

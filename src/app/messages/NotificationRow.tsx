@@ -144,7 +144,7 @@ function AvatarSlot({ item }: { item: NotificationView }) {
 function PostThumb({ item }: { item: NotificationView }) {
   const post = item.post
   if (!post) return null
-  const snippet = [...gsEmojiToPlain(post.excerpt).trim()].slice(0, 4).join('')
+  const snippet = [...gsEmojiToPlain(post.excerpt).replace(/[[\]]/g, '').trim()].slice(0, 4).join('')
   return (
     <span
       aria-hidden

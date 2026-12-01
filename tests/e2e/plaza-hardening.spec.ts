@@ -119,13 +119,15 @@ test.describe('L-1 gs.origin 篡改容错', () => {
   test('形状不对 / 未知 placeId / 非 JSON：回落默认地标，界面正常', async ({ page }) => {
     for (const bad of ['{"lat":"31","lng":121,"snapped":true}', '{"placeId":"nowhere"}', 'not-json', '[]', 'null']) {
       await page.goto('/')
-      await page.evaluate((value) => {
+      const hasProfile = await page.evaluate((value) => {
         if (!localStorage.getItem('gs.visitorId')) localStorage.setItem('gs.visitorId', crypto.randomUUID())
         localStorage.setItem('gs.origin', value)
+        return Boolean(localStorage.getItem('gs.profile'))
       }, bad)
       await page.reload()
-      // M2-1：第一轮没有合法 gs.profile，先过首屏（勾选年满 18 岁）；之后已是回访者，直接进入
-      if (await ageCheckbox(page).isVisible()) {
+      // M2-1：第一轮没有合法 gs.profile，等待懒加载 Welcome 首屏挂载后勾选年满 18 岁进入；之后已是回访者，直接进入
+      if (!hasProfile) {
+        await expect(ageCheckbox(page)).toBeVisible()
         await ageCheckbox(page).check()
         await page.getByRole('button', { name: '进入' }).click()
       }

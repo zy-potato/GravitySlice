@@ -29,7 +29,7 @@ export function useJoinWatch(visitorId: string | null, { refreshMeetRooms, findM
   const navigate = useNavigate()
   const [settledTick, setSettledTick] = useState(0)
   /** 进行中的快查，按开始先后排（Map 保持插入顺序） */
-  const stops = useRef(new Map<string, { stop: () => void; isDemo: boolean }>())
+  const stops = useRef(new Map<string, { stop: () => void; isDemo: boolean; nudge: () => void }>())
   const announced = useRef(new Set<string>())
   // 轻提示按钮在任意时刻被点：读最新的房间列表
   const findRef = useRef(findMeetRoom)
@@ -85,30 +85,46 @@ export function useJoinWatch(visitorId: string | null, { refreshMeetRooms, findM
         real.slice(0, Math.max(real.length - QUICK_POLL.respondRealMaxConcurrent + 1, 0)).forEach((watch) => watch.stop())
       }
       let live = true
+      const check = async (): Promise<boolean> => {
+        const view = await data.getSignal(visitorId, signal.id)
+        // 等结果的时候快查已被停掉：丢弃这次结果
+        if (!live) return true
+        if (view?.myResponse === 'pending') return false
+        if (view?.myResponse === 'accepted') announceAccepted(view)
+        setSettledTick((tick) => tick + 1)
+        return true
+      }
+      const stop = startQuickPoll({
+        intervalMs: signal.isDemo ? QUICK_POLL.respondDemoMs : QUICK_POLL.respondRealMs,
+        maxMs: QUICK_POLL.respondMaxMs,
+        tick: check,
+        onEnd: () => {
+          live = false
+          if (running.get(signal.id) === watch) running.delete(signal.id)
+        },
+      })
       const watch = {
         isDemo: signal.isDemo,
-        stop: startQuickPoll({
-          intervalMs: signal.isDemo ? QUICK_POLL.respondDemoMs : QUICK_POLL.respondRealMs,
-          maxMs: QUICK_POLL.respondMaxMs,
-          tick: async () => {
-            const view = await data.getSignal(visitorId, signal.id)
-            // 等结果的时候快查已被停掉：丢弃这次结果
-            if (!live) return true
-            if (view?.myResponse === 'pending') return false
-            if (view?.myResponse === 'accepted') announceAccepted(view)
-            setSettledTick((tick) => tick + 1)
-            return true
-          },
-          onEnd: () => {
-            live = false
-            if (running.get(signal.id) === watch) running.delete(signal.id)
-          },
-        }),
+        stop,
+        nudge: () => {
+          void check()
+            .then((done) => {
+              if (done) watch.stop()
+            })
+            .catch(() => undefined)
+        },
       }
       running.set(signal.id, watch)
     },
     [visitorId, announceAccepted],
   )
 
-  return useMemo(() => ({ watchJoin, announceAccepted, settledTick }), [watchJoin, announceAccepted, settledTick])
+  const nudgeJoinWatch = useCallback(() => {
+    for (const watch of [...stops.current.values()]) watch.nudge()
+  }, [])
+
+  return useMemo(
+    () => ({ watchJoin, announceAccepted, nudgeJoinWatch, settledTick }),
+    [watchJoin, announceAccepted, nudgeJoinWatch, settledTick],
+  )
 }

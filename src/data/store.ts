@@ -19,6 +19,7 @@ import { CITIES, PLACES } from '@/lib/places'
 import { containsSensitive } from '@/lib/sensitive'
 import { matchesAllTerms, normalizeSearchQuery, searchTerms, STRIPPED_CHARS } from '@/lib/searchText'
 import { generateRandomSliceId, inspectSliceId, isValidSliceId, normalizeSliceId } from '@/lib/sliceId'
+import { isGsStickerId, type GsStickerId } from '@/lib/gsStickers'
 import { extractPostTags, normalizeTagFilter } from '@/lib/tags'
 
 import {
@@ -40,6 +41,10 @@ import {
   COMMENT_TEXT_MAX,
   COMMENTS_LIMIT_MAX,
   COMMENTS_PAGE_SIZE,
+  type ChatImageAttachment,
+  type ChatMessageAttachmentInput,
+  type ChatMessageType,
+  type ChatVideoAttachment,
   DM_CONVERSATIONS_LIMIT_MAX,
   DM_CONVERSATIONS_PAGE_SIZE,
   DM_MESSAGES_LIMIT_MAX,
@@ -361,6 +366,10 @@ interface DirectMessageRecord {
   id: string
   senderId: string
   text: string
+  type?: ChatMessageType
+  image?: ChatImageAttachment | null
+  video?: ChatVideoAttachment | null
+  stickerId?: GsStickerId | null
   createdAt: string
   createdAtMs: number
   isRequest: boolean
@@ -3257,6 +3266,10 @@ export function createMemoryStore(
       conversationId,
       senderId: msg.senderId,
       text: msg.text,
+      ...(msg.type ? { type: msg.type } : {}),
+      ...(msg.image ? { image: msg.image } : {}),
+      ...(msg.video ? { video: msg.video } : {}),
+      ...(msg.stickerId ? { stickerId: msg.stickerId } : {}),
       createdAt: msg.createdAt,
       isRequest: msg.isRequest,
     }
@@ -3280,6 +3293,8 @@ export function createMemoryStore(
             id: last.id,
             senderId: last.senderId,
             text: last.text,
+            ...(last.type ? { type: last.type } : {}),
+            ...(last.stickerId ? { stickerId: last.stickerId } : {}),
             createdAt: last.createdAt,
           }
         : null,
@@ -3320,6 +3335,69 @@ export function createMemoryStore(
       throw new DataError(notFoundMessage, 'not_found')
     }
     return conv
+  }
+
+  function validateLocalAttachment(attachment?: ChatMessageAttachmentInput): {
+    type?: ChatMessageType
+    image?: ChatImageAttachment
+    video?: ChatVideoAttachment
+    stickerId?: GsStickerId
+  } | null {
+    if (!attachment) return null
+    if (attachment.type === 'image') {
+      const img = attachment.image
+      if (!img?.ref || img.width < 1 || img.height < 1) {
+        throw new DataError('图片信息无效，请重新选择', 'invalid_input')
+      }
+      return { type: 'image', image: { ref: img.ref, width: img.width, height: img.height } }
+    }
+    if (attachment.type === 'video') {
+      const v = attachment.video
+      if (!v?.ref || !v.posterRef || v.width < 1 || v.height < 1 || v.durationMs < 1) {
+        throw new DataError('视频信息无效，请重新选择', 'invalid_input')
+      }
+      return {
+        type: 'video',
+        video: { ref: v.ref, posterRef: v.posterRef, width: v.width, height: v.height, durationMs: v.durationMs },
+      }
+    }
+    if (attachment.type === 'sticker') {
+      if (!isGsStickerId(attachment.stickerId)) {
+        throw new DataError('贴纸不存在', 'invalid_input')
+      }
+      return { type: 'sticker', stickerId: attachment.stickerId }
+    }
+    throw new DataError('不支持的消息附件类型', 'invalid_input')
+  }
+
+  function reportMeetMessage(visitorId: string, input: ReportInput): Report {
+    const msg = typeof input.targetId === 'string' ? messages.get(input.targetId) : undefined
+    const room = msg ? rooms.get(msg.roomId) : undefined
+    if (!msg || !room || (room.initiatorId !== visitorId && room.responderId !== visitorId)) {
+      throw new DataError('举报目标不存在', 'not_found')
+    }
+    const peerId = room.initiatorId === visitorId ? room.responderId : room.initiatorId
+    if (isBlocked(visitorId, peerId)) {
+      throw new DataError('举报目标不存在', 'not_found')
+    }
+    if (msg.senderId === visitorId) {
+      throw new DataError('不能举报自己', 'forbidden')
+    }
+    for (const existing of reports.values()) {
+      if (existing.reporterId === visitorId && existing.targetType === 'meet_message' && existing.targetId === msg.id) {
+        return { ...existing }
+      }
+    }
+    const report: Report = {
+      id: newId(),
+      reporterId: visitorId,
+      targetType: 'meet_message',
+      targetId: msg.id,
+      reason: input.reason,
+      createdAt: iso(),
+    }
+    reports.set(report.id, report)
+    return { ...report }
   }
 
   function reportDmMessage(visitorId: string, input: ReportInput): Report {
@@ -3553,7 +3631,15 @@ export function createMemoryStore(
       signalStatus: signal.status,
       readOnly: readOnlyAt !== null && now() > readOnlyAt,
       readOnlyAt: readOnlyAt === null ? null : new Date(readOnlyAt).toISOString(),
-      lastMessage: last ? { senderId: last.senderId, text: last.text, createdAt: last.createdAt } : null,
+      lastMessage: last
+        ? {
+            senderId: last.senderId,
+            text: last.text,
+            ...(last.type ? { type: last.type } : {}),
+            ...(last.stickerId ? { stickerId: last.stickerId } : {}),
+            createdAt: last.createdAt,
+          }
+        : null,
       lastActivityAt: last?.createdAt ?? room.createdAt,
       createdAt: room.createdAt,
       met: isMet(room),
@@ -4011,18 +4097,27 @@ export function createMemoryStore(
       return messagesOf(room.id)
     },
 
-    sendMeetMessage(visitorId: string, roomId: string, text: string): MeetMessage {
+    sendMeetMessage(
+      visitorId: string,
+      roomId: string,
+      text: string,
+      attachment?: ChatMessageAttachmentInput,
+    ): MeetMessage {
       expireOverdue()
       const room = requireWritableRoom(roomId, visitorId)
+      const parsedAtt = validateLocalAttachment(attachment)
       const trimmed = text.trim()
-      if (!trimmed) throw new DataError('消息不能为空', 'invalid_input')
-      const problem = textProblem(trimmed, 40, '消息')
-      if (problem) throw new DataError(problem, 'invalid_input')
+      if (!parsedAtt && !trimmed) throw new DataError('消息不能为空', 'invalid_input')
+      if (trimmed) {
+        const problem = textProblem(trimmed, 40, '消息')
+        if (problem) throw new DataError(problem, 'invalid_input')
+      }
       const message: MeetMessage = {
         id: newId(),
         roomId: room.id,
         senderId: visitorId,
         text: trimmed,
+        ...(parsedAtt ?? {}),
         createdAt: iso(),
       }
       const wasMet = isMet(room)
@@ -4058,7 +4153,8 @@ export function createMemoryStore(
         input.targetType !== 'visitor' &&
         input.targetType !== 'post' &&
         input.targetType !== 'comment' &&
-        input.targetType !== 'dm_message'
+        input.targetType !== 'dm_message' &&
+        input.targetType !== 'meet_message'
       ) {
         throw new DataError('未知的举报目标类型', 'invalid_input')
       }
@@ -4067,6 +4163,7 @@ export function createMemoryStore(
       if (input.targetType === 'post') return reportPost(visitorId, input)
       if (input.targetType === 'comment') return reportComment(visitorId, input)
       if (input.targetType === 'dm_message') return reportDmMessage(visitorId, input)
+      if (input.targetType === 'meet_message') return reportMeetMessage(visitorId, input)
       if (input.targetType === 'signal' ? !signals.has(input.targetId) : !visitors.has(input.targetId)) {
         throw new DataError('举报目标不存在', 'not_found')
       }
@@ -6032,7 +6129,13 @@ export function createMemoryStore(
       }
     },
 
-    sendDirectMessage(viewerId: string, targetVisitorId: string, text: string): SendDirectMessageResult {
+    sendDirectMessage(
+      viewerId: string,
+      targetVisitorId: string,
+      text: string,
+      attachment?: ChatMessageAttachmentInput,
+    ): SendDirectMessageResult {
+      const parsedAtt = validateLocalAttachment(attachment)
       requirePostVisitor(viewerId)
       const check = resolveDirectPeerCheck(viewerId, targetVisitorId)
       if (!check.ok) {
@@ -6052,6 +6155,9 @@ export function createMemoryStore(
       const nowIso = new Date(nowMs).toISOString()
 
       if (isRequestSend) {
+        if (parsedAtt) {
+          throw new DataError('对方回复前只能发一条纯文字消息请求', 'forbidden')
+        }
         const policy = dmPolicies.get(peer.id) ?? 'everyone'
         if (policy === 'none') {
           throw new DataError('对方已关闭消息请求', 'forbidden')
@@ -6125,13 +6231,13 @@ export function createMemoryStore(
       }
 
       const normalized = normalizeDmText(text)
-      if (normalized.length === 0) {
+      if (!parsedAtt && normalized.length === 0) {
         throw new DataError('私信内容不能为空', 'invalid_input')
       }
       if (normalized.length > DM_TEXT_MAX) {
         throw new DataError(`私信最多 ${DM_TEXT_MAX} 字`, 'invalid_input')
       }
-      if (containsSensitive(sensitiveText(normalized.text))) {
+      if (normalized.length > 0 && containsSensitive(sensitiveText(normalized.text))) {
         throw new DataError('内容包含不合适词句，请修改后再试', 'invalid_input')
       }
       const recentNormal = (dmNormalRateEvents.get(viewerId) ?? []).filter(
@@ -6145,6 +6251,7 @@ export function createMemoryStore(
         id: newId(),
         senderId: viewerId,
         text: normalized.text,
+        ...(parsedAtt ?? {}),
         createdAt: nowIso,
         createdAtMs: nowMs,
         isRequest: false,
@@ -7207,6 +7314,10 @@ export function createMemoryStore(
             id: msg.id,
             senderId: msg.senderId,
             text: msg.text,
+            ...(msg.type ? { type: msg.type } : {}),
+            ...(msg.image ? { image: msg.image } : {}),
+            ...(msg.video ? { video: msg.video } : {}),
+            ...(msg.stickerId ? { stickerId: msg.stickerId } : {}),
             createdAt: msg.createdAt,
             isRequest: msg.isRequest,
           }),
@@ -7315,14 +7426,28 @@ export function createMemoryStore(
           if (typeof m.isRequest !== 'boolean') continue
           if (status === 'request' && (m.senderId !== requestInitiatorId || m.isRequest !== true)) continue
           if (typeof m.text !== 'string') continue
+          const msgType = m.type === 'image' || m.type === 'video' || m.type === 'sticker' ? m.type : undefined
           const normalized = normalizeDmText(m.text)
           const maxLen = m.isRequest ? DM_REQUEST_TEXT_MAX : DM_TEXT_MAX
-          if (normalized.length < 1 || normalized.length > maxLen) continue
+          if ((!msgType && normalized.length < 1) || normalized.length > maxLen) continue
+          if (m.isRequest && msgType) continue
+          const stickerId = msgType === 'sticker' && isGsStickerId(m.stickerId) ? m.stickerId : undefined
+          if (msgType === 'sticker' && !stickerId) continue
+          const image =
+            msgType === 'image' && m.image && typeof m.image === 'object' ? (m.image as ChatImageAttachment) : undefined
+          if (msgType === 'image' && !image?.ref) continue
+          const video =
+            msgType === 'video' && m.video && typeof m.video === 'object' ? (m.video as ChatVideoAttachment) : undefined
+          if (msgType === 'video' && (!video?.ref || !video.posterRef)) continue
           convMsgIds.add(m.id)
           validMessages.push({
             id: m.id,
             senderId: m.senderId,
             text: normalized.text,
+            ...(msgType ? { type: msgType } : {}),
+            ...(image ? { image } : {}),
+            ...(video ? { video } : {}),
+            ...(stickerId ? { stickerId } : {}),
             createdAt: m.createdAt,
             createdAtMs: Date.parse(m.createdAt),
             isRequest: m.isRequest,

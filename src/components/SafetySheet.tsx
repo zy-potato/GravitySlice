@@ -16,6 +16,7 @@ const REASONS: Record<SafetySubject['kind'], readonly string[]> = {
   post: ['不当内容', '骚扰或不友善', '广告或引流', '其他'],
   comment: ['骚扰或不友善', '不当内容', '广告或引流', '其他'],
   dm_message: ['骚扰或不友善', '不当内容', '广告或引流', '其他'],
+  meet_message: ['骚扰或不友善', '不当内容', '广告或引流', '其他'],
 }
 
 /** 菜单里「举报」一行的说明 */
@@ -25,15 +26,16 @@ const REPORT_DETAIL: Record<SafetySubject['kind'], string> = {
   post: '内容不当、骚扰，或者是广告',
   comment: '说话不友善、内容不当，或者是广告',
   dm_message: '说话不友善、内容不当，或者是广告',
+  meet_message: '说话不友善、内容不当，或者是广告',
 }
 
 export interface SafetySubject {
   /**
    * signal：从信号行打开，举报这条信号、拉黑发起人；visitor：从接头房间/个人主页打开，举报与拉黑对方；
    * post：从帖子详情打开，举报这篇帖子、拉黑作者（DATA §25.3）；comment：从评论的「更多」打开，举报这条评论、拉黑评论的人（§26.3）；
-   * dm_message：从私信对话打开，举报对方消息、拉黑对方（DATA §35.3）
+   * dm_message：从私信对话打开，举报对方消息、拉黑对方（DATA §35.3）；meet_message：接头房间消息举报（V1.2-6）
    */
-  kind: 'signal' | 'visitor' | 'post' | 'comment' | 'dm_message'
+  kind: 'signal' | 'visitor' | 'post' | 'comment' | 'dm_message' | 'meet_message'
   /** 对方（信号的发起人 / 房间里的对方 / 帖子的作者 / 私信发送人） */
   name: string
   avatarSeed: string
@@ -140,6 +142,7 @@ export function SafetySheet({
   const isPost = kind === 'post'
   const isComment = kind === 'comment'
   const isDmMessage = kind === 'dm_message'
+  const isMeetMessage = kind === 'meet_message'
   const quoted = subject?.message ? `「${subject.message}」` : null
   const title =
     view === 'menu'
@@ -151,7 +154,9 @@ export function SafetySheet({
             ? (quoted ?? `${name}的评论`)
             : isDmMessage
               ? (quoted ?? `${name}的私信`)
-              : name
+              : isMeetMessage
+                ? (quoted ?? `${name}的消息`)
+                : name
       : view === 'report'
         ? isSignal
           ? '举报这条信号'
@@ -161,7 +166,9 @@ export function SafetySheet({
               ? '举报这条评论'
               : isDmMessage
                 ? '举报这条私信'
-                : `举报${name}`
+                : isMeetMessage
+                  ? '举报这条消息'
+                  : `举报${name}`
         : view === 'delete'
           ? `删除与${name}的私信？`
           : `拉黑${name}？`

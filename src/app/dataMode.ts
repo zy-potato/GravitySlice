@@ -58,6 +58,13 @@ const CREDENTIAL_UNAUTHORIZED_METHODS: ReadonlySet<string> = new Set([
   'rebindIdentity',
 ])
 
+/** 成功后会轮换会话 Cookie 的方法：旧会话发出、迟到的 401 不能算到新会话头上 */
+const SESSION_ROTATING_METHODS: ReadonlySet<string> = new Set([
+  'authenticateWithCode',
+  'upgradeGuestAccount',
+  'completePasswordLogin',
+])
+
 function isCredentialUnauthorized(name: string, args: readonly unknown[]): boolean {
   if (CREDENTIAL_UNAUTHORIZED_METHODS.has(name)) return true
   if (name === 'sendAuthCode') {
@@ -79,12 +86,21 @@ function watchUnauthorized(api: DataApi): DataApi {
     wrapped[name] = (...args: unknown[]) => {
       const epoch = identityEpoch
       const skipNotify = isCredentialUnauthorized(name, args)
-      return (fn as (...a: unknown[]) => Promise<unknown>)(...args).catch((error: unknown) => {
-        if (!skipNotify && isUnauthorized(error) && epoch === identityEpoch) {
-          unauthorizedListeners.forEach((listener) => listener())
-        }
-        throw error
-      })
+      const rotatesSession = SESSION_ROTATING_METHODS.has(name)
+      return (fn as (...a: unknown[]) => Promise<unknown>)(...args).then(
+        (value) => {
+          // 登录/升级成功即轮换会话：推进代次，让轮换前发出的旧会话请求迟到的 401 失效，
+          // 否则并发轮询会把刚升级成功的新会话误判为「身份已失效」并踢回首屏。
+          if (rotatesSession) identityEpoch += 1
+          return value
+        },
+        (error: unknown) => {
+          if (!skipNotify && isUnauthorized(error) && epoch === identityEpoch) {
+            unauthorizedListeners.forEach((listener) => listener())
+          }
+          throw error
+        },
+      )
     }
   }
   return wrapped as DataApi

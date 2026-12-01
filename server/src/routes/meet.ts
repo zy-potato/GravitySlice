@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import type { ChatMessageAttachmentInput } from '@/data/constants'
 import { DataError } from '@/data/errors'
 
 import type { ServerConfig } from '../config'
@@ -10,6 +11,7 @@ import { parseBody, requireReadSession, requireWriteSession } from './helpers'
 const sendMessageSchema = z.object({
   visitorId: z.string().optional(),
   text: z.unknown(),
+  attachment: z.unknown().optional(),
 })
 
 const actorOnlySchema = z.object({
@@ -73,7 +75,12 @@ export function registerMeetRoutes(
     const { id } = req.params as { id: string }
     const body = parseBody(sendMessageSchema, req.body ?? {})
     const session = await requireWriteSession(req, reply, authDeps, body.visitorId)
-    const message = await meetService.sendMeetMessage(session.userId, id, body.text)
+    const message = await meetService.sendMeetMessage(
+      session.userId,
+      id,
+      body.text,
+      body.attachment as ChatMessageAttachmentInput | undefined,
+    )
     return reply.status(201).send(message)
   })
 

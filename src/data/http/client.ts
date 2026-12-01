@@ -35,6 +35,7 @@ const ERROR_FIELDS: readonly string[] = [
   'title',
   'text',
   'images',
+  'video',
   'comment',
   'phone',
   'email',
@@ -75,6 +76,7 @@ export interface CallOptions {
   body?: unknown
   nullOn404?: boolean
   empty?: boolean
+  signal?: AbortSignal
 }
 
 export const seg = (id: string): string => encodeURIComponent(id)
@@ -118,6 +120,11 @@ export function createHttpRequester(options: HttpApiOptions = {}) {
 
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const onExternalAbort = () => controller.abort()
+    if (opts.signal) {
+      if (opts.signal.aborted) controller.abort()
+      else opts.signal.addEventListener('abort', onExternalAbort, { once: true })
+    }
     let res: Response
     let text: string
     try {
@@ -131,9 +138,13 @@ export function createHttpRequester(options: HttpApiOptions = {}) {
       })
       text = await res.text()
     } catch {
+      if (opts.signal?.aborted) {
+        throw new DataError('已取消操作', 'invalid_input')
+      }
       throw new DataError(HTTP_REASON.network, 'network')
     } finally {
       clearTimeout(timer)
+      opts.signal?.removeEventListener('abort', onExternalAbort)
     }
 
     let parsed: unknown = undefined

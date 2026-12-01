@@ -3,6 +3,7 @@ import type { Pool } from 'pg'
 import {
   bareText,
   sensitiveText,
+  type ChatMessageAttachmentInput,
   type MeetMessage,
   type MeetRoom,
   type MeetRoomSnapshot,
@@ -17,6 +18,12 @@ import { containsSensitive } from '@/lib/sensitive'
 import { onCommit, withTransaction } from '../db/pool'
 import { publishRealtime } from '../realtime/publisher'
 import type { RedisClient } from '../redis/client'
+import {
+  claimChatAttachment,
+  extractChatMediaFields,
+  previewForChatMessage,
+  validateChatAttachment,
+} from './chatMedia.shared'
 import { recordMeetupAndEvaluateAchievements } from './notification.shared'
 import { markRecommendProfileDirty } from './recommend.shared'
 import {
@@ -204,10 +211,10 @@ export function createMeetService(deps: MeetServiceDeps) {
         u_is_demo: boolean
       }
     >(
-      `SELECT id, seq, room_id, sender_id, text, created_at,
+      `SELECT id, seq, room_id, sender_id, text, msg_type, media_id, media_meta, sticker_id, created_at,
               u_name, u_avatar_seed, u_avatar_url, u_slice_id, u_is_demo
        FROM (
-         SELECT m.id, m.seq, m.room_id, m.sender_id, m.text, m.created_at,
+         SELECT m.id, m.seq, m.room_id, m.sender_id, m.text, m.msg_type, m.media_id, m.media_meta, m.sticker_id, m.created_at,
                 u.name AS u_name, u.avatar_seed AS u_avatar_seed,
                 u.avatar_url AS u_avatar_url, u.slice_id AS u_slice_id, u.is_demo AS u_is_demo
          FROM meet_messages m
@@ -230,6 +237,7 @@ export function createMeetService(deps: MeetServiceDeps) {
       roomId: m.room_id,
       senderId: m.sender_id,
       text: m.text,
+      ...extractChatMediaFields(m),
       createdAt: toIsoRequired(m.created_at),
       ...(ctx.room.is_group
         ? {
@@ -287,6 +295,8 @@ export function createMeetService(deps: MeetServiceDeps) {
         lastMessage = {
           senderId: last.senderId,
           text: last.text,
+          ...(last.type ? { type: last.type } : {}),
+          ...(last.stickerId ? { stickerId: last.stickerId } : {}),
           createdAt: last.createdAt,
           ...(ctx.room.is_group && last.sender ? { senderName: last.sender.name } : {}),
         }
@@ -294,7 +304,7 @@ export function createMeetService(deps: MeetServiceDeps) {
     } else if (ctx.room.is_group) {
       // S1 共享房内互隐拉黑成员消息，因此按查看者实时查最新可见消息并带发送者昵称
       const lastRes = await queryable.query<MeetMessageRow & { u_name: string }>(
-        `SELECT m.id, m.room_id, m.sender_id, m.text, m.created_at, u.name AS u_name
+        `SELECT m.id, m.room_id, m.sender_id, m.text, m.msg_type, m.media_meta, m.sticker_id, m.created_at, u.name AS u_name
          FROM meet_messages m
          JOIN users u ON u.id = m.sender_id
          WHERE m.room_id = $1
@@ -309,10 +319,13 @@ export function createMeetService(deps: MeetServiceDeps) {
       )
       const last = lastRes.rows[0]
       if (last) {
+        const lastMedia = extractChatMediaFields(last)
         lastMessage = {
           senderId: last.sender_id,
           senderName: last.u_name,
           text: last.text,
+          ...(lastMedia.type ? { type: lastMedia.type } : {}),
+          ...(lastMedia.stickerId ? { stickerId: lastMedia.stickerId } : {}),
           createdAt: toIsoRequired(last.created_at),
         }
       }
@@ -498,7 +511,13 @@ export function createMeetService(deps: MeetServiceDeps) {
       return loadMessagesForContext(pool, ctx, visitorId)
     },
 
-    async sendMeetMessage(visitorId: string, roomId: string, rawText: unknown): Promise<MeetMessage> {
+    async sendMeetMessage(
+      visitorId: string,
+      roomId: string,
+      rawText: unknown,
+      attachment?: ChatMessageAttachmentInput,
+    ): Promise<MeetMessage> {
+      const parsedAttachment = validateChatAttachment(attachment)
       await requireActiveUser(pool, visitorId)
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
@@ -516,7 +535,18 @@ export function createMeetService(deps: MeetServiceDeps) {
         throw new DataError('信号结束已超过 2 小时，接头房间已转为只读', 'conflict')
       }
 
-      const text = normalizeMeetMessageText(rawText)
+      let text = ''
+      if (parsedAttachment) {
+        if (rawText !== undefined && rawText !== null && typeof rawText !== 'string') {
+          throw new DataError('请求内容无效', 'invalid_input')
+        }
+        const cleaned = typeof rawText === 'string' ? rawText.replace(STRIPPED_CHARS, '').trim() : ''
+        if (bareText(cleaned).trim() !== '') {
+          text = normalizeMeetMessageText(cleaned)
+        }
+      } else {
+        text = normalizeMeetMessageText(rawText)
+      }
       await consumeRateBucket(
         redis,
         `gs:rl:msg:${visitorId}`,
@@ -569,11 +599,28 @@ export function createMeetService(deps: MeetServiceDeps) {
           throw new DataError('双方已拉黑，无法继续发消息', 'forbidden')
         }
 
+        const claimed = await claimChatAttachment(client, visitorId, { roomId }, parsedAttachment)
+        const previewText = previewForChatMessage({
+          msg_type: claimed.msgType,
+          text,
+          sticker_id: claimed.stickerId,
+        })
+
         const msgIns = await client.query<MeetMessageRow>(
-          `INSERT INTO meet_messages (id, room_id, sender_id, text, created_at)
-           VALUES ($1, $2, $3, $4, $5::timestamptz)
+          `INSERT INTO meet_messages (id, room_id, sender_id, text, msg_type, media_id, media_meta, sticker_id, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::timestamptz)
            RETURNING *`,
-          [msgId, roomId, visitorId, text, nowIso],
+          [
+            msgId,
+            roomId,
+            visitorId,
+            text,
+            claimed.msgType,
+            claimed.mediaId,
+            claimed.mediaMeta ? JSON.stringify(claimed.mediaMeta) : null,
+            claimed.stickerId,
+            nowIso,
+          ],
         )
         await client.query(
           `UPDATE meet_room_members SET spoke = true WHERE room_id = $1 AND user_id = $2 AND spoke = false`,
@@ -657,7 +704,7 @@ export function createMeetService(deps: MeetServiceDeps) {
           `UPDATE meet_rooms
            SET last_sender_id = $2, last_text = $3, last_at = $4::timestamptz
            WHERE id = $1`,
-          [roomId, visitorId, text, nowIso],
+          [roomId, visitorId, previewText, nowIso],
         )
         return { msg: msgIns.rows[0]!, dirtyUserIds }
       })
@@ -671,6 +718,7 @@ export function createMeetService(deps: MeetServiceDeps) {
         roomId: inserted.msg.room_id,
         senderId: inserted.msg.sender_id,
         text: inserted.msg.text,
+        ...extractChatMediaFields(inserted.msg),
         createdAt: toIsoRequired(inserted.msg.created_at),
         ...(ctx.room.is_group
           ? {
