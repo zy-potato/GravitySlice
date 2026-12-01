@@ -1,20 +1,20 @@
 # V1.2-7 方案：最小管理后台 `/admin` + 安全与性能基准（2026-11-30，调研规划稿）
 
-> 范围：4 模块后台、`0006_admin.sql`、`/api/admin/**`、`trustProxy`、Argon2id 并发保护、`pg_dump` 备份校验、`test:rt` 与核心读写压测。**跳过 V1.2-6 先做**：举报详情只预览文字 + 图片；视频与聊天媒体预览（含 `type:'sticker'`）留待 V1.2-6 在 `getReportTarget` 的 `media[]` 里补一种 `kind`，本轮预留字段。
-> 本文只做调研与规划，未改任何业务代码。坐标均经 `codegraph_explore` 实查（行号为 2026-11-30 工作区）。**D1–D9 已于 2026-11-30 按负责人推荐拍板（见 §5）**，本文各节均按拍板结果书写。
+> 范围：4 模块后台、`0007_admin.sql`（原草稿 `0006` 已由 `V1.2-6` `0006_media_stickers.sql` 占用，顺延为 `0007`）、`/api/admin/**`、`trustProxy`、Argon2id 并发保护、`pg_dump` 备份校验、`test:rt` 与核心读写压测。**2026-12-01 校准**：`V1.2-6` 已完成落地，`reports.target_type` 已扩展为 `signal/visitor/post/comment/dm_message/meet_message`（6 类），`getReportTarget` 的 `media[]` 一并覆盖图片、视频（含封面）与贴纸（`kind: 'image' | 'video' | 'sticker'`），`VITE_DATA_MODE=api` 首包现为 `147.90KB gzip`（余量 `2.10KB`）；同时按额度规划拆分为 **`V1.2-7a`（第 1 次任务，约占 5h 额度的 25%）** 与 **`V1.2-7b`（第 2 次任务，独立 5h 额度封版）** 两棒执行（详见 §7）。
+> 本文只做调研与规划，未改任何业务代码。坐标均经实查并在 `V1.2-6` 收口后二次校准（2026-12-01）。**D1–D9 已于 2026-11-30 按负责人推荐拍板（见 §5）**，本文各节均按拍板结果书写。
 
 ## 0. 实查结论（现状坐标）
 
 | 项 | 真实位置 | 结论 / 对本方案的约束 |
 | --- | --- | --- |
-| 迁移与表 | `server/migrations/0001_init.sql:3-27` `users`（`status IN guest/active/pending_deletion`、`slice_id UNIQUE` + 不可变触发器 `:31-50`、`admin_audit_logs :67-76`）；`0002_signals_meet.sql:123-133` `reports(id, reporter_id, target_type IN signal/visitor/post/comment/dm_message, target_id, reason≤200, created_at, UNIQUE(reporter,target))` **无状态列**；`:3-29` `signals`（含 `geom`，**后台永不 SELECT 坐标列**）；`0003_plaza.sql:8-36` `posts.auto_hidden`（`:28`）、`post_images.status presigned→ready→attached + thumb_key`、`post_comments.auto_hidden`；`0004_social.sql` `direct_messages(id, conversation_id, sender_id, text, seq)` | 举报需「工单化」加列；内容下架复用既有 `auto_hidden` / `signals.status='removed'`；私信无隐藏列（D3 已拍板：本轮不撤回私信内容） |
-| 服务骨架 | `server/src/app.ts:79-80` `Fastify({ trustProxy: true })`；`:86-130` pino `redact`（已含 `x-gs-admin-token`、`req.ip`）；`:162-167` `configureRealtimePublisher`；`:191-202` 逐个 `register*Routes(app, deps)`；`CODE_TO_STATUS :51-62`（`forbidden→403`、`rate_limited→429`、`unavailable→503`） | 新路由按同款 `registerAdminRoutes(app, {...})` 追加；错误体沿用 `{ error:{ code, reason, field? } }` |
-| 配置 | `server/src/config.ts:5-32` `ServerConfig`，`:62-121` `loadConfig`（`adminToken: GS_ADMIN_TOKEN` `:103`，缺省 `''` = 后台全关） | 新增 `trustProxy` / Argon2 并发三参，均走 `overrides ?? process.env` 同一模式 |
-| 管理员能力 | `security/session.ts:13` `ADMIN_TOKEN_HEADER`，`:216-221` `requireAdminToken(req, config)` → `security/crypto.ts:63-68` `constantTimeEqualStr`（先 SHA-256 定长再 `timingSafeEqual`）；唯一路由 `routes/auth.ts:402-409` `POST /api/admin/slice-id` → `services/account.service.ts:1562-1611` `adminAssignSliceId(input, source)`（`SET LOCAL app.allow_admin_slice_id` `:1586` + 审计 `:1592-1604`）；CLI `scripts/assign-slice-id.ts`；前端 `src/app/me/AdminSliceIdSheet.tsx:29-137` 经 `src/data/http/authAccount.ts:49` **不带管理员头**（`client.ts:102-158` 只带 Cookie/CSRF/Bearer）→ 现有抽屉实际只在 `local` 模式可用 | 鉴权与审计直接复用；后台指派页改为走独立 token 客户端，不再经 `DataApi` |
-| 踢线 | `realtime/publisher.ts:112-122` `publishRealtimeKick(redis,{userId?,sessionHash?})` → `gs:rt:kick {v:1,u?,s?}`；`:128-137` `queueRealtime` 用 `db/pool.ts:31-39` `onCommit(client, fn)`（`:41-62` `withTransaction` COMMIT 后执行、ROLLBACK 丢弃）；`security/session.ts:95-113` `revokeUserSessions(redis, userId)` 无 `exceptTokenHash` 时**自己会发 `{u}` 踢线**；网关 `realtime-gateway/src/gateway.cpp:386-393` `kick()` → 4001 | 封禁只需 `onCommit(() => revokeUserSessions(...))`，无需新协议；契约 `docs/data/v1.2-5-realtime.md:42` |
-| Argon2id | `security/password.ts:6-11` `ARGON2_OPTIONS`（19456 KiB / t=2 / p=1）；调用点只有 `:23-25 hashPasswordArgon2`、`:28-47 verifyPasswordWithUpgrade`；上游 `account.service.ts:1704, 1754, 1766`；`app.ts:77` 启动预热 dummy hash | 在这两个入口套信号量即覆盖全部路径 |
-| 写路径身份 | `services/signal.shared.ts:139-159` `requireActiveUser(queryable, userId, forUpdate)`（11 个 service 共 68 处调用）；会话签发唯一入口 `routes/auth.ts:206-213 issueSessionForReply` → `createSession`（调用点 `:238, 328, 339, 457`）；`req.ip` 现用于 `routes/signals.ts:70,91`、`routes/auth.ts:444`；`session.ts:116-123 isSecureRequest` 手工读 `x-forwarded-proto` | 禁言/封禁判定挂 `requireActiveUser`；登录拦截挂会话签发 |
-| 前端入口 | `src/app/App.tsx:44-88`（`*→/` 在 `:60`，`AppRoot` 布局路由 `:61`）；`lazyPages.ts` / `lazySheets.ts` 经 `components/lazyLoad.ts:9-25 lazyWithPreload`；`vite.config.ts:55-72` 单入口 `index.html`；`tests/unit/bundle-budget.test.ts:17` `BUDGET=150KB`、`:53 firstLoad` 只跟静态 import、`:144-185` api 口径 + `MEMORY_AND_DEMO_MARKERS` | api 首包 149.25KB 仅余 767B：**后台不能走 SPA 懒路由（会进 App.tsx 静态链）** |
+| 迁移与表 | `server/migrations/0001_init.sql:3-27` `users`（`status IN guest/active/pending_deletion`、`slice_id UNIQUE` + 不可变触发器 `:31-50`、`admin_audit_logs :67-76`）；`0002_signals_meet.sql:123-133` + `0006_media_stickers.sql:97-102` `reports(id, reporter_id, target_type IN signal/visitor/post/comment/dm_message/meet_message, target_id, reason≤200, created_at, UNIQUE(reporter,target))` **无状态列**；`0002:3-29` `signals`（含 `geom`，**后台永不 SELECT 坐标列**）；`0003_plaza.sql:8-36` `posts.auto_hidden`（`:28`）、`post_images`、`post_comments.auto_hidden`；`0004_social.sql` + `0006_media_stickers.sql` `direct_messages` / `meet_messages`（含 `msg_type/media_id/media_meta/sticker_id`）及 `media_videos` / `chat_images` | 举报需「工单化」加列；内容下架复用既有 `auto_hidden` / `signals.status='removed'`；`dm_message` 与 `meet_message` 无隐藏列（沿用 D3/D9：本轮只处罚/驳回、只看单条、每次写 `view_report_target` 审计） |
+| 服务骨架 | `server/src/app.ts:81-83` `Fastify({ trustProxy: true })`；`:88-132` pino `redact`（已含 `x-gs-admin-token`、`req.ip`）；`:165-170` `configureRealtimePublisher`；`:202-213` 逐个 `register*Routes(app, deps)`；`CODE_TO_STATUS :51-62`（`forbidden→403`、`rate_limited→429`、`unavailable→503`） | 新路由按同款 `registerAdminRoutes(app, {...})` 追加；错误体沿用 `{ error:{ code, reason, field? } }` |
+| 配置 | `server/src/config.ts:5-38` `ServerConfig`，`:66-128` `loadConfig`（`adminToken: GS_ADMIN_TOKEN` `:107`，缺省 `''` = 后台全关） | 新增 `trustProxy` / Argon2 并发三参，均走 `overrides ?? process.env` 同一模式 |
+| 管理员能力 | `security/session.ts:13` `ADMIN_TOKEN_HEADER`，`:227-232` `requireAdminToken(req, config)` → `security/crypto.ts:63-68` `constantTimeEqualStr`（先 SHA-256 定长再 `timingSafeEqual`）；唯一路由 `routes/auth.ts:401-409` `POST /api/admin/slice-id` → `services/account.service.ts` `adminAssignSliceId(input, source)`（`SET LOCAL app.allow_admin_slice_id` + 审计）；CLI `scripts/assign-slice-id.ts`；前端 `src/app/me/AdminSliceIdSheet.tsx:29-137` 经 `src/data/http/authAccount.ts:49` **不带管理员头**（`client.ts` 只带 Cookie/CSRF/Bearer）→ 现有抽屉实际只在 `local` 模式可用 | 鉴权与审计直接复用；后台指派页改为走独立 token 客户端，不再经 `DataApi` |
+| 踢线 | `realtime/publisher.ts:112-122` `publishRealtimeKick(redis,{userId?,sessionHash?})` → `gs:rt:kick {v:1,u?,s?}`；`:128-137` `queueRealtime` 用 `db/pool.ts:31-39` `onCommit(client, fn)`（`:41-62` `withTransaction` COMMIT 后执行、ROLLBACK 丢弃）；`security/session.ts:106-124` `revokeUserSessions(redis, userId)` 无 `exceptTokenHash` 且未设 `deferKickMs` 时**自己立即发 `{u}` 踢线**；网关 `realtime-gateway/src/gateway.cpp` `kick()` → 4001（含 60s 升级墓碑防竞态） | 封禁只需 `onCommit(() => revokeUserSessions(...))`，无需新协议；契约 `docs/data/v1.2-5-realtime.md:42` |
+| Argon2id | `security/password.ts:6-11` `ARGON2_OPTIONS`（19456 KiB / t=2 / p=1）；调用点只有 `:23-25 hashPasswordArgon2`、`:28-47 verifyPasswordWithUpgrade`；上游 `account.service.ts`；`app.ts:79` 启动预热 dummy hash | 在这两个入口套信号量即覆盖全部路径 |
+| 写路径身份 | `services/signal.shared.ts:143-163` `requireActiveUser(queryable, userId, forUpdate)`（11 个 service 全覆盖）；会话签发唯一入口 `routes/auth.ts:206-213 issueSessionForReply` → `createSession`（调用点 `:238, 328, 339, 457`）；`req.ip` 现用于 `routes/signals.ts`、`routes/auth.ts:444`；`session.ts:127-134 isSecureRequest` 手工读 `x-forwarded-proto` | 禁言/封禁判定挂 `requireActiveUser`；登录拦截挂会话签发 |
+| 前端入口 | `src/app/App.tsx:44-88`（`*→/` 在 `:60`，`AppRoot` 布局路由 `:61`）；`lazyPages.ts` / `lazySheets.ts` 经 `components/lazyLoad.ts:9-25 lazyWithPreload`；`vite.config.ts:55-72` 单入口 `index.html`；`tests/unit/bundle-budget.test.ts:17` `BUDGET=150KB`、`:53 firstLoad` 只跟静态 import | `V1.2-6` 后 api 首包 `147.90KB`（余量 `2.10KB`），仍采用**独立 Vite 入口 `admin/index.html`** 保主站首包 **0B 增量** |
 
 ## 1. 产品与页面规划（`/admin` 最小后台）
 
@@ -53,7 +53,7 @@ admin/index.html  →  src/admin/main.tsx（独立入口；import '@/styles/inde
 
 ## 2. 数据层与后端契约草案
 
-### 2.1 迁移 `server/migrations/0006_admin.sql`（纯 SQL、幂等、沿用 0001–0005 注释风格）
+### 2.1 迁移 `server/migrations/0007_admin.sql`（纯 SQL、幂等、沿用 0001–0006 注释风格）
 
 ```sql
 -- V1.2-7 管理后台：举报工单化、阶梯处罚、申诉（零坐标、零明文凭证）
@@ -93,7 +93,8 @@ CREATE INDEX IF NOT EXISTS idx_admin_appeals_queue ON admin_appeals (created_at,
 | --- | --- | --- | --- |
 | GET `/api/admin/stats` | — | `{ openReports, openTargets, pendingAppeals, activePenalties, handledToday }` | 403 `forbidden`（token 错）· 429（猜口令） |
 | GET `/api/admin/reports` | `?targetType=&cursor=&limit=` | `{ items:[{ targetType, targetId, reportCount, reasons[≤3], firstAt, lastAt, preview }], nextCursor }` | 400 |
-| GET `/api/admin/reports/:targetType/:targetId` | — | `{ target:{...快照}, media:[{ kind:'image', url, thumbUrl }], reporters:[{ userId, name, sliceId, reason, createdAt }], reports:[...], activePenalty? }`；**`dm_message` 只返回被举报单条（无上下文），每次调用写审计 `view_report_target`** | 404 |
+| GET `/api/admin/reports/:targetType/:targetId` | — | `{ target:{...快照}, media:[{ kind:'image'|'video'|'sticker', url, thumbUrl?, posterUrl?, stickerId? }], reporters:[{ userId, name, sliceId, reason, createdAt }], reports:[...], activePenalty? }`；**`dm_message` 与 `meet_message` 只返回被举报单条（无上下文），每次调用写审计 `view_report_target`** | 404 |
+| GET `/api/admin/media/:source/:id` | `source ∈ post-image\|post-video\|post-poster\|chat-image\|chat-video\|chat-poster`，`?variant=thumb` | 二进制字节流（`Cache-Control: no-store`；仅当存在引用该媒体的举报行时才放行读取，避免后台无关联任意遍历私域媒体；前端通过带 `x-gs-admin-token` 的 `fetch -> Blob URL` 预览） | 403 · 404 |
 | POST `/api/admin/reports/:targetType/:targetId/resolve` | `{ decision:'dismiss'|'remove'|'penalty', penalty?:{kind,level,reason}, note? }` | `{ reportIds[], penaltyId?, hidden:true? }` | 404 · 409 `active_penalty_exists` |
 | GET `/api/admin/users/:id` | `?id=` 亦接受 `sliceId` 查询参数 | `{ user:{ id, name, sliceId, isRegistered, status, createdAt, maskedIdentities[] }, activePenalty?, penalties[], openReportsOnUser }` | 404 |
 | POST `/api/admin/users/:id/logout` | — | `{ ok:true, revoked:number }`（`revokeUserSessions(redis, userId)` → 自带 `gs:rt:kick {u}`；不建处罚，审计 `force_logout`） | 404 |
@@ -105,7 +106,7 @@ CREATE INDEX IF NOT EXISTS idx_admin_appeals_queue ON admin_appeals (created_at,
 | POST `/api/admin/slice-id`（既有 `auth.ts:402`，迁入 admin 路由文件，路径不变） | `{ targetVisitorId, sliceId }` | `AccountView` | 403 · 404 · 409 |
 | POST `/api/appeals`（**用户端，无管理员头、无会话**） | `{ sliceId, reason(10–500) }` + IP 限流 3 次/天 | 恒 `202 { ok:true }`（存在 active 处罚才落库，不暴露封禁状态） | 429 |
 
-内容下架语义：`post` → `posts.auto_hidden=true`（对作者以外隐藏，索引 `WHERE auto_hidden=false` 自动摘除）；`comment` → `post_comments.auto_hidden=true`；`signal` → `status='removed', ended_at=now`（部分唯一索引随之释放名额）；`visitor` / `dm_message` → 本轮只支持处罚 / 驳回（D3 已拍板）。后台所有 SQL **不 SELECT** `lat_grid/lng_grid/geom/identifier_hash/identifier_enc/password_hash`。
+内容下架语义：`post` → `posts.auto_hidden=true`（对作者以外隐藏，索引 `WHERE auto_hidden=false` 自动摘除）；`comment` → `post_comments.auto_hidden=true`；`signal` → `status='removed', ended_at=now`（部分唯一索引随之释放名额）；`visitor` / `dm_message` / `meet_message` → 本轮只支持处罚 / 驳回（D3 已拍板）。后台所有 SQL **不 SELECT** `lat_grid/lng_grid/geom/identifier_hash/identifier_enc/password_hash`。
 
 ### 2.3 处罚状态机与 `onCommit` 踢线时序
 
@@ -167,17 +168,17 @@ createPenalty / resolveReport(penalty) / decideAppeal(approve)   [withTransactio
 
 | # | 文件 | 操作 | 对接点 / 签名 |
 | --- | --- | --- | --- |
-| 1 | `server/migrations/0006_admin.sql` | 新建 | §2.1；头部按 LEARNING §2 写中文设计注释 |
-| 2 | `server/src/services/admin.service.ts` | 新建 | `createAdminService(deps:{ pool, redis, config, now, s3 })`；方法见 §2.2；队列 SQL 用 `GROUP BY target_type,target_id HAVING (min(created_at),target_id) > ($2,$3)`；快照用 `LATERAL` 按 `target_type` 分支，`media[]` 复用 `mediaService.getAttachedImageBytes` 同源 URL `GET /api/post-images/:id?variant=thumb`（`media.ts:49`；若对 `auto_hidden` 拒绝则加 admin 专用 GET） |
-| 3 | `server/src/routes/admin.ts` | 新建 | `registerAdminRoutes(app, { adminService, accountService, redis, config, now })`；`requireAdmin(req)` = `requireAdminToken` + 失败限流；`parseBody` 的 `ZOD_ERROR_FIELDS`（`helpers.ts:19-44`）补 `reason/note/sliceId/userId`；含 `POST /api/admin/users/:id/logout` |
-| 4 | `server/src/app.ts` | 改 | `:79-80` trustProxy；`:191-202` 追加 `registerAdminRoutes`，并把 `adminService` 传入 `registerAuthRoutes`（`:192`）；redact 补 `req.body.note/reason` |
-| 5 | `server/src/config.ts` | 改 | `:5-32` 增 `trustProxy / argon2MaxConcurrency / argon2MaxQueue / argon2QueueTimeoutMs / adminOperator`；`:62-121` 同模式读取 |
+| 1 | `server/migrations/0007_admin.sql` | 新建 | §2.1；头部按 LEARNING §2 写中文设计注释 |
+| 2 | `server/src/services/admin.service.ts` | 新建 | `createAdminService(deps:{ pool, redis, config, now, s3 })`；方法见 §2.2；队列 SQL 用 `GROUP BY target_type,target_id HAVING (min(created_at),target_id) > ($2,$3)`；快照按 6 类 `target_type`（含 `meet_message`）分支，`media[]` 通过受控 `GET /api/admin/media/:source/:id`（校验确实被举报引用）返回图片/视频/封面字节流，贴纸走 `/stickers/:id.webp` |
+| 3 | `server/src/routes/admin.ts` | 新建 | `registerAdminRoutes(app, { adminService, accountService, redis, config, now })`；`requireAdmin(req)` = `requireAdminToken` + 失败限流；`parseBody` 的 `ZOD_ERROR_FIELDS`（`helpers.ts`）补 `reason/note/sliceId/userId`；含 `POST /api/admin/users/:id/logout` 与 `GET /api/admin/media/:source/:id` |
+| 4 | `server/src/app.ts` | 改 | `:82` `trustProxy: config.trustProxy`；`:202-213` 追加 `registerAdminRoutes`，并把 `adminService` 传入 `registerAuthRoutes`（`:203`）；`:88` redact 补 `req.body.note` / `req.body.reason` |
+| 5 | `server/src/config.ts` | 改 | `:5-38` 增 `trustProxy / argon2MaxConcurrency / argon2MaxQueue / argon2QueueTimeoutMs / adminOperator`；`:66-128` 同模式读取 |
 | 6 | `server/src/security/semaphore.ts` | 新建 | §3.2 |
 | 7 | `server/src/security/password.ts` | 改 | `:23-25`、`:28-47` 包信号量 |
-| 8 | `server/src/security/session.ts` | 改 | `:116-123` `isSecureRequest` 改 `req.protocol`；`:216-221` 不动 |
+| 8 | `server/src/security/session.ts` | 改 | `:127-134` `isSecureRequest` 改 `req.protocol === 'https'`；`:227-232` 不动 |
 | 9 | `server/src/realtime/publisher.ts` | 改 | `:137` 后加 `queueRealtimeKick(client, target)`（`onCommit` + `publishRealtimeKick`），供不经 `revokeUserSessions` 的路径使用 |
-| 10 | `server/src/services/signal.shared.ts` | 改 | `:139-159` `requireActiveUser` 加 active_penalty 标量子查询 → 403 |
-| 11 | `server/src/routes/auth.ts` | 改 | `:206-213` `issueSessionForReply` 调 `adminService.assertNotBanned(userId)`；`:402-409` 路由迁至 admin.ts |
+| 10 | `server/src/services/signal.shared.ts` | 改 | `:143-163` `requireActiveUser` 加 active_penalty 标量子查询 → 403 |
+| 11 | `server/src/routes/auth.ts` | 改 | `:206-213` `issueSessionForReply` 调 `adminService.assertNotBanned(userId)`；`:401-409` `/api/admin/slice-id` 路由迁至 `routes/admin.ts` |
 | 12 | `server/src/routes/safety.ts` | 不改 | `reports.status` 缺省 `open` |
 | 13 | `admin/index.html`、`src/admin/main.tsx`、`src/admin/client.ts`、`src/admin/AdminApp.tsx`、`src/admin/components/{AdminLayout,DetailPanel,ConfirmDialog,UserPicker}.tsx`、`src/admin/pages/{ReportQueuePage,UserPage,AppealPage,SliceIdPage}.tsx` | 新建 | §1.2；纯函数（游标拼接、脱敏）放 `src/admin/lib.ts` 并配单测 |
 | 14 | `vite.config.ts` | 改 | `:55-72` `build.rolldownOptions.input = { main:'index.html', admin:'admin/index.html' }`（api/local 两口径都加；`codeSplitting.groups` 不变） |
@@ -210,3 +211,22 @@ createPenalty / resolveReport(penalty) / decideAppeal(approve)   [withTransactio
 | 公告 / 批量通知 | 新表 `admin_announcements(id, title, body, starts_at, ends_at, created_at)` + 公开 `GET /api/announcements/active`；外壳显示一条横幅，已读存本机。**零扇出、不改 `notifications.kind`**（其 CHECK 在 `0004_social.sql:123` 无 `system`） | 内测前才有真实受众；ROADMAP 模块 5 本就把它与「举报回执」放在上线合规项 |
 | 举报结果回执 | 处置 `resolve` 后向举报人写一条 `notifications(kind='system')`（需扩 CHECK），同事务 `onCommit publishRealtime('notify')` | 同上 |
 | 违规资料重置 | `POST /api/admin/users/:id/profile-reset`：昵称回默认、清头像，审计 `profile_reset`；不做通用资料编辑、不改密码 / 凭证 | 需要与昵称配额、敏感词、头像对象清理一并设计；内测期出现频率低 |
+
+## 7. 两阶段额度拆分执行计划（2026-12-01 补充）
+
+> 目标：将 `V1.2-7` 全量工作按「**第 1 次任务 `V1.2-7a` 约占 5h 额度的 25%** + **第 2 次任务 `V1.2-7b` 用下一个完整 5h 额度收官封版**」切为两次零半成品、各自独立可提交的闭环任务。
+
+### 7.1 第 1 次任务：`V1.2-7a` · 后端安全加固 + 管理后台数据层与 `/api/admin/**` API 闭环（目标消耗 ~25% 额度）
+
+- **范围（对应 §4 坐标表 #1–#12、#16 中 API 测试、#18 中 api 安全参数与 `.dockerignore`、#19 中数据契约）**：
+  1. **契约与迁移**：新建 `docs/data/v1.2-7-admin.md` 并登记到 `docs/DATA.md` 索引；新建 `server/migrations/0007_admin.sql`（`reports` 工单列与部分索引、`admin_penalties` 一人一 active 部分唯一索引、`admin_appeals` 一罚一 pending 部分唯一索引，按 `LEARNING.md §2` 补齐中文设计注释）。
+  2. **底座安全加固（收口 `code-v1.2-1` M-1 / L-3）**：`config.ts` 新增 `trustProxy` 与 Argon2 并发三参；新建 `security/semaphore.ts` 并包裹 `password.ts` 的哈希/验密入口（2 并发 / 16 排队 / 3s 超时 → 429 `rate_limited`）；`app.ts` 接入 `config.trustProxy` 并 redact `req.body.note/reason`；`session.ts` `isSecureRequest` 改为 `req.protocol === 'https'`；`docker-compose.yml` 将 `api` 端口绑 `127.0.0.1`、透传 `GS_TRUST_PROXY` 与 Argon2 参数，并补根目录 `.dockerignore`。
+  3. **管理后台服务、路由与全局处罚拦截**：`publisher.ts` 补 `queueRealtimeKick`；新建 `services/admin.service.ts` 与 `routes/admin.ts`（含 `stats`、6 类举报目标聚合队列与详情含 `meet_message` 及受控媒体读取 `GET /api/admin/media/:source/:id`、处置三分支 `dismiss/remove/penalty`、用户详情与强制下线 `logout`、处罚创建/解封/列表、申诉列表/裁决、迁入 `/api/admin/slice-id`、用户端无会话 `POST /api/appeals` 恒 202、猜口令 10 次/分限流）；`signal.shared.ts` `requireActiveUser` 挂 mute/ban 403 拦截，`routes/auth.ts` `issueSessionForReply` 挂封禁登录拦截。
+  4. **纯后端快验（省流关键：不改 `src/` 前端、不跑 Playwright 浏览器、不开子智能体审查）**：新建 `tests/api/trust-proxy.api.test.ts`、`tests/api/argon2-limit.api.test.ts`、`tests/api/admin.api.test.ts`；重建 `api` 容器后执行 `pnpm typecheck && pnpm lint && pnpm test && pnpm test:api` 全绿即更新 `STATUS.md` / `HANDOFF.md` 并本地 `git commit`（约 10–12 轮工具调用，稳控在 ~25% 额度内）。
+
+### 7.2 第 2 次任务：`V1.2-7b` · `/admin/` 独立多入口前端 + 备份与双路压测 + 合并终审与 `V1.2` 封版（独立 5h 额度）
+
+- **范围（对应 §4 坐标表 #13–#15、#16 中 `admin.spec.ts`、#17、#18 中 `test:rt` profile、#19 收尾文档）**：
+  1. **独立入口最小后台 UI（主站首包 0B 增量）**：`vite.config.ts` 配置 `input: { main: 'index.html', admin: 'admin/index.html' }`；实现 `admin/index.html` 与 `src/admin/**`（解锁门 + 左栏响应式布局 + 举报队列与详情面板含图文/视频/贴纸 Blob 预览与单条私信审计提示 + 用户处罚/解封/强制下线 + 申诉裁决 + 靓号指派 + 二次确认）；补 `src/admin/lib` 单测并更新 `tests/unit/bundle-budget.test.ts`（断言主站首包零增量、无 `VITE_ADMIN` 泄漏、报告 `admin` gzip 体积）。
+  2. **备份校验与双路并发性能压测**：实现并实跑 `server/scripts/backup.sh`（`pnpm ops:backup`，含临时库真恢复校验）、`server/src/scripts/perf-core.ts`（`pnpm perf:core`，10→25→50 VU，核心读写 P95 < 300ms、Argon2 P95 < 600ms、RSS < 400MB，产出 `reports/perf-v1.2-7.md`）、`server/realtime-gateway/tests/rt-load.mjs` + compose `ops` profile（`pnpm test:rt`，200 WS 建连 + 推送延迟 P95 + 4008 慢消费 + 1001 优雅停机 + 4001 封禁踢线，产出 `reports/perf-v1.2-7-rt.md`）。
+  3. **全栈 E2E、统一对抗审查与 `V1.2` 阶段封版**：新建 `tests/e2e/admin.spec.ts`；单开 1 个独立上下文 `code-reviewer` 对 `V1.2-7a + V1.2-7b` 全量改动做一次性对抗审查（产出 `reviews/code-v1.2-7.md`）；跑通 `pnpm test:e2e:api` + `V1.2` 封版全量 `pnpm test:e2e`（低负载 + `caffeinate -i`），产出 `reports/test-v1.2-7.md`，归档 `docs/LEARNING.md §5`（`V1.2-7` 研读卡），收束 `STATUS.md` / `HANDOFF.md` 并本地 `git commit`。

@@ -1,7 +1,7 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**待新开会话启动 `V1.2-7`（最小管理后台 `/admin` + `trustProxy`/Argon2id 并发保护 + 全链路性能基准与 `pg_dump` 备份校验，已拍板方案在 [reports/plan-v1.2-7.md](../reports/plan-v1.2-7.md)）**。
-> 新会话只需读：`CLAUDE.md` + `docs/COLLABORATION.md`（含 §5.1 省流约定）+ 本文件 + `docs/STATUS.md` 中 `V1.2-7` 那一行与「遗留小项」+ `reports/plan-v1.2-7.md` + `docs/LEARNING.md §2–§3`。严禁整份通读 `src/data/store.ts` 或 `docs/DATA.md`。
+> 当前接棒：**待启动 `V1.2-7a`（`V1.2-7` 第 1 次任务，目标消耗 ~25% 额度：后端安全加固 `trustProxy`/Argon2id + `0007_admin.sql` + `/api/admin/**` 与 `/api/appeals` 全套后端闭环 + `pnpm test:api` 快验；第 2 次任务 `V1.2-7b` 在下一个 5h 额度完成 `/admin/` 独立入口前端 + 备份压测 + 合并终审与 `V1.2` 封版，已拍板方案见 [reports/plan-v1.2-7.md §7](../reports/plan-v1.2-7.md)）**。
+> 新会话只需读：`CLAUDE.md` + `docs/COLLABORATION.md`（含 §5.1 省流约定）+ 本文件 + `docs/STATUS.md` 中 `V1.2-7` 任务表 + `reports/plan-v1.2-7.md`（坐标已二次校准至 `V1.2-6` 收口后，读取相关后端源码切片 `<= 6` 次后直接动笔）。严禁整份通读 `src/data/store.ts` 或 `docs/DATA.md`。
 
 ## 当前位置（2026-12-01，Antigravity 完成 `V1.2-6` 交付、双 C++20 微服务深度审校与 `V1.2-7` 前全量回归）
 
@@ -13,13 +13,13 @@
 - **审查**：[reviews/code-v1.2-6.md](../reviews/code-v1.2-6.md) **APPROVE**（H-1~H-4、M-1~M-3 已当场闭环）。
 - **研读卡**：`V1.2-6` 已归档至 `docs/LEARNING.md §5`。
 
-## 下一步（启动 `V1.2-7` · V1.2 收官）
+## 下一步（分两次任务推进 `V1.2-7` · V1.2 收官）
 
-1. 按已拍板方案 [reports/plan-v1.2-7.md](../reports/plan-v1.2-7.md) 推进 **`V1.2-7`（管理后台与性能基准）**，注意与 `V1.2-6` 落地后的三处衔接：
-   - **迁移文件号**：`0006_media_stickers.sql` 已占用 `0006`，后台迁移须命名为 **`server/migrations/0007_admin.sql`**；
-   - **举报目标与媒体预览**：`reports.target_type` 已含 `'meet_message'`（`0006_media_stickers.sql:101`），`getReportTarget` 可一并支持 `meet_message` 快照及帖子视频/封面预览；
-   - **首包零增量**：沿用方案拍板的独立入口 `admin/index.html` → `src/admin/main.tsx`，确保主站 `index.html` 首包（当前 147.90KB）0B 增量。
-2. `V1.2-7` 完成后为 **V1.2 大版本阶段封版**，按 `CLAUDE.md` 三档分级跑完整全量 `pnpm test:e2e` + `pnpm ops:backup` + `pnpm perf:core` + `pnpm test:rt`。
+1. **第 1 次任务 `V1.2-7a`（目标占用 ~25% 额度 · 纯后端安全与管理 API 闭环）**：
+   - 按 [reports/plan-v1.2-7.md §7.1](../reports/plan-v1.2-7.md) 执行：落契约 `docs/data/v1.2-7-admin.md`（登记至 `docs/DATA.md`）+ 迁移 **`server/migrations/0007_admin.sql`**；落地 `trustProxy` 防伪造（`config.ts`/`app.ts`/`session.ts`/`docker-compose.yml`）+ Argon2id 并发信号量 `semaphore.ts`（`password.ts`）+ `.dockerignore`；落地 `admin.service.ts` + `routes/admin.ts`（覆盖 6 类举报聚合与详情含 `meet_message`、受控媒体流 `GET /api/admin/media/:source/:id`、`dm_message`/`meet_message` 单条查看与 `view_report_target` 审计、处置三分支、处罚与 `onCommit` `gs:rt:kick` 踢线、强制下线、申诉、迁入 `/api/admin/slice-id`、无会话 `POST /api/appeals`）及 `requireActiveUser` / `issueSessionForReply` 处罚拦截；
+   - **省流快验（严控 25% 额度）**：不碰 `src/` 前端、不开子智能体、不跑 Playwright，补齐 `tests/api/{trust-proxy,argon2-limit,admin}.api.test.ts`，重建 `api` 容器后跑通 `pnpm typecheck && pnpm lint && pnpm test && pnpm test:api`，更新 `STATUS.md` / `HANDOFF.md` 并本地 `git commit`。
+2. **第 2 次任务 `V1.2-7b`（下一个独立 5h 额度 · `/admin/` 前端 + 备份压测 + 合并终审与 `V1.2` 封版）**：
+   - 按 [reports/plan-v1.2-7.md §7.2](../reports/plan-v1.2-7.md) 执行：独立 Vite 多入口 `admin/index.html` → `src/admin/**` 四模块 UI（确保主站 `index.html` 147.90KB 首包 **0B 增量**，更新 `bundle-budget.test.ts`）；实现并实跑 `pnpm ops:backup`、`pnpm perf:core`、`pnpm test:rt`；补 `tests/e2e/admin.spec.ts`；单开 1 名独立 `code-reviewer` 合并终审 `V1.2-7a + V1.2-7b`（`reviews/code-v1.2-7.md`）；按 `V1.2` 大版本阶段封版跑完整全量 `pnpm test:e2e`，归档 `LEARNING.md §5` 并本地 `git commit`。
 
 ## 未完成与提醒
 
