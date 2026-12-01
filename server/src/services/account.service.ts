@@ -73,7 +73,7 @@ import {
   otpDigestHash,
   sha256HexNode,
 } from '../security/crypto'
-import { hashPasswordArgon2, verifyPasswordWithUpgrade } from '../security/password'
+import { createPasswordSemaphore, hashPasswordArgon2, verifyPasswordWithUpgrade } from '../security/password'
 import { revokeUserSessions } from '../security/session'
 import { markRecommendProfileDirty } from './recommend.shared'
 
@@ -338,6 +338,8 @@ export function createAccountService(deps: AccountServiceDeps) {
     }
     return keys
   }
+
+  const passwordSemaphore = createPasswordSemaphore(config)
 
   const identityTargetKey = (provider: ActiveAuthProvider, identifierHash: string): string =>
     `${provider}:${identifierHash}`
@@ -1720,7 +1722,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       validateCodeFormat(input.code)
       await verifyAndConsumeOtp(bound.provider, bound.identifier_hash, 'set_password', input.code, visitorId)
 
-      const passwordHash = await hashPasswordArgon2(input.password)
+      const passwordHash = await hashPasswordArgon2(input.password, passwordSemaphore)
       const nowIso = iso()
       const view = await withTransaction(pool, async (client) => {
         await client.query(
@@ -1770,7 +1772,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       )
       const user = userRes.rows[0]
       const storedHash = user?.password_hash ?? null
-      const { matched, needsRehash } = await verifyPasswordWithUpgrade(password, storedHash)
+      const { matched, needsRehash } = await verifyPasswordWithUpgrade(password, storedHash, passwordSemaphore)
 
       if (!user || !storedHash || !matched) {
         const member = `${nowMs}:${generateOpaqueToken()}`
@@ -1782,7 +1784,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
 
       if (needsRehash) {
-        const upgradedHash = await hashPasswordArgon2(password)
+        const upgradedHash = await hashPasswordArgon2(password, passwordSemaphore)
         await pool.query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [user.id, upgradedHash])
       }
 

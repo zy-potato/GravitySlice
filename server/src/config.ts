@@ -33,12 +33,48 @@ export interface ServerConfig {
   vidStreamPrefix: string
   /** V1.2-6：二期贴纸基础路径（默认 /stickers，可切 CDN） */
   stickerBaseUrl: string
+  /** V1.2-7：Fastify 受信反代配置（收口 code-v1.2-1 M-1）；默认 loopback, linklocal, uniquelocal */
+  trustProxy: boolean | string | string[]
+  /** V1.2-7：Argon2id 并发信号量上限（2C2G 默认 2，峰值 38MiB） */
+  argon2MaxConcurrency: number
+  /** V1.2-7：Argon2id FIFO 排队上限（默认 16，超限立即 429） */
+  argon2MaxQueue: number
+  /** V1.2-7：Argon2id 排队超时毫秒（默认 3000，超时 429） */
+  argon2QueueTimeoutMs: number
+  /** V1.2-7：后台操作人标识（写入 admin_penalties.operator 与审计日志 meta） */
+  adminOperator: string
 }
 
 const DEV_AUTH_PEPPER = 'dev-local-auth-pepper-change-in-production-32bytes'
 const DEV_OTP_PEPPER = 'dev-local-otp-pepper-change-in-production-32bytes'
 const DEV_ENC_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
 const DEFAULT_ORIGINS = 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5199,http://127.0.0.1:5199'
+const DEFAULT_TRUST_PROXY = 'loopback, linklocal, uniquelocal'
+
+/**
+ * 解析 GS_TRUST_PROXY：支持 'false'/'true'/跳数整数/逗号分隔 proxy-addr CIDR 或预设。
+ * 收口 code-v1.2-1 M-1，避免无条件 trustProxy: true 被公网直连伪造 X-Forwarded-For / X-Forwarded-Proto。
+ */
+export function parseTrustProxy(raw: string | undefined): boolean | string | string[] {
+  const trimmed = raw?.trim()
+  if (!trimmed) return ['loopback', 'linklocal', 'uniquelocal']
+  const lower = trimmed.toLowerCase()
+  if (lower === 'false' || lower === '0') return false
+  if (lower === 'true') return true
+  const parts = trimmed
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+  if (parts.length === 0) return false
+  return parts.length === 1 ? parts[0]! : parts
+}
+
+function parseIntEnv(raw: string | undefined, fallback: number, min: number): number {
+  if (raw === undefined || raw.trim() === '') return fallback
+  const n = Number(raw.trim())
+  if (!Number.isInteger(n) || n < min) return fallback
+  return n
+}
 
 function parseOrigins(raw: string): Set<string> {
   const out = new Set<string>()
@@ -125,5 +161,15 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     vidStreamPrefix:
       overrides.vidStreamPrefix ?? (process.env.GS_VID_STREAM_PREFIX?.trim() || (nodeEnv === 'test' ? 'gs:vid:test' : 'gs:vid')),
     stickerBaseUrl: overrides.stickerBaseUrl ?? (process.env.GS_STICKER_BASE_URL?.trim() || '/stickers'),
+    trustProxy:
+      overrides.trustProxy !== undefined
+        ? overrides.trustProxy
+        : parseTrustProxy(process.env.GS_TRUST_PROXY ?? DEFAULT_TRUST_PROXY),
+    argon2MaxConcurrency:
+      overrides.argon2MaxConcurrency ?? parseIntEnv(process.env.GS_ARGON2_MAX_CONCURRENCY, 2, 1),
+    argon2MaxQueue: overrides.argon2MaxQueue ?? parseIntEnv(process.env.GS_ARGON2_MAX_QUEUE, 16, 0),
+    argon2QueueTimeoutMs:
+      overrides.argon2QueueTimeoutMs ?? parseIntEnv(process.env.GS_ARGON2_QUEUE_TIMEOUT_MS, 3000, 50),
+    adminOperator: overrides.adminOperator ?? (process.env.GS_ADMIN_OPERATOR?.trim() || 'admin'),
   }
 }

@@ -198,7 +198,12 @@ export interface TestServerContext {
 }
 
 export async function createTestServer(
-  options: { withOtpObserver?: boolean; amapKey?: string; amapFetch?: typeof fetch } = {},
+  options: {
+    withOtpObserver?: boolean
+    amapKey?: string
+    amapFetch?: typeof fetch
+    configOverrides?: Partial<ServerConfig>
+  } = {},
 ): Promise<TestServerContext> {
   const config = loadConfig({
     nodeEnv: 'test',
@@ -217,6 +222,7 @@ export async function createTestServer(
     s3Bucket: process.env.S3_BUCKET ?? 'gs-media-test',
     amapKey: options.amapKey ?? '',
     cookieSecureOverride: false,
+    ...options.configOverrides,
   })
 
   const pool = createPool(config.databaseUrl)
@@ -316,7 +322,9 @@ export async function createTestServer(
           user_privacy_settings,
           user_interest_profiles,
           media_videos,
-          chat_images
+          chat_images,
+          admin_penalties,
+          admin_appeals
          CASCADE`,
       )
       await redis.flushdb()

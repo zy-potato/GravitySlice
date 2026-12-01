@@ -8,6 +8,7 @@ import { createPool } from './db/pool'
 import { createMailer, type Mailer, type OtpObserver } from './mailer'
 import { configureRealtimePublisher } from './realtime/publisher'
 import { attachRedisScripts, createRedisClient, type RedisClient } from './redis/client'
+import { registerAdminRoutes } from './routes/admin'
 import { registerAuthRoutes } from './routes/auth'
 import { registerDmRoutes } from './routes/dm'
 import { registerHealthRoutes } from './routes/health'
@@ -22,6 +23,7 @@ import { registerSignalRoutes } from './routes/signals'
 import { registerSocialRoutes } from './routes/social'
 import { initPasswordSecurity } from './security/password'
 import { createAccountService } from './services/account.service'
+import { createAdminService } from './services/admin.service'
 import { createCommentService } from './services/comment.service'
 import { createDmService } from './services/dm.service'
 import { createMeetService } from './services/meet.service'
@@ -33,6 +35,7 @@ import { createRecommendService } from './services/recommend.service'
 import { createSafetyService } from './services/safety.service'
 import { createSearchService } from './services/search.service'
 import { createSignalService } from './services/signal.service'
+import { configureActiveUserClock } from './services/signal.shared'
 import { createSocialService } from './services/social.service'
 import { startVideoResultConsumer } from './services/video-consumer'
 import { createS3Storage, type S3Storage } from './storage/s3'
@@ -79,7 +82,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   await initPasswordSecurity()
 
   const app = Fastify({
-    trustProxy: true,
+    trustProxy: config.trustProxy,
     logger:
       deps.logger === false
         ? false
@@ -104,6 +107,8 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
                 'req.body.loginTicket',
                 'req.body.rebindTicket',
                 'req.body.token',
+                'req.body.note',
+                'req.body.reason',
                 'req.body.lat',
                 'req.body.lng',
                 'req.body.origin',
@@ -121,6 +126,8 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
                 '*.rebindTicket',
                 '*.token',
                 '*.ticket',
+                '*.note',
+                '*.reason',
                 '*.lat',
                 '*.lng',
                 '*.origin',
@@ -167,6 +174,8 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     channelPrefix: config.rtChannelPrefix,
     logger: app.log,
   })
+  // V1.2-7：同步写路径处罚校验使用的时钟源
+  const unbindClock = configureActiveUserClock(now)
 
   const accountService = createAccountService({
     pool,
@@ -177,6 +186,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     s3,
     otpObserver: deps.otpObserver,
   })
+  const adminService = createAdminService({ pool, redis, config, now, s3 })
   const signalService = createSignalService({ pool, redis, config, now })
   const meetService = createMeetService({ pool, redis, now })
   const safetyService = createSafetyService({ pool, redis, s3, now })
@@ -200,7 +210,8 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   const searchService = createSearchService({ pool, redis, config, now })
 
   registerHealthRoutes(app, { pool, redis })
-  registerAuthRoutes(app, { accountService, redis, config, now })
+  registerAuthRoutes(app, { accountService, adminService, redis, config, now })
+  registerAdminRoutes(app, { adminService, accountService, redis, config, now })
   registerSignalRoutes(app, { signalService, placesService, redis, config })
   registerMeetRoutes(app, { meetService, redis, config })
   registerSafetyRoutes(app, { safetyService, redis, config })
@@ -214,6 +225,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
 
   app.addHook('onClose', async () => {
     unbindRealtime()
+    unbindClock()
     if (videoConsumer) await videoConsumer.stop().catch(() => undefined)
     if (ownsS3) await s3.close().catch(() => undefined)
     if (ownsMailer && mailer) mailer.close()

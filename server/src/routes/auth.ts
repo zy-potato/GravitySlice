@@ -11,12 +11,12 @@ import {
   attachSessionCookies,
   clearSessionCookies,
   createSession,
-  requireAdminToken,
   resolveRequestSession,
   revokeSession,
   type ActiveSession,
 } from '../security/session'
 import type { AccountService } from '../services/account.service'
+import type { AdminService } from '../services/admin.service'
 
 const ZOD_ERROR_FIELDS = new Set<string>([
   'slice',
@@ -129,11 +129,6 @@ const updateProfileSchema = z.object({
   sliceId: z.unknown().optional(),
 })
 
-const adminAssignSliceIdSchema = z.object({
-  targetVisitorId: z.unknown(),
-  sliceId: z.unknown(),
-})
-
 const requestDeletionSchema = z.object({
   visitorId: z.string().optional(),
   identityId: z.unknown(),
@@ -169,12 +164,13 @@ export function registerAuthRoutes(
   app: FastifyInstance,
   deps: {
     accountService: AccountService
+    adminService: AdminService
     redis: RedisClient
     config: ServerConfig
     now: () => number
   },
 ): void {
-  const { accountService, redis, config, now } = deps
+  const { accountService, adminService, redis, config, now } = deps
   const iso = () => new Date(now()).toISOString()
 
   async function requireAuthSession(req: FastifyRequest, expectedVisitorId?: string): Promise<ActiveSession> {
@@ -209,6 +205,7 @@ export function registerAuthRoutes(
     userId: string,
     isRegistered: boolean,
   ): Promise<void> {
+    await adminService.assertNotBanned(userId)
     const created = await createSession(redis, userId, isRegistered, iso())
     attachSessionCookies(req, reply, config, created.token, created.record.csrfToken)
   }
@@ -396,15 +393,6 @@ export function registerAuthRoutes(
     const query = req.query as { sliceId?: string }
     const result = await accountService.checkSliceIdAvailability(query.sliceId ?? '')
     return reply.status(200).send(result)
-  })
-
-  // 14. POST /api/admin/slice-id
-  app.post('/api/admin/slice-id', async (req, reply) => {
-    assertWriteOriginAndHeader(req, config)
-    requireAdminToken(req, config)
-    const body = parseBody(adminAssignSliceIdSchema, req.body)
-    const account = await accountService.adminAssignSliceId(body as never, 'http')
-    return reply.status(200).send(account)
   })
 
   // 15. POST /api/account/deletion/request

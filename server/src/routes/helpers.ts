@@ -31,6 +31,11 @@ const ZOD_ERROR_FIELDS = new Set<string>([
   'sliceId',
   'name',
   'password',
+  'reason',
+  'userId',
+  'decision',
+  'kind',
+  'level',
 ])
 
 export function parseBody<T>(schema: ZodSchema<T>, raw: unknown): T {

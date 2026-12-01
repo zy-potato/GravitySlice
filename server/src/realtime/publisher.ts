@@ -135,3 +135,15 @@ export function queueRealtime(
     if (boundRedis) publishRealtime(boundRedis, to, type, ref)
   })
 }
+
+/**
+ * V1.2-7：事务提交后触发踢线广播（仅在 COMMIT 成功时向 gs:rt:kick 发布 { u } / { s }，回滚自动丢弃）。
+ */
+export function queueRealtimeKick(
+  client: PoolClient,
+  target: { userId?: string; sessionHash?: string },
+): void {
+  onCommit(client, () => {
+    if (boundRedis) publishRealtimeKick(boundRedis, target)
+  })
+}

@@ -107,28 +107,32 @@ export async function revokeUserSessions(
   redis: RedisClient,
   userId: string,
   exceptTokenHash?: string,
-): Promise<void> {
+): Promise<number> {
   const hashes = await redis.smembers(userSessionsKey(userId))
-  if (hashes.length === 0) return
-  const tx = redis.multi()
   const revoked: string[] = []
-  for (const hash of hashes) {
-    if (exceptTokenHash && hash === exceptTokenHash) continue
-    tx.del(sessionKey(hash))
-    tx.srem(userSessionsKey(userId), hash)
-    revoked.push(hash)
+  if (hashes.length > 0) {
+    const tx = redis.multi()
+    for (const hash of hashes) {
+      if (exceptTokenHash && hash === exceptTokenHash) continue
+      tx.del(sessionKey(hash))
+      tx.srem(userSessionsKey(userId), hash)
+      revoked.push(hash)
+    }
+    if (revoked.length > 0) {
+      await tx.exec()
+    }
   }
-  await tx.exec()
-  // V1.2-5：全端吊销（注销 / 游客转正）按用户踢线；保留当前端（改密）时逐会话踢，避免误踢正在操作的这一端
+  // V1.2-5/7：全端吊销（注销 / 游客转正 / 封禁 / 强制下线）按用户踢线（即使 Redis 会话为空也广播 kick，兜底残留 WS 连接）；
+  // 保留当前端（改密）时逐会话踢，避免误踢正在操作的这一端
   if (!exceptTokenHash) publishRealtimeKick(redis, { userId })
   else for (const hash of revoked) publishRealtimeKick(redis, { sessionHash: hash })
+  return revoked.length
 }
 
 function isSecureRequest(req: FastifyRequest, config: ServerConfig): boolean {
   if (config.cookieSecureOverride !== undefined) return config.cookieSecureOverride
-  if (req.protocol === 'https') return true
-  const proto = req.headers['x-forwarded-proto']
-  return typeof proto === 'string' && proto.split(',')[0]?.trim().toLowerCase() === 'https'
+  // V1.2-7（收口 code-v1.2-1 M-1）：不再手工读取 x-forwarded-proto，统一依赖受 trustProxy 校验后的 req.protocol
+  return req.protocol === 'https'
 }
 
 export function attachSessionCookies(

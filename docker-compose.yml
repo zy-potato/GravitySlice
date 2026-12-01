@@ -105,8 +105,15 @@ services:
       GS_RT_CHANNEL_PREFIX: ${GS_RT_CHANNEL_PREFIX:-gs:rt}
       # V1.2-6：C++20 异步视频转码 Worker 流前缀（须与 video-worker 一致）
       GS_VID_STREAM_PREFIX: ${GS_VID_STREAM_PREFIX:-gs:vid}
+      # V1.2-7：安全加固（受信反代白名单 + Argon2id 2C2G 并发上限）
+      GS_TRUST_PROXY: ${GS_TRUST_PROXY:-loopback, linklocal, uniquelocal}
+      GS_ARGON2_MAX_CONCURRENCY: ${GS_ARGON2_MAX_CONCURRENCY:-2}
+      GS_ARGON2_MAX_QUEUE: ${GS_ARGON2_MAX_QUEUE:-16}
+      GS_ARGON2_QUEUE_TIMEOUT_MS: ${GS_ARGON2_QUEUE_TIMEOUT_MS:-3000}
+      GS_ADMIN_OPERATOR: ${GS_ADMIN_OPERATOR:-admin}
     ports:
-      - '${GS_API_PORT:-8787}:8787'
+      # 仅绑定本机回环，避免局域网直连经 Docker NAT 伪造受信代理 X-Forwarded-For；V1.3 生产只用 expose 经 Caddy 反代
+      - '127.0.0.1:${GS_API_PORT:-8787}:8787'
     healthcheck:
       test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:8787/api/health >/dev/null || exit 1']
       interval: 5s

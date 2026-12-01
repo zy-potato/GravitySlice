@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.2-7a`（`V1.2-7` 第 1 次任务，目标占用 ~25% 额度：后端安全加固 `trustProxy`/Argon2id 并发保护 + `0007_admin.sql` + `/api/admin/**` 与 `/api/appeals` 全套后端 API 闭环 + API 集成快验；第 2 次任务 `V1.2-7b` 用下一个 5h 额度完成 `/admin/` 独立多入口前端 + `ops:backup`/`perf:core`/`test:rt` + 合并终审与 `V1.2` 封版，详见 [reports/plan-v1.2-7.md §7](../reports/plan-v1.2-7.md)）**——`V1.2-6` 及 `V1.2-5` 双 C++20 微服务联合核对与上线前体检已于 2026-12-01 完成：C++20 异步视频安全转码 Worker + 私域聊天图片/视频 + 12 枚「切片精灵」贴纸包 `type: 'sticker'`；双 C++20 服务 `ctest` 9/9 + Linux 容器 ASan/UBSan/LSan 零泄漏、全量单测 74 组 2323 过/28 跳、`test:api` 8 组 52/52 零跳过全过、`test:e2e:api` 14/14、`test:e2e:local` 全量 602 过/10 跳、`test:e2e:smoke` 58/58、`VITE_DATA_MODE=api` 首包降至 **147.90KB gzip**（余量扩至 **2.10KB**）；审查 [reviews/code-v1.2-6.md](../reviews/code-v1.2-6.md) **APPROVE**。
+> **下一个开工小里程碑：`V1.2-7b`（`V1.2-7` 第 2 次任务，独立 5h 额度收官与 `V1.2` 封版：`/admin/` 独立 Vite 多入口四模块后台 UI（主站首包 0B 增量）+ `ops:backup` / `perf:core` / `test:rt` 备份与双路压测实跑 + `tests/e2e/admin.spec.ts` + 1 名独立 `code-reviewer` 合并终审 `7a+7b` + `V1.2` 全量 `pnpm test:e2e` 封版，详见 [reports/plan-v1.2-7.md §7.2](../reports/plan-v1.2-7.md)）**——`V1.2-7a` 纯后端与安全加固闭环已于 2026-12-01 交付：落地 [docs/data/v1.2-7-admin.md](data/v1.2-7-admin.md) 与 `0007_admin.sql`、`GS_TRUST_PROXY` 防伪造（收口 `code-v1.2-1` M-1）、Argon2id 有界并发信号量 `semaphore.ts`（收口 `code-v1.2-1` L-3）、`.dockerignore` 与 `api` 端口仅绑 `127.0.0.1`、`/api/admin/**` 全套管理服务与路由（6 类举报聚合与键集分页、受控媒体防遍历读取、私信/接头单条查看与 `view_report_target` 审计、处置三分支、处罚与 `onCommit` `gs:rt:kick` 踢线、强制下线、申诉裁决、迁入 `/api/admin/slice-id`、无会话 `POST /api/appeals` 恒 202）及 `requireActiveUser`/`issueSessionForReply` 全局处罚拦截；`docker compose up -d --build --wait api` 健康（7 容器 healthy）、`typecheck`/`lint` 0 错、单测 74 组 2323 过/28 跳、`test:api` 11 组 57 过/1 跳（新增 `trust-proxy` 2/2、`argon2-limit` 1/1、`admin` 3/3 全过）。
 
 ---
 
@@ -47,7 +47,7 @@
 | **V1.2-4b 广场轻量个性化推荐（阶段 1）** | 开头顺手收口 `code-v1.2-4` M-1~M-3、`P6` `PostCard` 露 `#tag` 与 `SearchPage` 传 `{ tag }`、`NotificationsPanel` 透传 `upTo` 与精简真 `api` 浏览器烟雾；`R1` 隐私合规轻量用户画像（PG + Redis，基于切片 / `#标签` / 互动 / 模糊常驻城市 / 关系，严禁精确 GPS 与性别年龄）；`R2` 四路召回（同城热门 / 偏好切片 / 二度关系 / 新帖探索）+ Redis 曝光去重 + 个性打分 + 重排打散（同作者不连出、同切片最多连 2 条、15%–20% 新帖探索），关闭开关回退全局衰减热度；`R3` 推荐区分度与零坐标自动化验证 | Docker | code | **已完成**（2026-11-28） |
 | **V1.2-5 实时通道** | **C++20 实时长连接网关**（WebSocket / SSE）：接头房间、互动通知、私信毫秒级推送；断线重连 + 轮询兜底；Redis Pub/Sub 扇出（不直连业务库，并预留处罚实时踢线频道）；**一期内置表情**：16–24 个引力切片几何 SVG 行内短码 `[gs:xxx]`（覆盖约局/私信/评论，懒加载选择器不进首包，信号一句话不放大贴纸） | Docker | code + design | **已完成**（2026-11-28，契约 [v1.2-5-realtime.md](data/v1.2-5-realtime.md)，报告 [test-v1.2-5.md](../reports/test-v1.2-5.md)） |
 | **V1.2-6 视频与聊天媒体** | ≤60 秒短视频上传 + **C++20 异步视频 Worker**（单并发限流转码 720p H.264/AAC + 抽帧 + 强制重封装剥离全部 GPS/容器元数据）；私信、接头房间、搭子聊天可发图片与视频（同样去元数据、频控、可举报）；**二期专属表情包**：扩展消息类型 `type: 'sticker'` 承载「切片精灵」静态/动态 WebP 贴纸（对象存储 + CDN，陌生人首条私信请求继续禁发大图贴纸） | Docker | code + design | **已完成**（2026-12-01，契约 [v1.2-6-media-stickers.md](data/v1.2-6-media-stickers.md)，报告 [test-v1.2-6.md](../reports/test-v1.2-6.md)） |
-| **V1.2-7a 管理后台后端与安全加固（第 1 棒，~25% 额度）** | 契约 `docs/data/v1.2-7-admin.md` + `0007_admin.sql`（举报工单列、处罚/申诉部分唯一索引）；`trustProxy` 精细防伪造（收口 `code-v1.2-1` M-1）+ Argon2id 并发信号量（收口 `code-v1.2-1` L-3）+ `.dockerignore`；`/api/admin/**` 全套服务与路由（6 类举报聚合与详情含 `meet_message`/受控媒体读取、处置三分支、处罚与 `onCommit` `gs:rt:kick` 踢线、强制下线、申诉、靓号指派、猜口令限流）+ 无会话 `POST /api/appeals`；纯 CLI + `test:api` 闭环（不改 `src/`、不开子智能体、不跑 Playwright） | Docker | 并入 7b 终审 | 未开始（方案 [plan-v1.2-7.md §7.1](../reports/plan-v1.2-7.md)） |
+| **V1.2-7a 管理后台后端与安全加固（第 1 棒，~25% 额度）** | 契约 `docs/data/v1.2-7-admin.md` + `0007_admin.sql`（举报工单列、处罚/申诉部分唯一索引）；`trustProxy` 精细防伪造（收口 `code-v1.2-1` M-1）+ Argon2id 并发信号量（收口 `code-v1.2-1` L-3）+ `.dockerignore`；`/api/admin/**` 全套服务与路由（6 类举报聚合与详情含 `meet_message`/受控媒体读取、处置三分支、处罚与 `onCommit` `gs:rt:kick` 踢线、强制下线、申诉、靓号指派、猜口令限流）+ 无会话 `POST /api/appeals`；纯 CLI + `test:api` 闭环（不改 `src/`、不开子智能体、不跑 Playwright） | Docker | 并入 7b 终审 | **已完成**（2026-12-01，契约 [v1.2-7-admin.md](data/v1.2-7-admin.md)） |
 | **V1.2-7b `/admin/` 独立入口前端、备份压测与 V1.2 封版（第 2 棒，5h 额度）** | 独立 Vite 入口 `admin/index.html` → `src/admin/**` 四模块后台 UI（主站首包 **0B 增量**、零 `VITE_ADMIN` 泄漏守卫）；`pnpm ops:backup`（`pg_dump` + 临时库真恢复核验）、`pnpm perf:core`（核心读写 P95 < 300ms / Argon2 P95 < 600ms / RSS < 400MB）、`pnpm test:rt`（200 WS + 4008/1001/4001）；`admin.spec.ts` + 独立 `code-reviewer` 合并终审 `7a+7b` + `V1.2` 全量 `test:e2e` 封版 | Docker | code（V1.2 封版审） | 未开始（方案 [plan-v1.2-7.md §7.2](../reports/plan-v1.2-7.md)） |
 
 ### 第三段 · V1.3 服务器与域名上线（涉及付费，每项开工前先问用户）
@@ -72,7 +72,7 @@
 
 | 阶段 | 负责人 | 可写目录 | 产出 | 验收命令 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| **V1.2-7a**（~25% 额度） | 主会话单人连贯（不开子智能体） | `docs/data/v1.2-7-admin.md`、`docs/DATA.md`、`server/migrations/0007_admin.sql`、`server/src/**`、`docker-compose.yml`、`.dockerignore`、`tests/api/{trust-proxy,argon2-limit,admin}.api.test.ts` | 契约登记；`0007_admin.sql`；`trustProxy` + Argon2id `semaphore.ts`；`admin.service.ts` + `routes/admin.ts`（含 6 类举报聚合/快照/受控媒体字节流/`view_report_target` 审计、处罚与 `gs:rt:kick` 踢线、强制下线、申诉、靓号指派）+ `requireActiveUser`/`issueSessionForReply` 拦截；3 组真实容器 API 集成测试 | `docker compose up -d --build --wait api && pnpm typecheck && pnpm lint && pnpm test && pnpm test:api` | 未开始 |
+| **V1.2-7a**（~25% 额度） | 主会话单人连贯（不开子智能体） | `docs/data/v1.2-7-admin.md`、`docs/DATA.md`、`server/migrations/0007_admin.sql`、`server/src/**`、`docker-compose.yml`、`.dockerignore`、`tests/api/{trust-proxy,argon2-limit,admin}.api.test.ts` | 契约登记；`0007_admin.sql`；`trustProxy` + Argon2id `semaphore.ts`；`admin.service.ts` + `routes/admin.ts`（含 6 类举报聚合/快照/受控媒体字节流/`view_report_target` 审计、处罚与 `gs:rt:kick` 踢线、强制下线、申诉、靓号指派）+ `requireActiveUser`/`issueSessionForReply` 拦截；3 组真实容器 API 集成测试 | `docker compose up -d --build --wait api && pnpm typecheck && pnpm lint && pnpm test && pnpm test:api` | **已完成**（2026-12-01：`typecheck`/`lint` 0 错、单测 74 组 2323 过/28 跳、`test:api` 11 组 57 过/1 跳、7 容器 healthy） |
 | **V1.2-7b**（独立 5h 额度） | 主会话 + 1 名独立 `code-reviewer` | `vite.config.ts`、`admin/index.html`、`src/admin/**`、`server/scripts/backup.sh`、`server/src/scripts/perf-core.ts`、`server/realtime-gateway/tests/rt-load.mjs`、`package.json`、`docker-compose.yml`、`tests/unit/**`、`tests/e2e/admin.spec.ts`、`reports/**`、`reviews/code-v1.2-7.md` | 独立入口 `/admin/` 四模块 UI（主站首包 0B 增量）；`ops:backup` + `perf:core` + `test:rt` 实跑报告；`admin.spec.ts`；`code-reviewer` 合并审查 `7a+7b`；`V1.2` 封版全量 E2E 与 `LEARNING.md §5` 归档 | `pnpm typecheck && pnpm lint && pnpm test && pnpm test:api && pnpm ops:backup && pnpm perf:core && pnpm test:rt && pnpm test:e2e:api && pnpm test:e2e` | 未开始 |
 
 #### V1.2-6 任务表（2026-11-30 ~ 2026-12-01；契约 [docs/data/v1.2-6-media-stickers.md](data/v1.2-6-media-stickers.md)；**高风险**——C++20 子进程与信号/内存安全、视频 GPS 元数据剥离、私域聊天媒体成员鉴权、陌生人私信请求防绕过与 `<150KB` 首包腾挪；联合复核 `V1.2-5` C++20 实时网关）
@@ -235,8 +235,8 @@
 | `reviews/code-v1.1-5.md` M-1 / L-3 | `searchPosts`/`searchUsers` HMAC-SHA256 绑定查询游标 + PG16 `2-gram + 1-gram` 部分 GIN 索引键集分页 | **已收口（V1.2-4 独立后端）** |
 | `reviews/code-v1.1-6.md` L-1~L-5 | 服务端独立 `user_meetups` / `post_views` / `user_achievements` ACID 去重计数落库与删帖清 `meetupsByPost` | **已收口（V1.2-4）** |
 | `reviews/code-v1.1-7.md` M-2/M-3 与 L-1~L-6 | 换筛选 `loadMore`/返回保留分页（`usePlazaFeed`）、分块与运行时错误文案、头像队列清理、`aria-setsize=-1`、跨 40 门槛锁虚拟态等 | **已收口（V1.2-3）** |
-| `reviews/code-v1.2-1.md` M-1 | `server/src/app.ts` `trustProxy: true` 应改为可配置 `GS_TRUST_PROXY`（默认 `loopback, linklocal, uniquelocal`），防直连伪造 `X-Forwarded-For` 绕过按 IP 喷洒锁 | `V1.2-7` / `V1.3-1` 上线前必修 |
-| `reviews/code-v1.2-1.md` L-3 | 高并发 Argon2id（19MiB/次）增加最大并发度保护防 2C2G 容器 OOM（注：`auth.ts` 冗余 `revokeSession` 分支已于 H-1 修复时合并；M-2/M-3/L-1/L-2 已于 `V1.2-2` 收口） | `V1.2-7` 压测一并收口 |
+| `reviews/code-v1.2-1.md` M-1 | `server/src/app.ts` `trustProxy: true` 应改为可配置 `GS_TRUST_PROXY`（默认 `loopback, linklocal, uniquelocal`），防直连伪造 `X-Forwarded-For` 绕过按 IP 喷洒锁 | **已收口（V1.2-7a）** |
+| `reviews/code-v1.2-1.md` L-3 | 高并发 Argon2id（19MiB/次）增加最大并发度保护防 2C2G 容器 OOM（注：`auth.ts` 冗余 `revokeSession` 分支已于 H-1 修复时合并；M-2/M-3/L-1/L-2 已于 `V1.2-2` 收口） | **已收口（V1.2-7a）** |
 | `reviews/code-v1.2-2.md` M-3 | `api` 模式 `gs.registeredHint` 在长久过期/清 Cookie 时会与真正注销完成均返回 `null` 而触发 `DeletedAccountError`，后续可由 `/api/account/me` 或轻端点区分 `expired` 与 `deleted` | `V1.2-7` |
 | `reviews/code-v1.2-2.md` L-1 | `respond` 持 `signals FOR UPDATE` 锁期间调 Redis 频控（可前置或拆轻量检查），及 `withdrawResponse` 已结束信号边界文档/内存对齐 | 后续后端打磨 |
 | `reviews/code-v1.2-2.md` L-4 | `VITE_DATA_MODE=api` 首包按域拆包（已拆 `authAccount`/`plaza`/`upload`/`stubs` 与 `localPosts.api.ts`，实测 147.48KB） | **已收口（V1.2-3）** |
@@ -255,7 +255,7 @@
 | V1.2-5 frontend | 回应方「等对方同意 → 已同意」接 `signal` 事件（`useJoinWatch`）及 `local` 模式不加载 `realtimeWire` 分块 | **已收口（V1.2-6）** |
 | V1.2-5 首包余量 | `VITE_DATA_MODE=api` 首包腾挪（拆 `Welcome` 与 `geolocation` 懒加载后实测 **147.90KB**，余量 **2.10KB**） | **已收口（V1.2-6）** |
 | `reviews/code-v1.2-6.md` L-1 | 历史过期 `meet_rooms` 归档清理任务落地时，同步批量删除关联 `chat_images`/`media_videos` 的 S3 对象（私信拉黑删会话已实时清理） | 后续后端打磨 |
-| V1.2-5 负责人 | 根目录缺 `.dockerignore`，`api` 构建上下文含整仓（含宿主 `node_modules`、网关源码） | `V1.2-7` / `V1.3-1` 镜像瘦身 |
+| V1.2-5 负责人 | 根目录缺 `.dockerignore`，`api` 构建上下文含整仓（含宿主 `node_modules`、网关源码） | **已收口（V1.2-7a）** |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

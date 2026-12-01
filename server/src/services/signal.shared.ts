@@ -140,6 +140,18 @@ export function mapViewerResponseStatus(
   return null
 }
 
+let activeUserNowFn: () => number = () => Date.now()
+
+/** 由 buildServer 注入时钟源（便于单测/API 测试通过 ctx.advance 推进时间并验证处罚惰性过期） */
+export function configureActiveUserClock(nowFn: () => number): () => void {
+  activeUserNowFn = nowFn
+  return () => {
+    if (activeUserNowFn === nowFn) {
+      activeUserNowFn = () => Date.now()
+    }
+  }
+}
+
 export async function requireActiveUser(
   queryable: Queryable,
   userId: string,
@@ -149,15 +161,34 @@ export async function requireActiveUser(
     throw new DataError('身份校验失败，请重新进入', 'unauthorized')
   }
   const lock = forUpdate ? ' FOR UPDATE' : ''
-  const res = await queryable.query<UserRow>(
-    `SELECT id, name, avatar_seed, avatar_url, slice_id, age_confirmed_at, is_demo, status
-     FROM users
-     WHERE id = $1 AND is_demo = false${lock}`,
+  // V1.2-7：通过部分唯一索引 idx_admin_penalties_active_user 以 O(1) 标量子查询附带检查生效中处罚，
+  // 不改变 FOR UPDATE 对 users 行的锁定语义，即可在全部业务写路径统一拦截禁言/封禁
+  const res = await queryable.query<
+    UserRow & {
+      active_penalty_kind: 'mute' | 'ban' | null
+      active_penalty_ends_at: Date | string | null
+    }
+  >(
+    `SELECT u.id, u.name, u.avatar_seed, u.avatar_url, u.slice_id, u.age_confirmed_at, u.is_demo, u.status,
+            (SELECT p.kind FROM admin_penalties p WHERE p.user_id = u.id AND p.status = 'active' LIMIT 1) AS active_penalty_kind,
+            (SELECT p.ends_at FROM admin_penalties p WHERE p.user_id = u.id AND p.status = 'active' LIMIT 1) AS active_penalty_ends_at
+     FROM users u
+     WHERE u.id = $1 AND u.is_demo = false${lock}`,
     [userId],
   )
   const user = res.rows[0]
   if (!user) {
     throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+  }
+  if (user.active_penalty_kind) {
+    const endsIso = toIso(user.active_penalty_ends_at)
+    const endsMs = endsIso ? Date.parse(endsIso) : null
+    const expired = endsMs !== null && !Number.isNaN(endsMs) && endsMs <= activeUserNowFn()
+    if (!expired) {
+      const kindLabel = user.active_penalty_kind === 'ban' ? '封禁' : '禁言'
+      const untilText = endsIso ? `至 ${endsIso.slice(0, 16).replace('T', ' ')} UTC` : '（永久）'
+      throw new DataError(`账号已被${kindLabel}${untilText}，如有异议请提交申诉`, 'forbidden')
+    }
   }
   return user
 }
