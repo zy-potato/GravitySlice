@@ -9,9 +9,9 @@ import {
   BIO_MAX,
   NICKNAME_CHANGE_LIMIT,
   NICKNAME_CHANGE_WINDOW_MS,
+  PASSWORD_LOGIN_BACKOFF_WINDOW_MS,
   PASSWORD_LOGIN_LOCK_MS,
   PASSWORD_LOGIN_MAX_FAILURES,
-  PASSWORD_LOGIN_TICKET_TTL_MS,
   POST_REF_MAX,
   REBIND_TICKET_TTL_MS,
   REPORT_REASON_MAX,
@@ -25,17 +25,16 @@ import {
   type AuthenticateResult,
   type AuthenticateWithCodeInput,
   type BindIdentityInput,
-  type CompletePasswordLoginInput,
   type EnsureVisitorInput,
   type NicknameQuotaView,
+  type PasswordLoginInput,
   type RebindIdentityInput,
   type RequestAccountDeletionInput,
+  type ResetPasswordInput,
   type SendAuthCodeInput,
   type SendAuthCodeResult,
   type SetPasswordInput,
   type SliceIdCheckResult,
-  type StartPasswordLoginInput,
-  type StartPasswordLoginResult,
   type UnbindIdentityInput,
   type UpdateProfileInput,
   type UpgradeGuestInput,
@@ -78,6 +77,7 @@ import {
 } from '../security/crypto'
 import { createPasswordSemaphore, hashPasswordArgon2, verifyPasswordWithUpgrade } from '../security/password'
 import { revokeUserSessions } from '../security/session'
+import { emitSystemNotification } from './notification.shared'
 import { markRecommendProfileDirty } from './recommend.shared'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -85,8 +85,7 @@ const IDB_AVATAR_REF = /^idb:avatar-[A-Za-z0-9_-]{1,64}$/
 const SITE_AVATAR_REF = /^\/api\/avatars\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const API_AVATAR_REF = /^\/api\/post-images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 const AVATAR_SEED_SAFE = /^[A-Za-z0-9_-]{1,64}$/
-const PASSWORD_LOGIN_EXPIRED = '登录验证已过期，请重新输入密码'
-const PASSWORD_LOGIN_IP_MAX_FAILURES = 20
+const PASSWORD_LOGIN_IP_MAX_FAILURES = 30
 const INVITE_FAIL_WINDOW_MS = 10 * 60_000
 const INVITE_FAIL_LIMIT = 10
 const EMAIL_ONLY_REJECT_REASON = '内测阶段暂仅支持邮箱验证，手机号登录将在备案完成后开放'
@@ -100,7 +99,8 @@ const AUTH_CODE_PURPOSES: readonly AuthCodePurpose[] = [
   'unbind',
   'delete_account',
   'set_password',
-  'password_login',
+  'change_password',
+  'reset_password',
 ]
 
 const NAME_ADJECTIVES: readonly string[] = [
@@ -149,11 +149,6 @@ interface IdentityRow {
   identifier_enc: string
   verified_at: Date | string
   created_at: Date | string
-}
-
-interface PasswordLoginTicketData {
-  userId: string
-  expiresAtMs: number
 }
 
 interface RebindTicketData {
@@ -449,12 +444,14 @@ export function createAccountService(deps: AccountServiceDeps) {
     `gs:otp_cool_p:${provider}:${identifierHash}:${purpose}`
   const otpHourlyKey = (targetKey: string): string => `gs:otp_hourly:${targetKey}`
   const pwOtpIdxKey = (userId: string): string => `gs:pw_otp_idx:${userId}`
-  const pwTicketKey = (ticketHash: string): string => `gs:pw_ticket:${ticketHash}`
-  const pwTicketUserIdxKey = (userId: string): string => `gs:pw_ticket_idx:${userId}`
   const rebindTicketKey = (ticketHash: string): string => `gs:rebind:${ticketHash}`
   const rebindTicketIdxKey = (userId: string, identityId: string): string => `gs:rebind_idx:${userId}:${identityId}`
   const pwSliceFailKey = (sliceId: string): string => `gs:rl:pw_slice:${sliceId}`
-  const pwIpFailKey = (ip: string): string => `gs:rl:pw_ip:${ip}`
+  const pwOldFailKey = (userId: string): string => `gs:rl:pw_old:${userId}`
+  const pwIpFailKey = (ip: string): string =>
+    `gs:rl:pw_ip:${hmacSha256Hex(config.authPepper, `pw-ip:${ip || 'unknown'}`)}`
+  const resetOtpHashOf = (accountKey: string): string =>
+    hmacSha256Hex(config.authPepper, `reset-otp:${accountKey}`)
 
   function normalizeTarget(
     provider: ActiveAuthProvider,
@@ -557,10 +554,8 @@ export function createAccountService(deps: AccountServiceDeps) {
   }
 
   async function revokePasswordLoginTickets(userId: string): Promise<void> {
-    const oldTicketHash = await redis.get(pwTicketUserIdxKey(userId))
     const otpKeys = await redis.smembers(pwOtpIdxKey(userId))
-    const tx = redis.multi().del(pwTicketUserIdxKey(userId)).del(pwOtpIdxKey(userId))
-    if (oldTicketHash) tx.del(pwTicketKey(oldTicketHash))
+    const tx = redis.multi().del(pwOtpIdxKey(userId))
     for (const k of otpKeys) {
       if (k.startsWith('gs:otp:')) tx.del(k)
     }
@@ -575,42 +570,90 @@ export function createAccountService(deps: AccountServiceDeps) {
     await tx.exec()
   }
 
-  async function requireActivePasswordTicket(rawTicket: unknown): Promise<{
-    ticketHash: string
-    user: UserRow
-    identities: IdentityRow[]
+  /**
+   * V1.3-3：Redis ZSet 指数退避锁（LEARNING §2）：
+   * 30 分钟窗口内累计 5–7 次失败锁 5 分钟、8–9 次锁 15 分钟、≥10 次锁 30 分钟；
+   * 每次仅清理过期元素后按最新失败时间计算剩余锁定期，无需额外状态键。
+   */
+  async function assertPasswordBackoffAllowed(sliceId: string, clientIp: string, nowMs: number): Promise<void> {
+    const sliceKey = pwSliceFailKey(sliceId)
+    const ipKey = pwIpFailKey(clientIp)
+    await redis.zremrangebyscore(sliceKey, '-inf', nowMs - PASSWORD_LOGIN_BACKOFF_WINDOW_MS)
+    const [entries, ipFails] = await Promise.all([
+      redis.zrangebyscore(sliceKey, nowMs - PASSWORD_LOGIN_BACKOFF_WINDOW_MS, nowMs, 'WITHSCORES'),
+      redis.gsSlidingWindow(ipKey, String(nowMs), String(PASSWORD_LOGIN_LOCK_MS), String(PASSWORD_LOGIN_IP_MAX_FAILURES), 'check', ''),
+    ])
+    if (ipFails >= PASSWORD_LOGIN_IP_MAX_FAILURES) {
+      throw new DataError('密码错误次数过多，请 15 分钟后再试，或使用验证码登录 / 找回密码', 'rate_limited', 'password')
+    }
+    const failCount = Math.floor(entries.length / 2)
+    if (failCount >= PASSWORD_LOGIN_MAX_FAILURES) {
+      const lockMinutes = failCount >= 10 ? 30 : failCount >= 8 ? 15 : 5
+      const lastFailMs = Number(entries[entries.length - 1] ?? 0)
+      const remainingMs = lastFailMs + lockMinutes * 60_000 - nowMs
+      if (remainingMs > 0) {
+        const mins = Math.max(1, Math.ceil(remainingMs / 60_000))
+        throw new DataError(
+          `密码错误次数过多，请 ${mins} 分钟后再试，或使用验证码登录 / 找回密码`,
+          'rate_limited',
+          'password',
+        )
+      }
+    }
+  }
+
+  async function recordPasswordBackoffFailure(sliceId: string, clientIp: string, nowMs: number): Promise<void> {
+    const sliceKey = pwSliceFailKey(sliceId)
+    const ipKey = pwIpFailKey(clientIp)
+    const member = `${nowMs}:${generateOpaqueToken()}`
+    await Promise.all([
+      redis
+        .multi()
+        .zremrangebyscore(sliceKey, '-inf', nowMs - PASSWORD_LOGIN_BACKOFF_WINDOW_MS)
+        .zadd(sliceKey, nowMs, member)
+        .pexpire(sliceKey, PASSWORD_LOGIN_BACKOFF_WINDOW_MS)
+        .exec(),
+      redis.gsSlidingWindow(ipKey, String(nowMs), String(PASSWORD_LOGIN_LOCK_MS), String(PASSWORD_LOGIN_IP_MAX_FAILURES), 'record', member),
+    ])
+  }
+
+  /** V1.3-3：解析忘记密码账号标识（引力号 / 邮箱 / 手机号），严格防存在性枚举 */
+  async function resolveResetAccount(rawAccount: unknown): Promise<{
+    accountKey: string
+    found: { user: UserRow; identities: IdentityRow[] } | null
   }> {
-    if (typeof rawTicket !== 'string' || !rawTicket) {
-      throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+    const raw = typeof rawAccount === 'string' ? rawAccount.trim() : ''
+    if (!raw) {
+      throw new DataError('请输入引力号、邮箱或手机号', 'invalid_input', 'sliceId')
     }
-    const ticketHash = sha256HexNode(rawTicket)
-    const raw = await redis.get(pwTicketKey(ticketHash))
-    if (!raw) throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
-
-    let parsed: PasswordLoginTicketData
-    try {
-      parsed = JSON.parse(raw) as PasswordLoginTicketData
-    } catch {
-      await redis.del(pwTicketKey(ticketHash))
-      throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+    const normSlice = normalizeSliceId(raw)
+    if (isValidSliceId(normSlice)) {
+      const accountKey = `slice:${hmacSha256Hex(config.authPepper, `reset-slice:${normSlice}`)}`
+      const res = await pool.query<{ id: string }>(
+        `SELECT id FROM users WHERE slice_id = $1 AND is_registered = true AND is_demo = false`,
+        [normSlice],
+      )
+      const userId = res.rows[0]?.id
+      const found = userId ? await getUserAndIdentities(userId) : null
+      return { accountKey, found }
     }
-
-    if (now() >= parsed.expiresAtMs) {
-      await redis.del(pwTicketKey(ticketHash))
-      throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+    const normEmail = normalizeEmail(raw)
+    if (normEmail) {
+      const identifierHash = blindIdentifierHash(config.authPepper, 'email', normEmail)
+      return {
+        accountKey: `email:${identifierHash}`,
+        found: await findUserByIdentity('email', identifierHash),
+      }
     }
-
-    const found = await getUserAndIdentities(parsed.userId)
-    if (
-      !found ||
-      !found.user.is_registered ||
-      !found.user.password_hash ||
-      found.user.is_demo
-    ) {
-      await redis.del(pwTicketKey(ticketHash))
-      throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+    const normPhone = normalizePhone(raw)
+    if (normPhone) {
+      const identifierHash = blindIdentifierHash(config.authPepper, 'phone', normPhone)
+      return {
+        accountKey: `phone:${identifierHash}`,
+        found: await findUserByIdentity('phone', identifierHash),
+      }
     }
-    return { ticketHash, ...found }
+    throw new DataError('请输入正确的引力号、邮箱或手机号', 'invalid_input', 'sliceId')
   }
 
   function validateCodeFormat(rawCode: unknown): string {
@@ -940,6 +983,9 @@ export function createAccountService(deps: AccountServiceDeps) {
         const found = await getUserAndIdentities(visitorId, client, true)
         if (!found) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
         const user = found.user
+        if (!user.is_registered) {
+          throw new DataError('请先登录正式账号', 'auth_required')
+        }
         if (user.status === 'pending_deletion') {
           throw new DataError('账号正在注销冷静期，撤销注销后才能修改资料', 'forbidden')
         }
@@ -972,7 +1018,11 @@ export function createAccountService(deps: AccountServiceDeps) {
       return toAccountView(found.user, found.identities, now())
     },
 
-    async sendAuthCode(input: SendAuthCodeInput, authenticatedVisitorId: string | null): Promise<SendAuthCodeResult> {
+    async sendAuthCode(
+      input: SendAuthCodeInput,
+      authenticatedVisitorId: string | null,
+      clientIp = '',
+    ): Promise<SendAuthCodeResult> {
       await settleOverdueDeletions()
       if (typeof input !== 'object' || input === null) {
         throw new DataError('请求内容无效', 'invalid_input')
@@ -981,6 +1031,74 @@ export function createAccountService(deps: AccountServiceDeps) {
       if (typeof purpose !== 'string' || !(AUTH_CODE_PURPOSES as readonly string[]).includes(purpose)) {
         throw new DataError('验证码用途无效', 'invalid_input')
       }
+
+      // V1.3-3：忘记密码防枚举分支——支持引力号 / 邮箱 / 手机号，IP + 账号哈希双限频，存在与否均返回相同 200 结构
+      if (purpose === 'reset_password') {
+        const { accountKey, found } = await resolveResetAccount(input.account)
+        const nowMs = now()
+        const expiresAtMs = nowMs + AUTH_CODE_TTL_MS
+        const expiresAt = new Date(expiresAtMs).toISOString()
+        const resetHash = resetOtpHashOf(accountKey)
+        const ipRlKey = `gs:rl:reset_ip:${hmacSha256Hex(config.authPepper, `reset-ip:${clientIp || 'unknown'}`)}`
+        const ipHits = await redis.gsSlidingWindow(ipRlKey, String(nowMs), String(60 * 60_000), '20', 'consume', `${nowMs}:${generateOpaqueToken()}`)
+        if (ipHits < 0) {
+          throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
+        }
+
+        // 选择目标渠道：authEmailOnly 开启时优先/仅选 email，否则优先 email 其次 phone
+        const activeBound = found
+          ? found.identities.find((item) => item.provider === 'email') ??
+            (!config.authEmailOnly ? found.identities.find((item) => item.provider === 'phone') : undefined)
+          : undefined
+        const effectiveProvider: ActiveAuthProvider = activeBound && isActiveAuthProvider(activeBound.provider) ? activeBound.provider : 'email'
+        const targetKey = `reset:${accountKey}`
+        const challengeRedisKey = otpKey(effectiveProvider, resetHash, 'reset_password')
+        const code = generateSixDigitCode()
+        const codeHash = otpDigestHash(config.otpPepper, 'reset_password', effectiveProvider, resetHash, code)
+
+        const status = await redis.gsIssueOtp(
+          otpCoolUnconsumedKey(targetKey),
+          otpCoolPurposeKey(effectiveProvider, resetHash, 'reset_password'),
+          otpHourlyKey(targetKey),
+          found && activeBound ? challengeRedisKey : `gs:otp_noop:${resetHash}`,
+          pwOtpIdxKey(found?.user.id || '_'),
+          String(nowMs),
+          String(AUTH_CODE_COOLDOWN_SECONDS * 1000),
+          String(60 * 60 * 1000),
+          String(AUTH_CODE_HOURLY_LIMIT),
+          String(AUTH_CODE_TTL_MS),
+          String(expiresAtMs),
+          codeHash,
+          found?.user.id || '',
+          `${nowMs}:${generateOpaqueToken()}`,
+          found && activeBound ? '1' : '0',
+          challengeRedisKey,
+        )
+        if (status === 'RATE_LIMITED') {
+          throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
+        }
+
+        if (found && activeBound && isActiveAuthProvider(activeBound.provider)) {
+          if (activeBound.provider !== 'phone' || otpObserver) {
+            const plainDeliveryTarget = decryptText(config.encKeyHex, activeBound.identifier_enc)
+            await dispatchOtp({
+              purpose: 'reset_password',
+              provider: activeBound.provider,
+              target: plainDeliveryTarget,
+              maskedTarget: activeBound.masked_identifier,
+              code,
+              expiresAt,
+            })
+          }
+        }
+
+        return {
+          maskedTarget: '已绑定邮箱或手机号',
+          expiresAt,
+          cooldownSeconds: AUTH_CODE_COOLDOWN_SECONDS,
+        }
+      }
+
       const provider = requireActiveProvider(input.provider)
       if (
         purpose === 'login_or_register' ||
@@ -996,30 +1114,12 @@ export function createAccountService(deps: AccountServiceDeps) {
       let plainDeliveryTarget: string
       let challengeVisitorId = ''
 
-      if (purpose === 'password_login') {
-        const ticket = await requireActivePasswordTicket(input.loginTicket)
-        const bound =
-          typeof input.identityId === 'string' && input.identityId
-            ? ticket.identities.find((item) => item.id === input.identityId)
-            : undefined
-        if (!bound) {
-          throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
-        }
-        if (bound.provider !== provider) {
-          throw new DataError('未找到对应的绑定方式', 'not_found')
-        }
-        if (!isActiveAuthProvider(bound.provider)) {
-          throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
-        }
-        identifierHash = bound.identifier_hash
-        maskedTarget = bound.masked_identifier
-        plainDeliveryTarget = decryptText(config.encKeyHex, bound.identifier_enc)
-        challengeVisitorId = ticket.user.id
-      } else if (
+      if (
         purpose === 'rebind_verify_old' ||
         purpose === 'unbind' ||
         purpose === 'delete_account' ||
-        purpose === 'set_password'
+        purpose === 'set_password' ||
+        purpose === 'change_password'
       ) {
         if (!authenticatedVisitorId || !input.visitorId || input.visitorId !== authenticatedVisitorId) {
           throw new DataError('身份校验失败，请重新进入', 'unauthorized')
@@ -1038,6 +1138,9 @@ export function createAccountService(deps: AccountServiceDeps) {
         }
         if (user.status === 'pending_deletion' && purpose !== 'delete_account') {
           throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
+        }
+        if (purpose === 'change_password' && !user.password_hash) {
+          throw new DataError('尚未设置登录密码，请先设置密码', 'conflict')
         }
         let bound: IdentityRow | undefined
         if (typeof input.identityId === 'string' && input.identityId) {
@@ -1162,7 +1265,7 @@ export function createAccountService(deps: AccountServiceDeps) {
         codeHash,
         challengeVisitorId,
         `${nowMs}:${generateOpaqueToken()}`,
-        purpose === 'password_login' ? '1' : '0',
+        '0',
         challengeRedisKey,
       )
 
@@ -1858,7 +1961,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       if (current.user.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，撤销注销后才能修改密码', 'forbidden')
       }
-      // 先校验密码规则（不消耗验证码次数）
+      // 1. 先校验新密码规则（不消耗验证码次数）
       validatePassword(input.password, current.user.slice_id)
 
       const bound =
@@ -1870,8 +1973,47 @@ export function createAccountService(deps: AccountServiceDeps) {
         throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
       }
 
+      const isChanging = Boolean(current.user.password_hash)
+      const nowMs = now()
+      if (isChanging) {
+        // 2. 已设密码：改密强制核验旧密码 + 独立 15 分钟 5 次防撞锁（失败不消耗 OTP）
+        const oldPw = typeof input.oldPassword === 'string' ? input.oldPassword : ''
+        if (!oldPw) {
+          throw new DataError('请输入当前密码', 'invalid_input', 'oldPassword')
+        }
+        const oldKey = pwOldFailKey(visitorId)
+        const oldFails = await redis.gsSlidingWindow(
+          oldKey,
+          String(nowMs),
+          String(PASSWORD_LOGIN_LOCK_MS),
+          String(PASSWORD_LOGIN_MAX_FAILURES),
+          'check',
+          '',
+        )
+        if (oldFails >= PASSWORD_LOGIN_MAX_FAILURES) {
+          throw new DataError('当前密码错误次数过多，请 15 分钟后再试', 'rate_limited', 'oldPassword')
+        }
+        const { matched } = await verifyPasswordWithUpgrade(oldPw, current.user.password_hash, passwordSemaphore)
+        if (!matched) {
+          await redis.gsSlidingWindow(
+            oldKey,
+            String(nowMs),
+            String(PASSWORD_LOGIN_LOCK_MS),
+            String(PASSWORD_LOGIN_MAX_FAILURES),
+            'record',
+            `${nowMs}:${generateOpaqueToken()}`,
+          )
+          throw new DataError('当前密码错误', 'unauthorized', 'oldPassword')
+        }
+        if (oldPw === input.password) {
+          throw new DataError('新密码不能与当前密码相同', 'invalid_input', 'password')
+        }
+      }
+
+      // 3. 校验并消耗归属当前账号的 OTP（首次 set_password / 改密 change_password）
+      const otpPurpose: AuthCodePurpose = isChanging ? 'change_password' : 'set_password'
       validateCodeFormat(input.code)
-      await verifyAndConsumeOtp(bound.provider, bound.identifier_hash, 'set_password', input.code, visitorId)
+      await verifyAndConsumeOtp(bound.provider, bound.identifier_hash, otpPurpose, input.code, visitorId)
 
       const passwordHash = await hashPasswordArgon2(input.password, passwordSemaphore)
       const nowIso = iso()
@@ -1882,11 +2024,21 @@ export function createAccountService(deps: AccountServiceDeps) {
            WHERE id = $1`,
           [visitorId, passwordHash, nowIso],
         )
+        await emitSystemNotification(
+          client,
+          visitorId,
+          '账号安全提醒',
+          isChanging
+            ? '你的登录密码已修改，其他设备已退出登录'
+            : '你已设置登录密码，后续可使用引力号和密码登录',
+          nowIso,
+        )
         const updated = (await getUserAndIdentities(visitorId, client))!
         return toAccountView(updated.user, updated.identities, now())
       })
 
       await revokePasswordLoginTickets(visitorId)
+      await redis.del(pwOldFailKey(visitorId))
       if (current.user.slice_id) {
         await redis.del(pwSliceFailKey(current.user.slice_id))
       }
@@ -1894,7 +2046,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       return view
     },
 
-    async startPasswordLogin(input: StartPasswordLoginInput, clientIp: string): Promise<StartPasswordLoginResult> {
+    async loginWithPassword(input: PasswordLoginInput, clientIp: string): Promise<AuthenticateResult> {
       await settleOverdueDeletions()
       if (typeof input !== 'object' || input === null) {
         throw new DataError('请求内容无效', 'invalid_input')
@@ -1905,16 +2057,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
 
       const nowMs = now()
-      const ipKey = pwIpFailKey(clientIp || 'unknown')
-      const sliceKey = pwSliceFailKey(sliceId)
-
-      const [sliceFails, ipFails] = await Promise.all([
-        redis.gsSlidingWindow(sliceKey, String(nowMs), String(PASSWORD_LOGIN_LOCK_MS), String(PASSWORD_LOGIN_MAX_FAILURES), 'check', ''),
-        redis.gsSlidingWindow(ipKey, String(nowMs), String(PASSWORD_LOGIN_LOCK_MS), String(PASSWORD_LOGIN_IP_MAX_FAILURES), 'check', ''),
-      ])
-      if (sliceFails >= PASSWORD_LOGIN_MAX_FAILURES || ipFails >= PASSWORD_LOGIN_IP_MAX_FAILURES) {
-        throw new DataError('密码错误次数过多，请 15 分钟后再试，或改用验证码登录', 'rate_limited', 'password')
-      }
+      await assertPasswordBackoffAllowed(sliceId, clientIp, nowMs)
 
       const password = typeof input.password === 'string' ? input.password : ''
       const userRes = await pool.query<UserRow>(
@@ -1926,12 +2069,13 @@ export function createAccountService(deps: AccountServiceDeps) {
       const { matched, needsRehash } = await verifyPasswordWithUpgrade(password, storedHash, passwordSemaphore)
 
       if (!user || !storedHash || !matched) {
-        const member = `${nowMs}:${generateOpaqueToken()}`
-        await Promise.all([
-          redis.gsSlidingWindow(sliceKey, String(nowMs), String(PASSWORD_LOGIN_LOCK_MS), String(PASSWORD_LOGIN_MAX_FAILURES), 'record', member),
-          redis.gsSlidingWindow(ipKey, String(nowMs), String(PASSWORD_LOGIN_LOCK_MS), String(PASSWORD_LOGIN_IP_MAX_FAILURES), 'record', member),
-        ])
+        await recordPasswordBackoffFailure(sliceId, clientIp, nowMs)
         throw new DataError('引力号或密码错误', 'unauthorized', 'password')
+      }
+
+      // 封禁校验前置至游客合并与会话变更前（沿用 code-v1.2-7 M-3）
+      if (assertNotBanned) {
+        await assertNotBanned(user.id)
       }
 
       if (needsRehash) {
@@ -1939,64 +2083,83 @@ export function createAccountService(deps: AccountServiceDeps) {
         await pool.query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [user.id, upgradedHash])
       }
 
-      if (assertNotBanned) {
-        await assertNotBanned(user.id)
-      }
-
-      await redis.del(sliceKey)
-      await revokePasswordLoginTickets(user.id)
-
-      const found = (await getUserAndIdentities(user.id))!
-      const loginTicket = generateOpaqueToken()
-      const ticketHash = sha256HexNode(loginTicket)
-      const expiresAtMs = nowMs + PASSWORD_LOGIN_TICKET_TTL_MS
-      const record: PasswordLoginTicketData = { userId: user.id, expiresAtMs }
-
-      await redis
-        .multi()
-        .set(pwTicketKey(ticketHash), JSON.stringify(record), 'PX', PASSWORD_LOGIN_TICKET_TTL_MS)
-        .set(pwTicketUserIdxKey(user.id), ticketHash, 'PX', PASSWORD_LOGIN_TICKET_TTL_MS)
-        .exec()
-
-      return {
-        loginTicket,
-        ticketExpiresAt: new Date(expiresAtMs).toISOString(),
-        identities: found.identities.map(toIdentityView),
-      }
+      await redis.del(pwSliceFailKey(sliceId))
+      const result = await loginExistingAccountTx(user.id, {
+        guestVisitorId: input.guestVisitorId,
+        mergeGuestData: input.mergeGuestData,
+      })
+      // 发送零 PII 站内安全提醒（经事务提交触发实时通知推送）
+      await withTransaction(pool, async (client) => {
+        await emitSystemNotification(
+          client,
+          user.id,
+          '账号安全提醒',
+          '账号已通过引力号和密码登录，如非本人操作请及时修改密码',
+          iso(),
+        )
+      })
+      return result
     },
 
-    async completePasswordLogin(input: CompletePasswordLoginInput): Promise<AuthenticateResult> {
+    async resetPassword(input: ResetPasswordInput): Promise<void> {
       await settleOverdueDeletions()
       if (typeof input !== 'object' || input === null) {
         throw new DataError('请求内容无效', 'invalid_input')
       }
-      const ticket = await requireActivePasswordTicket(input.loginTicket)
-      const bound =
-        typeof input.identityId === 'string' && input.identityId
-          ? ticket.identities.find((item) => item.id === input.identityId)
-          : undefined
-      if (!bound) {
-        throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+      const { accountKey, found } = await resolveResetAccount(input.account)
+      const trimmedCode = validateCodeFormat(input.code)
+      // 先校验基础密码格式（不含 sliceId，防枚举是否存在账号）
+      validatePassword(input.password, null)
+
+      const resetHash = resetOtpHashOf(accountKey)
+      if (!found) {
+        throw new DataError('验证码错误或已过期', 'unauthorized', 'code')
       }
-      if (!isActiveAuthProvider(bound.provider)) {
-        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
-      }
-      // 收口 code-v1.2-7 M-3：封禁校验前置至消耗 OTP、合并游客与吊销旧会话之前
-      if (assertNotBanned) {
-        await assertNotBanned(ticket.user.id)
+      const activeBound =
+        found.identities.find((item) => item.provider === 'email') ??
+        (!config.authEmailOnly ? found.identities.find((item) => item.provider === 'phone') : undefined)
+      if (!activeBound || !isActiveAuthProvider(activeBound.provider)) {
+        throw new DataError('验证码错误或已过期', 'unauthorized', 'code')
       }
 
-      await verifyAndConsumeOtp(bound.provider, bound.identifier_hash, 'password_login', input.code, ticket.user.id)
-      const consumedTicket = await redis.del(pwTicketKey(ticket.ticketHash))
-      if (consumedTicket !== 1) {
-        throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+      try {
+        await verifyAndConsumeOtp(activeBound.provider, resetHash, 'reset_password', trimmedCode, found.user.id)
+      } catch (err) {
+        if (err instanceof DataError && err.code === 'rate_limited') throw err
+        throw new DataError('验证码错误或已过期', 'unauthorized', 'code')
       }
-      const result = await loginExistingAccountTx(ticket.user.id, {
-        guestVisitorId: input.guestVisitorId,
-        mergeGuestData: input.mergeGuestData,
+
+      // OTP 通过后再校验不能与引力号相同及冷静期
+      validatePassword(input.password, found.user.slice_id)
+      if (found.user.status === 'pending_deletion') {
+        throw new DataError('账号正在注销冷静期，请先登录后撤销注销', 'forbidden')
+      }
+
+      const passwordHash = await hashPasswordArgon2(input.password, passwordSemaphore)
+      const nowIso = iso()
+      await withTransaction(pool, async (client) => {
+        await client.query(
+          `UPDATE users
+           SET password_hash = $2, password_updated_at = $3::timestamptz, updated_at = $3::timestamptz
+           WHERE id = $1`,
+          [found.user.id, passwordHash, nowIso],
+        )
+        await emitSystemNotification(
+          client,
+          found.user.id,
+          '账号安全提醒',
+          '你的登录密码已通过找回密码重置，全部设备已退出，请重新登录',
+          nowIso,
+        )
       })
-      await revokePasswordLoginTickets(ticket.user.id)
-      return result
+
+      await revokePasswordLoginTickets(found.user.id)
+      await redis.del(pwOldFailKey(found.user.id))
+      if (found.user.slice_id) {
+        await redis.del(pwSliceFailKey(found.user.slice_id))
+      }
+      // 重置密码踢出全部旧会话并经 gs:rt:kick 断开在线 WS 连接
+      await revokeUserSessions(redis, found.user.id)
     },
   }
 }

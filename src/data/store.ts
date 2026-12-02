@@ -75,9 +75,9 @@ import {
   NOTIFICATION_RETENTION_DAYS,
   NOTIFICATIONS_LIMIT_MAX,
   NOTIFICATIONS_PAGE_SIZE,
+  PASSWORD_LOGIN_BACKOFF_WINDOW_MS,
   PASSWORD_LOGIN_LOCK_MS,
   PASSWORD_LOGIN_MAX_FAILURES,
-  PASSWORD_LOGIN_TICKET_TTL_MS,
   PLACE_CITY_MAX,
   PLACE_DETAIL_MAX,
   PLACE_HITS_MAX,
@@ -158,7 +158,6 @@ import {
   type CommentPage,
   type CommentThread,
   type CommentView,
-  type CompletePasswordLoginInput,
   type CreateCommentInput,
   type CreatePostInput,
   type DataStore,
@@ -222,6 +221,8 @@ import {
   type RequestAccountDeletionInput,
   type Response,
   type ResponseStatus,
+  type PasswordLoginInput,
+  type ResetPasswordInput,
   type ResponseView,
   type SearchedPlace,
   type SeedInput,
@@ -237,8 +238,6 @@ import {
   type SliceKey,
   type SocialCounts,
   type SocialRelation,
-  type StartPasswordLoginInput,
-  type StartPasswordLoginResult,
   type StoredAccountRecord,
   type StoredAchievement,
   type StoredAuthIdentity,
@@ -416,6 +415,8 @@ interface NotificationRecord {
   achievement: AchievementKey | null
   /** 演示成就通知：只在内存，不导出，prune 时删除 */
   demoAchievement: boolean
+  /** V1.3-3：系统安全通知载荷（零 PII），仅 kind === 'system' 使用 */
+  system?: { title: string; body: string } | null
   read: boolean
   createdAt: string
   updatedAt: string
@@ -827,13 +828,6 @@ interface AuthChallenge {
   attempts: number
 }
 
-/** 密码登录第二步票据（DATA §39.2）：10 分钟单次，只在内存 */
-interface PasswordLoginTicketRecord {
-  ticket: string
-  visitorId: string
-  expiresAtMs: number
-}
-
 interface RebindTicketRecord {
   ticket: string
   visitorId: string
@@ -857,7 +851,8 @@ const AUTH_CODE_PURPOSES: readonly AuthCodePurpose[] = [
   'unbind',
   'delete_account',
   'set_password',
-  'password_login',
+  'change_password',
+  'reset_password',
 ]
 
 function isAvatarUrl(value: unknown): value is string {
@@ -1151,9 +1146,9 @@ export function createMemoryStore(
   const authLastPurposeSentAt = new Map<string, number>()
   const authHourlySends = new Map<string, number[]>()
   const rebindTickets = new Map<string, RebindTicketRecord>()
-  /** 引力号密码登录（DATA §39.2）：票据与失败计数只在内存，不落盘；失败按规整后的引力号计（不存在的号也计） */
-  const passwordLoginTickets = new Map<string, PasswordLoginTicketRecord>()
+  /** 引力号密码一步直登与改密失败记录（V1.3-3）：只在内存不落盘，支持指数退避锁 */
   const passwordLoginFailures = new Map<string, number[]>()
+  const oldPasswordFailures = new Map<string, number[]>()
   let lastFailurePruneMs = Number.NEGATIVE_INFINITY
   let dummyPasswordHash: string | null = null
 
@@ -1180,7 +1175,6 @@ export function createMemoryStore(
     for (const [tKey, ticket] of rebindTickets) {
       if (ticket.visitorId === visitorId) rebindTickets.delete(tKey)
     }
-    revokePasswordLoginTickets(visitorId)
     for (const [cKey, challenge] of authChallenges) {
       if (challenge.visitorId === visitorId) authChallenges.delete(cKey)
     }
@@ -1197,32 +1191,39 @@ export function createMemoryStore(
     accounts.delete(visitorId)
   }
 
-  function revokePasswordLoginTickets(visitorId: string): void {
-    for (const [tKey, ticket] of passwordLoginTickets) {
-      if (ticket.visitorId === visitorId) passwordLoginTickets.delete(tKey)
-    }
-    for (const [cKey, challenge] of authChallenges) {
-      if (challenge.visitorId === visitorId && challenge.purpose === 'password_login') {
-        authChallenges.delete(cKey)
-      }
-    }
-  }
-
-  /** 该引力号 15 分钟窗口内的失败时间戳（顺带修剪过期项；集合过大时按 60s 节流整体清扫） */
+  /** V1.3-3：30 分钟窗口内连续输错密码指数退避锁（5–7 次 5 分钟 / 8–9 次 15 分钟 / >=10 次 30 分钟） */
   function recentPasswordFailures(sliceId: string, nowMs: number): number[] {
     if (passwordLoginFailures.size > 1000 && (nowMs - lastFailurePruneMs >= 60_000 || nowMs < lastFailurePruneMs)) {
       lastFailurePruneMs = nowMs
       for (const [key, list] of passwordLoginFailures) {
-        if (list.every((ts) => ts <= nowMs - PASSWORD_LOGIN_LOCK_MS || ts > nowMs)) {
+        if (list.every((ts) => ts <= nowMs - PASSWORD_LOGIN_BACKOFF_WINDOW_MS || ts > nowMs)) {
           passwordLoginFailures.delete(key)
         }
       }
     }
     const list = (passwordLoginFailures.get(sliceId) ?? []).filter(
-      (ts) => ts > nowMs - PASSWORD_LOGIN_LOCK_MS && ts <= nowMs,
+      (ts) => ts > nowMs - PASSWORD_LOGIN_BACKOFF_WINDOW_MS && ts <= nowMs,
     )
     if (list.length === 0) passwordLoginFailures.delete(sliceId)
     else passwordLoginFailures.set(sliceId, list)
+    return list
+  }
+
+  function passwordBackoffLockMinutes(failures: readonly number[], nowMs: number): number {
+    const count = failures.length
+    if (count < PASSWORD_LOGIN_MAX_FAILURES) return 0
+    const lockMinutes = count >= 10 ? 30 : count >= 8 ? 15 : 5
+    const lastFail = failures[failures.length - 1] ?? 0
+    const remainingMs = lastFail + lockMinutes * 60_000 - nowMs
+    return remainingMs > 0 ? Math.max(1, Math.ceil(remainingMs / 60_000)) : 0
+  }
+
+  function recentOldPasswordFailures(visitorId: string, nowMs: number): number[] {
+    const list = (oldPasswordFailures.get(visitorId) ?? []).filter(
+      (ts) => ts > nowMs - PASSWORD_LOGIN_LOCK_MS && ts <= nowMs,
+    )
+    if (list.length === 0) oldPasswordFailures.delete(visitorId)
+    else oldPasswordFailures.set(visitorId, list)
     return list
   }
 
@@ -1232,27 +1233,42 @@ export function createMemoryStore(
     return dummyPasswordHash
   }
 
-  /** 登录验证已过期（DATA §39.2）：票据无效 / 过期 / 不属于该账号统一口径 */
-  const PASSWORD_LOGIN_EXPIRED = '登录验证已过期，请重新输入密码'
-
-  /** 取出仍有效的密码登录票据与其账号；无效、过期或账号已不可密码登录时作废并抛 unauthorized */
-  function requirePasswordLoginTicket(rawTicket: unknown): { ticket: PasswordLoginTicketRecord; account: AccountState } {
-    const ticket = typeof rawTicket === 'string' && rawTicket ? passwordLoginTickets.get(rawTicket) : undefined
-    if (!ticket) throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
-    const account = accounts.get(ticket.visitorId)
-    const visitor = visitors.get(ticket.visitorId)
-    if (
-      now() >= ticket.expiresAtMs ||
-      !account ||
-      !account.isRegistered ||
-      account.passwordHash === null ||
-      !visitor ||
-      visitor.isDemo
-    ) {
-      passwordLoginTickets.delete(ticket.ticket)
-      throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+  /** V1.3-3：解析忘记密码入参（引力号 / 邮箱 / 手机号）；格式均非法才报 invalid_input，绝不枚举存在性 */
+  function parseResetAccount(rawAccount: unknown): {
+    accountKey: string
+    account: AccountState | undefined
+  } {
+    const raw = typeof rawAccount === 'string' ? rawAccount.trim() : ''
+    if (!raw) {
+      throw new DataError('请输入引力号、邮箱或手机号', 'invalid_input', 'sliceId')
     }
-    return { ticket, account }
+    const normSlice = normalizeSliceId(raw)
+    if (isValidSliceId(normSlice)) {
+      const ownerId = sliceIdOwners.get(normSlice)
+      const acc = ownerId !== undefined ? accounts.get(ownerId) : undefined
+      const v = acc ? visitors.get(acc.id) : undefined
+      return {
+        accountKey: `slice:${sha256Hex(`gs-reset-v1:slice:${normSlice}`)}`,
+        account: acc && acc.isRegistered && v && !v.isDemo ? acc : undefined,
+      }
+    }
+    const normEmail = normalizeEmail(raw)
+    if (normEmail) {
+      const h = hashIdentifier('email', normEmail)
+      return {
+        accountKey: `email:${h}`,
+        account: findAccountByIdentity('email', h),
+      }
+    }
+    const normPhone = normalizePhone(raw)
+    if (normPhone) {
+      const h = hashIdentifier('phone', normPhone)
+      return {
+        accountKey: `phone:${h}`,
+        account: findAccountByIdentity('phone', h),
+      }
+    }
+    throw new DataError('请输入正确的引力号、邮箱或手机号', 'invalid_input', 'sliceId')
   }
 
   /** 彻底清理到期注销账号及其全部关联资产（DATA §32.4） */
@@ -2027,6 +2043,17 @@ export function createMemoryStore(
     return visitor
   }
 
+  /** V1.3-3：所有写操作强制正式账号守卫（游客只读+分享，拦截统一抛 403 auth_required） */
+  function requireRegisteredVisitor(visitorId: string): Visitor {
+    const visitor = requireVisitor(visitorId)
+    if (visitor.isDemo) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+    const acc = accounts.get(visitor.id)
+    if (!acc || !acc.isRegistered) {
+      throw new DataError('请先登录正式账号', 'auth_required')
+    }
+    return visitor
+  }
+
   function isBlocked(a: string, b: string): boolean {
     return blocks.has(`${a}:${b}`) || blocks.has(`${b}:${a}`)
   }
@@ -2351,6 +2378,37 @@ export function createMemoryStore(
       updatedAt: at,
       updatedAtMs: nowMs,
     }
+    if (!box) {
+      box = new Map()
+      notifications.set(recipientId, box)
+    }
+    box.set(record.id, record)
+    trimNotifications(recipientId)
+  }
+
+  /** V1.3-3：系统安全通知（零 PII：不含 IP/UA/坐标/凭证） */
+  function addSystemNotification(recipientId: string, title: string, body: string): void {
+    const recipient = visitors.get(recipientId)
+    if (!recipient || recipient.isDemo) return
+    const nowMs = now()
+    const at = new Date(nowMs).toISOString()
+    const record: NotificationRecord = {
+      id: newId(),
+      kind: 'system',
+      actorIds: [],
+      postId: null,
+      commentId: null,
+      replyTargetId: null,
+      signalId: null,
+      achievement: null,
+      demoAchievement: false,
+      system: { title, body },
+      read: false,
+      createdAt: at,
+      updatedAt: at,
+      updatedAtMs: nowMs,
+    }
+    let box = notifications.get(recipientId)
     if (!box) {
       box = new Map()
       notifications.set(recipientId, box)
@@ -2864,8 +2922,9 @@ export function createMemoryStore(
    * actor 须在内存、不是收件人本人、与收件人无任一方向拉黑；帖子、评论、被回复的评论须对收件人可见；conversion 的信号须仍存在
    */
   function visibleNotificationActors(record: NotificationRecord, recipientId: string): string[] | null {
-    // achievement 恒可见（DATA §38.3）：不依赖任何帖子、人、信号
+    // achievement / system 恒可见：不依赖任何帖子、人、信号
     if (record.kind === 'achievement') return record.achievement === null ? null : []
+    if (record.kind === 'system') return record.system ? [] : null
     // conversion 不看 actor 可见性（DATA §34.3）：只看帖子对收件人可见、信号仍存在；视图本就不给出 actor
     if (record.kind === 'conversion') {
       const post = record.postId === null ? undefined : posts.get(record.postId)
@@ -2964,6 +3023,7 @@ export function createMemoryStore(
       signal,
       relation: record.kind === 'follow' && actorIds[0] ? computeSocialRelation(recipientId, actorIds[0]) : null,
       achievement: isAchievement ? record.achievement : null,
+      ...(record.kind === 'system' ? { system: record.system ?? null } : {}),
       isDemo,
       read: record.read,
       muted: settings[NOTIFICATION_GROUP_OF[record.kind]],
@@ -3788,7 +3848,7 @@ export function createMemoryStore(
 
     updateVisitorName(visitorId: string, name: string): Visitor {
       settleOverdueDeletions()
-      const visitor = requireVisitor(visitorId)
+      const visitor = requireRegisteredVisitor(visitorId)
       if (accounts.get(visitor.id)?.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，撤销注销后才能修改资料', 'forbidden')
       }
@@ -3837,7 +3897,7 @@ export function createMemoryStore(
 
     emitSignal(visitorId: string, input: EmitSignalInput): SignalView {
       expireOverdue()
-      const visitor = requireVisitor(visitorId)
+      const visitor = requireRegisteredVisitor(visitorId)
       requireAdult(visitor)
       if (accounts.get(visitor.id)?.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，撤销注销后才能发起信号', 'forbidden')
@@ -3896,7 +3956,7 @@ export function createMemoryStore(
 
     collapseSignal(visitorId: string, signalId: string): void {
       expireOverdue()
-      requireVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       const signal = requireSignal(signalId)
       if (signal.visitorId !== visitorId) throw new DataError('只能结束自己发起的信号')
       if (signal.status !== 'active') throw new DataError('该信号已经结束', 'conflict')
@@ -3909,7 +3969,7 @@ export function createMemoryStore(
         throw new DataError('每次续时固定为 30 分钟', 'invalid_input', 'ttl')
       }
       expireOverdue()
-      requireVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       const signal = requireSignal(signalId)
       if (signal.visitorId !== visitorId) throw new DataError('只有发起人能为信号续时', 'forbidden')
       if (signal.status !== 'active') throw new DataError('信号已结束，无法续时', 'conflict')
@@ -3943,7 +4003,7 @@ export function createMemoryStore(
 
     respond(visitorId: string, signalId: string): Response {
       expireOverdue()
-      requireAdult(requireVisitor(visitorId))
+      requireAdult(requireRegisteredVisitor(visitorId))
       const signal = requireSignal(signalId)
       if (signal.visitorId === visitorId) throw new DataError('不能回应自己发起的信号', 'forbidden')
       if (isBlocked(visitorId, signal.visitorId)) throw new DataError('双方存在拉黑关系，无法回应', 'forbidden')
@@ -3973,7 +4033,7 @@ export function createMemoryStore(
 
     withdrawResponse(visitorId: string, signalId: string): void {
       expireOverdue()
-      requireVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       const existing = findResponse(signalId, visitorId)
       if (!existing) return
       if (existing.status === 'accepted') {
@@ -4005,6 +4065,7 @@ export function createMemoryStore(
 
     accept(visitorId: string, responseId: string): MeetRoom {
       expireOverdue()
+      requireRegisteredVisitor(visitorId)
       const response = responses.get(responseId)
       if (!response) throw new DataError('回应记录不存在', 'not_found')
       const signal = requireSignal(response.signalId)
@@ -4032,6 +4093,7 @@ export function createMemoryStore(
 
     decline(visitorId: string, responseId: string): Response {
       expireOverdue()
+      requireRegisteredVisitor(visitorId)
       const response = responses.get(responseId)
       if (!response) throw new DataError('回应记录不存在', 'not_found')
       const signal = requireSignal(response.signalId)
@@ -4104,6 +4166,7 @@ export function createMemoryStore(
       attachment?: ChatMessageAttachmentInput,
     ): MeetMessage {
       expireOverdue()
+      requireRegisteredVisitor(visitorId)
       const room = requireWritableRoom(roomId, visitorId)
       const parsedAtt = validateLocalAttachment(attachment)
       const trimmed = text.trim()
@@ -4129,6 +4192,7 @@ export function createMemoryStore(
 
     leaveMeetRoom(visitorId: string, roomId: string): void {
       expireOverdue()
+      requireRegisteredVisitor(visitorId)
       const room = requireRoomParty(roomId, visitorId)
       if (room.initiatorId === visitorId) {
         throw new DataError('发起人不能退出接头，可选择结束信号', 'forbidden')
@@ -4146,7 +4210,7 @@ export function createMemoryStore(
 
     report(visitorId: string, input: ReportInput): Report {
       expireOverdue()
-      requireVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       // 校验顺序与 code 与站点实现一致（DATA §18.4、§18.6）
       if (
         input.targetType !== 'signal' &&
@@ -4208,7 +4272,7 @@ export function createMemoryStore(
     },
 
     block(visitorId: string, targetVisitorId: string): Block {
-      requireVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       requireVisitor(targetVisitorId)
       if (visitorId === targetVisitorId) throw new DataError('不能拉黑自己', 'forbidden')
       const key = `${visitorId}:${targetVisitorId}`
@@ -4235,6 +4299,7 @@ export function createMemoryStore(
 
     wishBuddy(visitorId: string, roomId: string, targetVisitorId?: string): BuddyState {
       expireOverdue()
+      requireRegisteredVisitor(visitorId)
       // 可见性同 getMeetRoomById：不存在、非双方、拉黑一律「不存在」
       const room = rooms.get(roomId)
       if (!room || !canSeeRoom(room, visitorId)) throw new DataError('接头房间不存在', 'not_found')
@@ -4271,7 +4336,7 @@ export function createMemoryStore(
     },
 
     removeBuddy(visitorId: string, peerId: string): void {
-      requireVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       if (buddies.has(pairKey(visitorId, peerId))) {
         dropBuddyPair(visitorId, peerId)
         return
@@ -4309,8 +4374,9 @@ export function createMemoryStore(
     },
 
     createPost(visitorId: string, input: CreatePostInput): PostView {
-      // 校验顺序（DATA §25.1）：访客 → 结构 → 敏感词 → 频控
+      // 校验顺序（DATA §25.1）：访客 → 正式账号 → 结构 → 敏感词 → 频控
       requirePostVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       const fields = normalizePost(input)
       const titleHit = fields.title === null ? null : containsSensitive(sensitiveText(fields.title))
       if (titleHit) throw new DataError(`标题包含敏感词「${titleHit}」，请修改后重试`, 'invalid_input', 'title')
@@ -4401,6 +4467,7 @@ export function createMemoryStore(
 
     deletePost(visitorId: string, postId: string): void {
       requirePostVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       const post = posts.get(postId)
       if (!post || post.authorId !== visitorId || post.isDemo) throw new DataError('帖子不存在', 'not_found')
       posts.delete(postId)
@@ -4410,6 +4477,7 @@ export function createMemoryStore(
 
     setPostLike(visitorId: string, postId: string, on: boolean): PostView {
       requirePostVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       if (typeof on !== 'boolean') throw new DataError(POST_INVALID, 'invalid_input')
       const post = requireVisiblePost(postId, visitorId)
       // 取消不动通知；终生一次由 addNotification 保证（DATA §34.2）
@@ -4419,6 +4487,7 @@ export function createMemoryStore(
 
     setPostFavorite(visitorId: string, postId: string, on: boolean): PostView {
       requirePostVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       if (typeof on !== 'boolean') throw new DataError(POST_INVALID, 'invalid_input')
       const post = requireVisiblePost(postId, visitorId)
       if (setMark(postFavorites, post.id, visitorId, on)) {
@@ -4466,8 +4535,9 @@ export function createMemoryStore(
     },
 
     createComment(visitorId: string, input: CreateCommentInput): CommentView {
-      // 校验顺序（DATA §26.1）：访客 → 帖子可见 → 回复目标 → 规整后的结构校验 → 敏感词 → 频控
+      // 校验顺序（DATA §26.1）：访客 → 正式账号 → 帖子可见 → 回复目标 → 规整后的结构校验 → 敏感词 → 频控
       requirePostVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       if (typeof input !== 'object' || input === null) throw new DataError('帖子不存在', 'not_found')
       const postId = typeof input.postId === 'string' ? input.postId : ''
       const post = requireVisiblePost(postId, visitorId)
@@ -4550,6 +4620,7 @@ export function createMemoryStore(
 
     deleteComment(visitorId: string, commentId: string): void {
       requirePostVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       const comment = typeof commentId === 'string' ? comments.get(commentId) : undefined
       // 别人的评论：看不到的与不存在不区分；看得到的才说「只能删自己的」
       if (!comment || (comment.authorId !== visitorId && !canSeeComment(comment, visitorId))) {
@@ -4617,6 +4688,7 @@ export function createMemoryStore(
 
     setCommentLike(visitorId: string, commentId: string, on: boolean): CommentView {
       requirePostVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       if (accounts.get(visitorId)?.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，撤销注销后才能点赞', 'forbidden')
       }
@@ -4900,39 +4972,76 @@ export function createMemoryStore(
       if (typeof purpose !== 'string' || !(AUTH_CODE_PURPOSES as readonly string[]).includes(purpose)) {
         throw new DataError('验证码用途无效', 'invalid_input')
       }
+
+      // V1.3-3：忘记密码防枚举分支——支持引力号 / 邮箱 / 手机号，无论账号是否存在均返回统一 200（不透出脱敏目标）
+      if (purpose === 'reset_password') {
+        const { accountKey, account } = parseResetAccount(input.account)
+        const nowMs = now()
+        const targetKey = `reset:${accountKey}`
+        const purposeKey = `${targetKey}:reset_password`
+        const unconsumedAt = authLastUnconsumedSentAt.get(targetKey)
+        if (unconsumedAt !== undefined && nowMs - unconsumedAt < AUTH_CODE_COOLDOWN_SECONDS * 1000) {
+          throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
+        }
+        const samePurposeAt = authLastPurposeSentAt.get(purposeKey)
+        if (samePurposeAt !== undefined && nowMs - samePurposeAt < AUTH_CODE_COOLDOWN_SECONDS * 1000) {
+          throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
+        }
+        const recentSends = (authHourlySends.get(targetKey) ?? []).filter(
+          (ts) => ts > nowMs - 60 * 60 * 1000 && ts <= nowMs,
+        )
+        if (recentSends.length >= AUTH_CODE_HOURLY_LIMIT) {
+          throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
+        }
+        recentSends.push(nowMs)
+        authHourlySends.set(targetKey, recentSends)
+        authLastUnconsumedSentAt.set(targetKey, nowMs)
+        authLastPurposeSentAt.set(purposeKey, nowMs)
+
+        const expiresAtMs = nowMs + AUTH_CODE_TTL_MS
+        const bound = account?.identities.find((item) => isActiveAuthProvider(item.provider))
+        if (account && bound && isActiveAuthProvider(bound.provider)) {
+          const demoCode = generateSixDigitCode()
+          const resetHash = sha256Hex(`gs-reset-otp-v1:${accountKey}`)
+          const challengeKey = challengeKeyOf(bound.provider, resetHash, 'reset_password')
+          authChallenges.set(challengeKey, {
+            provider: bound.provider,
+            identifierHash: resetHash,
+            purpose: 'reset_password',
+            visitorId: account.id,
+            identityId: bound.id,
+            codeHash: codeDigestOf(bound.provider, resetHash, 'reset_password', demoCode),
+            expiresAtMs,
+            attempts: 0,
+          })
+          return {
+            maskedTarget: '已绑定邮箱或手机号',
+            expiresAt: new Date(expiresAtMs).toISOString(),
+            cooldownSeconds: AUTH_CODE_COOLDOWN_SECONDS,
+            demoCode,
+          }
+        }
+        return {
+          maskedTarget: '已绑定邮箱或手机号',
+          expiresAt: new Date(expiresAtMs).toISOString(),
+          cooldownSeconds: AUTH_CODE_COOLDOWN_SECONDS,
+        }
+      }
+
       const provider = requireActiveProvider(input.provider)
 
       let identifierHash: string
       let maskedTarget: string
       let resolvedIdentityId: string | null = null
-      let challengeVisitorId: string | null =
+      const challengeVisitorId: string | null =
         typeof input.visitorId === 'string' && input.visitorId ? input.visitorId : null
 
-      if (purpose === 'password_login') {
-        // 密码登录第二步（DATA §39.2）：不带 visitorId，凭有效票据向该账号已绑定的方式发码
-        const { account } = requirePasswordLoginTicket(input.loginTicket)
-        const bound =
-          typeof input.identityId === 'string' && input.identityId
-            ? account.identities.find((item) => item.id === input.identityId)
-            : undefined
-        if (!bound) {
-          throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
-        }
-        if (bound.provider !== provider) {
-          throw new DataError('未找到对应的绑定方式', 'not_found')
-        }
-        if (!isActiveAuthProvider(bound.provider)) {
-          throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
-        }
-        identifierHash = bound.identifierHash
-        maskedTarget = bound.maskedIdentifier
-        resolvedIdentityId = bound.id
-        challengeVisitorId = account.id
-      } else if (
+      if (
         purpose === 'rebind_verify_old' ||
         purpose === 'unbind' ||
         purpose === 'delete_account' ||
-        purpose === 'set_password'
+        purpose === 'set_password' ||
+        purpose === 'change_password'
       ) {
         if (typeof input.visitorId !== 'string' || !input.visitorId) {
           throw new DataError('身份校验失败，请重新进入', 'unauthorized')
@@ -5632,7 +5741,7 @@ export function createMemoryStore(
       if (typeof input !== 'object' || input === null) {
         throw new DataError('请求内容无效', 'invalid_input')
       }
-      // 先校验密码规则，不扣验证码次数
+      // 1. 先校验新密码规则，不扣验证码次数
       validatePassword(input.password, acc.sliceId)
       const bound =
         typeof input.identityId === 'string' ? acc.identities.find((item) => item.id === input.identityId) : undefined
@@ -5642,10 +5751,35 @@ export function createMemoryStore(
       if (!isActiveAuthProvider(bound.provider)) {
         throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
       }
+
+      const isChanging = acc.passwordHash !== null
+      const nowMs = now()
+      if (isChanging) {
+        // 2. 已设密码：改密必须先核验旧密码（失败独立计数且不消耗 OTP）
+        const oldPw = typeof input.oldPassword === 'string' ? input.oldPassword : ''
+        if (!oldPw) {
+          throw new DataError('请输入当前密码', 'invalid_input', 'oldPassword')
+        }
+        const oldFails = recentOldPasswordFailures(visitorId, nowMs)
+        if (oldFails.length >= PASSWORD_LOGIN_MAX_FAILURES) {
+          throw new DataError('当前密码错误次数过多，请 15 分钟后再试', 'rate_limited', 'oldPassword')
+        }
+        if (!verifyPassword(oldPw, acc.passwordHash!)) {
+          oldFails.push(nowMs)
+          oldPasswordFailures.set(visitorId, oldFails)
+          throw new DataError('当前密码错误', 'unauthorized', 'oldPassword')
+        }
+        if (oldPw === input.password) {
+          throw new DataError('新密码不能与当前密码相同', 'invalid_input', 'password')
+        }
+      }
+
+      // 3. 校验并消耗对应用途的 6 位验证码（首次设密 set_password / 改密 change_password）
+      const otpPurpose: AuthCodePurpose = isChanging ? 'change_password' : 'set_password'
       const challengeKey = checkAuthChallenge(
         bound.provider,
         bound.identifierHash,
-        'set_password',
+        otpPurpose,
         input.code,
         visitorId,
       )
@@ -5654,14 +5788,20 @@ export function createMemoryStore(
 
       acc.passwordHash = passwordHash
       acc.passwordUpdatedAt = iso()
-      // 改密后作废全部未用的第二步票据，并清零该引力号的失败计数
-      revokePasswordLoginTickets(acc.id)
+      oldPasswordFailures.delete(visitorId)
       if (acc.sliceId) passwordLoginFailures.delete(acc.sliceId)
+      addSystemNotification(
+        acc.id,
+        '账号安全提醒',
+        isChanging
+          ? '你的登录密码已修改，其他设备已退出登录'
+          : '你已设置登录密码，后续可使用引力号和密码登录',
+      )
       return buildAccountView(visitor)
     },
 
-    startPasswordLogin(input: StartPasswordLoginInput): StartPasswordLoginResult {
-      settleOverdueDeletions()
+    loginWithPassword(input: PasswordLoginInput): AuthenticateResult {
+      expireOverdue()
       if (typeof input !== 'object' || input === null) {
         throw new DataError('请求内容无效', 'invalid_input')
       }
@@ -5671,11 +5811,15 @@ export function createMemoryStore(
       }
       const nowMs = now()
       const failures = recentPasswordFailures(sliceId, nowMs)
-      if (failures.length >= PASSWORD_LOGIN_MAX_FAILURES) {
-        throw new DataError('密码错误次数过多，请 15 分钟后再试，或改用验证码登录', 'rate_limited', 'password')
+      const lockMins = passwordBackoffLockMinutes(failures, nowMs)
+      if (lockMins > 0) {
+        throw new DataError(
+          `密码错误次数过多，请 ${lockMins} 分钟后再试，或使用验证码登录 / 找回密码`,
+          'rate_limited',
+          'password',
+        )
       }
 
-      // 在任何账号查表分支前先预热占位哈希，消除首次查无此号时的额外派生耗时差异（code-v1.1-6b L-2）
       const dummyHash = placeholderPasswordHash()
       const password = typeof input.password === 'string' ? input.password : ''
       const ownerId = sliceIdOwners.get(sliceId)
@@ -5685,7 +5829,6 @@ export function createMemoryStore(
         acc && acc.isRegistered && acc.sliceId === sliceId && visitor && !visitor.isDemo && acc.passwordHash !== null
           ? acc
           : undefined
-      // 无账号 / 已注销 / 未设密码也跑一次等价耗时的比对，防按耗时枚举
       let matched = false
       if (candidate && candidate.passwordHash !== null) {
         matched = verifyPassword(password, candidate.passwordHash)
@@ -5699,55 +5842,72 @@ export function createMemoryStore(
       }
 
       passwordLoginFailures.delete(sliceId)
-      // 同一账号只保留最新一张票据
-      revokePasswordLoginTickets(candidate.id)
-      const loginTicket = newId()
-      const expiresAtMs = nowMs + PASSWORD_LOGIN_TICKET_TTL_MS
-      passwordLoginTickets.set(loginTicket, { ticket: loginTicket, visitorId: candidate.id, expiresAtMs })
-      return {
-        loginTicket,
-        ticketExpiresAt: new Date(expiresAtMs).toISOString(),
-        identities: candidate.identities.map((item) => ({
-          id: item.id,
-          provider: item.provider,
-          maskedIdentifier: item.maskedIdentifier,
-          verifiedAt: item.verifiedAt,
-        })),
-      }
+      const result = loginExistingAccount(
+        candidate,
+        {
+          guestVisitorId: input.guestVisitorId,
+          mergeGuestData: input.mergeGuestData,
+        },
+        () => undefined,
+      )
+      addSystemNotification(
+        candidate.id,
+        '账号安全提醒',
+        '账号已通过引力号和密码登录，如非本人操作请及时修改密码',
+      )
+      return result
     },
 
-    completePasswordLogin(input: CompletePasswordLoginInput): AuthenticateResult {
-      expireOverdue()
+    resetPassword(input: ResetPasswordInput): void {
+      settleOverdueDeletions()
       if (typeof input !== 'object' || input === null) {
         throw new DataError('请求内容无效', 'invalid_input')
       }
-      const { ticket, account } = requirePasswordLoginTicket(input.loginTicket)
-      const bound =
-        typeof input.identityId === 'string' && input.identityId
-          ? account.identities.find((item) => item.id === input.identityId)
-          : undefined
-      if (!bound) {
-        throw new DataError(PASSWORD_LOGIN_EXPIRED, 'unauthorized')
+      const { accountKey, account } = parseResetAccount(input.account)
+      if (typeof input.code !== 'string' || !/^\d{6}$/.test(input.code)) {
+        throw new DataError('请输入 6 位数字验证码', 'invalid_input', 'code')
       }
-      const boundProvider = bound.provider
-      if (!isActiveAuthProvider(boundProvider)) {
-        throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      // 先做基础密码格式校验（不含 sliceId，防枚举是否存在账号）
+      validatePassword(input.password, null)
+
+      const resetHash = sha256Hex(`gs-reset-otp-v1:${accountKey}`)
+      let matchedKey: string | null = null
+      let matchedProvider: ActiveAuthProvider | null = null
+      for (const provider of ['email', 'phone'] as const) {
+        const key = challengeKeyOf(provider, resetHash, 'reset_password')
+        if (authChallenges.has(key)) {
+          matchedKey = key
+          matchedProvider = provider
+          break
+        }
       }
-      // 输错计入该验证码 5 次上限，票据不作废
-      const challengeKey = checkAuthChallenge(
-        boundProvider,
-        bound.identifierHash,
-        'password_login',
-        input.code,
+      if (!account || !matchedKey || !matchedProvider) {
+        throw new DataError('验证码错误或已过期', 'unauthorized', 'code')
+      }
+      let challengeKey: string
+      try {
+        challengeKey = checkAuthChallenge(matchedProvider, resetHash, 'reset_password', input.code, account.id)
+      } catch (err) {
+        if (err instanceof DataError && err.code === 'rate_limited') throw err
+        throw new DataError('验证码错误或已过期', 'unauthorized', 'code')
+      }
+
+      // OTP 通过后，再校验不能与引力号相同及注销冷静期
+      validatePassword(input.password, account.sliceId)
+      if (account.status === 'pending_deletion') {
+        throw new DataError('账号正在注销冷静期，请先登录后撤销注销', 'forbidden')
+      }
+
+      const passwordHash = hashPassword(input.password)
+      consumeAuthChallenge(challengeKey, matchedProvider, resetHash)
+      account.passwordHash = passwordHash
+      account.passwordUpdatedAt = iso()
+      oldPasswordFailures.delete(account.id)
+      if (account.sliceId) passwordLoginFailures.delete(account.sliceId)
+      addSystemNotification(
         account.id,
-      )
-      return loginExistingAccount(
-        account,
-        { guestVisitorId: input.guestVisitorId, mergeGuestData: input.mergeGuestData },
-        () => {
-          consumeAuthChallenge(challengeKey, boundProvider, bound.identifierHash)
-          passwordLoginTickets.delete(ticket.ticket)
-        },
+        '账号安全提醒',
+        '你的登录密码已通过找回密码重置，全部设备已退出，请重新登录',
       )
     },
 
@@ -5802,6 +5962,7 @@ export function createMemoryStore(
 
     followUser(viewerId: string, targetVisitorId: string): FollowMutationResult {
       requirePostVisitor(viewerId)
+      requireRegisteredVisitor(viewerId)
       if (accounts.get(viewerId)?.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，撤销注销后才能关注他人', 'forbidden')
       }
@@ -5839,6 +6000,7 @@ export function createMemoryStore(
 
     unfollowUser(viewerId: string, targetVisitorId: string): FollowMutationResult {
       requirePostVisitor(viewerId)
+      requireRegisteredVisitor(viewerId)
       if (targetVisitorId === viewerId) {
         throw new DataError('不能对当前账号执行此操作', 'forbidden')
       }
@@ -6390,6 +6552,7 @@ export function createMemoryStore(
 
     unblock(visitorId: string, targetVisitorId: string): void {
       requirePostVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       if (typeof targetVisitorId !== 'string' || targetVisitorId.trim() === '') {
         throw new DataError('用户标识有误', 'invalid_input')
       }
@@ -7026,8 +7189,9 @@ export function createMemoryStore(
     },
 
     editPost(viewerId: string, postId: string, patch: EditPostInput): PostView {
-      // 校验顺序（DATA §38.2）：访客 → 帖子可见 → 作者与状态 → 窗口与次数 → 补丁结构 → 合并后的结构与敏感词
+      // 校验顺序（DATA §38.2）：访客 → 正式账号 → 帖子可见 → 作者与状态 → 窗口与次数 → 补丁结构 → 合并后的结构与敏感词
       requirePostVisitor(viewerId)
+      requireRegisteredVisitor(viewerId)
       const post = typeof postId === 'string' ? posts.get(postId) : undefined
       if (!post || !canSeePost(post, viewerId)) throw new DataError('帖子不存在或已删除', 'not_found')
       const authorStatus = accounts.get(post.authorId)?.status ?? 'guest'
@@ -7088,6 +7252,7 @@ export function createMemoryStore(
 
     recordPostView(viewerId: string, postId: string): void {
       requirePostVisitor(viewerId)
+      if (!accounts.get(viewerId)?.isRegistered) return
       const post = typeof postId === 'string' ? posts.get(postId) : undefined
       // 不存在或不可见：静默返回，不泄露原因；作者本人不计
       if (!post || !canSeePost(post, viewerId) || post.authorId === viewerId) return
@@ -7158,6 +7323,7 @@ export function createMemoryStore(
 
     submitPostFeedback(visitorId: string, postId: string, reason: PostFeedbackReason): void {
       requirePostVisitor(visitorId)
+      requireRegisteredVisitor(visitorId)
       if (!POST_FEEDBACK_REASONS.includes(reason)) {
         throw new DataError('内容有误，换一个再试', 'invalid_input')
       }

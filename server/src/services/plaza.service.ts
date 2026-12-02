@@ -62,7 +62,7 @@ import {
   type PostRow,
   type PostViewRow,
 } from './plaza.shared'
-import { consumeRateBucket, isUuid, lazyExpireSignals, requireActiveUser, requireWritableUser } from './signal.shared'
+import { consumeRateBucket, isUuid, lazyExpireSignals, requireActiveUser, requireRegisteredUser, requireWritableUser } from './signal.shared'
 
 const MARK_WINDOW_MS = 10 * 60_000
 const MARK_LIMIT = 120
@@ -633,7 +633,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
     },
 
     async deletePost(visitorId: string, postId: string): Promise<void> {
-      await requireActiveUser(pool, visitorId)
+      await requireRegisteredUser(pool, visitorId)
       if (!isUuid(postId)) {
         throw new DataError('帖子不存在', 'not_found')
       }
@@ -789,7 +789,8 @@ export function createPlazaService(deps: PlazaServiceDeps) {
     },
 
     async recordPostView(viewerId: string, postId: string, source?: 'discover' | 'other'): Promise<void> {
-      await requireActiveUser(pool, viewerId)
+      const viewer = await requireActiveUser(pool, viewerId)
+      if (!viewer.is_registered) return
       if (!isUuid(postId)) return
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
@@ -940,7 +941,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
     },
 
     async submitPostFeedback(visitorId: string, postId: string, reason: PostFeedbackReason): Promise<void> {
-      await requireActiveUser(pool, visitorId)
+      await requireRegisteredUser(pool, visitorId)
       if (!POST_FEEDBACK_REASONS.includes(reason)) {
         throw new DataError(POST_INVALID, 'invalid_input')
       }

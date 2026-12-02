@@ -30,6 +30,7 @@ export interface UserRow {
   slice_id: string | null
   age_confirmed_at: Date | string | null
   is_demo: boolean
+  is_registered: boolean
   status: 'guest' | 'active' | 'pending_deletion'
 }
 
@@ -154,10 +155,14 @@ export function configureActiveUserClock(nowFn: () => number): () => void {
 
 export interface ActiveUserOptions {
   /**
-   * 为 true 时按写路径校验：同时拦截 mute（禁言）与 ban（封禁）；
-   * 为 false（默认，只读与删帖/删评/折叠/退房等自清理路径）仅拦截 ban，放行 mute。
+   * 为 true 时按写路径校验：同时拦截游客（403 auth_required）、禁言（mute）与封禁（ban）；
+   * 为 false（默认，只读路径）仅拦截 ban，放行游客与 mute。
    */
   write?: boolean
+  /**
+   * V1.3-3：为 true 时强制正式账号（游客抛 403 auth_required），但允许 mute 用户执行自清理写操作（删帖/删评/折叠/撤回/退房/拉黑等）。
+   */
+  registered?: boolean
 }
 
 export async function requireActiveUser(
@@ -170,15 +175,15 @@ export async function requireActiveUser(
     throw new DataError('身份校验失败，请重新进入', 'unauthorized')
   }
   const lock = forUpdate ? ' FOR UPDATE' : ''
-  // V1.2-7：通过部分唯一索引 idx_admin_penalties_active_user 以 O(1) 标量子查询附带检查生效中处罚，
-  // 不改变 FOR UPDATE 对 users 行的锁定语义；ban 全链路拦截（兜底会话吊销），mute 仅在 write=true 业务写路径拦截
+  // V1.2-7 + V1.3-3：通过部分唯一索引 idx_admin_penalties_active_user 以 O(1) 标量子查询附带检查生效中处罚，
+  // 同时读取 is_registered：write/registered 路径直接拒绝游客（403 auth_required）；ban 全链路拦截，mute 仅在 write=true 拦截
   const res = await queryable.query<
     UserRow & {
       active_penalty_kind: 'mute' | 'ban' | null
       active_penalty_ends_at: Date | string | null
     }
   >(
-    `SELECT u.id, u.name, u.avatar_seed, u.avatar_url, u.slice_id, u.age_confirmed_at, u.is_demo, u.status,
+    `SELECT u.id, u.name, u.avatar_seed, u.avatar_url, u.slice_id, u.age_confirmed_at, u.is_demo, u.is_registered, u.status,
             (SELECT p.kind FROM admin_penalties p WHERE p.user_id = u.id AND p.status = 'active' LIMIT 1) AS active_penalty_kind,
             (SELECT p.ends_at FROM admin_penalties p WHERE p.user_id = u.id AND p.status = 'active' LIMIT 1) AS active_penalty_ends_at
      FROM users u
@@ -188,6 +193,9 @@ export async function requireActiveUser(
   const user = res.rows[0]
   if (!user) {
     throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+  }
+  if ((options?.write === true || options?.registered === true) && !user.is_registered) {
+    throw new DataError('请先登录正式账号', 'auth_required')
   }
   if (user.active_penalty_kind) {
     const endsIso = toIso(user.active_penalty_ends_at)
@@ -202,13 +210,22 @@ export async function requireActiveUser(
   return user
 }
 
-/** 业务写路径专用身份守卫：同时拦截禁言（mute）与封禁（ban） */
+/** 业务写路径专用身份守卫：拦截游客（403 auth_required）、禁言（mute）与封禁（ban） */
 export function requireWritableUser(
   queryable: Queryable,
   userId: string,
   forUpdate = false,
 ): Promise<UserRow> {
-  return requireActiveUser(queryable, userId, forUpdate, { write: true })
+  return requireActiveUser(queryable, userId, forUpdate, { write: true, registered: true })
+}
+
+/** V1.3-3：强制正式账号守卫（拦截游客 403 auth_required 与封禁 ban，放行禁言用户的自清理写路径） */
+export function requireRegisteredUser(
+  queryable: Queryable,
+  userId: string,
+  forUpdate = false,
+): Promise<UserRow> {
+  return requireActiveUser(queryable, userId, forUpdate, { registered: true })
 }
 
 export async function lazyExpireSignals(

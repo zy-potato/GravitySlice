@@ -36,6 +36,7 @@ import {
   lazyExpireSignals,
   MY_ROOMS_LIMIT,
   requireActiveUser,
+  requireRegisteredUser,
   requireWritableUser,
   ROOM_MESSAGES_LIMIT,
   ROOM_READONLY_MS,
@@ -744,7 +745,7 @@ export function createMeetService(deps: MeetServiceDeps) {
     },
 
     async leaveMeetRoom(visitorId: string, roomId: string): Promise<void> {
-      await requireActiveUser(pool, visitorId)
+      await requireRegisteredUser(pool, visitorId)
       if (!isUuid(roomId)) {
         throw new DataError('接头房间不存在', 'not_found')
       }

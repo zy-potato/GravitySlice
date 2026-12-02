@@ -32,10 +32,11 @@ export function isUnauthorized(error: unknown): boolean {
   return error instanceof DataError && error.code === 'unauthorized'
 }
 
-/** 登录/换绑流程方法自身的凭证或票据校验失败也会返回 unauthorized，不当作「当前会话失效」清掉本机身份 */
+/** 登录/改密/找回/换绑流程方法自身的凭证校验失败也会返回 unauthorized，不当作「当前会话失效」清掉本机身份 */
 const CREDENTIAL_UNAUTHORIZED_METHODS: ReadonlySet<string> = new Set([
-  'startPasswordLogin',
-  'completePasswordLogin',
+  'loginWithPassword',
+  'setPassword',
+  'resetPassword',
   'authenticateWithCode',
   'rebindIdentity',
 ])
@@ -44,14 +45,14 @@ const CREDENTIAL_UNAUTHORIZED_METHODS: ReadonlySet<string> = new Set([
 const SESSION_ROTATING_METHODS: ReadonlySet<string> = new Set([
   'authenticateWithCode',
   'upgradeGuestAccount',
-  'completePasswordLogin',
+  'loginWithPassword',
 ])
 
 function isCredentialUnauthorized(name: string, args: readonly unknown[]): boolean {
   if (CREDENTIAL_UNAUTHORIZED_METHODS.has(name)) return true
   if (name === 'sendAuthCode') {
     const input = args[0] as { purpose?: unknown } | undefined
-    return input?.purpose === 'password_login'
+    return input?.purpose === 'reset_password'
   }
   return false
 }

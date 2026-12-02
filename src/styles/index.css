@@ -59,6 +59,7 @@
   --slice-basketball: #b8673d;
   --slice-badminton: #688556;
   --slice-gaming: #707ca0;
+  --slice-other: #7d6b8a;
 
   /* 外壳尺寸（与主题无关）：手机底部标签栏高度；Qoder 站点 AI 生成标识的预留高度。
      发布后若标识压住底部标签栏，只改 --site-badge-reserve 一处（如 32px），标签栏、发起按钮与页面底部留白一起上移。 */
@@ -92,6 +93,7 @@
   --slice-basketball: #c4764e;
   --slice-badminton: #8aa878;
   --slice-gaming: #7c87a8;
+  --slice-other: #a694b5;
 }
 
 /* ---------- 语义色变量：深色（跟随系统，未手动指定时） ---------- */
@@ -121,6 +123,7 @@
     --slice-basketball: #c4764e;
     --slice-badminton: #8aa878;
     --slice-gaming: #7c87a8;
+  --slice-other: #a694b5;
   }
 }
 

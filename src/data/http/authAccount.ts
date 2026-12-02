@@ -4,7 +4,6 @@ import type {
   DataApi,
   SendAuthCodeResult,
   SliceIdCheckResult,
-  StartPasswordLoginResult,
   VerifyOldIdentityResult,
 } from '../constants'
 import { seg, type HttpRequester } from './client'
@@ -24,8 +23,8 @@ export type AuthAccountMethods = Pick<
   | 'requestAccountDeletion'
   | 'cancelAccountDeletion'
   | 'setPassword'
-  | 'startPasswordLogin'
-  | 'completePasswordLogin'
+  | 'loginWithPassword'
+  | 'resetPassword'
 >
 
 /**
@@ -52,7 +51,7 @@ export function createAuthAccountHttpMethods(req: HttpRequester): AuthAccountMet
     cancelAccountDeletion: (visitorId) =>
       call<AccountView>('POST', '/account/deletion/cancel', { body: { visitorId } }),
     setPassword: (visitorId, input) => call<AccountView>('POST', '/auth/password/set', { body: { ...input, visitorId } }),
-    startPasswordLogin: (input) => call<StartPasswordLoginResult>('POST', '/auth/password/start', { body: input }),
-    completePasswordLogin: (input) => call<AuthenticateResult>('POST', '/auth/password/complete', { body: input }),
+    loginWithPassword: (input) => call<AuthenticateResult>('POST', '/auth/password/login', { body: input }),
+    resetPassword: (input) => call<undefined>('POST', '/auth/password/reset', { body: input, empty: true }),
   }
 }

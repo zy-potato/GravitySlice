@@ -41,8 +41,9 @@ const PURPOSE_LABEL: Record<AuthCodePurpose, string> = {
   rebind_bind_new: '换绑新邮箱',
   unbind: '解绑邮箱',
   delete_account: '注销账号确认',
-  set_password: '设置或修改登录密码',
-  password_login: '密码登录二次验证',
+  set_password: '设置登录密码',
+  change_password: '修改登录密码',
+  reset_password: '找回并重置登录密码',
 }
 
 export function buildSmtpTransportOptions(

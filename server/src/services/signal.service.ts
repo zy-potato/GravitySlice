@@ -51,6 +51,7 @@ import {
   lazyExpireSignals,
   mapViewerResponseStatus,
   requireActiveUser,
+  requireRegisteredUser,
   requireWritableUser,
   sliceNameOf,
   toIso,
@@ -643,7 +644,7 @@ export function createSignalService(deps: SignalServiceDeps) {
     },
 
     async collapseSignal(visitorId: string, signalId: string): Promise<void> {
-      await requireActiveUser(pool, visitorId)
+      await requireRegisteredUser(pool, visitorId)
       if (!isUuid(signalId)) {
         throw new DataError('信号不存在', 'not_found')
       }
@@ -871,7 +872,7 @@ export function createSignalService(deps: SignalServiceDeps) {
     },
 
     async withdrawResponse(visitorId: string, signalId: string): Promise<void> {
-      await requireActiveUser(pool, visitorId)
+      await requireRegisteredUser(pool, visitorId)
       if (!isUuid(signalId)) return
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()

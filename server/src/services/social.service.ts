@@ -57,6 +57,7 @@ import {
   isUuid,
   orderedBuddyPair,
   requireActiveUser,
+  requireRegisteredUser,
   requireWritableUser,
   toIsoRequired,
   toVisitorPublic,
@@ -324,7 +325,7 @@ export function createSocialService(deps: SocialServiceDeps) {
     },
 
     async unfollowUser(viewerId: string, targetVisitorId: string): Promise<FollowMutationResult> {
-      await requireActiveUser(pool, viewerId)
+      await requireRegisteredUser(pool, viewerId)
       if (targetVisitorId === viewerId) {
         throw new DataError('不能对当前账号执行此操作', 'forbidden')
       }

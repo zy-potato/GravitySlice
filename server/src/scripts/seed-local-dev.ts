@@ -75,6 +75,9 @@ const SLICE_MEDIA: Record<SliceKey, readonly DemoMediaSpec[]> = {
     { ref: '/demo/plaza/gaming-1.webp', width: 1280, height: 960 },
     { ref: '/demo/plaza/gaming-2.webp', width: 1080, height: 1080 },
   ],
+  other: [
+    { ref: '/demo/plaza/city-1.webp', width: 960, height: 1280 },
+  ],
 }
 
 const NAME_ADJECTIVES = [
@@ -97,6 +100,7 @@ const SLICE_LABELS: Record<SliceKey, string> = {
   basketball: '打篮球',
   badminton: '打羽毛球',
   gaming: '线下开黑',
+  other: '其他',
 }
 
 interface SlicePostCopy {
@@ -258,6 +262,24 @@ const SLICE_COPY: Record<SliceKey, SlicePostCopy> = {
       '带好充电宝了，来个能沟通的队友',
     ],
     needRange: [1, 4],
+  },
+  other: {
+    titles: [
+      '周末临时起意逛个小众展',
+      '附近旧书店淘书找个搭子',
+      '随时聊聊，凑个伴随便走走',
+    ],
+    bodies: [
+      '不拘泥固定主题，附近正好有空就出来逛个展、淘淘书或者随便坐会儿聊聊天。',
+      '临时起意最容易遇到有意思的人，节奏轻松，聊完各自回家无负担。',
+    ],
+    tags: ['随时聊聊', '逛展搭子', '旧书店', '临时起意'],
+    signalPlaces: ['附近书店门口', '商场中庭', '地铁站出口'],
+    signalNotes: [
+      '随时聊聊，楼下碰个面随便转转',
+      '临时凑个伴，逛展看电影都行',
+    ],
+    needRange: [1, 3],
   },
 }
 

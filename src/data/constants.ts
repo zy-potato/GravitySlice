@@ -18,7 +18,7 @@ export { POST_SEARCH_TERMS_MAX }
 export { POST_TAG_MAX_LEN, POST_TAGS_MAX } from '@/lib/tags'
 export { DataError }
 
-export type SliceKey = 'fresh-air' | 'coffee' | 'meal' | 'basketball' | 'badminton' | 'gaming'
+export type SliceKey = 'fresh-air' | 'coffee' | 'meal' | 'basketball' | 'badminton' | 'gaming' | 'other'
 
 export interface SliceDef {
   key: SliceKey
@@ -33,6 +33,7 @@ export const SLICES: readonly SliceDef[] = [
   { key: 'basketball', name: '篮球', order: 4 },
   { key: 'badminton', name: '羽毛球', order: 5 },
   { key: 'gaming', name: '开黑', order: 6 },
+  { key: 'other', name: '其他', order: 7 },
 ]
 
 export type TtlMinutes = 15 | 30 | 60 | 120
@@ -680,10 +681,10 @@ export const REBIND_TICKET_TTL_MS = 10 * 60 * 1000
 export const ACCOUNT_DELETION_COOLING_MS = 7 * 24 * 60 * 60 * 1000
 export const STORED_ACCOUNTS_MAX = 20
 
-/** V1.1-6b 引力号密码登录（DATA §39.1）：失败锁与第二步票据，只在内存 */
+/** V1.3-3 引力号密码一步直登 / 三步改密 / 忘记密码失败锁（指数退避窗口 30 分钟） */
 export const PASSWORD_LOGIN_MAX_FAILURES = 5
 export const PASSWORD_LOGIN_LOCK_MS = 15 * 60 * 1000
-export const PASSWORD_LOGIN_TICKET_TTL_MS = 10 * 60 * 1000
+export const PASSWORD_LOGIN_BACKOFF_WINDOW_MS = 30 * 60 * 1000
 
 export type AccountStatus = 'guest' | 'active' | 'pending_deletion'
 export type AuthCodePurpose =
@@ -695,7 +696,8 @@ export type AuthCodePurpose =
   | 'unbind'
   | 'delete_account'
   | 'set_password'
-  | 'password_login'
+  | 'change_password'
+  | 'reset_password'
 
 export interface AuthIdentityView {
   id: string
@@ -732,12 +734,13 @@ export interface AccountView {
 
 export interface SendAuthCodeInput {
   visitorId?: string
-  provider: AuthProvider
+  /** purpose === 'reset_password' 时可省略，改传 account（引力号 / 邮箱 / 手机号） */
+  provider?: AuthProvider
   identifier?: string
   identityId?: string
+  /** V1.3-3：仅 purpose === 'reset_password' 使用，支持引力号、邮箱或手机号 */
+  account?: string
   purpose: AuthCodePurpose
-  /** 仅 purpose === 'password_login' 使用（DATA §39.1） */
-  loginTicket?: string
 }
 
 export interface SendAuthCodeResult {
@@ -835,30 +838,27 @@ export interface AdminAssignSliceIdInput {
   sliceId: string
 }
 
-/** 引力号密码登录（DATA §39.1） */
+/** 引力号密码一步直登 / 三步改密 / 忘记密码（V1.3-3，docs/data/v1.3-3-auth-guest-slices.md §1） */
 export interface SetPasswordInput {
   identityId: string
   code: string
   password: string
+  /** 已设置过密码时必填；首次设置忽略 */
+  oldPassword?: string
 }
 
-export interface StartPasswordLoginInput {
+export interface PasswordLoginInput {
   sliceId: string
   password: string
-}
-
-export interface StartPasswordLoginResult {
-  loginTicket: string
-  ticketExpiresAt: string
-  identities: AuthIdentityView[]
-}
-
-export interface CompletePasswordLoginInput {
-  loginTicket: string
-  identityId: string
-  code: string
   guestVisitorId?: string | null
   mergeGuestData?: boolean
+}
+
+export interface ResetPasswordInput {
+  /** 引力号 / 邮箱 / 手机号 */
+  account: string
+  code: string
+  password: string
 }
 
 export interface RequestAccountDeletionInput {
@@ -1359,7 +1359,6 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof AuthIdentityView
     | keyof NicknameQuotaView
     | keyof AuthenticateResult
-    | keyof StartPasswordLoginResult
     | keyof StoredAccountRecord
     | keyof StoredAuthIdentity
     | keyof SocialCounts
@@ -1433,7 +1432,6 @@ export type ViewsContainNoRawCredentials = AssertTrue<
     | keyof BuddyView
     | keyof AccountView
     | keyof AuthIdentityView
-    | keyof StartPasswordLoginResult
     | keyof SocialCounts
     | keyof SocialRelation
     | keyof UserProfileView
@@ -1493,8 +1491,18 @@ export type PostField = 'title' | 'text' | 'place' | 'images' | 'video'
 /** createComment 的输入拒绝（空、超长、敏感词）与频控带的字段（DATA §26.1） */
 export type CommentField = 'comment'
 
-/** 账号与资料接口出错字段（DATA §32.3 / V1.3-1） */
-export type AccountField = 'phone' | 'email' | 'code' | 'bio' | 'avatar' | 'sliceId' | 'name' | 'password' | 'inviteCode'
+/** 账号与资料接口出错字段（DATA §32.3 / V1.3-1 / V1.3-3） */
+export type AccountField =
+  | 'phone'
+  | 'email'
+  | 'code'
+  | 'bio'
+  | 'avatar'
+  | 'sliceId'
+  | 'name'
+  | 'password'
+  | 'oldPassword'
+  | 'inviteCode'
 
 export type DataErrorField = EmitField | PostField | CommentField | AccountField
 
@@ -1757,10 +1765,10 @@ export interface DataStore {
   requestAccountDeletion(visitorId: string, input: RequestAccountDeletionInput): AccountView
   cancelAccountDeletion(visitorId: string): AccountView
 
-  /** 引力号密码登录（DATA §39.2）：设置 / 修改密码只认绑定验证码；登录须密码 + 绑定验证码两步 */
+  /** 引力号密码体系（V1.3-3）：首次设密/三步改密、一步直登与忘记密码重置 */
   setPassword(visitorId: string, input: SetPasswordInput): AccountView
-  startPasswordLogin(input: StartPasswordLoginInput): StartPasswordLoginResult
-  completePasswordLogin(input: CompletePasswordLoginInput): AuthenticateResult
+  loginWithPassword(input: PasswordLoginInput): AuthenticateResult
+  resetPassword(input: ResetPasswordInput): void
 
   /** 个人主页与关注 / 粉丝 / 互关（DATA §33.3） */
   getUserProfile(viewerId: string, handle: string): UserProfileView | null

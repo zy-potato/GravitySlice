@@ -26,7 +26,7 @@ import type { ServerConfig } from '../config'
 import { scrubSensitiveText } from '../observability/sentry'
 import type { RedisClient } from '../redis/client'
 import { loadPostTagsMap, visiblePostWhereSql, type PostRow } from './plaza.shared'
-import { consumeRateBucket, isUuid, requireActiveUser } from './signal.shared'
+import { consumeRateBucket, isUuid, requireRegisteredUser } from './signal.shared'
 
 const SLICE_SET = new Set<string>(SLICES.map((s) => s.key))
 const TTL_SET = new Set<number>(TTL_MINUTES)
@@ -40,6 +40,7 @@ const SLICE_KEYWORDS: ReadonlyArray<{ slice: SliceKey; re: RegExp }> = [
   { slice: 'badminton', re: /(羽毛球|羽球|球拍|双打|单打|球馆)/i },
   { slice: 'gaming', re: /(开黑|上分|王者|lol|瓦罗兰特|游戏|双排|五排|吃鸡)/i },
   { slice: 'fresh-air', re: /(放风|散步|溜达|吹风|晒太阳|公园|压马路|走走)/i },
+  { slice: 'other', re: /(看展|逛展|电影|读书|自习|拍照|桌游|书店|演出|音乐|聊天)/i },
 ]
 
 function clampNote(raw: string): string {
@@ -56,7 +57,7 @@ function inferFallbackSuggestion(post: {
   tags: string[]
 }): PostSignalSuggestion {
   const combined = `${post.title ?? ''} ${post.text} ${post.tags.join(' ')}`
-  let slice: SliceKey = post.slice ?? 'fresh-air'
+  let slice: SliceKey = post.slice ?? 'other'
   if (!post.slice) {
     for (const rule of SLICE_KEYWORDS) {
       if (rule.re.test(combined)) {
@@ -98,7 +99,7 @@ export function createSuggestSignalService(deps: SuggestSignalServiceDeps) {
 
   return {
     async suggestForPost(viewerId: string, postId: string): Promise<PostSignalSuggestion> {
-      await requireActiveUser(pool, viewerId)
+      await requireRegisteredUser(pool, viewerId)
       if (!isUuid(postId)) {
         throw new DataError('帖子不存在', 'not_found')
       }
@@ -156,7 +157,7 @@ export function createSuggestSignalService(deps: SuggestSignalServiceDeps) {
               {
                 role: 'system',
                 content:
-                  '你是同城即时线下约伴助手。根据公开帖子内容，输出严格 JSON：{"slice":"fresh-air|coffee|meal|basketball|badminton|gaming","note":"不超过40字的自然中文约伴一句话，不含联系方式与敏感词","need":1到4整数,"ttlMinutes":15|30|60|120}。严禁输出额外说明。',
+                  '你是同城即时线下约伴助手。根据公开帖子内容，输出严格 JSON：{"slice":"fresh-air|coffee|meal|basketball|badminton|gaming|other","note":"不超过40字的自然中文约伴一句话，不含联系方式与敏感词","need":1到4整数,"ttlMinutes":15|30|60|120}。严禁输出额外说明。',
               },
               { role: 'user', content: userPrompt },
             ],

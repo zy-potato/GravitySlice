@@ -24,6 +24,7 @@ import {
   lazyExpireSignals,
   orderedBuddyPair,
   requireActiveUser,
+  requireRegisteredUser,
   requireWritableUser,
   SIGNAL_AUTO_REMOVE_REPORTS,
   toIsoRequired,
@@ -344,7 +345,7 @@ export function createSafetyService(deps: SafetyServiceDeps) {
     },
 
     async block(visitorId: string, targetVisitorId: string): Promise<{ block: Block; created: boolean }> {
-      await requireActiveUser(pool, visitorId)
+      await requireRegisteredUser(pool, visitorId)
       if (!isUuid(targetVisitorId)) {
         throw new DataError('访客不存在', 'not_found')
       }
@@ -523,7 +524,7 @@ export function createSafetyService(deps: SafetyServiceDeps) {
     },
 
     async unblock(visitorId: string, targetVisitorId: string): Promise<void> {
-      await requireActiveUser(pool, visitorId)
+      await requireRegisteredUser(pool, visitorId)
       if (!isUuid(targetVisitorId)) return
       await pool.query(`DELETE FROM blocks WHERE blocker_id = $1 AND blocked_id = $2`, [
         visitorId,
@@ -708,7 +709,7 @@ export function createSafetyService(deps: SafetyServiceDeps) {
     },
 
     async removeBuddy(visitorId: string, peerId: string): Promise<void> {
-      await requireActiveUser(pool, visitorId)
+      await requireRegisteredUser(pool, visitorId)
       if (!isUuid(peerId) || peerId === visitorId) return
 
       await withTransaction(pool, async (client) => {

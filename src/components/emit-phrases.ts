@@ -11,6 +11,7 @@ export const EMIT_PHRASES: Record<SliceKey, readonly string[]> = {
   basketball: ['半场 3v3 还缺人', '随便投投，水平不限', '打一小时就撤', '来个能防守的'],
   badminton: ['双打缺一个', '场地订好了，来就行', '新手也欢迎，慢慢打', '有拍子可以借'],
   gaming: ['五排缺一，来个辅助', '今晚上分，求稳一点', '娱乐局，输了不骂人', '开黑前先一起吃个饭'],
+  other: ['随时聊聊，楼下碰个面', '临时凑个伴，逛展看电影都行', '附近闲着，一起随便转转', '找个同频搭子聊聊天'],
 }
 
 export const EMIT_PLACE_EXAMPLES: Record<SliceKey, string> = {
@@ -20,6 +21,7 @@ export const EMIT_PLACE_EXAMPLES: Record<SliceKey, string> = {
   basketball: '比如：学校东门篮球场',
   badminton: '比如：体育馆二楼',
   gaming: '比如：网咖，或者线上',
+  other: '比如：附近书店或商场中庭',
 }
 
 /** 地标胶囊：点一下填进「约在哪」，免得手机上切输入法打字。都是模糊地标，不含门牌号 */
@@ -30,4 +32,5 @@ export const EMIT_PLACE_PHRASES: Record<SliceKey, readonly string[]> = {
   basketball: ['学校东门篮球场', '小区篮球场', '体育公园'],
   badminton: ['体育馆二楼', '社区活动中心', '学校羽毛球馆'],
   gaming: ['线上', '楼下网咖', '宿舍楼大厅'],
+  other: ['附近书店门口', '商场中庭', '地铁站出口'],
 }

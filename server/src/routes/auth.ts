@@ -68,11 +68,11 @@ const updateVisitorNameSchema = z.object({
 
 const sendAuthCodeSchema = z.object({
   visitorId: z.string().optional(),
-  provider: z.unknown(),
+  provider: z.unknown().optional(),
   identifier: z.unknown().optional(),
   identityId: z.unknown().optional(),
+  account: z.unknown().optional(),
   purpose: z.unknown(),
-  loginTicket: z.unknown().optional(),
 })
 
 const authenticateWithCodeSchema = z.object({
@@ -148,19 +148,20 @@ const setPasswordSchema = z.object({
   identityId: z.unknown(),
   code: z.unknown(),
   password: z.unknown(),
+  oldPassword: z.unknown().optional(),
 })
 
-const startPasswordLoginSchema = z.object({
+const passwordLoginSchema = z.object({
   sliceId: z.unknown(),
   password: z.unknown(),
-})
-
-const completePasswordLoginSchema = z.object({
-  loginTicket: z.unknown(),
-  identityId: z.unknown(),
-  code: z.unknown(),
   guestVisitorId: z.string().nullable().optional(),
   mergeGuestData: z.boolean().optional(),
+})
+
+const resetPasswordSchema = z.object({
+  account: z.unknown(),
+  code: z.unknown(),
+  password: z.unknown(),
 })
 
 export function registerAuthRoutes(
@@ -308,7 +309,7 @@ export function registerAuthRoutes(
     const purpose = body.purpose
 
     let authenticatedVisitorId: string | null = null
-    if (purpose !== 'login_or_register' && purpose !== 'password_login') {
+    if (purpose !== 'login_or_register' && purpose !== 'reset_password') {
       const { session } = await resolveRequestSession(req, redis)
       if (!session) {
         const msg =
@@ -321,7 +322,7 @@ export function registerAuthRoutes(
       authenticatedVisitorId = session.userId
     }
 
-    const res = await accountService.sendAuthCode(body as never, authenticatedVisitorId)
+    const res = await accountService.sendAuthCode(body as never, authenticatedVisitorId, req.ip)
     return reply.status(200).send(res)
   })
 
@@ -437,25 +438,25 @@ export function registerAuthRoutes(
     return reply.status(200).send(account)
   })
 
-  // 18. POST /api/auth/password/start
-  app.post('/api/auth/password/start', async (req, reply) => {
+  // 18. POST /api/auth/password/login（V1.3-3：引力号 + 密码一步直登）
+  app.post('/api/auth/password/login', async (req, reply) => {
     assertWriteOriginAndHeader(req, config)
-    const body = parseBody(startPasswordLoginSchema, req.body)
-    const result = await accountService.startPasswordLogin(body as never, req.ip)
-    return reply.status(200).send(result)
-  })
-
-  // 19. POST /api/auth/password/complete
-  app.post('/api/auth/password/complete', async (req, reply) => {
-    assertWriteOriginAndHeader(req, config)
-    const body = parseBody(completePasswordLoginSchema, req.body)
+    const body = parseBody(passwordLoginSchema, req.body)
     const session = await verifyGuestClaimIfPresent(req, body.guestVisitorId)
-    const result = await accountService.completePasswordLogin(body as never)
+    const result = await accountService.loginWithPassword(body as never, req.ip)
     if (session) {
       await revokeSession(redis, session.tokenHash, session.userId, { deferKickMs: 800 })
     }
     await issueSessionForReply(req, reply, result.account.id, true)
     return reply.status(200).send(result)
+  })
+
+  // 19. POST /api/auth/password/reset（V1.3-3：忘记密码重置，踢出全部旧会话）
+  app.post('/api/auth/password/reset', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    const body = parseBody(resetPasswordSchema, req.body)
+    await accountService.resetPassword(body as never)
+    return reply.status(204).send()
   })
 
   // 20. POST /api/auth/logout

@@ -17,6 +17,7 @@ export const SLICES: readonly SliceMeta[] = [
   { key: 'basketball', name: '篮球', color: 'var(--slice-basketball)' },
   { key: 'badminton', name: '羽毛球', color: 'var(--slice-badminton)' },
   { key: 'gaming', name: '开黑', color: 'var(--slice-gaming)' },
+  { key: 'other', name: '其他', color: 'var(--slice-other)' },
 ]
 
 export function sliceMeta(key: SliceKey): SliceMeta {

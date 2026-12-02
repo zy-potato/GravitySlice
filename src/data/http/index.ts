@@ -17,7 +17,7 @@ export interface HttpDataApi extends DataApi {
 const keys = <T extends object>(spec: string) => spec.split(' ') as (keyof T)[]
 
 const AUTH_ACCOUNT_KEYS = keys<AuthAccountMethods>(
-  'sendAuthCode authenticateWithCode upgradeGuestAccount bindIdentity verifyOldIdentityForRebind rebindIdentity unbindIdentity updateProfile checkSliceIdAvailability adminAssignSliceId requestAccountDeletion cancelAccountDeletion setPassword startPasswordLogin completePasswordLogin',
+  'sendAuthCode authenticateWithCode upgradeGuestAccount bindIdentity verifyOldIdentityForRebind rebindIdentity unbindIdentity updateProfile checkSliceIdAvailability adminAssignSliceId requestAccountDeletion cancelAccountDeletion setPassword loginWithPassword resetPassword',
 )
 const PLAZA_KEYS = keys<PlazaDomainMethods>(
   'createPost listPosts getPost deletePost setPostLike setPostFavorite listMarkedPosts createComment deleteComment listComments listReplies setCommentLike editPost recordPostView submitPostFeedback getPrivacySettings setPrivacySettings',

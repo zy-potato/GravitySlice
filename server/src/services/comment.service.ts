@@ -44,7 +44,7 @@ import {
   verifyCursor,
   visibleCommentWhereSql,
 } from './plaza.shared'
-import { consumeRateBucket, isUuid, requireActiveUser, requireWritableUser, toIsoRequired, toVisitorPublic } from './signal.shared'
+import { consumeRateBucket, isUuid, requireActiveUser, requireRegisteredUser, requireWritableUser, toIsoRequired, toVisitorPublic } from './signal.shared'
 
 const COMMENT_MINUTE_WINDOW_MS = 60_000
 const COMMENT_HOURLY_WINDOW_MS = 60 * 60_000
@@ -397,7 +397,7 @@ export function createCommentService(deps: CommentServiceDeps) {
     },
 
     async deleteComment(visitorId: string, commentId: string): Promise<void> {
-      await requireActiveUser(pool, visitorId)
+      await requireRegisteredUser(pool, visitorId)
       if (!isUuid(commentId)) {
         throw new DataError('评论不存在', 'not_found')
       }
