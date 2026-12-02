@@ -132,11 +132,15 @@ export function NearbyPage() {
   const feedState = useSyncExternalStore(feed.subscribe, feed.getSnapshot)
   const { marks, joining, join, withdrawing, withdraw, announcement } = useJoin(visitorId, feed, feedState)
   const freshBuddy = useBuddySignalAlerts(feedState)
-  const { joinSettledTick, blockTick } = useShell()
+  const { joinSettledTick, blockTick, requireRegistered } = useShell()
   const [safety, setSafety] = useState<{ open: boolean; target: SafetyTarget | null }>({ open: false, target: null })
-  const openSafety = useCallback((signal: NearbySignal) => {
-    setSafety({ open: true, target: signalSafetyTarget(signal) })
-  }, [])
+  const openSafety = useCallback(
+    (signal: NearbySignal) => {
+      // 举报 / 拉黑要正式账号（V1.3-3 §2）
+      requireRegistered(() => setSafety({ open: true, target: signalSafetyTarget(signal) }), '登录后就能举报或拉黑。')
+    },
+    [requireRegistered],
+  )
   const originLat = origin?.point.lat
   const originLng = origin?.point.lng
 
@@ -903,7 +907,7 @@ function useBuddySignalAlerts(state: FeedState): ReadonlySet<string> {
  * 婉拒只给读屏一句话，行内都会显示新状态。
  */
 function useJoin(visitorId: string, feed: NearbyFeed, feedState: FeedState) {
-  const { watchJoin, announceAccepted } = useShell()
+  const { watchJoin, announceAccepted, isRegistered, requireRegistered } = useShell()
   const [marks, setMarks] = useState<ReadonlyMap<string, JoinMark>>(() => new Map())
   const [joining, setJoining] = useState<ReadonlySet<string>>(() => new Set())
   const [withdrawing, setWithdrawing] = useState<ReadonlySet<string>>(() => new Set())
@@ -929,7 +933,7 @@ function useJoin(visitorId: string, feed: NearbyFeed, feedState: FeedState) {
     }
   }, [feedState, announceAccepted])
 
-  const join = useCallback(
+  const joinNow = useCallback(
     async (signal: NearbySignal) => {
       if (inFlight.current.has(signal.id)) return
       inFlight.current.add(signal.id)
@@ -954,6 +958,14 @@ function useJoin(visitorId: string, feed: NearbyFeed, feedState: FeedState) {
       }
     },
     [visitorId, feed, watchJoin],
+  )
+  /** 游客举手先拉起登录抽屉（V1.3-3 §2），原地升级后自动续接这次举手 */
+  const join = useCallback(
+    (signal: NearbySignal) => {
+      if (isRegistered) return joinNow(signal)
+      requireRegistered(() => void joinNow(signal), '登录后就能回应这条信号。')
+    },
+    [isRegistered, requireRegistered, joinNow],
   )
 
   const withdraw = useCallback(

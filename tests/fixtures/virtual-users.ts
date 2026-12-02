@@ -23,7 +23,7 @@ import type {
   SliceKey,
   Visitor,
 } from '@/data/store'
-import { createMemoryStore } from '@/data/store'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 /** 固定时钟：2026-11-06T12:00:00.000Z（UTC），所有 fixture 时间以此为基准 */
 export const FIXED_NOW = Date.UTC(2026, 10, 6, 12, 0, 0)
@@ -46,14 +46,15 @@ const LAYER_RANGE: Record<DistanceLayer, [min: number, max: number]> = {
   far: [1050, 2950],
 }
 
-/** 切片分布：fresh-air 25 / coffee 20 / meal 15 / basketball 15 / badminton 15 / gaming 10 */
+/** 切片分布：fresh-air 25 / coffee 20 / meal 15 / basketball 15 / badminton 10 / gaming 10 / other 5（V1.3-3 第 7 切片） */
 export const SLICE_COUNTS: Record<SliceKey, number> = {
   'fresh-air': 25,
   coffee: 20,
   meal: 15,
   basketball: 15,
-  badminton: 15,
+  badminton: 10,
   gaming: 10,
+  other: 5,
 }
 
 /** 恰好 10 条已过期信号（expiresAt 在 FIXED_NOW 之前） */
@@ -118,6 +119,7 @@ const PLACE_LABELS: Record<SliceKey, readonly string[]> = {
   basketball: ['社区篮球场', '体育公园半场', '学校露天球场', '滨江篮球架下', '园区运动场'],
   badminton: ['体育馆 3 号场', '社区活动中心', '公司球房', '公园羽毛球区', '学校室内馆'],
   gaming: ['网咖黑房区', '宿舍楼下大堂', '电竞馆五连坐', '桌游吧包间', '家中客厅开黑'],
+  other: ['图书馆三楼自习区', '社区活动室', '小区南门', '商场中庭', '公园东门'],
 }
 
 const NOTES: Record<SliceKey, readonly string[]> = {
@@ -127,6 +129,7 @@ const NOTES: Record<SliceKey, readonly string[]> = {
   basketball: ['三缺一，打个半场', '傍晚打球吗，凑一波', '投篮热身，等人开打', '周末野球局，来几个', '想打全场，缺人'],
   badminton: ['打两局羽毛球吗', '场地订好了，缺对手', '晚上挥拍，来个人', '混双凑一对', '练练发球，求陪打'],
   gaming: ['开黑上分，缺一个', '五排车队还差人', '晚上打两把，来吗', '组队冲分，速进', '休闲局，随便玩玩'],
+  other: ['一起自习两小时', '找人搭伴逛展', '想学吉他，求同好', '一起拍拍街景', '随便聊聊，来坐坐'],
 }
 
 export interface VirtualUsersOptions {
@@ -232,7 +235,7 @@ export function seedVirtualUsers(store: DataStore, opts: VirtualUsersOptions = {
   const signalInputs: SeedSignalInput[] = []
   const idsByLayer: Record<DistanceLayer, string[]> = { near: [], mid: [], far: [] }
   const idsBySlice: Record<SliceKey, string[]> = {
-    'fresh-air': [], coffee: [], meal: [], basketball: [], badminton: [], gaming: [],
+    'fresh-air': [], coffee: [], meal: [], basketball: [], badminton: [], gaming: [], other: [],
   }
   const generatedDistanceById = new Map<string, number>()
   const cosLat = Math.cos((baseLat * Math.PI) / 180)
@@ -316,7 +319,7 @@ export interface SeededStore extends VirtualUsersFixture {
 /** 新建一个固定时钟的内存 store 并注入 100 名虚拟用户（每次调用都是全新实例，测试间无共享状态） */
 export function createSeededStore(opts: VirtualUsersOptions = {}): SeededStore {
   const now = opts.now ?? FIXED_NOW
-  const store = createMemoryStore({ now: () => now })
+  const store = createRegisteredMemoryStore({ now: () => now })
   return { store, ...seedVirtualUsers(store, { ...opts, now }) }
 }
 

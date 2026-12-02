@@ -17,6 +17,7 @@ import { pushRecentPlace } from '@/lib/places'
 import {
   enterWithFallback,
   isUnauthorized,
+  onAuthRequired,
   onUnauthorized,
   retireIdentity,
   useDataMode,
@@ -56,7 +57,7 @@ import { BrandMark } from '@/components/BrandMark'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
-import { ComposeDrawer, PlacePickerDrawer } from '@/app/lazySheets'
+import { AuthDrawer, ComposeActionSheet, ComposeDrawer, PlacePickerDrawer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
 
 const Welcome = lazy(() => import('@/app/home/Welcome').then((m) => ({ default: m.Welcome })))
@@ -71,9 +72,19 @@ type Phase =
   | { kind: 'restore-error'; reason: string }
   | { kind: 'entered'; me: Me; account: AccountView | null; fromWelcome: boolean }
 
+/** 游客被拦下时暂存的意图（见 AppRoot 里的 gate） */
+type PendingIntent =
+  | { kind: 'compose' }
+  | { kind: 'composeFromPost'; post: PostSource }
+  | { kind: 'postComposer' }
+  | { kind: 'page'; action: () => void; visitorId: string | null }
+
 function reasonOf(error: unknown, fallback: string): string {
   return error instanceof DataError ? error.reason : fallback
 }
+
+/** 登录成功后续接被拦下的动作前，等登录抽屉退场（与抽屉退场动画同长） */
+const RESUME_AFTER_MS = 240
 
 /** 身份失效换新身份后，进入时的轻提示（DATA §11.2 第 5 步） */
 const IDENTITY_RENEWED_TEXT = '身份已失效，已为你换一个新代号'
@@ -99,6 +110,12 @@ export function AppRoot() {
   /** 「转成信号」时按哪篇帖子预填；普通「发起」为 null */
   const [composePost, setComposePost] = useState<PostSource | null>(null)
   const [slice, setSliceState] = useState<SliceKey>(storage.getSlice)
+  /** 游客写拦截的全局登录抽屉与暂存动作（V1.3-3 §4.1，见下方 gate） */
+  const [pending, setPending] = useState<PendingIntent | null>(null)
+  const [gateOpen, setGateOpen] = useState(false)
+  const [gateHint, setGateHint] = useState<string | undefined>(undefined)
+  /** 登录 / 升级成功后要续接的意图：在事件回调里从 pending 移过来，提交渲染之后由 effect 执行一次 */
+  const [resume, setResume] = useState<{ intent: PendingIntent } | null>(null)
 
   // 回访者重建身份；若原账号已完成 7 天永久注销则清理身份并回到 Welcome 内联提示，不误调 ensureVisitor
   useEffect(() => {
@@ -146,6 +163,8 @@ export function AppRoot() {
         toast.dismiss()
         setComposeOpen(false)
         setPickerOpen(false)
+        setGateOpen(false)
+        setPending(null)
         setPhase({ kind: 'welcome' })
         setWelcomeNotice('这台设备上的身份已失效。重新进入就好，会换一个新代号。')
       }),
@@ -200,7 +219,8 @@ export function AppRoot() {
     navigateRef.current = navigate
   })
   const apiMode = useDataMode() === 'api'
-  const isRegistered = Boolean(account)
+  /** 正式账号（游客只读 + 分享，V1.3-3 §2）；实时连接在原地转正时也据此重建 */
+  const isRegistered = Boolean(account?.isRegistered)
   const nudgeJoinRef = useRef<() => void>(() => undefined)
   // 外壳后台（V1.2-5 / V1.2-6）：local/site 模式不加载 realtimeWire；成就横幅按需加载，不进首包。
   // 原地游客转正（visitorId 不变但 isRegistered 变 true）也重建实时连接，无缝切到新正式会话。
@@ -254,7 +274,7 @@ export function AppRoot() {
     nudgeJoinRef.current = nudgeJoinWatch
   }, [nudgeJoinWatch])
 
-  const openCompose = useCallback(() => {
+  const openComposeNow = useCallback(() => {
     toast.dismiss()
     setComposePost(null)
     setComposeOpenedAt(Date.now())
@@ -262,7 +282,7 @@ export function AppRoot() {
     void refreshMySignals()
   }, [refreshMySignals])
 
-  const composeFromPost = useCallback(
+  const composeFromPostNow = useCallback(
     (post: PostSource) => {
       toast.dismiss()
       setComposePost({ id: post.id, title: post.title, text: post.text, slice: post.slice, placeId: post.placeId })
@@ -272,6 +292,96 @@ export function AppRoot() {
     },
     [refreshMySignals],
   )
+
+  /*
+   * 游客写拦截（V1.3-3 §4.1）：正式账号直接执行；游客把意图暂存进 pending，打开全局登录抽屉。
+   * 登录 / 升级成功后在新身份提交渲染之后再续接（resume 触发的 effect 里跑，此时取到的是新身份下的最新回调）：
+   * - 外壳级意图（发起信号 / 转成信号 / 去广场发帖）：存成标签而不是闭包，续接时调用当前最新的回调，换账号也照常续接；
+   * - 页面级动作（点赞、评论、关注…）：闭包里还是旧游客 id，只在原地升级（visitorId 不变）时续接；
+   *   换成另一个账号就丢弃，免得拿旧身份写入触发全局 401，用户再点一次即可。
+   * 用户没登录就关掉抽屉时暂存的意图留着无害：下次拦截会覆盖，只有登录成功才会续接。
+   * 这里不用 ref：这些函数经 ShellContext 下发，React Compiler 规则不允许渲染路径上可达的函数读 ref。
+   */
+  const gate = useCallback(
+    (intent: PendingIntent, hint: string | undefined, run: () => void) => {
+      if (isRegistered) {
+        run()
+        return
+      }
+      setPending(intent)
+      setGateHint(hint)
+      toast.dismiss()
+      setGateOpen(true)
+    },
+    [isRegistered],
+  )
+  const requireRegistered = useCallback(
+    (action: () => void, hint?: string) => gate({ kind: 'page', action, visitorId }, hint, action),
+    [gate, visitorId],
+  )
+  const openCompose = useCallback(
+    () => gate({ kind: 'compose' }, '登录后就能发起信号。', openComposeNow),
+    [gate, openComposeNow],
+  )
+  const composeFromPost = useCallback(
+    (post: PostSource) => gate({ kind: 'composeFromPost', post }, '登录后就能把帖子转成信号。', () => composeFromPostNow(post)),
+    [gate, composeFromPostNow],
+  )
+  const openPostComposerNow = useCallback(() => {
+    toast.dismiss()
+    // 「同时发起信号」的置灰以数据层此刻为准；已在广场时替换当前历史项，不多压一条
+    void refreshMySignals()
+    navigate('/plaza', { state: { openComposer: Date.now() }, replace: pathname === '/plaza' })
+  }, [navigate, refreshMySignals, pathname])
+  const openPostComposer = useCallback(
+    () => gate({ kind: 'postComposer' }, '登录后就能在广场发帖。', openPostComposerNow),
+    [gate, openPostComposerNow],
+  )
+  const resumePending = useCallback(() => {
+    if (pending) setResume({ intent: pending })
+    setPending(null)
+  }, [pending])
+  useEffect(() => {
+    if (!resume || !isRegistered) return
+    const intent = resume.intent
+    // 等登录抽屉退场动画走完再打开下一层抽屉，两个 vaul 不抢焦点（同 ComposeActionSheet）
+    const timer = setTimeout(() => {
+      switch (intent.kind) {
+        case 'compose':
+          openComposeNow()
+          return
+        case 'composeFromPost':
+          composeFromPostNow(intent.post)
+          return
+        case 'postComposer':
+          openPostComposerNow()
+          return
+        case 'page':
+          if (intent.visitorId === visitorId) intent.action()
+          return
+      }
+    }, RESUME_AFTER_MS)
+    return () => clearTimeout(timer)
+    // 每个 resume 对象只续接一次；其余值取本次提交后的最新值
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resume])
+  useEffect(
+    () =>
+      onAuthRequired(() => {
+        if (phaseKind.current !== 'entered') return
+        // 漏网的写入口：数据层已拒绝，这里只拉起登录抽屉，不暂存动作
+        setPending(null)
+        setGateHint(undefined)
+        toast.dismiss()
+        setGateOpen(true)
+      }),
+    [],
+  )
+  const [composeMenuOpen, setComposeMenuOpen] = useState(false)
+  const openComposeMenu = useCallback(() => {
+    toast.dismiss()
+    setComposeMenuOpen(true)
+  }, [])
 
   const endSignal = useCallback(
     async (signalId: string) => {
@@ -416,6 +526,10 @@ export function AppRoot() {
             openPlacePicker,
             clearRecentPlaces,
             openCompose,
+            openComposeMenu,
+            openPostComposer,
+            isRegistered,
+            requireRegistered,
             composeFromPost,
             mySignals,
             refreshMySignals,
@@ -462,6 +576,10 @@ export function AppRoot() {
       openPlacePicker,
       clearRecentPlaces,
       openCompose,
+      openComposeMenu,
+      openPostComposer,
+      isRegistered,
+      requireRegistered,
       composeFromPost,
       mySignals,
       refreshMySignals,
@@ -587,6 +705,32 @@ export function AppRoot() {
               onLocate={() => {
                 setPickerOpen(false)
                 void locate()
+              }}
+            />
+          </LazySheet>
+          <LazySheet open={composeMenuOpen}>
+            <ComposeActionSheet
+              open={composeMenuOpen}
+              onOpenChange={setComposeMenuOpen}
+              onSignal={openCompose}
+              onPost={openPostComposer}
+            />
+          </LazySheet>
+          <LazySheet open={gateOpen}>
+            <AuthDrawer
+              open={gateOpen}
+              onOpenChange={setGateOpen}
+              target={{ mode: 'login', context: 'guest' }}
+              visitorId={visitorId}
+              currentName={me?.name ?? ''}
+              descriptionHint={gateHint ?? '游客可以浏览和分享；发信号、发帖、点赞评论与关注需要正式账号。'}
+              onAccountUpdated={(next) => {
+                applyAccount(next)
+                resumePending()
+              }}
+              onAuthenticated={async (result) => {
+                await switchAccountSession(result)
+                resumePending()
               }}
             />
           </LazySheet>

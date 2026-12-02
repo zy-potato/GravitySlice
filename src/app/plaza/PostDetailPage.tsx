@@ -327,7 +327,7 @@ function PostBody({
   /** 自己的帖子只在本机（local / fallback）；site 与 api 模式帖子在服务端，别人打得开（DATA §29.2） */
   const mode = useDataMode()
   const onDevice = mode === 'local'
-  const { visitorId, blockTick, socialTick, notifySocialChanged } = useShell()
+  const { visitorId, blockTick, socialTick, notifySocialChanged, isRegistered, requireRegistered } = useShell()
   const { toggleLike, toggleFavorite } = usePostToggles(visitorId, onPatch)
   const [safetyOpen, setSafetyOpen] = useState(false)
   /** 作者自己的「更多」→「编辑」（DATA §38.5）：仅 editableUntil 不为 null 时有入口 */
@@ -441,6 +441,10 @@ function PostBody({
 
   async function toggleFollowAuthor() {
     if (followBusy || post.isMine) return
+    if (!isRegistered) {
+      requireRegistered(() => void toggleFollowAuthor(), '登录后就能关注作者。')
+      return
+    }
     setFollowBusy(true)
     try {
       const currentFollowing = authorRelation?.isFollowing ?? false
@@ -516,6 +520,11 @@ function PostBody({
     opener: HTMLElement | 'entry' | 'bar' | null,
     reveal: { el: HTMLElement; block: ScrollLogicalPosition } | null,
   ) {
+    // 游客（V1.3-3 §2）：评论与回复都要正式账号，先拉起登录抽屉，原地升级后续接打开输入区
+    if (!isRegistered) {
+      requireRegistered(() => openComposer(reply, null, null), '登录后就能评论和回复。')
+      return
+    }
     openerRef.current = opener
     cancelClose()
     if (inRail) {
@@ -603,6 +612,10 @@ function PostBody({
 
   async function submitComment() {
     if (sendingRef.current) return
+    if (!isRegistered) {
+      requireRegistered(() => void submitComment(), '登录后就能发出评论。')
+      return
+    }
     sendingRef.current = true
     setSending(true)
     setInputError(null)
@@ -672,13 +685,17 @@ function PostBody({
       return true
     },
     onMore: (comment) => {
-      setCommentSafety(comment)
-      setCommentSafetyOpen(true)
+      requireRegistered(() => {
+        setCommentSafety(comment)
+        setCommentSafetyOpen(true)
+      }, '登录后就能举报或拉黑。')
     },
     onToggleLike: (comment) => {
-      void comments.toggleLike(comment).catch((error) => {
-        toast.error(reasonOf(error, '操作失败，请稍后重试'), { id: 'comment-like' })
-      })
+      requireRegistered(() => {
+        void comments.toggleLike(comment).catch((error) => {
+          toast.error(reasonOf(error, '操作失败，请稍后重试'), { id: 'comment-like' })
+        })
+      }, '登录后就能给评论点赞。')
     },
   }
   // 每条评论拿到的是同一组稳定的回调（memo 的行在打字时不重渲染），真正的处理读最新的闭包
@@ -1072,7 +1089,7 @@ function PostBody({
             ? post.editableUntil !== null
               ? () => setOwnMoreOpen(true)
               : undefined
-            : () => setSafetyOpen(true)
+            : () => requireRegistered(() => setSafetyOpen(true), '登录后就能举报、拉黑或减少此类推荐。')
         }
         shareRef={shareRef}
         moreRef={moreRef}

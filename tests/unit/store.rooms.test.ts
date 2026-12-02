@@ -4,7 +4,8 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { DataError, createMemoryStore, type DataStore, type MeetRoomView } from '@/data/store'
+import { DataError, type DataStore, type MeetRoomView } from '@/data/store'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 const BASE = { lat: 31.2304, lng: 121.4737 }
 const T0 = Date.UTC(2026, 10, 12, 4, 0, 0)
@@ -12,7 +13,7 @@ const HOUR = 60 * 60 * 1000
 
 function setup() {
   let t = T0
-  const store = createMemoryStore({ now: () => t })
+  const store = createRegisteredMemoryStore({ now: () => t })
   const advance = (ms: number) => {
     t += ms
   }
@@ -369,13 +370,13 @@ describe('M3-2 返工后的行为（DATA §2.1、§15.4；审查 L-2、L-3）', 
     expect(list.map((x) => x.id)).toEqual([newer.id, older.id])
   })
 
-  it('peer 恰好四个键：id、name、avatarSeed、isDemo', () => {
+  it('peer 恰好五个键：id、name、avatarSeed、isDemo、sliceId（V1.3-3 起双方都是正式账号）', () => {
     const { store, v, room } = setup()
     v('alice'); v('bob')
     const { room: r } = room()
     for (const who of ['alice', 'bob']) {
-      expect(Object.keys(store.getMeetRoomById(who, r.id)!.peer).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
-      expect(Object.keys(store.listMyMeetRooms(who)[0]!.peer).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
+      expect(Object.keys(store.getMeetRoomById(who, r.id)!.peer).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name', 'sliceId'])
+      expect(Object.keys(store.listMyMeetRooms(who)[0]!.peer).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name', 'sliceId'])
     }
   })
 

@@ -5,15 +5,16 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SLICES, createMemoryStore, store as singleton, type PostView, type SliceKey } from '@/data'
+import { SLICES, store as singleton, type PostView, type SliceKey } from '@/data'
 import { DEMO_POST_MEDIA, DEMO_POST_VIDEOS, clearDemoPosts, ensureDemoPosts } from '@/demo'
 import { CITIES, PLACES } from '@/lib/places'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 const T0 = Date.UTC(2026, 10, 14, 4, 0, 0)
 const HOUR = 3_600_000
 
 function setup(now = T0) {
-  const store = createMemoryStore({ now: () => now })
+  const store = createRegisteredMemoryStore({ now: () => now })
   store.seed({ visitors: [{ id: 'viewer', ageConfirmedAt: new Date(now).toISOString() }] })
   const list = (viewer = 'viewer', q: Parameters<typeof store.listPosts>[1] = {}) => store.listPosts(viewer, q).items
   return { store, list }
@@ -58,11 +59,12 @@ describe('ensureDemoPosts（DATA §20.3）', () => {
     for (const p of list().filter((x) => x.cityId !== 'bj')) expect(p.placeId).toBeNull()
   })
 
-  it('六个切片各至少 2 条，另有 5 条不关联切片（4 条外加 vibe coding 视频帖）', () => {
+  it('原六个切片各至少 2 条，另有 5 条不关联切片（4 条外加 vibe coding 视频帖）', () => {
     const { store, list } = setup()
     ensureDemoPosts({ cityId: 'sh', now: T0 }, store)
     const posts = list()
-    for (const { key } of SLICES) {
+    // V1.3-3 新增的第 7 切片「其他」不预置演示帖（演示帖集合不变）
+    for (const { key } of SLICES.filter((s) => s.key !== 'other')) {
       expect(posts.filter((p) => p.slice === key).length, key).toBeGreaterThanOrEqual(2)
     }
     expect(posts.filter((p) => p.slice === null)).toHaveLength(5)
@@ -485,7 +487,7 @@ describe('演示帖时间对齐到整点（DATA §26.3）', () => {
     vi.useFakeTimers()
     const snap = (iso: string): string => {
       vi.setSystemTime(new Date(iso))
-      const store = createMemoryStore()
+      const store = createRegisteredMemoryStore()
       store.seed({ visitors: [{ id: 'v', ageConfirmedAt: iso }] })
       ensureDemoPosts({ cityId: 'sh' }, store)
       return store.listPosts('v').items.map((p) => p.createdAt).join()

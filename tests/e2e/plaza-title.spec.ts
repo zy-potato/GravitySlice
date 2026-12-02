@@ -3,7 +3,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { enter, expect, shot, test } from './helpers'
+import { enterAsRegistered, expect, shot, test } from './helpers'
 import { allCities, cards, composer, mineCards, narrow, noOverflow, openComposer, openPlaza } from './plaza-helpers'
 
 async function expectTitleCount(count: Locator, n: number): Promise<void> {
@@ -12,7 +12,7 @@ async function expectTitleCount(count: Locator, n: number): Promise<void> {
 }
 
 test.beforeEach(async ({ page }) => {
-  await enter(page)
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await openPlaza(page)
 })

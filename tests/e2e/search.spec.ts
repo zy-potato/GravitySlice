@@ -10,7 +10,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { assertPrivacy, confirmAndEnter, enter, expect, readLocalStorage, rowTexts, rows, shot, test } from './helpers'
+import { assertPrivacy, confirmAndEnter, enter, enterAsRegistered, expect, readLocalStorage, rowTexts, rows, shot, test } from './helpers'
 import { cards, mineCards, noOverflow, openComposer, openPlaza } from './plaza-helpers'
 
 async function spaGo(page: Page, path: string): Promise<void> {
@@ -65,7 +65,7 @@ test.describe('V1.1-5 搜索', () => {
   test('1. 广场入口 → 搜帖子 → 综合栏命中 → 切帖子栏、切片与排序', async ({ page, context }, testInfo) => {
     test.setTimeout(90_000)
     await context.grantPermissions([])
-    await enter(page)
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await openPlaza(page)
     await publishPost(page, { text: '星尘拼桌 周末想找人一起喝咖啡', slice: /^咖啡/ })
@@ -292,7 +292,7 @@ test.describe('V1.1-5 搜索', () => {
   test('5. 极端数据：最长搜索词、非中文与 emoji、20 字无空格标题不撑破页面', async ({ page, context }, testInfo) => {
     test.setTimeout(90_000)
     await context.grantPermissions([])
-    await enter(page)
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await openPlaza(page)
     const longTitle = 'Supercalifragilistic'
@@ -330,7 +330,7 @@ test.describe('V1.1-5 搜索', () => {
   test('6. 回归 code-v1.1-5 H-1：搜索后在帖子详情拉黑作者，返回搜索页帖子与用户行都不含该作者（重新提交前后各断言）', async ({ page, context }) => {
     test.setTimeout(90_000)
     await context.grantPermissions([])
-    await enter(page)
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await spaGo(page, '/search')
     await submitSearch(page, '咖啡')

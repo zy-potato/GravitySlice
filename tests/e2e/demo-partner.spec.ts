@@ -11,7 +11,7 @@ import type { Locator, Page } from '@playwright/test'
 import { DEMO_PARTNER_DELAYS } from '@/demo/partner'
 import { QUICK_POLL } from '../../src/app/shell/quickPoll'
 import { DEMO_PARTNER_OPENERS } from '@/demo/phrases'
-import { ageCheckbox, assertPrivacy, expect, recordTiming, shot, test, toasts, wide } from './helpers'
+import { assertPrivacy, enterAsRegistered, expect, openEmitSignal, recordTiming, shot, storeCall, test, toasts, wide } from './helpers'
 
 const ORIGIN = { lat: 31.2304, lng: 121.4737 } // 拒绝定位 → 默认地标人民广场
 const MAX_ACCEPT_WAIT_MS = 6000
@@ -22,19 +22,6 @@ const pinned = (page: Page) => page.getByRole('region', { name: /^我发起的�
 const opener = (page: Page): Locator => page.getByTestId('meet-message').filter({ hasText: anyOpener })
 const anyOpener = new RegExp(DEMO_PARTNER_OPENERS.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'))
 
-async function storeCall<T = unknown>(page: Page, method: string, ...args: unknown[]): Promise<T> {
-  return page.evaluate(
-    async ({ method, args }) => {
-      const url =
-        performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/src\/data\/index\.ts/.test(n)) ??
-        '/src/data/index.ts'
-      const mod = (await import(/* @vite-ignore */ url)) as { store: Record<string, (...a: unknown[]) => unknown> }
-      return JSON.parse(JSON.stringify(mod.store[method]!(...args) ?? null))
-    },
-    { method, args },
-  )
-}
-
 const myId = (page: Page) => page.evaluate(() => localStorage.getItem('gs.visitorId')!)
 const poke = (page: Page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
 const adult = () => new Date().toISOString()
@@ -42,12 +29,10 @@ const adult = () => new Date().toISOString()
 /** 新访客从首屏进入到附近页，返回点「进入」前的时刻（拒绝定位 = 默认地标，演示数据照常生成） */
 async function openAsNewVisitor(page: Page): Promise<number> {
   await page.context().grantPermissions([])
-  const start = Date.now()
-  await page.goto('/')
-  await ageCheckbox(page).check()
-  await page.getByRole('button', { name: '进入' }).click()
+  // V1.3-3 游客只读：先以正式账号登录（不计入 60 秒），再从点进附近开始计时
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-  return start
+  return Date.now()
 }
 
 /** 附近列表里第一条还能举手的演示信号行 */
@@ -62,7 +47,7 @@ async function firstJoinableDemoRow(page: Page): Promise<Locator> {
 }
 
 async function emitCoffee(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '发起', exact: true }).click()
+  await openEmitSignal(page)
   const d = page.getByRole('dialog')
   await expect(d).toBeVisible()
   await d.getByRole('list', { name: '话题' }).getByRole('button', { name: /^咖啡/ }).click()

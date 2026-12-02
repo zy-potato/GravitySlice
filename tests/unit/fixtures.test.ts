@@ -5,7 +5,6 @@
 import { describe, expect, it } from 'vitest'
 
 import { containsSensitive } from '@/lib/sensitive'
-import { createMemoryStore } from '@/data/store'
 import {
   BLOCKED_PAIR_COUNT,
   DEMO_COUNT,
@@ -20,6 +19,7 @@ import {
   seedVirtualUsers,
   selectSignal,
 } from '../fixtures/virtual-users'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 describe('virtual-users fixture', () => {
   it('生成恰好 100 名访客与 100 条信号，id 稳定', () => {
@@ -164,7 +164,7 @@ describe('virtual-users fixture', () => {
     })
     expect(near.length).toBeGreaterThan(0)
     // 同一批信号在上海基准点附近则查不到
-    const store2 = createMemoryStore({ now: () => FIXED_NOW })
+    const store2 = createRegisteredMemoryStore({ now: () => FIXED_NOW })
     seedVirtualUsers(store2, { baseLat: 39.9042, baseLng: 116.4074 })
     const observer = store2.getVisitor('vu-observer')
     expect(observer).not.toBeNull()

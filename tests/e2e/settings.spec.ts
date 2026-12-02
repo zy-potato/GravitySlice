@@ -5,14 +5,15 @@
  * 3. 减弱动效：html[data-motion=reduce]，刷新保留，关掉移除
  * 4. 本机数据：清除搜索历史与最近地点（先不 / 清除），草稿与账号不受影响
  * 5. 关于与社区公约：版本号、产品边界、公约、返回
- * 6. 登录密码全流程：规则报错 → 两次不一致 → 发码填码保存 → 退出 → 欢迎页引力号密码登录（错密 → 对密 → 选邮箱发码）
- *    → 再退出以游客身份用密码登录（选手机发码、可选合并）；全程存储 / DOM / URL 无明文口令
+ * 6. 登录密码全流程（V1.3-3）：首次设置（规则报错 → 两次不一致 → set_password 发码保存）→ 三步修改（旧密码栏，
+ *    新旧相同本地报错、旧密码错精准报在旧密码栏且不消耗验证码 → change_password 保存）→ 退出 → 欢迎页引力号 + 密码
+ *    一步直登（旧密码失败 → 新密码成功）→ 再退出以游客身份密码直登（可选合并）；全程存储 / DOM / URL 无明文口令
  * 7. 连续 5 次密码错误后锁定提示（不存在的引力号同样锁定，防枚举）
  * mobile（375×812 WebKit）与 desktop（1280×800 Chromium）各跑一遍；零 console error 自动断言。
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { assertPrivacy, confirmAndEnter, enter, expect, pickPlace, readLocalStorage, shot, test, toasts, wide } from './helpers'
+import { assertPrivacy, confirmAndEnter, enter, enterAsRegistered, expect, pickPlace, readLocalStorage, shot, test, toasts, wide } from './helpers'
 import { noOverflow } from './plaza-helpers'
 
 async function openPlacePicker(page: Page): Promise<void> {
@@ -291,35 +292,34 @@ test.describe('V1.1-6b 设置', () => {
     await expect(page.getByTestId('settings-page')).toBeVisible()
   })
 
-  test('6. 登录密码全流程：规则报错 → 设置 → 退出 → 欢迎页密码登录（错密 / 选邮箱发码）→ 游客身份密码登录（选手机）', async ({
+  test('6. 登录密码全流程：首次设置 → 三步修改（旧密码校验不耗码）→ 退出 → 引力号 + 密码一步直登 → 游客身份密码直登', async ({
     page,
     context,
   }, testInfo) => {
     test.setTimeout(120_000)
     const PASSWORD = 'Gravity2026!'
+    const NEW_PASSWORD = 'Slice2027go'
     await context.grantPermissions([])
-    await enter(page)
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await goMe(page)
-    const sliceId = await upgradeWithPhone(page, '13800138602')
+    const sliceText = (await page.getByTestId('me-slice-id').innerText()).trim()
+    const sliceId = /((?:XL|GS)\d{8})$/.exec(sliceText)?.[1] ?? ''
+    expect(sliceId, `未展示合法引力号：${sliceText}`).toMatch(/^(XL|GS)\d{8}$/)
 
-    // 绑定邮箱（设置页）：之后密码登录第二步可选手机 / 邮箱
+    // 设置页：登录密码行副标题「引力号 + 密码登录」
     await page.getByTestId('me-settings-gear').click()
     await expect(page.getByTestId('settings-page')).toBeVisible()
-    await page.getByTestId('security-email-bind').click()
-    const authDrawer = page.getByTestId('auth-drawer')
-    await expect(authDrawer).toBeVisible()
-    await authDrawer.getByTestId('auth-identifier-input').fill('pw-login@example.com')
-    await sendAndFillAuthCode(authDrawer)
-    await authDrawer.getByTestId('auth-submit-button').click()
-    await expect(authDrawer).toHaveCount(0)
-
-    // 设置登录密码：规则报错
+    const row = page.getByTestId('settings-password-row')
+    await expect(row).toContainText('引力号 + 密码登录')
     await expect(page.getByTestId('settings-password-state')).toHaveText('未设置')
-    await page.getByTestId('settings-password-row').click()
+
+    // —— 首次设置：无旧密码栏，规则报错 ——
+    await row.click()
     const sheet = page.getByTestId('password-sheet')
     await expect(sheet).toBeVisible()
     await expect(sheet.getByRole('heading', { name: '设置登录密码' })).toBeVisible()
+    await expect(sheet.getByTestId('password-old')).toHaveCount(0)
     const pw = sheet.getByTestId('password-new-input')
     const confirm = sheet.getByTestId('password-confirm-input')
     const submit = sheet.getByTestId('password-submit')
@@ -337,30 +337,21 @@ test.describe('V1.1-6b 设置', () => {
     await pw.fill(sliceId.toLowerCase())
     await submit.click()
     await expect(sheet.getByRole('alert').first()).toHaveText('密码不能与引力号相同')
-
-    // 两次不一致
     await pw.fill(PASSWORD)
     await confirm.fill('Gravity2027!')
     await submit.click()
     await expect(sheet.getByRole('alert').first()).toHaveText('两次输入的密码不一致')
-    // 显示 / 隐藏开关同时作用于两个输入框
     await expect(pw).toHaveAttribute('type', 'password')
     await sheet.getByTestId('password-visibility-toggle').click()
     await expect(pw).toHaveAttribute('type', 'text')
     await expect(confirm).toHaveAttribute('type', 'text')
     await sheet.getByTestId('password-visibility-toggle').click()
     await expect(pw).toHaveAttribute('type', 'password')
-
-    // 没发验证码就提交
     await confirm.fill(PASSWORD)
     await submit.click()
     await expect(sheet.getByRole('alert').first()).toHaveText('先获取验证码')
-    // 两个已绑定方式：选手机发码，验证码与演示码可填入
-    await expect(sheet.getByTestId('auth-identity-option')).toHaveCount(2)
-    await sheet.locator('[data-testid="auth-identity-option"][data-provider="phone"]').click()
     await sheet.getByTestId('auth-send-code').click()
     await expect(sheet.getByTestId('auth-demo-code')).toBeVisible()
-    await shot(page, testInfo, 'v1.1-6b-password-sheet')
     await sheet.getByTestId('auth-fill-demo-code').click()
     await expect(sheet.getByTestId('auth-code-input')).toHaveValue(/^\d{6}$/)
     await submit.click()
@@ -369,42 +360,71 @@ test.describe('V1.1-6b 设置', () => {
     await expect(page.getByTestId('settings-password-state')).toHaveText(/^已设置 · .+更新$/)
     await assertPrivacy(page, undefined, [PASSWORD])
 
-    // 退出 → 欢迎页登录抽屉切到「引力号密码登录」
+    // —— 三步修改：旧密码栏 → 新密码 + 确认 → change_password 验证码 ——
+    await row.click()
+    await expect(sheet).toBeVisible()
+    await expect(sheet.getByRole('heading', { name: '修改登录密码' })).toBeVisible()
+    const old = sheet.getByTestId('password-old')
+    await expect(old).toBeVisible()
+    // 未填旧密码：本地就报
+    await pw.fill(NEW_PASSWORD)
+    await confirm.fill(NEW_PASSWORD)
+    await submit.click()
+    await expect(sheet.getByRole('alert').first()).toHaveText('请输入当前密码')
+    // 新旧相同：本地就报，在新密码栏
+    await old.fill(PASSWORD)
+    await pw.fill(PASSWORD)
+    await confirm.fill(PASSWORD)
+    await submit.click()
+    await expect(sheet.getByRole('alert').first()).toHaveText('新密码不能与当前密码相同')
+    await expect(pw).toHaveAttribute('aria-invalid', 'true')
+    // 旧密码错：精准报在旧密码栏，验证码不被消耗（同一码改对旧密码后直接成功）
+    await old.fill('Wrongold99')
+    await pw.fill(NEW_PASSWORD)
+    await confirm.fill(NEW_PASSWORD)
+    await sheet.getByTestId('auth-send-code').click()
+    await expect(sheet.getByTestId('auth-demo-code')).toBeVisible()
+    await sheet.getByTestId('auth-fill-demo-code').click()
+    const code = await sheet.getByTestId('auth-code-input').inputValue()
+    expect(code).toMatch(/^\d{6}$/)
+    await submit.click()
+    await expect(sheet.getByRole('alert').first()).toHaveText('当前密码错误')
+    await expect(old).toHaveAttribute('aria-invalid', 'true')
+    await expect(old).toHaveValue('')
+    await shot(page, testInfo, 'v1.3-3-password-change-wrong-old')
+    await old.fill(PASSWORD)
+    if ((await sheet.getByTestId('auth-code-input').inputValue()) !== code) await sheet.getByTestId('auth-code-input').fill(code)
+    await submit.click()
+    await expect(sheet).toHaveCount(0)
+    await expect(toasts(page).filter({ hasText: '登录密码已修改，其他设备已退出登录' })).toBeVisible()
+    await assertPrivacy(page, undefined, [PASSWORD, NEW_PASSWORD])
+
+    // —— 退出 → 欢迎页引力号 + 密码一步直登 ——
     await page.getByTestId('security-logout-button').click()
     await expect(page.getByTestId('welcome-login-trigger')).toBeVisible()
     await page.getByTestId('welcome-login-trigger').click()
     const login = page.getByTestId('auth-drawer')
     await expect(login).toBeVisible()
     await login.getByTestId('auth-switch-password').click()
-    const form = login.getByTestId('auth-password-form')
-    await expect(form).toHaveAttribute('data-step', '1')
     await expect(login).toHaveAttribute('data-login-method', 'password')
-
-    // 错误密码：不泄露「是引力号错还是密码错」
+    await expect(login.getByTestId('auth-submit-button')).toHaveText('登录')
+    // 旧密码已失效：统一「引力号或密码错误」，不泄露是哪一项错
     await login.getByTestId('auth-password-slice-id').fill(sliceId.toLowerCase())
-    await login.getByTestId('auth-password-input').fill('Wrongpass99')
-    await login.getByTestId('auth-submit-button').click()
-    await expect(login.getByRole('alert')).toHaveText('引力号或密码错误')
-    await expect(form).toHaveAttribute('data-step', '1')
-    await shot(page, testInfo, 'v1.1-6b-password-login-wrong')
-
-    // 正确密码 → 第 2 步：选邮箱发码
     await login.getByTestId('auth-password-input').fill(PASSWORD)
     await login.getByTestId('auth-submit-button').click()
-    await expect(form).toHaveAttribute('data-step', '2')
-    await expect(login.getByTestId('auth-password-input')).toHaveCount(0)
-    await expect(login.getByTestId('auth-identity-option')).toHaveCount(2)
-    await login.locator('[data-testid="auth-identity-option"][data-provider="email"]').click()
-    await sendAndFillAuthCode(login)
-    await shot(page, testInfo, 'v1.1-6b-password-login-step2')
+    await expect(login.getByRole('alert').first()).toHaveText('引力号或密码错误')
+    await expect(login.getByTestId('auth-password-input')).toHaveValue('')
+    await shot(page, testInfo, 'v1.3-3-password-login-wrong')
+    // 新密码：一步直登，没有第二步验证码
+    await login.getByTestId('auth-password-input').fill(NEW_PASSWORD)
     await login.getByTestId('auth-submit-button').click()
     await expect(login).toHaveCount(0)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await goMe(page)
     await expect(page.getByTestId('me-slice-id')).toHaveText(`引力号：${sliceId}`)
-    await assertPrivacy(page, undefined, [PASSWORD])
+    await assertPrivacy(page, undefined, [PASSWORD, NEW_PASSWORD])
 
-    // 再退出，以新游客身份用密码登录（登录抽屉游客上下文，选手机发码，可选择合并本机游客数据）
+    // —— 再退出，以新游客身份用密码直登（游客上下文可选合并本机数据）——
     await page.getByTestId('me-settings-gear').click()
     await page.getByTestId('security-logout-button').click()
     await expect(page.getByTestId('welcome-login-trigger')).toBeVisible()
@@ -415,18 +435,14 @@ test.describe('V1.1-6b 设置', () => {
     const guestLogin = page.getByTestId('auth-drawer')
     await expect(guestLogin).toBeVisible()
     await guestLogin.getByTestId('auth-switch-password').click()
-    await guestLogin.getByTestId('auth-password-slice-id').fill(sliceId)
-    await guestLogin.getByTestId('auth-password-input').fill(PASSWORD)
-    await guestLogin.getByTestId('auth-submit-button').click()
-    await expect(guestLogin.getByTestId('auth-password-form')).toHaveAttribute('data-step', '2')
     await expect(guestLogin.getByTestId('auth-merge-guest')).toBeVisible()
-    await guestLogin.locator('[data-testid="auth-identity-option"][data-provider="phone"]').click()
-    await sendAndFillAuthCode(guestLogin)
+    await guestLogin.getByTestId('auth-password-slice-id').fill(sliceId)
+    await guestLogin.getByTestId('auth-password-input').fill(NEW_PASSWORD)
     await guestLogin.getByTestId('auth-submit-button').click()
     await expect(guestLogin).toHaveCount(0)
     await expect(page.getByTestId('me-slice-id')).toHaveText(`引力号：${sliceId}`)
     await noOverflow(page)
-    await assertPrivacy(page, undefined, [PASSWORD])
+    await assertPrivacy(page, undefined, [PASSWORD, NEW_PASSWORD])
   })
 
   test('7. 连续 5 次密码错误后锁定提示（不存在的引力号同样锁定），可改用验证码登录', async ({ page, context }, testInfo) => {
@@ -440,18 +456,18 @@ test.describe('V1.1-6b 设置', () => {
 
     // 空输入就地提示，不算失败
     await login.getByTestId('auth-submit-button').click()
-    await expect(login.getByRole('alert')).toHaveText('请输入引力号')
+    await expect(login.getByRole('alert').first()).toHaveText('请输入引力号')
 
     await login.getByTestId('auth-password-slice-id').fill('GS00000001')
     for (let i = 1; i <= 5; i += 1) {
       await login.getByTestId('auth-password-input').fill(`Wrong${i}pass99`)
       await login.getByTestId('auth-submit-button').click()
-      await expect(login.getByRole('alert')).toHaveText('引力号或密码错误')
+      await expect(login.getByRole('alert').first()).toHaveText('引力号或密码错误')
     }
     // 第 6 次：锁定
     await login.getByTestId('auth-password-input').fill('Wrong6pass99')
     await login.getByTestId('auth-submit-button').click()
-    await expect(login.getByRole('alert')).toHaveText('密码错误次数过多，请 15 分钟后再试，或改用验证码登录')
+    await expect(login.getByRole('alert').first()).toHaveText(/^密码错误次数过多，请 \d+ 分钟后再试，或使用验证码登录 \/ 找回密码$/)
     await shot(page, testInfo, 'v1.1-6b-password-locked')
     await noOverflow(page)
 

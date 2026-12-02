@@ -5,9 +5,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { createLocalApi } from '@/data/api'
+import { withAutoRegister } from '../support/auth-helper'
 import { COMMENT_AUTO_HIDE_REPORTS, exportLocalComments, restoreLocalComments, store, type StoredComment, type StoredComments } from '@/data'
 
-const api = createLocalApi(store)
+// V1.3-3：经测试底座包装，ensureVisitor 出来的访客自动升级为正式账号（写操作要求正式账号）
+const api = createLocalApi(withAutoRegister(store))
 let seq = 0
 const visitors: string[] = []
 const postIds: string[] = []
@@ -72,10 +74,8 @@ describe('restoreLocalComments', () => {
     const shape = async () => JSON.stringify((await api.listComments(me, p)).threads.map((t) => [t.comment.id, t.comment.text, t.comment.isMine, t.replyCount, t.replies.map((r) => [r.id, r.parentId, r.replyTo?.id ?? null, r.isMine])]))
     const before = await shape()
 
-    store.prune({ visitorIds: [me] })
-    expect(exportLocalComments(me)).toEqual(empty()) // 访客不存在
-    await api.ensureVisitor({ id: me, ageConfirmedAt: new Date().toISOString() })
-    expect(exportLocalComments(me)).toEqual(empty())
+    // V1.3-3：写数据的访客都是正式账号，prune 按契约不删正式账号（只清演示与游客），这里不再「清掉再重建」，
+    // 改为在原账号上再恢复一次：恢复按 id 幂等，导出与列表应与第一次完全一致
     restoreLocalComments(me, stored)
     expect(exportLocalComments(me)).toEqual(first)
     expect(await shape()).toBe(before)

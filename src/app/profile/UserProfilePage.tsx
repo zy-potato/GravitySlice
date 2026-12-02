@@ -74,8 +74,18 @@ function relationNoteOf(relation: SocialRelation): string | null {
 export function UserProfilePage() {
   useIdlePreload(SafetyDrawer.preload)
   const { sliceId: rawHandle = '' } = useParams()
-  const { visitorId, me, account, location, blockTick, notifySocialChanged, applyAccount, switchAccountSession } =
-    useShell()
+  const {
+    visitorId,
+    me,
+    account,
+    location,
+    blockTick,
+    notifySocialChanged,
+    applyAccount,
+    switchAccountSession,
+    isRegistered,
+    requireRegistered,
+  } = useShell()
   const navigate = useNavigate()
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
   const originPoint = location.origin?.point ?? null
@@ -212,6 +222,10 @@ export function UserProfilePage() {
 
   async function handleFollowToggle() {
     if (state.status !== 'ready' || followBusy) return
+    if (!isRegistered) {
+      requireRegistered(() => void handleFollowToggle(), '登录后就能关注 TA。')
+      return
+    }
     const target = state.profile
     setFollowBusy(true)
     try {
@@ -338,7 +352,7 @@ export function UserProfilePage() {
         {profile && !profile.isMe ? (
           <button
             type="button"
-            onClick={() => setSafetyOpen(true)}
+            onClick={() => requireRegistered(() => setSafetyOpen(true), '登录后就能举报或拉黑。')}
             aria-label="更多"
             aria-haspopup="dialog"
             data-testid="profile-more"
@@ -521,7 +535,7 @@ export function UserProfilePage() {
                     data-testid="profile-edit-btn"
                     aria-haspopup="dialog"
                     className="flex-1 scroll-mt-16"
-                    onClick={() => setEditOpen(true)}
+                    onClick={() => requireRegistered(() => setEditOpen(true), '登录后就能编辑头像、代号与简介。')}
                   >
                     编辑资料
                   </Button>

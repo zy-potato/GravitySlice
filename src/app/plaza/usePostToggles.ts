@@ -2,6 +2,7 @@ import { useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import { DataError, data, type PostView } from '@/data'
 import { persistPostMarks } from '@/app/plaza/localPosts'
+import { useShell } from '@/app/shell/ShellContext'
 
 export type PostPatch = (post: PostView) => PostView
 
@@ -23,9 +24,11 @@ function favoritePatch(on: boolean): PostPatch {
  * 同感与收藏（DATA §25.3）：点了立刻改界面，再等数据层；失败回滚并按 reason 轻提示。
  * 同一篇连点几下，只认最后一次的结果（序号比对），先回来的旧结果不覆盖新状态。
  * 成功后把本人的标记整份存进本机（DATA §25.2）。`apply` 由页面提供：把改动套到它手里那份帖子上。
+ * 游客（V1.3-3 §2）：不先改界面，直接经 requireRegistered 拉起登录抽屉，原地升级后自动续接这一下。
  */
 export function usePostToggles(visitorId: string, apply: (postId: string, patch: PostPatch) => void) {
   const seq = useRef(new Map<string, number>())
+  const { isRegistered, requireRegistered } = useShell()
 
   const run = useCallback(
     async (
@@ -64,9 +67,14 @@ export function usePostToggles(visitorId: string, apply: (postId: string, patch:
   const toggleLike = useCallback(
     (post: PostView) => {
       const on = !post.liked
-      return run(post.id, 'like', on, () => data.setPostLike(visitorId, post.id, on), likePatch)
+      const go = () => run(post.id, 'like', on, () => data.setPostLike(visitorId, post.id, on), likePatch)
+      if (!isRegistered) {
+        requireRegistered(() => void go(), '登录后就能给帖子同感。')
+        return Promise.resolve()
+      }
+      return go()
     },
-    [run, visitorId],
+    [run, visitorId, isRegistered, requireRegistered],
   )
 
   const toggleFavorite = useCallback(
@@ -74,11 +82,17 @@ export function usePostToggles(visitorId: string, apply: (postId: string, patch:
       const on = !post.favorited
       // 收藏是实名通知（DATA §34 前言 ⑤）：收藏别人的真实帖子时说一句，演示帖与自己的帖子不产生通知就不说
       const notice = on && !post.isMine && !post.isDemo
-      return run(post.id, 'favorite', on, () => data.setPostFavorite(visitorId, post.id, on), favoritePatch, () => {
-        if (notice) toast('已收藏，作者会在通知里看到', { id: 'post-favorite-notice' })
-      })
+      const go = () =>
+        run(post.id, 'favorite', on, () => data.setPostFavorite(visitorId, post.id, on), favoritePatch, () => {
+          if (notice) toast('已收藏，作者会在通知里看到', { id: 'post-favorite-notice' })
+        })
+      if (!isRegistered) {
+        requireRegistered(() => void go(), '登录后就能收藏帖子。')
+        return Promise.resolve()
+      }
+      return go()
     },
-    [run, visitorId],
+    [run, visitorId, isRegistered, requireRegistered],
   )
 
   return { toggleLike, toggleFavorite }

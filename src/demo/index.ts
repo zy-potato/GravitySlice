@@ -23,7 +23,7 @@ export * from './post-media'
 export interface DemoOptions {
   origin: { lat: number; lng: number }
   count?: number
-  /** 远距离组条数（5–45km，同城视图用）；缺省 12，须为 6 的倍数，0 不生成 */
+  /** 远距离组条数（5–45km，同城视图用）；缺省 14，须为切片数（7）的倍数，0 不生成 */
   farCount?: number
   seed?: number
   store?: DemoStore
@@ -35,8 +35,9 @@ export interface DemoResult {
   count: number
 }
 
-const DEFAULT_COUNT = 30
-const DEFAULT_FAR_COUNT = 12
+/** 每切片 5 条（V1.3-3 起 7 个切片，原 6 × 5 = 30）；远距离组每切片 2 条 */
+const DEFAULT_COUNT = 5 * SLICES.length
+const DEFAULT_FAR_COUNT = 2 * SLICES.length
 const SIGNAL_GRID_METERS = 200
 const ORIGIN_GRID_METERS = 100
 const METERS_PER_DEGREE_LAT = 111320
@@ -92,7 +93,7 @@ export function generateDemoSignals(options: DemoOptions): DemoResult {
   }
   const farCount = options.farCount ?? DEFAULT_FAR_COUNT
   if (!Number.isInteger(farCount) || farCount < 0 || farCount % SLICES.length !== 0) {
-    throw new RangeError('farCount 需要是 6 的倍数（可为 0）')
+    throw new RangeError(`farCount 需要是 ${SLICES.length} 的倍数（可为 0）`)
   }
   const seed = (options.seed ?? seedFromOrigin(options.origin)) >>> 0
   const rng = createRng(seed)

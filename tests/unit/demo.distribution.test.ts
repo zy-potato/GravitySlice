@@ -10,7 +10,6 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   SLICES,
   TTL_MINUTES,
-  createMemoryStore,
   type MemoryStorePrune,
   type DataStore,
   type NearbySignal,
@@ -26,8 +25,12 @@ import { haversineMeters } from '@/lib/haversine'
 import { PLACES, findPlace } from '@/lib/location'
 import { containsSensitive } from '@/lib/sensitive'
 import { mulberry32 } from '../fixtures/virtual-users'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 const T0 = Date.UTC(2026, 10, 7, 4, 0, 0)
+/** V1.3-3 起 7 个切片：近距离组每切片 5 条（35），远距离组每切片 2 条（14） */
+const NEAR = 5 * SLICES.length
+const FAR = 2 * SLICES.length
 const MINUTE = 60_000
 const VIEWER = 'viewer-real'
 
@@ -47,7 +50,7 @@ interface Harness {
 /** 独立 store + 可推进的假时钟 + 记录 seed 写入的信号（含坐标，仅测试可见） */
 function harness(): Harness {
   const clock = { t: T0 }
-  const store = createMemoryStore({ now: () => clock.t })
+  const store = createRegisteredMemoryStore({ now: () => clock.t })
   store.ensureVisitor({ id: VIEWER, name: '真实观察者' })
   const seedSpy = vi.spyOn(store, 'seed')
   return {
@@ -82,13 +85,13 @@ function assertDistribution(origin: { lat: number; lng: number }, label: string)
   const seeded = h.seededSignals()
   const ctx = `${label} (${origin.lat}, ${origin.lng})`
 
-  // 基本：30 条，id 与结果一致
-  expect(result.count, ctx).toBe(30)
-  expect(seeded, ctx).toHaveLength(30)
+  // 基本：每切片 5 条，id 与结果一致
+  expect(result.count, ctx).toBe(NEAR)
+  expect(seeded, ctx).toHaveLength(NEAR)
   expect(new Set(seeded.map((s) => s.id)), ctx).toEqual(new Set(result.signalIds))
-  expect(new Set(result.visitorIds).size, ctx).toBe(30)
+  expect(new Set(result.visitorIds).size, ctx).toBe(NEAR)
 
-  // 切片：6 个全覆盖，每切片恰好 count/6
+  // 切片：全覆盖，每切片恰好 count / 切片数
   for (const slice of SLICES) {
     expect(seeded.filter((s) => s.slice === slice.key), `${ctx} ${slice.key}`).toHaveLength(5)
   }
@@ -121,7 +124,7 @@ function assertDistribution(origin: { lat: number; lng: number }, label: string)
     expect(r5k.get(slice.key)!, `${ctx} 5km ${slice.key}`).toHaveLength(5)
   }
   const views = [...r5k.values()].flat()
-  expect(views).toHaveLength(30)
+  expect(views).toHaveLength(NEAR)
 
   for (const v of views) {
     // 剩余时间 5–90 分钟
@@ -168,7 +171,7 @@ function randomOrigins(n: number): { lat: number; lng: number }[] {
   }))
 }
 
-describe('§9.3 分布契约（count=30）', () => {
+describe('§9.3 分布契约（count = 5 × 切片数）', () => {
   for (const place of PLACES) {
     it(`PLACES 原点 ${place.name}：原始坐标与 200m 吸附后均满足`, () => {
       assertDistribution({ lat: place.lat, lng: place.lng }, `${place.id} raw`)
@@ -183,11 +186,11 @@ describe('§9.3 分布契约（count=30）', () => {
     }
   })
 
-  it('count=60 时每切片恰好 10 条，距离仍在 80m–3km', () => {
+  it('count=70 时每切片恰好 10 条，距离仍在 80m–3km', () => {
     const h = harness()
     const origin = snapToGrid(31.2304, 121.4737, 200)
-    const result = genNear({ origin, store: h.store, count: 60 })
-    expect(result.count).toBe(60)
+    const result = genNear({ origin, store: h.store, count: 70 })
+    expect(result.count).toBe(70)
     const seeded = h.seededSignals()
     for (const slice of SLICES) expect(seeded.filter((s) => s.slice === slice.key)).toHaveLength(10)
     for (const s of seeded) {
@@ -307,7 +310,7 @@ describe('§9.3 行为契约', () => {
     for (const list of nearbyAll(h, beijing, 5000).values()) expect(list).toHaveLength(5)
   })
 
-  it('换到相邻 origin（同城 400m 外）也无残留：总数仍为 30', () => {
+  it('换到相邻 origin（同城 400m 外）也无残留：总数仍为每切片 5 条', () => {
     const h = harness()
     const a = snapToGrid(31.2304, 121.4737, 200)
     const b = snapToGrid(31.2304 + 400 / 111320, 121.4737, 200)
@@ -315,7 +318,7 @@ describe('§9.3 行为契约', () => {
     genNear({ origin: b, store: h.store })
     for (const id of first.signalIds) expect(h.store.getSignal(VIEWER, id)).toBeNull()
     const total = [...nearbyAll(h, b, 5000).values()].reduce((n, list) => n + list.length, 0)
-    expect(total).toBe(30)
+    expect(total).toBe(NEAR)
   })
 
   it('剩余时间不续期：时钟前进后自然倒计时，超过 90 分钟全部消失', () => {
@@ -401,7 +404,7 @@ describe('§9.3 行为契约', () => {
     genNear({ origin, store: b.store })
     clearDemoSignals(a.store)
     expect(snapshot(a)).toHaveLength(0)
-    expect(snapshot(b)).toHaveLength(30)
+    expect(snapshot(b)).toHaveLength(NEAR)
   })
 })
 
@@ -409,25 +412,25 @@ describe('§10.4 远距离组（farCount）', () => {
   const origin = snapToGrid(31.2304, 121.4737, 200)
   const near = (h: Harness) => h.seededSignals().filter((s) => distanceFromOrigin(origin, s) <= 3000)
 
-  it('缺省 farCount=12：总数 42，每切片 2 条远距离', () => {
+  it('缺省 farCount = 2 × 切片数：每切片 2 条远距离', () => {
     const h = harness()
     const r = generateDemoSignals({ origin, store: h.store })
     // 实现的 count 只含近距离组（与 backend 报告“含远距离组”不符，见 test 报告已知问题）
-    expect(r.count).toBe(30)
-    expect(r.signalIds).toHaveLength(42)
-    expect(r.visitorIds).toHaveLength(42)
-    expect(h.seededSignals()).toHaveLength(42)
+    expect(r.count).toBe(NEAR)
+    expect(r.signalIds).toHaveLength(NEAR + FAR)
+    expect(r.visitorIds).toHaveLength(NEAR + FAR)
+    expect(h.seededSignals()).toHaveLength(NEAR + FAR)
     for (const slice of SLICES) {
       const far = h.seededSignals().filter((s) => s.slice === slice.key && distanceFromOrigin(origin, s) > 3000)
       expect(far, slice.key).toHaveLength(2)
     }
   })
 
-  it('每切片一半 5–10km、一半 10–45km（farCount=12/36）', () => {
-    for (const farCount of [12, 36]) {
+  it('每切片一半 5–10km、一半 10–45km（farCount = 2 / 6 × 切片数）', () => {
+    for (const farCount of [FAR, 3 * FAR]) {
       const h = harness()
       generateDemoSignals({ origin, store: h.store, farCount })
-      const per = farCount / 6
+      const per = farCount / SLICES.length
       for (const slice of SLICES) {
         const ds = h.seededSignals()
           .filter((s) => s.slice === slice.key)
@@ -457,7 +460,7 @@ describe('§10.4 远距离组（farCount）', () => {
       for (const v of list) expect(bandOrder[v.distanceBand]).toBeLessThanOrEqual(5)
     }
     const total50 = [...nearbyAll(h, origin, 50000).values()].reduce((n, l) => n + l.length, 0)
-    expect(total50).toBe(42)
+    expect(total50).toBe(NEAR + FAR)
   })
 
   it('远距离演示信号：标记演示、无坐标字段、文案合规', () => {
@@ -472,23 +475,23 @@ describe('§10.4 远距离组（farCount）', () => {
     }
   })
 
-  it('farCount 非 6 的倍数、负数、小数抛 RangeError；0 不生成远距离组', () => {
-    for (const farCount of [1, 5, 7, 13, -6, 2.5, Number.NaN]) {
+  it('farCount 非切片数的倍数、负数、小数抛 RangeError；0 不生成远距离组', () => {
+    for (const farCount of [1, 6, 12, 13, -7, 2.5, Number.NaN]) {
       const h = harness()
       expect(() => generateDemoSignals({ origin, store: h.store, farCount }), String(farCount)).toThrow(RangeError)
     }
     const h = harness()
     const r = generateDemoSignals({ origin, store: h.store, farCount: 0 })
-    expect(r.count).toBe(30)
-    expect(h.seededSignals()).toHaveLength(30)
+    expect(r.count).toBe(NEAR)
+    expect(h.seededSignals()).toHaveLength(NEAR)
   })
 
-  it('farCount 变化不影响近距离组（位置、文案、代号、id 前 30 条）', () => {
+  it('farCount 变化不影响近距离组（位置、文案、代号、id 前 NEAR 条）', () => {
     const key = (s: SeedSignalInput) => JSON.stringify([s.id, s.slice, s.lat, s.lng, s.placeLabel, s.note, s.need, s.ttlMinutes])
     const base = harness()
     generateDemoSignals({ origin, store: base.store, farCount: 0 })
     const ref = base.seededSignals().map(key)
-    for (const farCount of [6, 12, 60]) {
+    for (const farCount of [7, 14, 70]) {
       const h = harness()
       generateDemoSignals({ origin, store: h.store, farCount })
       expect(near(h).map(key), `farCount=${farCount}`).toEqual(ref)
@@ -498,7 +501,7 @@ describe('§10.4 远距离组（farCount）', () => {
   it('远距离组 id 唯一，格式沿用 demo-s-*，clearDemoSignals 一并清除', () => {
     const h = harness()
     const r = generateDemoSignals({ origin, store: h.store })
-    expect(new Set(r.signalIds).size).toBe(42)
+    expect(new Set(r.signalIds).size).toBe(NEAR + FAR)
     for (const id of r.signalIds) expect(id).toMatch(/^demo-s-/)
     clearDemoSignals(h.store)
     for (const id of r.signalIds) expect(h.store.getSignal(VIEWER, id)).toBeNull()

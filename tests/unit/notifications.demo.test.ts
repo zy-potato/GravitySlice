@@ -6,9 +6,10 @@
 import { describe, expect, it } from 'vitest'
 
 import { createLocalApi } from '@/data/api'
-import { createMemoryStore, type DataStore, type MemoryStorePrune } from '@/data/store'
+import { type DataStore, type MemoryStorePrune } from '@/data/store'
 import { ensureDemoPosts, withDemoPartner } from '@/demo'
 import { containsSensitive } from '@/lib/sensitive'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 const T0 = Date.UTC(2026, 10, 25, 8, 0, 0)
 const CITY = 'sh'
@@ -34,7 +35,7 @@ function fakeScheduler() {
 
 function setup() {
   const t = T0
-  const store = createMemoryStore({ now: () => t }) as DataStore & MemoryStorePrune
+  const store = createRegisteredMemoryStore({ now: () => t }) as DataStore & MemoryStorePrune
   const sched = fakeScheduler()
   const api = withDemoPartner(createLocalApi(store), { store, schedule: sched.schedule })
   ensureDemoPosts({ cityId: CITY, now: t }, store)

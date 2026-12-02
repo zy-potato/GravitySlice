@@ -6,6 +6,10 @@ import { lazyWithPreload } from '@/components/lazyLoad'
  */
 export const AuthDrawer = lazyWithPreload(() => import('@/app/me/AuthDrawer').then((m) => m.AuthDrawer))
 export const ComposeDrawer = lazyWithPreload(() => import('@/app/shell/ComposeDrawer').then((m) => m.ComposeDrawer))
+/** 全局「发起」双选面板（V1.3-3）：发起信号 / 发广场帖子 */
+export const ComposeActionSheet = lazyWithPreload(() =>
+  import('@/app/shell/ComposeActionSheet').then((m) => m.ComposeActionSheet),
+)
 export const PlacePickerDrawer = lazyWithPreload(() =>
   import('@/components/PlacePickerDrawer').then((m) => m.PlacePickerDrawer),
 )

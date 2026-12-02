@@ -21,7 +21,6 @@ import {
   DataError,
   MAX_ACTIVE_SIGNALS,
   RADIUS_OPTIONS,
-  createMemoryStore,
   type DataStore,
   type EmitSignalInput,
   type MemoryStorePrune,
@@ -32,6 +31,7 @@ import {
 import { bandOrder } from '@/lib/distance'
 import { snapToGrid } from '@/lib/grid'
 import { FIXED_NOW } from '../fixtures/virtual-users'
+import { createRegisteredMemoryStore, ensureGuest } from './auth-helper'
 
 export const BASE = { lat: 31.2304, lng: 121.4737 }
 
@@ -66,13 +66,12 @@ export const memoryImpl: ContractImpl = {
   kind: 'memory',
   create() {
     let t = FIXED_NOW
-    const store = createMemoryStore({ now: () => t })
+    const store = createRegisteredMemoryStore({ now: () => t })
+    // V1.3-3：已确认 18 岁的访客经 withAutoRegister 升级为正式账号；未确认的只能是游客（正式账号必然已确认 18 岁）
     const make = (label: string, confirmed: boolean) =>
-      createLocalApi(store).ensureVisitor({
-        id: label,
-        name: `测试访客${label}`,
-        ageConfirmedAt: confirmed ? new Date(t).toISOString() : null,
-      })
+      confirmed
+        ? createLocalApi(store).ensureVisitor({ id: label, name: `测试访客${label}`, ageConfirmedAt: new Date(t).toISOString() })
+        : Promise.resolve(ensureGuest(store, { id: label, name: `测试访客${label}`, ageConfirmedAt: null }))
     return {
       api: createLocalApi(store),
       store,
@@ -399,10 +398,11 @@ export function defineContractSuite(impl: ContractImpl): void {
     })
 
     describe('18 岁确认', () => {
-      test('未确认年满 18 岁：emitSignal 被拒且不产生信号', async ({ api, makeUnconfirmedVisitor }) => {
+      test('未确认年满 18 岁（只能是游客）：emitSignal 被拒且不产生信号', async ({ api, makeUnconfirmedVisitor }) => {
         const v = await makeUnconfirmedVisitor('minor')
         expect(v.ageConfirmedAt).toBeNull()
-        expect(await expectRejects(api.emitSignal(v.id, sig('coffee')))).toBe('请先确认年满 18 岁')
+        // V1.3-3：正式账号必然已确认 18 岁；未确认的游客先被「请先登录正式账号」拦下
+        expect(await expectRejects(api.emitSignal(v.id, sig('coffee')))).toBe('请先登录正式账号')
         expect(await api.listMySignals(v.id)).toHaveLength(0)
       })
 
@@ -438,7 +438,8 @@ export function defineContractSuite(impl: ContractImpl): void {
         const bob = await makeVisitor('bob')
         const s = await api.emitSignal(alice.id, sig('coffee'))
         const view = await api.getSignal(bob.id, s.id)
-        expect(Object.keys(view?.initiator ?? {}).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
+        // 正式账号的公开视图多一个 sliceId（V1.3-3 起写操作都来自正式账号）
+        expect(Object.keys(view?.initiator ?? {}).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name', 'sliceId'])
       })
     })
 
@@ -498,8 +499,9 @@ export function defineContractSuite(impl: ContractImpl): void {
       })
 
       test('非中文代号可用（拉丁、日文、阿拉伯文）', async ({ api, makeVisitor }) => {
-        const alice = await makeVisitor('alice')
-        for (const n of ['Alex the Great', 'さくら', 'مرحبا']) {
+        // 正式账号 30 天内最多改 2 次代号：每个名字用一位新访客
+        for (const [i, n] of ['Alex the Great', 'さくら', 'مرحبا'].entries()) {
+          const alice = await makeVisitor(`alice${i}`)
           expect((await api.updateVisitorName(alice.id, n)).name).toBe(n)
         }
       })
@@ -561,10 +563,10 @@ export function defineContractSuite(impl: ContractImpl): void {
         }
       })
 
-      test('未确认 18 岁 → forbidden，不带 field', async ({ api, makeUnconfirmedVisitor }) => {
+      test('未确认 18 岁（游客）→ auth_required，不带 field', async ({ api, makeUnconfirmedVisitor }) => {
         const v = await makeUnconfirmedVisitor('m')
         const e = await caught(api.emitSignal(v.id, sig('coffee')))
-        expect(e.code).toBe('forbidden')
+        expect(e.code).toBe('auth_required')
         expect(e.field).toBeUndefined()
       })
 
@@ -671,7 +673,7 @@ export function defineContractSuite(impl: ContractImpl): void {
         await api.respond(b.id, s.id)
         const [r] = await api.listResponses(owner.id, s.id)
         expectNoCoordKeys(r!)
-        expect(Object.keys(r!.responder).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
+        expect(Object.keys(r!.responder).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name', 'sliceId'])
       })
 
       blockTest('listResponses 与 responseCount 过滤双向拉黑（任一方向）', async ({ api, makeVisitor }) => {
@@ -983,7 +985,7 @@ export function defineContractSuite(impl: ContractImpl): void {
         expect(a?.createdAt).toBe(room.createdAt)
         expect(a?.placeLabel).toBe('楼下')
         expect(Object.keys(a!).sort()).toEqual(ROOM_KEYS)
-        expect(Object.keys(a!.peer).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
+        expect(Object.keys(a!.peer).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name', 'sliceId'])
       })
 
       test('getMeetRoom：双方按信号取到房间；第三人 null', async (ctx) => {

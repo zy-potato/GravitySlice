@@ -4,14 +4,15 @@
 import { describe, expect, it } from 'vitest'
 
 import { createLocalApi } from '@/data/api'
-import { createMemoryStore, type CommentView } from '@/data/store'
+import { type CommentView } from '@/data/store'
 import { clearDemoPosts, ensureDemoPosts } from '@/demo'
 import { containsSensitive } from '@/lib/sensitive'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 const T0 = Date.UTC(2026, 10, 14, 4, 0, 0)
 
 function setup(now = T0) {
-  const store = createMemoryStore({ now: () => now })
+  const store = createRegisteredMemoryStore({ now: () => now })
   const api = createLocalApi(store)
   store.seed({ visitors: [{ id: 'viewer', ageConfirmedAt: new Date(now).toISOString() }, { id: 'me', ageConfirmedAt: new Date(now).toISOString() }] })
   return { store, api }

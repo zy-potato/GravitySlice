@@ -6,14 +6,14 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { enter, expect, test, toasts, wide } from './helpers'
+import { enterAsRegistered, expect, test, toasts, wide } from './helpers'
 import { cards, narrow, noOverflow, openPlaza } from './plaza-helpers'
 
 const HOT = 'demo-p-sh-2'
 const EMPTY = 'demo-p-sh-8'
 
 test.beforeEach(async ({ page }) => {
-  await enter(page)
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await openPlaza(page)
 })

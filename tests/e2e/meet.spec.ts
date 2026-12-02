@@ -5,7 +5,7 @@
  */
 import type { Page } from '@playwright/test'
 
-import { enter, expect, shot, test, wide } from './helpers'
+import { enterAsRegistered, expect, shot, storeCall, test, wide } from './helpers'
 
 const ORIGIN = { lat: 31.2304, lng: 121.4737 }
 const OWNER = { id: 'meet-owner', name: '接头发起人' }
@@ -13,19 +13,6 @@ const PEER = { id: 'meet-peer', name: '路人甲' }
 const HOUR = 60 * 60 * 1000
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
-
-async function storeCall<T = unknown>(page: Page, method: string, ...args: unknown[]): Promise<T> {
-  return page.evaluate(
-    async ({ method, args }) => {
-      const url =
-        performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/src\/data\/index\.ts/.test(n)) ??
-        '/src/data/index.ts'
-      const mod = (await import(/* @vite-ignore */ url)) as { store: Record<string, (...a: unknown[]) => unknown> }
-      return JSON.parse(JSON.stringify(mod.store[method]!(...args) ?? null))
-    },
-    { method, args },
-  )
-}
 
 const myId = (page: Page) => page.evaluate(() => localStorage.getItem('gs.visitorId')!)
 const poke = (page: Page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
@@ -40,7 +27,7 @@ const spaGo = (page: Page, path: string) =>
 async function start(page: Page, opts: { clock?: boolean } = {}): Promise<void> {
   if (opts.clock) await page.clock.install({ time: new Date() })
   await page.context().grantPermissions([])
-  await enter(page)
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 }
 

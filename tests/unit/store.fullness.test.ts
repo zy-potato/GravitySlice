@@ -4,14 +4,14 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { createMemoryStore } from '@/data/store'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 const BASE = { lat: 31.2304, lng: 121.4737 }
 const T0 = Date.UTC(2026, 10, 12, 4, 0, 0)
 const CONFIRMED = new Date(T0).toISOString()
 
 function setup() {
-  const store = createMemoryStore({ now: () => T0 })
+  const store = createRegisteredMemoryStore({ now: () => T0 })
   const emit = (visitorId: string, isDemo?: boolean) =>
     store.seed({
       signals: [

@@ -5,7 +5,7 @@
  */
 import type { Page } from '@playwright/test'
 
-import { confirmAndEnter, expect, readLocalStorage, test } from './helpers'
+import { confirmAndEnter, expect, openEmitSignal, readLocalStorage, test } from './helpers'
 import { cards, composer, openComposer } from './plaza-helpers'
 
 async function assertApiPrivacyClean(page: Page): Promise<void> {
@@ -113,7 +113,7 @@ test.describe('V1.2-4b 真 API 浏览器烟雾（Docker 8787）', () => {
           })
         : route.continue(),
     )
-    await page.getByRole('button', { name: '发起', exact: true }).click()
+    await openEmitSignal(page)
     const d = page.getByRole('dialog')
     await expect(d).toBeVisible()
     await d.getByRole('list', { name: '话题' }).getByRole('button', { name: /^篮球/ }).click()

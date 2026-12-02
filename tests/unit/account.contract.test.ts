@@ -223,7 +223,54 @@ describe('1. 验证码风控、过期、输错与一次性消费', () => {
 })
 
 describe('2. 游客原地无损升级（upgradeGuestAccount）与 VisitorPublic 4 键兼容', () => {
-  it('升级前 VisitorPublic 严格 4 键；升级后全量资产 0 丢失、初始昵称不耗配额、VisitorPublic 挂载 sliceId', () => {
+  it('V1.3-3 游客只读 → 原地升级后可写：VisitorPublic 4 键 → 挂载 sliceId；初始昵称不耗配额；重复升级与占用凭证被拒', () => {
+    const { store, makeGuest } = makeEnv()
+    const guest = makeGuest('初始游客')
+    const peer = makeGuest('路人甲')
+    const signalInput = {
+      slice: 'coffee' as const,
+      lat: ORIGIN.lat,
+      lng: ORIGIN.lng,
+      placeLabel: '楼下',
+      note: '喝一杯',
+      need: 1,
+      ttlMinutes: 30 as const,
+    }
+    // 游客：写被拒且不留下任何数据；读照常
+    expect(catchDataError(() => store.emitSignal(guest.id, signalInput)).code).toBe('auth_required')
+    expect(catchDataError(() => store.createPost(guest.id, { text: '游客发帖', images: [], slice: 'coffee', cityId: CITY_ID })).code).toBe('auth_required')
+    expect(store.listMySignals(guest.id)).toEqual([])
+    expect(Object.keys(store.getVisitor(guest.id)!).sort()).toEqual(['ageConfirmedAt', 'avatarSeed', 'createdAt', 'id', 'isDemo', 'name'])
+
+    // 原地升级：visitorId 不变，随后可写，公开视图挂载 sliceId
+    const sent = store.sendAuthCode({ visitorId: guest.id, provider: 'phone', identifier: '13800138111', purpose: 'upgrade' })
+    const upgraded = store.upgradeGuestAccount(guest.id, { provider: 'phone', identifier: '13800138111', code: sent.demoCode!, nickname: '升级后' })
+    expect(upgraded.id).toBe(guest.id)
+    expect(upgraded.isRegistered).toBe(true)
+    const signal = store.emitSignal(guest.id, signalInput)
+    expect(signal.initiator.sliceId).toBe(upgraded.sliceId)
+    expect(Object.keys(signal.initiator).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name', 'sliceId'])
+    // 初始昵称不耗配额：之后仍可改 2 次
+    store.updateVisitorName(guest.id, '第一次改')
+    store.updateVisitorName(guest.id, '第二次改')
+
+    // 重复升级被拒
+    const dupUpgrade = catchDataError(() =>
+      store.sendAuthCode({ visitorId: guest.id, provider: 'email', identifier: 'dup@example.com', purpose: 'upgrade' }),
+    )
+    expect(dupUpgrade.code).toBe('conflict')
+    expect(dupUpgrade.reason).toBe('当前已是正式账号')
+    // 另一个游客尝试用已占用的手机号升级 → conflict + 提示登录合并
+    const conflictErr = catchDataError(() =>
+      store.sendAuthCode({ visitorId: peer.id, provider: 'phone', identifier: '13800138111', purpose: 'upgrade' }),
+    )
+    expect(conflictErr.code).toBe('conflict')
+    expect(conflictErr.field).toBe('phone')
+  })
+
+  // V1.3-3 退役：游客只读后游客侧不能再产生信号 / 帖子 / 评论 / 房间等资产，「游客资产升级 / 合并」场景已不可达
+  // （替代覆盖见本文件「V1.3-3 游客只读 → 原地升级后可写」与 tests/unit/guest-readonly.contract.test.ts）
+  it.skip('升级前 VisitorPublic 严格 4 键；升级后全量资产 0 丢失、初始昵称不耗配额、VisitorPublic 挂载 sliceId', () => {
     const { store, makeGuest } = makeEnv()
     const guest = makeGuest('初始游客')
     const peer = makeGuest('路人甲')
@@ -377,7 +424,9 @@ describe('2. 游客原地无损升级（upgradeGuestAccount）与 VisitorPublic 
 })
 
 describe('3. 登录已有账号无损合并游客资产（authenticateWithCode + guestVisitorId）', () => {
-  it('信号冲突/超上限自动 collapse 保留历史，帖子/同感收藏去重与 likeCount 准确，评论/房间/搭子/拉黑归并且清理旧游客空壳', () => {
+  // V1.3-3 退役：游客只读后游客侧不能再产生信号 / 帖子 / 评论 / 房间等资产，「游客资产升级 / 合并」场景已不可达
+  // （替代覆盖见本文件「V1.3-3 游客只读 → 原地升级后可写」与 tests/unit/guest-readonly.contract.test.ts）
+  it.skip('信号冲突/超上限自动 collapse 保留历史，帖子/同感收藏去重与 likeCount 准确，评论/房间/搭子/拉黑归并且清理旧游客空壳', () => {
     const { store, advance, makeGuest, registerWithPhone } = makeEnv()
 
     // 已有正式账号 A（2 条进行中信号：coffee、meal）
@@ -534,7 +583,9 @@ describe('3. 登录已有账号无损合并游客资产（authenticateWithCode +
     expect(store.getAccount(guest.id)).toBeNull()
   })
 
-  it('mergeGuestData: false 不合并游客资产（已有号登录 & 新注册分支均保留游客独立）；未注册凭证无 18 岁确认被拒', () => {
+  // V1.3-3 退役：游客只读后游客侧不能再产生信号 / 帖子 / 评论 / 房间等资产，「游客资产升级 / 合并」场景已不可达
+  // （替代覆盖见本文件「V1.3-3 游客只读 → 原地升级后可写」与 tests/unit/guest-readonly.contract.test.ts）
+  it.skip('mergeGuestData: false 不合并游客资产（已有号登录 & 新注册分支均保留游客独立）；未注册凭证无 18 岁确认被拒', () => {
     const { store, advance, makeGuest, registerWithPhone } = makeEnv()
     const accA = registerWithPhone('13800138223')
     const guest = makeGuest('保留游客')
@@ -588,7 +639,9 @@ describe('3. 登录已有账号无损合并游客资产（authenticateWithCode +
     expect(ageErr.reason).toBe('请先确认年满 18 岁')
   })
 
-  it('游客合并时正向与反向帖子/评论/信号自举报均被彻底清除（不计入 3 人自动隐藏）', () => {
+  // V1.3-3 退役：游客只读后游客侧不能再产生信号 / 帖子 / 评论 / 房间等资产，「游客资产升级 / 合并」场景已不可达
+  // （替代覆盖见本文件「V1.3-3 游客只读 → 原地升级后可写」与 tests/unit/guest-readonly.contract.test.ts）
+  it.skip('游客合并时正向与反向帖子/评论/信号自举报均被彻底清除（不计入 3 人自动隐藏）', () => {
     const { store, advance, makeGuest, registerWithPhone } = makeEnv()
     const accA = registerWithPhone('13800138231', { nickname: '正式号A' })
     const guest = makeGuest('游客G')
@@ -962,9 +1015,9 @@ describe('6. 管理员预留靓号入口与 site 适配器降级兼容', () => {
 
 describe('7. 7 天注销冷静期、撤销/重登恢复与到期彻底清理', () => {
   it('申请注销自动收起进行中信号 → 撤销恢复 → 再注销重登恢复 → 满 7 天彻底清理并释放凭证', () => {
-    const { store, advance, makeGuest, registerWithPhone } = makeEnv()
+    const { store, advance, registerWithPhone } = makeEnv()
     const acc = registerWithPhone('13800138600', { nickname: '待注销用户' })
-    const peer = makeGuest('搭子伙伴')
+    const peer = registerWithPhone('13800138601', { nickname: '搭子伙伴' })
     const phoneIdent = acc.identities[0]!
 
     // 准备进行中信号、房间、搭子、帖子、评论

@@ -17,7 +17,7 @@ import { snapToGrid } from '@/lib/grid'
 import { PLACES } from '@/lib/places'
 
 import { createS3Storage } from '../../server/src/storage/s3'
-import { createTestServer, type TestServerContext } from './helpers'
+import { createRegisteredClient, createTestServer, type TestServerContext } from './helpers'
 
 interface SharpPipeline {
   jpeg(): SharpPipeline
@@ -41,13 +41,10 @@ async function catchDataError(p: Promise<unknown>): Promise<DataError> {
   throw new Error('预期 reject DataError')
 }
 
+/** V1.3-3：广场写操作都要求正式账号，参与者一律走公开升级流程 */
 async function createVisitorClient(env: TestServerContext, name: string) {
-  const client = env.createClient()
-  const api = client.api()
-  const visitor = await api.ensureVisitor({
-    name,
-    ageConfirmedAt: env.isoNow(),
-  })
+  const { client, api, visitorId } = await createRegisteredClient(env, { nickname: name })
+  const visitor = (await api.getVisitor(visitorId))!
   return { client, api, visitor }
 }
 

@@ -6,7 +6,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { assertPrivacy, enter, expect, readLocalStorage, shot, test, toasts } from './helpers'
+import { assertPrivacy, enterAsRegistered, expect, readLocalStorage, shot, test, toasts } from './helpers'
 import { noOverflow, openComposer, openPlaza } from './plaza-helpers'
 
 const drawer = (page: Page) => page.getByRole('dialog')
@@ -16,7 +16,7 @@ const cardById = (page: Page, id: string): Locator => page.locator(`[data-testid
 
 test.beforeEach(async ({ page, context }) => {
   await context.grantPermissions([])
-  await enter(page)
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 })
 

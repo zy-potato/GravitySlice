@@ -25,6 +25,7 @@ const API_BUILD = import.meta.env.VITE_DATA_MODE === 'api'
 const mode: DataMode = API_BUILD ? 'api' : 'local'
 const modeListeners = new Set<() => void>()
 const unauthorizedListeners = new Set<() => void>()
+const authRequiredListeners = new Set<() => void>()
 /** 身份代次：外壳每次作废本页身份就加一，用来认出「作废之前发出、之后才回来」的请求 */
 let identityEpoch = 0
 
@@ -87,6 +88,34 @@ function watchUnauthorized(api: DataApi): DataApi {
   return wrapped as DataApi
 }
 
+export function isAuthRequired(error: unknown): boolean {
+  return error instanceof DataError && error.code === 'auth_required'
+}
+
+/**
+ * 游客写拦截兜底（V1.3-3 §4.1）：任何调用以 auth_required 拒绝 → 通知外壳打开全局登录抽屉。
+ * 页面入口已按 requireRegistered 先拦一道；这里兜住漏网的入口，错误仍原样抛给调用方（页面照常回滚乐观更新）。
+ * 用 Proxy 包装，local 实现上 DataApi 以外的方法（如演示伙伴）也原样透传。
+ */
+function watchAuthRequired<T extends object>(api: T): T {
+  return new Proxy(api, {
+    get(target, prop, receiver) {
+      const value: unknown = Reflect.get(target, prop, receiver)
+      if (typeof value !== 'function') return value
+      return (...args: unknown[]) => {
+        const result: unknown = (value as (...a: unknown[]) => unknown).apply(target, args)
+        if (result instanceof Promise) {
+          return result.catch((error: unknown) => {
+            if (isAuthRequired(error)) authRequiredListeners.forEach((listener) => listener())
+            throw error
+          })
+        }
+        return result
+      }
+    },
+  })
+}
+
 export function readCsrfCookie(): string | null {
   if (typeof document === 'undefined') return null
   for (const part of document.cookie.split(';')) {
@@ -123,9 +152,9 @@ export function resumeLocalDemoPartner(visitorId: string): void {
 }
 
 if (httpApi) {
-  configureData(watchUnauthorized(httpApi))
+  configureData(watchAuthRequired(watchUnauthorized(httpApi)))
 } else if (localWithPartner) {
-  configureData(localWithPartner)
+  configureData(watchAuthRequired(localWithPartner))
 }
 
 /**
@@ -170,6 +199,14 @@ export function onUnauthorized(listener: () => void): () => void {
   unauthorizedListeners.add(listener)
   return () => {
     unauthorizedListeners.delete(listener)
+  }
+}
+
+/** 外壳订阅「需要正式账号」（游客写被拒）；返回取消函数 */
+export function onAuthRequired(listener: () => void): () => void {
+  authRequiredListeners.add(listener)
+  return () => {
+    authRequiredListeners.delete(listener)
   }
 }
 

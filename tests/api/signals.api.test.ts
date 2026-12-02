@@ -15,7 +15,7 @@ import { DataError, SIGNAL_EXTEND_MINUTES, createHttpApi } from '@/data'
 import { snapToGrid } from '@/lib/grid'
 import { PLACES } from '@/lib/places'
 
-import { createTestServer, type TestHttpClient, type TestServerContext } from './helpers'
+import { createRegisteredClient, createTestServer, type TestHttpClient, type TestServerContext } from './helpers'
 
 const PRECISE_ORIGIN = { lat: 31.234567, lng: 121.478912 }
 const PRECISE_NEAR = { lat: 31.235123, lng: 121.479345 }
@@ -30,13 +30,16 @@ async function catchDataError(p: Promise<unknown>): Promise<DataError> {
   throw new Error('预期 reject DataError')
 }
 
+/** V1.3-3：已确认 18 岁的参与者用正式账号（游客只读）；未确认的只能是游客 */
 async function createVisitorClient(env: TestServerContext, name: string, ageConfirmed = true) {
+  if (ageConfirmed) {
+    const { client, api, visitorId } = await createRegisteredClient(env, { nickname: name })
+    const visitor = (await api.getVisitor(visitorId))!
+    return { client, api, visitor }
+  }
   const client = env.createClient()
   const api = client.api()
-  const visitor = await api.ensureVisitor({
-    name,
-    ageConfirmedAt: ageConfirmed ? env.isoNow() : null,
-  })
+  const visitor = await api.ensureVisitor({ name, ageConfirmedAt: null })
   return { client, api, visitor }
 }
 

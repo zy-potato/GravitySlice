@@ -2,8 +2,9 @@
  * 帖子契约实现夹具（V1.3-2 比赛版 site 退役后仅保留本机内存实现；独立后端由 tests/api/** 覆盖）。
  */
 import { createLocalApi, type DataApi } from '@/data/api'
-import { DataError, createMemoryStore, type DataStore, type MemoryStoreComments, type MemoryStorePostMarks, type MemoryStorePrune } from '@/data/store'
+import { DataError, type DataStore, type MemoryStoreComments, type MemoryStorePostMarks, type MemoryStorePrune } from '@/data/store'
 import { expect } from 'vitest'
+import { createRegisteredMemoryStore } from './auth-helper'
 
 export const T0 = Date.UTC(2026, 10, 14, 4, 0, 0)
 
@@ -29,7 +30,7 @@ export function memoryImpl(): Impl {
     kind: 'memory',
     create() {
       let t = T0
-      const store = createMemoryStore({ now: () => t })
+      const store = createRegisteredMemoryStore({ now: () => t })
       const api = createLocalApi(store)
       let n = 0
       return {

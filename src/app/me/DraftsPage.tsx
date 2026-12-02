@@ -9,7 +9,7 @@ import { BackHeader } from '@/components/BackHeader'
  * 本机库用不了时列表给一句说明（我的页那边入口本来就隐藏，这里兜直接打开链接的情况）。
  */
 export function DraftsPage() {
-  const { visitorId } = useShell()
+  const { visitorId, requireRegistered } = useShell()
   const navigate = useNavigate()
   const fromMe = (useLocation().state as { fromMe?: boolean } | null)?.fromMe === true
 
@@ -27,7 +27,9 @@ export function DraftsPage() {
         </p>
         <DraftList
           visitorId={visitorId}
-          onPick={(id) => navigate('/plaza', { state: { openDraft: id } })}
+          onPick={(id) =>
+            requireRegistered(() => navigate('/plaza', { state: { openDraft: id } }), '登录后就能接着写这篇草稿。')
+          }
           emptyHint="在广场点「发帖」写几句，没发就关掉，下次从这里接着写。"
         />
       </div>

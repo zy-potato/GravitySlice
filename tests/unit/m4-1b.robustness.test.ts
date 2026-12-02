@@ -11,7 +11,6 @@ import {
   COMMENT_HOURLY_LIMIT,
   COMMENT_MINUTE_LIMIT,
   POST_AUTO_HIDE_REPORTS,
-  createMemoryStore,
   exportLocalSession,
   restoreLocalComments,
   restoreLocalPostConversions,
@@ -26,6 +25,7 @@ import {
 import { DEMO_PARTNER_DELAYS, generateDemoSignals, withDemoPartner } from '@/demo'
 import { DEMO_PARTNER_OPENERS } from '@/demo/phrases'
 import { snapToGrid } from '@/lib/grid'
+import { createRegisteredMemoryStore, withAutoRegister } from '../support/auth-helper'
 
 const BASE = { lat: 31.2304, lng: 121.4737 }
 const PRECISE = { lat: 31.23456, lng: 121.47891 }
@@ -33,7 +33,8 @@ const T0 = Date.UTC(2026, 10, 22, 4, 0, 0)
 const MIN = 60_000
 const HOUR = 60 * MIN
 
-const globalApi = createLocalApi(globalStore)
+// V1.3-3：经测试底座包装，ensureVisitor 出来的访客自动升级为正式账号
+const globalApi = createLocalApi(withAutoRegister(globalStore))
 let seq = 0
 const globalVisitors: string[] = []
 const globalSignals: string[] = []
@@ -229,11 +230,12 @@ describe('1. 本机会话持久化（DATA §31）', () => {
     expect(exported.wishedIds).toContain(peerWish)
     expect(exported.wishedIds).toContain(peerBuddy)
 
-    // 模拟刷新：清掉 me 与本人信号，重建 me 并恢复
+    // 模拟刷新：清掉本人信号后恢复。V1.3-3 起写数据的 me 是正式账号，prune 按契约不删正式账号本身（只清演示与游客），
+    // 账号仍在；恢复按 id 幂等，关系类数据（回应、拉黑、搭子、意愿）重复导入不重复
     const stored = JSON.parse(JSON.stringify(exported)) as StoredLocalSession
     globalStore.prune({ visitorIds: [me], signalIds: [mySig.id, demoSigId] })
-    expect(globalStore.getVisitor(me)).toBeNull()
-    await globalApi.ensureVisitor({ id: me, ageConfirmedAt: new Date().toISOString() })
+    expect(globalStore.getVisitor(me)).not.toBeNull()
+    expect(await globalApi.listMySignals(me)).toEqual([])
 
     expect(restoreLocalSession(me, stored)).toBe(true)
 
@@ -349,7 +351,7 @@ describe('1. 本机会话持久化（DATA §31）', () => {
 
   it('resumeDemoPartner(visitorId)：恢复未到期无人回应本人信号与 pending 演示回应后触发演示伙伴，且 once 去重', () => {
     const t = T0
-    const memStore = createMemoryStore({ now: () => t })
+    const memStore = createRegisteredMemoryStore({ now: () => t })
     const sched = fakeScheduler()
     const base: DataApi = createLocalApi(memStore)
     const api = withDemoPartner(base, { store: memStore, schedule: sched.schedule })
@@ -503,7 +505,7 @@ describe('1. 本机会话持久化（DATA §31）', () => {
 
   it('C-3 回归：恢复 accepted 演示回应但无房间时，resumeDemoPartner 自动补建房间且重复调用幂等', async () => {
     const t = T0
-    const memStore = createMemoryStore({ now: () => t })
+    const memStore = createRegisteredMemoryStore({ now: () => t })
     const sched = fakeScheduler()
     const base: DataApi = createLocalApi(memStore)
     const api = withDemoPartner(base, { store: memStore, schedule: sched.schedule })
@@ -587,7 +589,7 @@ describe('2. 3a / 3b / 3c / M3-3 内存层遗留', () => {
   })
 
   it('3a L-5：exportPostMarks 的 hidden 倒序导出（最新举报在前），且导入再导出顺序保持', () => {
-    const mem = createMemoryStore({ now: () => T0 })
+    const mem = createRegisteredMemoryStore({ now: () => T0 })
     mem.ensureVisitor({ id: 'author', ageConfirmedAt: new Date(T0).toISOString() })
     mem.ensureVisitor({ id: 'me', ageConfirmedAt: new Date(T0).toISOString() })
     const p1 = mem.createPost('author', { text: '帖一' }).id
@@ -608,14 +610,17 @@ describe('2. 3a / 3b / 3c / M3-3 内存层遗留', () => {
   })
 
   it('3a L-4：连续举报帖子满 3 人自动隐藏、删帖、prune 后 postReporters 计数准确', () => {
-    const mem = createMemoryStore({ now: () => T0 })
+    const mem = createRegisteredMemoryStore({ now: () => T0 })
     const mkV = (id: string) => {
       mem.ensureVisitor({ id, ageConfirmedAt: new Date(T0).toISOString() })
       return id
     }
     const author = mkV('author')
     const viewer = mkV('viewer')
-    const [r1, r2, r3, r4] = [mkV('r1'), mkV('r2'), mkV('r3'), mkV('r4')]
+    // r1 之后要被 prune 清掉：prune 不删正式账号，用演示访客（演示伙伴同样能举报）
+    mem.seed({ visitors: [{ id: 'r1', isDemo: true, ageConfirmedAt: new Date(T0).toISOString() }] })
+    const r1 = 'r1'
+    const [r2, r3, r4] = [mkV('r2'), mkV('r3'), mkV('r4')]
 
     // 1) 连续 3 人举报自动隐藏
     expect(POST_AUTO_HIDE_REPORTS).toBe(3)
@@ -649,7 +654,7 @@ describe('2. 3a / 3b / 3c / M3-3 内存层遗留', () => {
 
   it('3b L-2：未来时间戳评论不计入当前 1 分钟 / 1 小时频控', () => {
     let t = T0
-    const mem = createMemoryStore({ now: () => t })
+    const mem = createRegisteredMemoryStore({ now: () => t })
     mem.ensureVisitor({ id: 'author', ageConfirmedAt: new Date(t).toISOString() })
     mem.ensureVisitor({ id: 'me', ageConfirmedAt: new Date(t).toISOString() })
     const postId = mem.createPost('author', { text: '测试评论频控' }).id
@@ -677,7 +682,7 @@ describe('2. 3a / 3b / 3c / M3-3 内存层遗留', () => {
   })
 
   it('3b L-4：exportComments 跳过父评论在现存非演示帖中已不存在的孤儿回复，但保留未加载/演示帖的挂起回复', () => {
-    const mem = createMemoryStore({ now: () => T0 })
+    const mem = createRegisteredMemoryStore({ now: () => T0 })
     mem.ensureVisitor({ id: 'author', ageConfirmedAt: new Date(T0).toISOString() })
     mem.ensureVisitor({ id: 'me', ageConfirmedAt: new Date(T0).toISOString() })
     const realPostId = mem.createPost('author', { text: '真实帖子' }).id

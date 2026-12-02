@@ -28,7 +28,7 @@ const EXPECTED_API_KEYS = [
   'markDirectConversationRead', 'ignoreDirectRequest', 'deleteDirectConversation', 'getDmUnread', 'getDmRequestPolicy', 'setDmRequestPolicy',
   'unblock', 'listBlockedUsers', 'getPrivacySettings', 'setPrivacySettings', 'searchUsers', 'searchPosts',
   'editPost', 'recordPostView', 'getMyFootprint', 'submitPostFeedback',
-  'setPassword', 'startPasswordLogin', 'completePasswordLogin',
+  'setPassword', 'loginWithPassword', 'resetPassword',
   'logout',
 ].sort()
 
@@ -229,8 +229,10 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
     await api.requestAccountDeletion(vid, { identityId: 'idn-1', code: '123456' })
     await api.cancelAccountDeletion(vid)
     await api.setPassword(vid, { identityId: 'idn-1', code: '123456', password: 'Password1' })
-    await api.startPasswordLogin({ sliceId: 'GS20261126', password: 'Password1' })
-    await api.completePasswordLogin({ loginTicket: 'lt', identityId: 'idn-1', code: '123456' })
+    await api.setPassword(vid, { identityId: 'idn-1', code: '123456', password: 'Password2', oldPassword: 'Password1' })
+    await api.loginWithPassword({ sliceId: 'GS20261126', password: 'Password1', guestVisitorId: vid, mergeGuestData: true })
+    await api.sendAuthCode({ purpose: 'reset_password', account: 'gs20261126' })
+    await api.resetPassword({ account: 'GS20261126', code: '123456', password: 'Password3' })
     await api.logout()
 
     expect(seen).toEqual([
@@ -251,8 +253,10 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
       { method: 'POST', url: '/api/account/deletion/request', body: { identityId: 'idn-1', code: '123456', visitorId: vid } },
       { method: 'POST', url: '/api/account/deletion/cancel', body: { visitorId: vid } },
       { method: 'POST', url: '/api/auth/password/set', body: { identityId: 'idn-1', code: '123456', password: 'Password1', visitorId: vid } },
-      { method: 'POST', url: '/api/auth/password/start', body: { sliceId: 'GS20261126', password: 'Password1' } },
-      { method: 'POST', url: '/api/auth/password/complete', body: { loginTicket: 'lt', identityId: 'idn-1', code: '123456' } },
+      { method: 'POST', url: '/api/auth/password/set', body: { identityId: 'idn-1', code: '123456', password: 'Password2', oldPassword: 'Password1', visitorId: vid } },
+      { method: 'POST', url: '/api/auth/password/login', body: { sliceId: 'GS20261126', password: 'Password1', guestVisitorId: vid, mergeGuestData: true } },
+      { method: 'POST', url: '/api/auth/codes', body: { purpose: 'reset_password', account: 'gs20261126' } },
+      { method: 'POST', url: '/api/auth/password/reset', body: { account: 'GS20261126', code: '123456', password: 'Password3' } },
       { method: 'POST', url: '/api/auth/logout', body: undefined },
     ])
   })
@@ -272,13 +276,13 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
     const e400 = await catchDataError(api.setPassword('v1', { identityId: 'i1', code: '123456', password: 'short' }))
     expect([e400.code, e400.reason, e400.field]).toEqual(['invalid_input', '密码需为 8–32 位', 'password'])
 
-    const e401 = await catchDataError(api.startPasswordLogin({ sliceId: 'GS20261126', password: 'wrong' }))
+    const e401 = await catchDataError(api.loginWithPassword({ sliceId: 'GS20261126', password: 'wrong' }))
     expect([e401.code, e401.reason, e401.field]).toEqual(['unauthorized', '引力号或密码错误', 'password'])
 
     const e401Norm = await catchDataError(api.getAccount('v1'))
     expect([e401Norm.code, e401Norm.reason, e401Norm.field]).toEqual(['unauthorized', '会话已过期', undefined])
 
-    const e429 = await catchDataError(api.startPasswordLogin({ sliceId: 'GS20261126', password: 'wrong' }))
+    const e429 = await catchDataError(api.loginWithPassword({ sliceId: 'GS20261126', password: 'wrong' }))
     expect([e429.code, e429.reason, e429.field]).toEqual(['rate_limited', '密码错误次数过多，请 15 分钟后再试', 'password'])
 
     const e429Fallback = await catchDataError(api.sendAuthCode({ provider: 'email', identifier: 'a@b.com', purpose: 'login_or_register' }))

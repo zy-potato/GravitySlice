@@ -715,7 +715,7 @@ describe('5. 忽略、删除、举报、拉黑与账号清理（DATA §35.3）',
     store.prune({ visitorIds: ['demo-dm-temp', d.id, e.id] })
     expect(store.getDirectConversation(e.id, kept.conversation.id)?.id).toBe(kept.conversation.id)
 
-    // mergeGuestIntoAccount：安全清理游客侧残留，且若游客拉黑过目标账号的某位好友，合并后一并删除该段私信
+    // mergeGuestIntoAccount：安全清理游客侧残留。V1.3-3 起游客不能拉黑（auth_required），合并不会凭空删除正式账号的私信
     const phone = '13988889999'
     const existing = makeGuest('旧游客')
     const up = store.sendAuthCode({ visitorId: existing.id, provider: 'phone', identifier: phone, purpose: 'upgrade' })
@@ -724,11 +724,13 @@ describe('5. 忽略、删除、举报、拉黑与账号清理（DATA §35.3）',
     const peerSafe = makeFormal('安全好友')
     makeMutual(targetAcc.id, peerBlockedByGuest.id)
     makeMutual(targetAcc.id, peerSafe.id)
-    const dmBlocked = store.sendDirectMessage(targetAcc.id, peerBlockedByGuest.id, '即将被拉黑清空')
+    const dmBlocked = store.sendDirectMessage(targetAcc.id, peerBlockedByGuest.id, '游客拉黑不成立，合并后仍保留')
     const dmSafe = store.sendDirectMessage(targetAcc.id, peerSafe.id, '合并后保留')
 
     const guest = makeGuest('新游客')
-    store.block(guest.id, peerBlockedByGuest.id)
+    expect(() => store.block(guest.id, peerBlockedByGuest.id)).toThrow(
+      expect.objectContaining({ code: 'auth_required' }),
+    )
     const login = store.sendAuthCode({ provider: 'phone', identifier: phone, purpose: 'login_or_register' })
     store.authenticateWithCode({
       guestVisitorId: guest.id,
@@ -737,7 +739,7 @@ describe('5. 忽略、删除、举报、拉黑与账号清理（DATA §35.3）',
       identifier: phone,
       code: login.demoCode!,
     })
-    expect(store.getDirectConversation(targetAcc.id, dmBlocked.conversation.id)).toBeNull()
+    expect(store.getDirectConversation(targetAcc.id, dmBlocked.conversation.id)?.id).toBe(dmBlocked.conversation.id)
     expect(store.getDirectConversation(targetAcc.id, dmSafe.conversation.id)?.id).toBe(dmSafe.conversation.id)
     expect(store.getDmUnread(targetAcc.id)).toEqual({ normal: 0, requests: 0 })
   })

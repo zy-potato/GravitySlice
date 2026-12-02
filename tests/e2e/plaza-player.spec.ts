@@ -9,7 +9,7 @@ import path from 'node:path'
 
 import type { Locator, Page } from '@playwright/test'
 
-import { enter, expect, shot, test } from './helpers'
+import { enterAsRegistered, expect, shot, test } from './helpers'
 import { composer, demoCards, mineCards, noOverflow, openPlaza } from './plaza-helpers'
 
 const FIX = path.join(process.cwd(), 'tests', 'fixtures', 'plaza')
@@ -17,7 +17,7 @@ const MID = path.join(FIX, 'clip-mid-480x270.webm') // 20 秒，无音轨
 const AUDIO = path.join(FIX, 'clip-audio-480x270.webm') // 12 秒，有音轨
 
 test.beforeEach(async ({ page }) => {
-  await enter(page)
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await openPlaza(page)
 })

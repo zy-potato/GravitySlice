@@ -54,7 +54,7 @@ test.beforeEach(async ({ page }) => {
   await expect(demoRows(page).first()).toBeVisible({ timeout: 10_000 })
 })
 
-test('切片隔离：切换 tab 后列表只含该切片（6 个切片逐一验证）', async ({ page }) => {
+test('切片隔离：切换 tab 后列表只含该切片（7 个切片逐一验证，含 V1.3-3「其他」）', async ({ page }) => {
   await selectRadius(page, '5km')
   for (const slice of SLICES) {
     await selectTab(page, slice.name)
@@ -104,11 +104,11 @@ test('切片栏键盘：方向键循环、Home/End 跳首尾，自动激活', as
   await expect(tab(page, '咖啡')).toHaveAttribute('aria-selected', 'true')
   await expect(tab(page, '咖啡')).toBeFocused()
   await page.keyboard.press('End')
-  await expect(tab(page, '开黑')).toHaveAttribute('aria-selected', 'true')
+  await expect(tab(page, '其他')).toHaveAttribute('aria-selected', 'true')
   await page.keyboard.press('ArrowRight')
   await expect(tab(page, '下楼放风')).toHaveAttribute('aria-selected', 'true')
   await page.keyboard.press('ArrowLeft')
-  await expect(tab(page, '开黑')).toHaveAttribute('aria-selected', 'true')
+  await expect(tab(page, '其他')).toHaveAttribute('aria-selected', 'true')
   await page.keyboard.press('Home')
   await expect(tab(page, '下楼放风')).toHaveAttribute('aria-selected', 'true')
   await expectOnlySlice(page, 'fresh-air')

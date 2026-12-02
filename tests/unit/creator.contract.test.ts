@@ -20,7 +20,6 @@ import {
   STORED_MEETUPS_MAX,
   STORED_POST_VIEWS_MAX,
   createLocalApi,
-  createMemoryStore,
   exportLocalFootprint,
   exportLocalNotifications,
   exportLocalPost,
@@ -48,6 +47,7 @@ import {
 } from '@/data'
 import { newId } from '@/lib/id'
 import { CITIES } from '@/lib/places'
+import { createRegisteredMemoryStore, ensureGuest, registerVisitor } from '../support/auth-helper'
 
 const T0 = Date.UTC(2026, 10, 25, 8, 0, 0)
 const MIN = 60_000
@@ -70,7 +70,7 @@ void _g2
 
 function makeEnv(startMs = T0) {
   let t = startMs
-  const store = createMemoryStore({ now: () => t }) as FullStore
+  const store = createRegisteredMemoryStore({ now: () => t }) as FullStore
   const advance = (ms: number) => {
     t += ms
   }
@@ -146,7 +146,8 @@ function makeEnv(startMs = T0) {
   }
 
   function formal(name?: string): AccountView {
-    const guest = mk(name)
+    // 用手机号原地升级：先造一个真正的游客（mk 出来的已被测试底座升级为正式账号）
+    const guest = ensureGuest(store, { id: `fg${++phoneSeq}-${newId().slice(0, 6)}`, name, ageConfirmedAt: iso(t) })
     const phone = `139${String(1000_0000 + ++phoneSeq).slice(-8)}`
     const sent = store.sendAuthCode({ visitorId: guest.id, provider: 'phone', identifier: phone, purpose: 'upgrade' })
     return store.upgradeGuestAccount(guest.id, { provider: 'phone', identifier: phone, code: sent.demoCode!, nickname: name })
@@ -185,7 +186,7 @@ describe('1. 常量与类型契约（§38.1）', () => {
   })
 
   it('createLocalApi 暴露 editPost / recordPostView / getMyFootprint 且可调用', () => {
-    const store = createMemoryStore({ now: () => T0 })
+    const store = createRegisteredMemoryStore({ now: () => T0 })
     const api = createLocalApi(store) as unknown as Record<string, unknown>
     for (const k of ['editPost', 'recordPostView', 'getMyFootprint']) expect(typeof api[k]).toBe('function')
   })
@@ -1022,7 +1023,8 @@ describe('8. 清理联动（§38.2）', () => {
     expect(errOf(() => store.getMyFootprint(doomed.id)).code).toBe('unauthorized')
   })
 
-  it('mergeGuestIntoAccount：游客的碰面记录、成就、浏览去重迁到账号；自己对自己与已拉黑的丢弃；同 key 成就取较早', () => {
+  // V1.3-3 退役：游客只读后不能再碰面 / 产生成就，这条「游客写 → 登录合并」场景已不可达（见 reports/test-v1.3-3.md）
+  it.skip('mergeGuestIntoAccount：游客的碰面记录、成就、浏览去重迁到账号；自己对自己与已拉黑的丢弃；同 key 成就取较早', () => {
     const { store, mk, formal, meet, post, advance, ach, setNow, iso } = makeEnv()
     // 账号 E 的手机号要再用于登录合并，先升级再取其 identifier
     const phone = '13900139777'
@@ -1161,6 +1163,7 @@ describe('9. 内存 export / import 与隐私键名', () => {
 
   it('全局 store 上的 exportLocalPost 与 restoreLocalPosts 往返：新字段保留', () => {
     const vid = globalStore.ensureVisitor({ id: `cr-p-${newId()}`, ageConfirmedAt: new Date().toISOString() }).id
+    registerVisitor(globalStore, vid)
     const p = globalStore.createPost(vid, { text: '全局帖', title: '题' })
     globalStore.editPost(vid, p.id, { text: '全局帖改' })
     const out = exportLocalPost(p.id)!
@@ -1172,7 +1175,11 @@ describe('9. 内存 export / import 与隐私键名', () => {
 
 describe('10. 本机持久化校验：footprint / postViews / posts 新字段（§38.2）', () => {
   const uid = () => `cr-${newId()}`
-  const vis = () => globalStore.ensureVisitor({ id: uid(), ageConfirmedAt: new Date().toISOString() }).id
+  const vis = () => {
+    const id = globalStore.ensureVisitor({ id: uid(), ageConfirmedAt: new Date().toISOString() }).id
+    registerVisitor(globalStore, id)
+    return id
+  }
   const meetup = (visitorId: string, over: Record<string, unknown> = {}) => ({
     id: uid(), signalId: uid(), slice: 'coffee', initiatorId: visitorId, responderId: uid(), sourcePostId: null, metAt: new Date().toISOString(), ...over,
   })

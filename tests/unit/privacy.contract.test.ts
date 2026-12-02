@@ -43,6 +43,7 @@ import {
   type ViewsContainNoRawCredentials,
 } from '@/data'
 import { newId } from '@/lib/id'
+import { registerVisitor } from '../support/auth-helper'
 
 const T0 = Date.UTC(2026, 10, 25, 12, 0, 0)
 const ORIGIN = { lat: 31.2304, lng: 121.4737 }
@@ -209,9 +210,9 @@ describe('1. §36.1 契约常量', () => {
 
 describe('2. 解除拉黑与黑名单（unblock / listBlockedUsers）', () => {
   it('unblock 权限校验、非法参数拒绝与幂等性', () => {
-    const { store, advance, makeGuest, makeFormal, startDeletion } = makeEnv()
-    const a = makeGuest('甲')
-    const b = makeGuest('乙')
+    const { store, advance, makeFormal, startDeletion } = makeEnv()
+    const a = makeFormal('甲')
+    const b = makeFormal('乙')
 
     expect(errOf(() => store.unblock('ghost', b.id)).code).toBe('unauthorized')
 
@@ -315,8 +316,8 @@ describe('2. 解除拉黑与黑名单（unblock / listBlockedUsers）', () => {
 
   it('listBlockedUsers 仅含本人拉黑、按 blockedAt DESC + blockedId ASC 游标分页、拒绝非法分页参数并支持被 prune 演示访客兜底解除', () => {
     const { store, advance, makeGuest, makeFormal } = makeEnv()
-    const me = makeGuest('本人')
-    const blocker = makeGuest('拉黑我的人')
+    const me = makeFormal('本人')
+    const blocker = makeFormal('拉黑我的人')
     expect(errOf(() => store.listBlockedUsers('ghost')).code).toBe('unauthorized')
 
     // 别人拉黑我，绝不出现在我的黑名单里
@@ -695,11 +696,11 @@ describe('3. 隐私设置（getPrivacySettings / setPrivacySettings / 持久化 
 
 describe('4. 隐藏关注/粉丝列表（hideFollowLists 联动与防探测）', () => {
   it('开启 hideFollowLists 后：本人不受限、他人主页保留真实计数且 followListsHidden=true、listFollows 返回 hidden:true', () => {
-    const { store, makeFormal, makeGuest } = makeEnv()
+    const { store, makeFormal } = makeEnv()
     const target = makeFormal('隐私主播', { adminReservedSliceId: 'XL10203040' })
-    const viewer = makeGuest('路人')
-    const peer1 = makeGuest('互关一')
-    const peer2 = makeGuest('粉丝二')
+    const viewer = makeFormal('路人')
+    const peer1 = makeFormal('互关一')
+    const peer2 = makeFormal('粉丝二')
 
     store.followUser(target.id, peer1.id)
     store.followUser(peer1.id, target.id)
@@ -745,11 +746,11 @@ describe('4. 隐藏关注/粉丝列表（hideFollowLists 联动与防探测）',
   })
 
   it('防探测：双向拉黑或目标不存在时 listFollows 返回空页且绝不设置 hidden 字段', () => {
-    const { store, makeGuest } = makeEnv()
-    const target = makeGuest('开启隐藏者')
-    const blockerViewer = makeGuest('拉黑对方者')
-    const blockedViewer = makeGuest('被对方拉黑者')
-    const fan = makeGuest('普通粉丝')
+    const { store, makeFormal } = makeEnv()
+    const target = makeFormal('开启隐藏者')
+    const blockerViewer = makeFormal('拉黑对方者')
+    const blockedViewer = makeFormal('被对方拉黑者')
+    const fan = makeFormal('普通粉丝')
 
     store.followUser(fan.id, target.id)
     store.setPrivacySettings(target.id, { hideFollowLists: true })
@@ -976,11 +977,11 @@ describe('5. 用户搜索（searchUsers）', () => {
 
 describe('6. 遗留数据层回归（code-v1.1-2 L-2 & code-v1.1-3 L-4）', () => {
   it('L-2：importNotifications 过滤已拉黑 actorIds、移空丢弃，同时 conversion 通知豁免', () => {
-    const { store, makeGuest } = makeEnv()
-    const recipient = makeGuest('收件人')
-    const blockedByMe = makeGuest('我拉黑的')
-    const blockedMe = makeGuest('拉黑我的')
-    const goodActor = makeGuest('正常人')
+    const { store, makeFormal } = makeEnv()
+    const recipient = makeFormal('收件人')
+    const blockedByMe = makeFormal('我拉黑的')
+    const blockedMe = makeFormal('拉黑我的')
+    const goodActor = makeFormal('正常人')
 
     const post = store.createPost(recipient.id, { text: '我的咖啡日记', slice: 'coffee' })
     const { signals: seededSignals } = store.seed({
@@ -1087,6 +1088,7 @@ describe('6. 遗留数据层回归（code-v1.1-2 L-2 & code-v1.1-3 L-4）', () =
     globalStore.ensureVisitor({ id: gRecId, name: '收', ageConfirmedAt: nowIso })
     globalStore.ensureVisitor({ id: gBadId, name: '坏', ageConfirmedAt: nowIso })
     globalStore.ensureVisitor({ id: gGoodId, name: '好', ageConfirmedAt: nowIso })
+    registerVisitor(globalStore, gRecId)
     globalStore.block(gRecId, gBadId)
     try {
       expect(
@@ -1265,7 +1267,7 @@ describe('6. 遗留数据层回归（code-v1.1-2 L-2 & code-v1.1-3 L-4）', () =
   })
 
   it('L-4(3)：mergeGuestIntoAccount 合并关注与搭子后自动对互关/搭子会话调用 promoteTrustedDmBetween', () => {
-    const { store, advance, makeGuest, makeFormal, makeBuddies } = makeEnv()
+    const { store, advance, makeGuest, makeFormal } = makeEnv()
 
     // 场景 1：合并后形成互关 → 已有的（甚至被忽略的）request 私信会话自动升为 normal
     const phoneA = '13911112222'
@@ -1286,8 +1288,10 @@ describe('6. 遗留数据层回归（code-v1.1-2 L-2 & code-v1.1-3 L-4）', () =
     expect(store.getDirectConversation(peerB.id, dmAB.conversation.id)?.status).toBe('request')
 
     // 游客 G1 关注了乙；G1 登录合并进甲 → 甲与乙形成互关，自动升档
+    // V1.3-3 起游客不能直接关注（auth_required）；这里用本机恢复导入一条旧版本留下的游客关注边（restoreLocalFollows 路径）
     const guest1 = makeGuest('游客一')
-    store.followUser(guest1.id, peerB.id)
+    expect(errOf(() => store.followUser(guest1.id, peerB.id)).code).toBe('auth_required')
+    ;(store as unknown as import('@/data/store').MemoryStoreFollows).importFollows([{ followerId: guest1.id, followeeId: peerB.id, createdAt: new Date(T0).toISOString() }])
     const loginCode1 = store.sendAuthCode({ provider: 'phone', identifier: phoneA, purpose: 'login_or_register' })
     store.authenticateWithCode({
       provider: 'phone',
@@ -1309,8 +1313,9 @@ describe('6. 遗留数据层回归（code-v1.1-2 L-2 & code-v1.1-3 L-4）', () =
     const dmAC = store.sendDirectMessage(formalA.id, peerC.id, '申请认识')
     expect(dmAC.conversation.status).toBe('request')
 
+    // 游客也不能接头成搭子：用本机会话恢复导入一条旧版本留下的游客搭子关系
     const guest2 = makeGuest('游客二')
-    makeBuddies(guest2.id, peerC.id)
+    ;(store as unknown as import('@/data/store').MemoryStoreSession).importSession(guest2.id, { signals: [], responses: [], blockedIds: [], buddyIds: [peerC.id], wishedIds: [] })
     advance(2 * 60_000)
     const loginCode2 = store.sendAuthCode({ provider: 'phone', identifier: phoneA, purpose: 'login_or_register' })
     store.authenticateWithCode({

@@ -10,13 +10,16 @@
 import { describe, expect, it } from 'vitest'
 
 import { DataError, createMemoryStore, type EmitSignalInput } from '@/data/store'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 const T0 = Date.UTC(2026, 10, 7, 4, 0, 0)
 const ORIGIN = { lat: 31.2304, lng: 121.4737 }
 
 function setup() {
-  const store = createMemoryStore({ now: () => T0 })
-  for (const id of ['owner', 'r1', 'r2', 'r3', 'viewer']) store.ensureVisitor({ id, name: `访客${id}`, ageConfirmedAt: new Date(T0).toISOString() })
+  const store = createRegisteredMemoryStore({ now: () => T0 })
+  // V1.3-3：prune 不删正式账号，游客又不能写；会被 prune 的参与者用演示访客（演示伙伴同样以演示身份写入），观察者是正式账号
+  for (const id of ['owner', 'r1', 'r2', 'r3']) recreate(store, id)
+  store.ensureVisitor({ id: 'viewer', name: '访客viewer', ageConfirmedAt: new Date(T0).toISOString() })
   const input: EmitSignalInput = {
     slice: 'coffee',
     lat: ORIGIN.lat,
@@ -28,6 +31,11 @@ function setup() {
   }
   const signal = store.emitSignal('owner', input)
   return { store, signal, input }
+}
+
+/** 以演示身份（重）建一位参与者：prune 后「同 id 重建」也走这里 */
+function recreate(store: ReturnType<typeof createMemoryStore>, id: string, name = `访客${id}`) {
+  store.seed({ visitors: [{ id, name, isDemo: true, ageConfirmedAt: new Date(T0).toISOString() }] })
 }
 
 /** 用 seed 以同一 id 重建信号（seed 允许显式 id） */
@@ -91,7 +99,7 @@ describe('§7.4 prune', () => {
     expect(() => store.report('r1', { targetType: 'visitor', targetId: 'owner', reason: 'x' })).toThrow(DataError)
 
     // 同 id 重建访客与信号：真实访客的拉黑仍然生效，演示访客的拉黑已清、旧举报已删除（重复举报得到新记录）
-    store.ensureVisitor({ id: 'owner', name: '新的发起人', ageConfirmedAt: new Date(T0).toISOString() })
+    recreate(store, 'owner', '新的发起人')
     reseed(store, signal.id)
     const nearby = (viewer: string) =>
       store.getNearbySignals(viewer, { slice: 'coffee', origin: ORIGIN, radiusMeters: 500 }).map((s) => s.id)
@@ -180,7 +188,7 @@ describe('§14.4 prune visitorIds 连带清理回应者数据', () => {
     expect(store.getMeetRoom('owner', signal.id)).toBeNull()
     expect(() => store.listMeetMessages('owner', room.id)).toThrow(DataError)
     // r1 的举报已清：r1 重建后再举报得到新记录，且 r2、r3 + 新 r1 才凑满 3 人
-    store.ensureVisitor({ id: 'r1', name: '重建的 r1', ageConfirmedAt: new Date(T0).toISOString() })
+    recreate(store, 'r1', '重建的 r1')
     store.report('r3', { targetType: 'signal', targetId: signal.id, reason: 'x' })
     expect(store.getSignal('owner', signal.id)?.status).toBe('active') // 若 r1 旧举报残留，此时已是 3 人下架
     store.report('r1', { targetType: 'signal', targetId: signal.id, reason: 'x' })
@@ -191,7 +199,7 @@ describe('§14.4 prune visitorIds 连带清理回应者数据', () => {
     const { store, signal } = setup()
     const old = store.respond('r1', signal.id)
     store.prune({ visitorIds: ['r1'] })
-    store.ensureVisitor({ id: 'r1', name: '重建的 r1', ageConfirmedAt: new Date(T0).toISOString() })
+    recreate(store, 'r1', '重建的 r1')
     expect(store.getSignal('r1', signal.id)?.myResponse).toBeNull()
     const fresh = store.respond('r1', signal.id)
     expect(fresh.id).not.toBe(old.id)
@@ -235,7 +243,7 @@ describe('prune 访客：搭子关系与意愿连带删除（DATA §18.2 清理�
     expect(store.listBuddies('owner')).toHaveLength(1)
     store.prune({ visitorIds: ['r1'] })
     expect(store.listBuddies('owner')).toEqual([])
-    store.ensureVisitor({ id: 'r1', name: '访客r1', ageConfirmedAt: new Date(T0).toISOString() })
+    recreate(store, 'r1', '访客r1')
     expect(store.listBuddies('owner')).toEqual([])
     expect(store.listBuddies('r1')).toEqual([])
   })
@@ -244,7 +252,7 @@ describe('prune 访客：搭子关系与意愿连带删除（DATA §18.2 清理�
     const { store, room } = buddyPair()
     store.wishBuddy('r1', room.id) // r1 的意愿
     store.prune({ visitorIds: ['r1'] })
-    store.ensureVisitor({ id: 'r1', name: '访客r1', ageConfirmedAt: new Date(T0).toISOString() })
+    recreate(store, 'r1', '访客r1')
     const signal2 = store.emitSignal('owner', { slice: 'meal', lat: ORIGIN.lat, lng: ORIGIN.lng, placeLabel: '楼下', note: '', need: 1, ttlMinutes: 60 })
     const room2 = store.accept('owner', store.respond('r1', signal2.id).id)
     store.sendMeetMessage('owner', room2.id, '嗨')

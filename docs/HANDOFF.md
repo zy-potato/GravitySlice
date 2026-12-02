@@ -4,6 +4,14 @@
 > Antigravity 已于 2026-12-02 完成 `V1.3-3` **Step 1（唯一契约 + 0010 迁移）**与 **Step 2（共享层 + `local` 内存实现 + `HttpApi` + 独立后端全套落地 + 第 7 切片令牌/图标/短语 + Docker `api` 重建）**并本地提交。
 > **严守零契约漂移**：Claude Code 接力前必读 [docs/data/v1.3-3-auth-guest-slices.md](data/v1.3-3-auth-guest-slices.md)（本轮唯一契约事实来源）、`CLAUDE.md`、`docs/COLLABORATION.md` 与本文件；严禁通读 `src/data/store.ts` 或整份 `docs/DATA.md`。
 
+> **2026-12-02 晚 · Claude Code 接力进度（额度耗尽中断，本地 WIP 提交）**
+> - **Step 3 已完成**：`PasswordLogin` 一步直登 + `ForgotPassword`（同 AuthDrawer 懒块）；`PasswordRow` 三步改密（`password-old`）；`ShellContext` 新增 `requireRegistered` / `isRegistered` / `openComposeMenu` / `openPostComposer`；`AppRoot` 全局登录抽屉与续接（原地升级续接任何动作，换账号只续接外壳级动作）；`dataMode.ts` 全局 `auth_required` 兜底；懒加载 `ComposeActionSheet`；广场 `openComposer` 路由触发器；附近举手、点赞收藏、评论/回复/评论赞、关注、举报拉黑、草稿续写、编辑资料全部接入游客拦截；`DESIGN.md §1.4/§5.2` 第 7 切片。api 首包 **148.98KB gzip**（< 150KB）。
+> - **Step 2 遗漏已修**：① `requireRegisteredVisitor` 误拦演示访客（本机演示伙伴失效）→ 放行演示访客；② 演示信号 `farCount` 须为切片数倍数，7 切片后缺省值抛错 → 近 35 / 远 14（每切片 5 / 2）；③ 游客 `updateProfile` local 与 server 均未拦 → 补 `auth_required`。
+> - **契约问题待审**：直登退避 30 分钟档不可达（5/5/5/15 分钟锁后第 10 次失败必在第 5 次 30 分钟之后，滑出窗口），需 code-reviewer 判定是否加长窗口。
+> - **Step 4 单测已完成**：`pnpm test` 1157 过 / 11 跳（PBKDF2 用例在高负载下偶发超时，单跑通过）；新增 `tests/support/auth-helper.ts`、`tests/unit/guest-readonly.contract.test.ts`，重写 `password.contract.test.ts`；8 条「游客写 → 合并」用例已不可达，`it.skip` 退役并注明原因。
+> - **Step 4 未完成**：① API 测试：已加 `createRegisteredClient`，plaza / signals 已切换；仍需改 `signals.api` 609–625 行旧密码登录、重写 `password.api.test.ts`、修 realtime / social / media-video / account / argon2-limit 失败，并新增 `guest-readonly.api.test.ts`（上一次 `pnpm test:api`：28 失败 / 41 过）；② E2E：qa-engineer 改到一半被中止（`tests/e2e/**` 有未完成改动，`settings.spec.ts` 有未用变量），需重新派活。
+> - **Step 5 未开始**：code-reviewer + design-reviewer 双审、全量门禁、STATUS / LEARNING §5 / reports。
+
 ---
 
 ## 一、`V1.3-3` 已完成部分（Step 1 & Step 2，Antigravity 2026-12-02 已交付）

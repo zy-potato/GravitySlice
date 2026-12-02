@@ -1728,6 +1728,8 @@ export function createAccountService(deps: AccountServiceDeps) {
         const found = await getUserAndIdentities(visitorId, client, true)
         if (!found) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
         const { user } = found
+        // V1.3-3 §2.2：改资料属于写操作，游客只读（403 auth_required）
+        if (!user.is_registered) throw new DataError('请先登录正式账号', 'auth_required')
         if (user.status === 'pending_deletion') {
           throw new DataError('账号正在注销冷静期，撤销注销后才能修改资料', 'forbidden')
         }

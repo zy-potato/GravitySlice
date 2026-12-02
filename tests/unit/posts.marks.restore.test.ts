@@ -5,9 +5,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { createLocalApi } from '@/data/api'
+import { withAutoRegister } from '../support/auth-helper'
 import { exportLocalPostMarks, restoreLocalPostMarks, restoreLocalPosts, store, type StoredPostMarks } from '@/data'
 
-const api = createLocalApi(store)
+// V1.3-3：经测试底座包装，ensureVisitor 出来的访客自动升级为正式账号（写操作要求正式账号）
+const api = createLocalApi(withAutoRegister(store))
 let seq = 0
 const visitors: string[] = []
 const postIds: string[] = []
@@ -140,10 +142,8 @@ describe('exportLocalPostMarks', () => {
     // JSON 往返（模拟存到本机再读出）
     const stored = JSON.parse(JSON.stringify(first)) as StoredPostMarks
 
-    store.prune({ visitorIds: [me] })
-    expect(exportLocalPostMarks(me)).toEqual(empty()) // 访客不存在
-    await api.ensureVisitor({ id: me, ageConfirmedAt: new Date().toISOString() })
-    expect(exportLocalPostMarks(me)).toEqual(empty())
+    // V1.3-3：写数据的访客都是正式账号，prune 按契约不删正式账号（只清演示与游客），这里不再「清掉再重建」，
+    // 改为在原账号上再恢复一次：恢复按 id 幂等，导出与列表应与第一次完全一致
     restoreLocalPostMarks(me, stored)
     expect(exportLocalPostMarks(me)).toEqual(first)
     expect(await api.getPost(me, d)).toBeNull()

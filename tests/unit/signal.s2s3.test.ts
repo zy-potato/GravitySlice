@@ -4,7 +4,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { createLocalApi } from '@/data/api'
-import { DataError, SIGNAL_EXTEND_MINUTES, createMemoryStore } from '@/data'
+import { DataError, SIGNAL_EXTEND_MINUTES } from '@/data'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 const BASE_ORIGIN = { lat: 31.2304, lng: 121.4737 }
 
@@ -21,7 +22,7 @@ async function catchReason(p: Promise<unknown>): Promise<{ code?: string; reason
 describe('V1.2-2 S2/S3 内存契约（store.ts）', () => {
   it('S2 withdrawResponse：撤回 pending 回应、幂等，已 accepted 拒 409', async () => {
     const nowMs = Date.UTC(2026, 10, 27, 2, 0, 0)
-    const api = createLocalApi(createMemoryStore({ now: () => nowMs }))
+    const api = createLocalApi(createRegisteredMemoryStore({ now: () => nowMs }))
     const owner = await api.ensureVisitor({ ageConfirmedAt: new Date(nowMs).toISOString() })
     const guest = await api.ensureVisitor({ ageConfirmedAt: new Date(nowMs).toISOString() })
 
@@ -54,7 +55,7 @@ describe('V1.2-2 S2/S3 内存契约（store.ts）', () => {
 
   it('S2 leaveMeetRoom：退出释放名额，发起人或已结束信号禁止退出', async () => {
     let nowMs = Date.UTC(2026, 10, 27, 2, 0, 0)
-    const api = createLocalApi(createMemoryStore({ now: () => nowMs }))
+    const api = createLocalApi(createRegisteredMemoryStore({ now: () => nowMs }))
     const owner = await api.ensureVisitor({ ageConfirmedAt: new Date(nowMs).toISOString() })
     const g1 = await api.ensureVisitor({ ageConfirmedAt: new Date(nowMs).toISOString() })
     const g2 = await api.ensureVisitor({ ageConfirmedAt: new Date(nowMs).toISOString() })
@@ -89,7 +90,7 @@ describe('V1.2-2 S2/S3 内存契约（store.ts）', () => {
 
   it('S3 extendSignal：发起人续时 +30 分钟（限 1 次），非发起人/已结束/非法时长拒绝', async () => {
     const nowMs = Date.UTC(2026, 10, 27, 2, 0, 0)
-    const api = createLocalApi(createMemoryStore({ now: () => nowMs }))
+    const api = createLocalApi(createRegisteredMemoryStore({ now: () => nowMs }))
     const owner = await api.ensureVisitor({ ageConfirmedAt: new Date(nowMs).toISOString() })
     const other = await api.ensureVisitor({ ageConfirmedAt: new Date(nowMs).toISOString() })
 

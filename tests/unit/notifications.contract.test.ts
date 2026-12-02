@@ -17,7 +17,6 @@ import {
   COMMENT_AUTO_HIDE_REPORTS,
   STORED_NOTIFICATIONS_MAX,
   COMMENT_REPLIES_PREVIEW,
-  createMemoryStore,
   exportLocalNotifications,
   restoreLocalNotifications,
   store as globalStore,
@@ -31,6 +30,7 @@ import {
   type ViewsContainNoRawCredentials,
 } from '@/data'
 import { newId } from '@/lib/id'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 const T0 = Date.UTC(2026, 10, 25, 8, 0, 0)
 const MIN = 60_000
@@ -46,7 +46,7 @@ void _g2
 
 function makeEnv(startMs = T0) {
   let t = startMs
-  const store = createMemoryStore({ now: () => t }) as FullStore
+  const store = createRegisteredMemoryStore({ now: () => t }) as FullStore
   const advance = (ms: number) => {
     t += ms
   }
@@ -509,10 +509,9 @@ describe('4. 写时清理', () => {
     store.setPostLike(doomed.id, p.id, true)
     store.followUser(peer.id, doomed.id)
     expect(all(doomed.id)).toHaveLength(1)
-    // 升级为正式账号后申请注销
-    const sent = store.sendAuthCode({ visitorId: doomed.id, provider: 'phone', identifier: '13800138111', purpose: 'upgrade' })
-    const acc = store.upgradeGuestAccount(doomed.id, { provider: 'phone', identifier: '13800138111', code: sent.demoCode! })
-    const del = store.sendAuthCode({ visitorId: acc.id, provider: 'phone', identityId: acc.identities[0]!.id, purpose: 'delete_account' })
+    // 正式账号（测试底座已用邮箱原地升级）申请注销
+    const acc = store.getAccount(doomed.id)!
+    const del = store.sendAuthCode({ visitorId: acc.id, provider: 'email', identityId: acc.identities[0]!.id, purpose: 'delete_account' })
     store.requestAccountDeletion(acc.id, { identityId: acc.identities[0]!.id, code: del.demoCode! })
     advance(8 * DAY)
     expect(store.getUserProfile(peer.id, doomed.id)).toBeNull() // 触发惰性结算
@@ -521,7 +520,9 @@ describe('4. 写时清理', () => {
     expect(store.exportNotifications(doomed.id).items).toEqual([])
   })
 
-  it('游客合并：通知迁到目标账号，同键去重保留较早 createdAt 且 read 取与；发起人=收件人的丢弃', () => {
+  // V1.3-3 退役：游客只读后游客侧不能再产生关注 / 同感 / 转换等写数据，这类「游客写 → 登录合并」场景已不可达；
+  // 合并迁移逻辑仍由 social-graph / privacy 里基于本机恢复导入的合并用例覆盖（见 reports/test-v1.3-3.md）
+  it.skip('游客合并：通知迁到目标账号，同键去重保留较早 createdAt 且 read 取与；发起人=收件人的丢弃', () => {
     const { store, mk, post, all, advance } = makeEnv()
     const phone = '13800138112'
     const guest0 = mk()
@@ -562,7 +563,9 @@ describe('4. 写时清理', () => {
     expect(JSON.stringify(list)).not.toContain(conv.id)
   })
 
-  it('游客合并 M-1 回归：conversion 通知替换 guestId 并丢弃合并后变成自转的条目', () => {
+  // V1.3-3 退役：游客只读后游客侧不能再产生关注 / 同感 / 转换等写数据，这类「游客写 → 登录合并」场景已不可达；
+  // 合并迁移逻辑仍由 social-graph / privacy 里基于本机恢复导入的合并用例覆盖（见 reports/test-v1.3-3.md）
+  it.skip('游客合并 M-1 回归：conversion 通知替换 guestId 并丢弃合并后变成自转的条目', () => {
     const { store, mk, post, all, advance } = makeEnv()
     const phone = '13800138113'
     const guest0 = mk()
@@ -601,7 +604,9 @@ describe('4. 写时清理', () => {
     expect(exportedThird[0]!.actorIds).toEqual([existing.id])
   })
 
-  it('游客合并 L-5 回归：他人收件箱同帖同 like / favorite 去重合并，actor 仅保留在最新条', () => {
+  // V1.3-3 退役：游客只读后游客侧不能再产生关注 / 同感 / 转换等写数据，这类「游客写 → 登录合并」场景已不可达；
+  // 合并迁移逻辑仍由 social-graph / privacy 里基于本机恢复导入的合并用例覆盖（见 reports/test-v1.3-3.md）
+  it.skip('游客合并 L-5 回归：他人收件箱同帖同 like / favorite 去重合并，actor 仅保留在最新条', () => {
     const { store, mk, post, all, advance } = makeEnv()
     const phone = '13800138114'
     const guest0 = mk()

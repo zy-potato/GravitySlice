@@ -16,7 +16,6 @@ import {
   DataError,
   RADIUS_OPTIONS,
   SLICES,
-  createMemoryStore,
   type DataStore,
   type RadiusMeters,
   type SliceKey,
@@ -32,6 +31,7 @@ import {
   type SeededStore,
 } from '../fixtures/virtual-users'
 import { defineContractSuite, memoryImpl } from '../support/contract-suite'
+import { createRegisteredMemoryStore, ensureGuest } from '../support/auth-helper'
 
 const BASE = { lat: 31.2304, lng: 121.4737 }
 
@@ -55,7 +55,7 @@ function expectDataError(fn: () => unknown): string {
 /** 固定时钟的手工小 store */
 function manualStore(): { store: DataStore; advance: (ms: number) => void; time: () => number } {
   let t = FIXED_NOW
-  const store = createMemoryStore({ now: () => t })
+  const store = createRegisteredMemoryStore({ now: () => t })
   return {
     store,
     advance: (ms) => {
@@ -305,7 +305,7 @@ describe('4. 隐私红线：视图无坐标 + 200m 网格吸附', () => {
 
 describe('5. 多信号：seed 路径（内存专属）', () => {
   it('seed 不受每切片 1 条与共 3 条规则影响', () => {
-    const store = createMemoryStore({ now: () => FIXED_NOW })
+    const store = createRegisteredMemoryStore({ now: () => FIXED_NOW })
     const mk = (i: number, slice: SliceKey) => ({
       id: `sd-${i}`, visitorId: 'seeder', slice, lat: BASE.lat, lng: BASE.lng,
       placeLabel: '种子', note: '', need: 1, ttlMinutes: 60 as const,
@@ -720,17 +720,18 @@ describe('18 岁确认（emitSignal / respond）', () => {
     placeLabel: '楼下', note: '', need: 1, ttlMinutes: 30 as const,
   }
 
-  it('未确认年满 18 岁：respond 被拒，且不产生回应', () => {
+  it('未确认年满 18 岁（只能是游客）：respond 被拒，且不产生回应', () => {
     const { store } = manualStore()
     const owner = makeVisitor(store, 'owner')
     const s = store.emitSignal(owner.id, input)
-    const v = store.ensureVisitor({ id: 'minor', name: '未确认' })
-    expect(expectDataError(() => store.respond(v.id, s.id))).toBe('请先确认年满 18 岁')
+    const v = ensureGuest(store, { id: 'minor', name: '未确认' })
+    // V1.3-3：正式账号必然已确认 18 岁，未确认的游客先被「请先登录正式账号」拦下
+    expect(expectDataError(() => store.respond(v.id, s.id))).toBe('请先登录正式账号')
     expect(store.listResponses(owner.id, s.id)).toHaveLength(0)
   })
 
   it('seed 的信号与访客不要求 18 岁确认', () => {
-    const store = createMemoryStore({ now: () => FIXED_NOW })
+    const store = createRegisteredMemoryStore({ now: () => FIXED_NOW })
     store.seed({
       visitors: [{ id: 'sv', name: '种子' }],
       signals: [{ id: 'ss', visitorId: 'sv', slice: 'coffee', lat: BASE.lat, lng: BASE.lng, placeLabel: '种子', note: '', need: 1, ttlMinutes: 60 as const }],

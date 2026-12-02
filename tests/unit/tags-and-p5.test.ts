@@ -3,8 +3,9 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { DataError, createMemoryStore } from '@/data/store'
+import { DataError } from '@/data/store'
 import { extractPostTags, normalizeTagFilter } from '@/lib/tags'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 describe('extractPostTags & normalizeTagFilter（P6）', () => {
   it('按出现顺序提取最多 5 个不区分大小写去重标签，单标签 ≤ 16 码点', () => {
@@ -28,7 +29,7 @@ describe('extractPostTags & normalizeTagFilter（P6）', () => {
 describe('MemoryStore P5 评论赞/@提到 与 P6 话题标签（V1.2-4）', () => {
   it('支持评论点赞、作者赞过标记与删除清理，无赞无提及时维持精确字段集合', () => {
     const t0 = Date.UTC(2026, 10, 27, 10, 0, 0)
-    const store = createMemoryStore({ now: () => t0 })
+    const store = createRegisteredMemoryStore({ now: () => t0 })
     const author = store.ensureVisitor({ name: '作者甲' })
     const fan = store.ensureVisitor({ name: '评论乙' })
     const reader = store.ensureVisitor({ name: '路人丙' })
@@ -71,7 +72,7 @@ describe('MemoryStore P5 评论赞/@提到 与 P6 话题标签（V1.2-4）', () 
 
   it('评论支持 @ 互关/搭子：拒绝非互关非搭子、发 mention 通知且不与同帖 comment/reply 重复通知', () => {
     let t = Date.UTC(2026, 10, 27, 11, 0, 0)
-    const store = createMemoryStore({ now: () => t })
+    const store = createRegisteredMemoryStore({ now: () => t })
     const author = store.ensureVisitor({ name: '发帖者' })
     const mutual = store.ensureVisitor({ name: '互关好友' })
     const stranger = store.ensureVisitor({ name: '陌生人' })
@@ -110,7 +111,7 @@ describe('MemoryStore P5 评论赞/@提到 与 P6 话题标签（V1.2-4）', () 
   })
 
   it('P6 #话题 触发敏感词校验并支持 listPosts / searchPosts 按 tag 筛选', () => {
-    const store = createMemoryStore({ now: () => Date.UTC(2026, 10, 27, 12, 0, 0) })
+    const store = createRegisteredMemoryStore({ now: () => Date.UTC(2026, 10, 27, 12, 0, 0) })
     const a = store.ensureVisitor({ name: '探店达人' })
     expect(() => store.createPost(a.id, { text: '好茶 #赌博测试' })).toThrow(DataError)
 

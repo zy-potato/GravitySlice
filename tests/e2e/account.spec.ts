@@ -1,14 +1,16 @@
 /**
  * V1.0-2 账号体系与不可改专属引力号 E2E（DATA.md §32）：
- * 1. 游客发信号 + 广场同感 → 手机号验证码升级正式账号 → 引力号生成、资产 0 丢失、刷新保留
+ * 1. 游客（V1.3-3 只读）手机号验证码升级正式账号 → 发信号 + 广场同感 → 引力号、资产刷新保留
  * 2. 编辑资料：1:1 裁剪上传自定义头像 + 改昵称/简介 → 刷新保留自定义头像（不被孤儿清理误删）+ 正式号 30 天改名 2 次限频
  * 3. 账号安全与管理员靓号：补绑邮箱 → 两步换绑手机号 → 解绑邮箱 → 单凭证不可解绑 → 分配预留靓号 GS88888888
  * 4. 注销冷静期与登出找回：申请注销（自动收起进行中信号 + 冷静期横幅）→ 撤销恢复 → 登出 → 首屏登录找回同一引力号 + 隐私守卫
+ * 5. V1.3-3 引力号 + 密码一步直登与忘记密码：设置密码 → 退出 → 忘记密码（不存在账号中立提示 / 返回键）→ 引力号找回发
+ *    reset_password 码 → 设新密码 → 回登录视图提示「密码已重置」且引力号回填 → 新密码一步直登
  * mobile（375×812 WebKit）与 desktop（1280×800 Chromium）各跑一遍；零 console error 自动断言。
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { assertPrivacy, enter, expect, readLocalStorage, shot, test } from './helpers'
+import { assertPrivacy, enter, enterAsRegistered, expect, openEmitSignal, readLocalStorage, shot, test, toasts } from './helpers'
 import { IMAGES, cards, noOverflow, openPlaza } from './plaza-helpers'
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
@@ -40,9 +42,7 @@ async function openProfileEdit(page: Page): Promise<Locator> {
 const liveTab = (page: Page) => page.getByTestId('me-signals-tab-live')
 
 async function emitCoffeeSignal(page: Page, note: string, label = '楼下咖啡馆'): Promise<void> {
-  await page.getByRole('button', { name: '发起', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog).toBeVisible()
+  const dialog = await openEmitSignal(page)
   await dialog.getByRole('list', { name: '话题' }).getByRole('button', { name: /^咖啡/ }).click()
   await dialog.getByRole('textbox', { name: /^说一句/ }).fill(note)
   await dialog.getByRole('textbox', { name: /^约在哪/ }).fill(label)
@@ -75,30 +75,33 @@ async function upgradeWithPhone(page: Page, phone: string): Promise<string> {
 }
 
 test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
-  test('1. 游客发信号并点广场同感 → 升级正式账号 → 资产 0 丢失且刷新保留引力号', async ({ page, context }, testInfo) => {
+  test('1. 游客升级正式账号 → 发信号并点广场同感 → 资产与引力号刷新保留', async ({ page, context }, testInfo) => {
     await context.grantPermissions([])
     await enter(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+    const guestId = (await readLocalStorage(page))['gs.visitorId']
 
-    // 1) 游客发一条信号
-    await emitCoffeeSignal(page, '升级前发的拿铁信号', '星巴克门口')
+    // 1) 去我的页原地升级为正式账号（visitorId 不变）
+    await goMe(page)
+    const sliceId = await upgradeWithPhone(page, '13800138101')
+    expect(sliceId).toMatch(/^(XL|GS)\d{8}$/)
+    await expect(page.getByTestId('me-upgrade-trigger')).toHaveCount(0)
+    expect((await readLocalStorage(page))['gs.visitorId']).toBe(guestId)
 
-    // 2) 去广场给第一条帖子点同感
+    // 2) 正式账号发一条信号
+    await emitCoffeeSignal(page, '升级后发的拿铁信号', '星巴克门口')
+
+    // 3) 去广场给第一条帖子点同感
     await openPlaza(page)
     const firstCard = cards(page).first()
     const firstLike = firstCard.locator('xpath=..').getByTestId('post-card-like')
     await firstLike.click()
     await expect(firstLike).toHaveAttribute('aria-pressed', 'true')
 
-    // 3) 去我的页升级为正式账号
+    // 4) 我的页：信号与同感都在
     await goMe(page)
-    const sliceId = await upgradeWithPhone(page, '13800138101')
-    expect(sliceId).toMatch(/^(XL|GS)\d{8}$/)
-    await expect(page.getByTestId('me-upgrade-trigger')).toHaveCount(0)
-
-    // 4) 断言信号与同感 0 丢失
     await expect(liveTab(page)).toHaveText('进行中 1')
-    await expect(page.getByRole('region', { name: '我发起的' }).getByText('升级前发的拿铁信号')).toBeVisible()
+    await expect(page.getByRole('region', { name: '我发起的' }).getByText('升级后发的拿铁信号')).toBeVisible()
     await expect(page.getByTestId('me-liked-entry')).toContainText('1')
     await shot(page, testInfo, 'v1.0-2-upgraded')
 
@@ -107,7 +110,7 @@ test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
     await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
     await expect(page.getByTestId('me-slice-id')).toHaveText(`引力号：${sliceId}`)
     await expect(liveTab(page)).toHaveText('进行中 1')
-    await expect(page.getByRole('region', { name: '我发起的' }).getByText('升级前发的拿铁信号')).toBeVisible()
+    await expect(page.getByRole('region', { name: '我发起的' }).getByText('升级后发的拿铁信号')).toBeVisible()
     await expect(page.getByTestId('me-liked-entry')).toContainText('1')
 
     await noOverflow(page)
@@ -275,10 +278,11 @@ test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
     await enter(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
-    // 先发一条进行中信号，再升级正式账号
-    await emitCoffeeSignal(page, '申请注销时应收起', '中庭')
+    // 先升级正式账号（游客只读），再发一条进行中信号
     await goMe(page)
     const sliceId = await upgradeWithPhone(page, '13800138104')
+    await emitCoffeeSignal(page, '申请注销时应收起', '中庭')
+    await goMe(page)
     await expect(liveTab(page)).toHaveText('进行中 1')
 
     // 1) 申请注销（入口在设置页）
@@ -340,5 +344,79 @@ test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
     const ls = await readLocalStorage(page)
     expect(JSON.stringify(ls)).not.toContain('13800138104')
     await assertPrivacy(page)
+  })
+  test('5. 引力号 + 密码一步直登与忘记密码：中立提示 → 引力号找回重置 → 「密码已重置」并回填引力号 → 新密码直登', async ({ page, context }, testInfo) => {
+    test.setTimeout(90_000)
+    const PASSWORD = 'Gravity2026!'
+    const RESET = 'Reset2027ok'
+    await context.grantPermissions([])
+    await enterAsRegistered(page)
+    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+    await goMe(page)
+    const sliceId = /((?:XL|GS)\d{8})$/.exec((await page.getByTestId('me-slice-id').innerText()).trim())?.[1] ?? ''
+    expect(sliceId).toMatch(/^(XL|GS)\d{8}$/)
+
+    // 首次设置登录密码
+    await goSettings(page)
+    await page.getByTestId('settings-password-row').click()
+    const sheet = page.getByTestId('password-sheet')
+    await expect(sheet).toBeVisible()
+    await sheet.getByTestId('password-new-input').fill(PASSWORD)
+    await sheet.getByTestId('password-confirm-input').fill(PASSWORD)
+    await sheet.getByTestId('auth-send-code').click()
+    await sheet.getByTestId('auth-fill-demo-code').click()
+    await sheet.getByTestId('password-submit').click()
+    await expect(sheet).toHaveCount(0)
+    await expect(toasts(page).filter({ hasText: '登录密码已设置' })).toBeVisible()
+
+    // 退出 → 欢迎页 → 引力号密码登录 → 忘记密码
+    await page.getByTestId('security-logout-button').click()
+    await page.getByTestId('welcome-login-trigger').click()
+    const drawer = page.getByTestId('auth-drawer')
+    await expect(drawer).toBeVisible()
+    await drawer.getByTestId('auth-switch-password').click()
+    await expect(drawer.getByTestId('auth-password-slice-id')).toBeVisible()
+    await drawer.getByTestId('auth-forgot-password').click()
+    await expect(drawer.getByTestId('auth-forgot-form')).toBeVisible()
+
+    // 不存在的账号：同样的中立提示，不给演示码（防枚举）
+    await drawer.getByTestId('auth-forgot-account').fill('GS00000002')
+    await drawer.getByTestId('auth-send-code').click()
+    await expect(drawer.getByTestId('auth-forgot-sent')).toBeVisible()
+    const neutral = (await drawer.getByTestId('auth-forgot-sent').innerText()).trim()
+    await expect(drawer.getByTestId('auth-demo-code')).toHaveCount(0)
+
+    // 返回键回到密码登录视图，再进来用真实引力号找回
+    await drawer.getByTestId('auth-forgot-back').click()
+    await expect(drawer.getByTestId('auth-password-slice-id')).toBeVisible()
+    await drawer.getByTestId('auth-forgot-password').click()
+    await drawer.getByTestId('auth-forgot-account').fill(sliceId.toLowerCase())
+    await drawer.getByTestId('auth-send-code').click()
+    await expect(drawer.getByTestId('auth-forgot-sent')).toBeVisible()
+    expect((await drawer.getByTestId('auth-forgot-sent').innerText()).trim(), '真实账号与不存在账号提示一致').toBe(neutral)
+    await expect(drawer.getByTestId('auth-demo-code')).toBeVisible()
+    await drawer.getByTestId('auth-fill-demo-code').click()
+    await expect(drawer.getByTestId('auth-code-input')).toHaveValue(/^\d{6}$/)
+    await drawer.getByTestId('auth-forgot-new-password').fill(RESET)
+    await drawer.getByTestId('auth-forgot-confirm-password').fill(RESET)
+    await shot(page, testInfo, 'v1.3-3-forgot-password')
+    await drawer.getByTestId('auth-forgot-submit').click()
+
+    // 回登录视图：提示「密码已重置」，引力号自动回填
+    await expect(drawer.getByTestId('auth-password-notice')).toHaveText('密码已重置，请使用新密码登录')
+    await expect(drawer.getByTestId('auth-password-slice-id')).toHaveValue(sliceId)
+    // 旧密码失效
+    await drawer.getByTestId('auth-password-input').fill(PASSWORD)
+    await drawer.getByTestId('auth-submit-button').click()
+    await expect(drawer.getByRole('alert').first()).toHaveText('引力号或密码错误')
+    // 新密码一步直登
+    await drawer.getByTestId('auth-password-input').fill(RESET)
+    await drawer.getByTestId('auth-submit-button').click()
+    await expect(drawer).toHaveCount(0)
+    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+    await goMe(page)
+    await expect(page.getByTestId('me-slice-id')).toHaveText(`引力号：${sliceId}`)
+    await noOverflow(page)
+    await assertPrivacy(page, undefined, [PASSWORD, RESET])
   })
 })

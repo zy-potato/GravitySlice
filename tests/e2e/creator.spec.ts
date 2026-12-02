@@ -9,7 +9,7 @@
  */
 import type { Page } from '@playwright/test'
 
-import { ageCheckbox, assertPrivacy, enter, expect, readLocalStorage, shot, test, toasts } from './helpers'
+import { assertPrivacy, enterAsRegistered, expect, readLocalStorage, shot, test, toasts } from './helpers'
 import { composer, mineCards, noOverflow, openComposer, openPlaza } from './plaza-helpers'
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
@@ -17,7 +17,7 @@ const meLink = (page: Page) => nav(page).getByRole('link', { name: '我的', exa
 
 async function enterPlaza(page: Page): Promise<void> {
   await page.context().grantPermissions([])
-  await enter(page)
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await openPlaza(page)
 }
@@ -179,9 +179,7 @@ test.describe('V1.1-6 组局足迹与成就', () => {
   test('4. 演示碰面 → 系统通知成就行 → 直达足迹页高亮；统计与切片点亮', async ({ page }, testInfo) => {
     test.setTimeout(90_000)
     await page.context().grantPermissions([])
-    await page.goto('/')
-    await ageCheckbox(page).check()
-    await page.getByRole('button', { name: '进入' }).click()
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
     const row = page

@@ -1,8 +1,21 @@
 /**
  * M1.5-1 应用外壳：四路由导航（375/768/1280/1440）、发起说明抽屉、首屏无导航、未知路径回首页、图标资源。
+ * V1.3-3：「发起」先打开双选面板（发起信号 / 发广场帖子），支持 Esc 与焦点回归；写流程用正式账号进入。
  * 注：首屏之外的页面用「拒绝定位」进入，原点 = 默认地标。
  */
-import { enter, expect, locationButton, shot, test, ageCheckbox } from './helpers'
+import {
+  ageCheckbox,
+  composeButton,
+  composeSheet,
+  enter,
+  enterAsRegistered,
+  expect,
+  locationButton,
+  openComposePost,
+  openEmitSignal,
+  shot,
+  test,
+} from './helpers'
 
 const WIDTHS = [375, 768, 1280, 1440] as const
 const ROUTES = [
@@ -65,12 +78,20 @@ test('直接打开 /plaza /messages /me 也能渲染并高亮对应项', async (
   }
 })
 
-test('点「发起」打开三步发起抽屉：话题列表与取消', async ({ page }, testInfo) => {
-  await enter(page)
+test('点「发起」先出双选面板（aria-haspopup=dialog）；选「发起信号」打开三步发起抽屉：7 个话题与取消', async ({ page }, testInfo) => {
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-  await page.getByRole('button', { name: '发起', exact: true }).click()
-  const drawer = page.getByRole('dialog')
-  await expect(drawer.getByRole('list', { name: '话题' }).getByRole('button')).toHaveCount(6)
+  await expect(composeButton(page).locator('visible=true').first()).toHaveAttribute('aria-haspopup', 'dialog')
+  await composeButton(page).click()
+  const sheet = composeSheet(page)
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByTestId('compose-action-signal')).toContainText('发起信号')
+  await expect(sheet.getByTestId('compose-action-post')).toContainText('发广场帖子')
+  await shot(page, testInfo, 'compose-action-sheet')
+  await sheet.getByTestId('compose-action-signal').click()
+  const drawer = page.getByRole('dialog').filter({ has: page.getByRole('list', { name: '话题' }) })
+  await expect(drawer.getByRole('list', { name: '话题' }).getByRole('button')).toHaveCount(7)
+  await expect(drawer.getByRole('list', { name: '话题' }).getByRole('button', { name: /^其他/ })).toBeVisible()
   await expect(drawer.getByRole('button', { name: '下一步' })).toBeVisible()
   await expect(drawer.getByRole('button', { name: '取消' })).toBeVisible()
   await shot(page, testInfo, 'compose-drawer')
@@ -78,11 +99,20 @@ test('点「发起」打开三步发起抽屉：话题列表与取消', async ({
   await expect(drawer).toHaveCount(0)
 })
 
+test('「发起」→「发广场帖子」跳到广场并打开发帖抽屉', async ({ page }) => {
+  await enterAsRegistered(page)
+  await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+  const composer = await openComposePost(page)
+  await expect(page).toHaveURL(/\/plaza$/)
+  await expect(page.getByRole('heading', { level: 1, name: '广场' })).toBeVisible()
+  await composer.getByTestId('composer-close').click()
+  await expect(composer).toHaveCount(0)
+})
+
 test('在「广场」点发起也打开发起抽屉；发出后回到附近页显示置顶卡片', async ({ page }) => {
-  await enter(page)
+  await enterAsRegistered(page)
   await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '广场', exact: true }).click()
-  await page.getByRole('button', { name: '发起', exact: true }).click()
-  const drawer = page.getByRole('dialog')
+  const drawer = await openEmitSignal(page)
   await drawer.getByRole('list', { name: '话题' }).getByRole('button', { name: /^咖啡/ }).click()
   await drawer.getByRole('textbox', { name: /^说一句/ }).fill('广场发起')
   await drawer.getByRole('textbox', { name: /^约在哪/ }).fill('楼下')
@@ -115,15 +145,16 @@ test('未知路径跳回 /：新访客立即回 /并显示首屏，回访者同�
 const insideDialog = (page: import('@playwright/test').Page) =>
   page.evaluate(() => !!document.activeElement?.closest('[role=dialog]'))
 
-test('键盘打开「发起」说明抽屉：焦点进入对话框，Esc 关闭后回到触发按钮', async ({ page }) => {
+test('键盘打开「发起」双选面板：焦点进入面板，Esc 关闭后回到「发起」按钮（游客也能打开面板）', async ({ page }) => {
   await enter(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-  const trigger = page.getByRole('button', { name: '发起', exact: true }).locator('visible=true').first()
+  const trigger = composeButton(page).locator('visible=true').first()
   await trigger.focus()
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(composeSheet(page)).toBeVisible()
   await expect.poll(() => insideDialog(page)).toBe(true)
   await page.keyboard.press('Escape')
+  await expect(composeSheet(page)).toHaveCount(0)
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(trigger).toBeFocused()
 })

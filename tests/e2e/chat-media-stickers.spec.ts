@@ -5,7 +5,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { enter, expect, shot, test } from './helpers'
+import { enter, enterAsRegistered, expect, shot, storeCall, test } from './helpers'
 import { noOverflow } from './plaza-helpers'
 
 // 1x1 PNG 像素（最小合法图片字节）
@@ -15,19 +15,6 @@ const TINY_PNG = Buffer.from(
 )
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
-
-async function storeCall<T = unknown>(page: Page, method: string, ...args: unknown[]): Promise<T> {
-  return page.evaluate(
-    async ({ method, args }) => {
-      const url =
-        performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/src\/data\/index\.ts/.test(n)) ??
-        '/src/data/index.ts'
-      const mod = (await import(/* @vite-ignore */ url)) as { store: Record<string, (...a: unknown[]) => unknown> }
-      return JSON.parse(JSON.stringify(mod.store[method]!(...args) ?? null))
-    },
-    { method, args },
-  )
-}
 
 const myId = (page: Page) => page.evaluate(() => localStorage.getItem('gs.visitorId')!)
 const spaGo = (page: Page, path: string) =>
@@ -153,7 +140,7 @@ test.describe('V1.2-6 聊天图片与贴纸（local）', () => {
   })
 
   test('2. 接头房间：发贴纸 / 图片、消息页预览摘要与 meet_message 举报', async ({ page }, testInfo) => {
-    await enter(page)
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
     const me = await myId(page)

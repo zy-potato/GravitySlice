@@ -2043,10 +2043,14 @@ export function createMemoryStore(
     return visitor
   }
 
-  /** V1.3-3：所有写操作强制正式账号守卫（游客只读+分享，拦截统一抛 403 auth_required） */
+  /**
+   * V1.3-3：所有写操作强制正式账号守卫（游客只读+分享，拦截统一抛 403 auth_required）。
+   * 演示访客放行：它们只存在于本机内存、由演示伙伴（src/demo/partner.ts）以演示身份回应 / 同意 / 聊天 / 评论，
+   * 界面永远只用本人 id 调写接口，碰不到演示 id；api 模式按红线没有演示用户，不受影响。
+   */
   function requireRegisteredVisitor(visitorId: string): Visitor {
     const visitor = requireVisitor(visitorId)
-    if (visitor.isDemo) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+    if (visitor.isDemo) return visitor
     const acc = accounts.get(visitor.id)
     if (!acc || !acc.isRegistered) {
       throw new DataError('请先登录正式账号', 'auth_required')
@@ -5553,7 +5557,9 @@ export function createMemoryStore(
       settleOverdueDeletions()
       const visitor = requireRealAccountVisitor(visitorId)
       const acc = accounts.get(visitor.id)
-      if (acc?.status === 'pending_deletion') {
+      // V1.3-3 §2.2：改资料属于写操作，游客只读
+      if (!acc || !acc.isRegistered) throw new DataError('请先登录正式账号', 'auth_required')
+      if (acc.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，撤销注销后才能修改资料', 'forbidden')
       }
       if (typeof input !== 'object' || input === null) {

@@ -140,6 +140,163 @@ export async function enter(page: Page): Promise<number> {
   return clickedAt
 }
 
+/** GS_E2E_SCOPE=api 时浏览器连本机 Docker 后端（验证码走 Mailpit） */
+export const isApiScope = (): boolean => process.env.GS_E2E_SCOPE === 'api'
+const MAILPIT = (process.env.MAILPIT_URL ?? 'http://127.0.0.1:8025').replace(/\/+$/, '')
+
+let identitySeq = 0
+/** 本进程内不冲突的大陆手机号（199 + 8 位）：进程号 + 时间 + 序号混合，跨 worker 也基本不撞 */
+export function uniquePhone(): string {
+  identitySeq += 1
+  const n = (process.pid * 7919 + Date.now() + identitySeq * 104_729) % 100_000_000
+  return `199${String(n).padStart(8, '0')}`
+}
+/** 本进程内不冲突的邮箱（.test 保留域，只投递到本机 Mailpit） */
+export function uniqueEmail(prefix = 'e2e'): string {
+  identitySeq += 1
+  return `${prefix}-${process.pid}-${Date.now().toString(36)}-${identitySeq}@gs-e2e.test`
+}
+
+/** api 模式：从本机 Mailpit 取最近一封发给 email 的 6 位验证码 */
+export async function otpFromMailpit(email: string, after = 0): Promise<string> {
+  const target = email.toLowerCase()
+  let code = ''
+  await expect
+    .poll(
+      async () => {
+        const res = await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:${target}`)}&limit=5`)
+        if (!res.ok) return ''
+        const list = (await res.json()) as { messages?: { ID: string; Created?: string }[] }
+        const msg = list.messages?.find((m) => !after || Date.parse(m.Created ?? '') >= after - 1000)
+        if (!msg) return ''
+        const detail = (await (await fetch(`${MAILPIT}/api/v1/message/${msg.ID}`)).json()) as { Subject?: string; Text?: string }
+        code = /\b(\d{6})\b/.exec(`${detail.Subject ?? ''} ${detail.Text ?? ''}`)?.[1] ?? ''
+        return code
+      },
+      { timeout: 15_000 },
+    )
+    .toMatch(/^\d{6}$/)
+  return code
+}
+
+/**
+ * 在已打开的验证码登录 / 升级抽屉里完成「填账号 → 取码 → 填码」（不提交）。
+ * local：手机号 + 本机演示码；api：邮箱 + Mailpit 取码。返回实际使用的账号。
+ */
+export async function fillAuthDrawer(
+  drawer: Locator,
+  opts: { provider?: 'phone' | 'email'; identifier?: string } = {},
+): Promise<{ provider: 'phone' | 'email'; identifier: string }> {
+  const provider = opts.provider ?? (isApiScope() ? 'email' : 'phone')
+  const identifier = opts.identifier ?? (provider === 'email' ? uniqueEmail() : uniquePhone())
+  const tab = drawer.getByTestId(provider === 'email' ? 'auth-tab-email' : 'auth-tab-phone')
+  if ((await tab.count()) > 0) await tab.click()
+  await drawer.getByTestId('auth-identifier-input').fill(identifier)
+  const sentAt = Date.now()
+  await drawer.getByTestId('auth-send-code').click()
+  if (isApiScope()) {
+    if (provider !== 'email') throw new Error('api 模式 E2E 只能用邮箱（Mailpit）取码')
+    await drawer.getByTestId('auth-code-input').fill(await otpFromMailpit(identifier, sentAt))
+  } else {
+    await expect(drawer.getByTestId('auth-demo-code')).toBeVisible()
+    await drawer.getByTestId('auth-fill-demo-code').click()
+  }
+  return { provider, identifier }
+}
+
+export interface RegisteredEntry {
+  provider: 'phone' | 'email'
+  identifier: string
+  sliceId?: string
+}
+
+/**
+ * 以正式账号进入（V1.3-3 游客只读后，所有写流程的入口）：走首屏「账号登录」真实抽屉，
+ * 新账号验证码注册（勾年满 18 岁），不加任何生产后门。进入后落在「附近」。
+ * - local：手机号 + 本机演示码；api：唯一邮箱 + Mailpit。
+ * - opts.identifier 指定账号时可用于「再次登录同一账号」。
+ */
+export async function enterAsRegistered(
+  page: Page,
+  opts: { provider?: 'phone' | 'email'; identifier?: string; path?: string } = {},
+): Promise<RegisteredEntry> {
+  await page.goto(opts.path ?? '/')
+  const trigger = page.getByTestId('welcome-login-trigger')
+  await expect(trigger).toBeVisible()
+  await trigger.click()
+  const drawer = page.getByTestId('auth-drawer')
+  await expect(drawer).toBeVisible()
+  await expect(drawer).toHaveAttribute('data-mode', 'login')
+  const used = await fillAuthDrawer(drawer, opts)
+  const age = drawer.getByTestId('auth-age-checkbox')
+  if ((await age.count()) > 0) await age.check()
+  await drawer.getByTestId('auth-submit-button').click()
+  await expect(drawer).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.getByRole('navigation', { name: '主导航' }).first()).toBeVisible({ timeout: 15_000 })
+  return used
+}
+
+/** 导航上的信号橙「发起」按钮（手机底栏 / 平板图标栏 / 电脑左栏，只有一个可见） */
+export const composeButton = (page: Page): Locator => page.getByRole('button', { name: '发起', exact: true })
+export const composeSheet = (page: Page): Locator => page.getByTestId('compose-action-sheet')
+
+/** 「发起」→ 双选面板「发起信号」→ 等发起抽屉（话题列表）打开；返回抽屉 dialog */
+export async function openEmitSignal(page: Page): Promise<Locator> {
+  await composeButton(page).click()
+  await expect(composeSheet(page)).toBeVisible()
+  await page.getByTestId('compose-action-signal').click()
+  await expect(composeSheet(page)).toHaveCount(0)
+  const dialog = page.getByRole('dialog').filter({ has: page.getByRole('list', { name: '话题' }) })
+  await expect(dialog).toBeVisible()
+  return dialog
+}
+
+/** 「发起」→「发广场帖子」→ 跳 /plaza 并等发帖抽屉 PostComposer 打开 */
+export async function openComposePost(page: Page): Promise<Locator> {
+  await composeButton(page).click()
+  await expect(composeSheet(page)).toBeVisible()
+  await page.getByTestId('compose-action-post').click()
+  const composer = page.getByTestId('post-composer')
+  await expect(composer).toBeVisible({ timeout: 10_000 })
+  return composer
+}
+
+/**
+ * 在页面里直接调本机内存 store（dev server 下 /src/data/index.ts 单例），用于 seed「对方」与模拟对方动作。
+ * V1.3-3 游客只读：seed 进来的非演示访客默认是游客，后续以它们身份 respond / accept / 发消息会被 auth_required 拦下，
+ * 所以 method='seed' 时顺手把非演示访客走公开契约 sendAuthCode('upgrade') → upgradeGuestAccount 原地升级
+ * （与 tests/support/auth-helper.ts 同一做法，零生产后门；访客 id 不变）。
+ */
+export async function storeCall<T = unknown>(page: Page, method: string, ...args: unknown[]): Promise<T> {
+  return page.evaluate(
+    async ({ method, args }) => {
+      const url =
+        performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/src\/data\/index\.ts/.test(n)) ??
+        '/src/data/index.ts'
+      type Fn = (...a: unknown[]) => unknown
+      const mod = (await import(/* @vite-ignore */ url)) as { store: Record<string, Fn> }
+      const store = mod.store
+      const result = store[method]!(...args)
+      if (method === 'seed') {
+        const input = (args[0] ?? {}) as { visitors?: Array<{ id: string; isDemo?: boolean }> }
+        for (const v of input.visitors ?? []) {
+          if (v.isDemo) continue
+          const acc = store.getAccount!(v.id) as { isRegistered?: boolean } | null
+          if (acc?.isRegistered) continue
+          store.ensureVisitor!({ id: v.id, ageConfirmedAt: '2026-01-01T00:00:00.000Z' })
+          const email = `${v.id.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24) || 'v'}.peer@gs-e2e.example.com`
+          const sent = store.sendAuthCode!({ visitorId: v.id, provider: 'email', identifier: email, purpose: 'upgrade' }) as {
+            demoCode?: string
+          }
+          store.upgradeGuestAccount!(v.id, { provider: 'email', identifier: email, code: sent.demoCode })
+        }
+      }
+      return JSON.parse(JSON.stringify(result ?? null))
+    },
+    { method, args },
+  )
+}
+
 export async function readLocalStorage(page: Page): Promise<Record<string, string>> {
   return page.evaluate(() => {
     const out: Record<string, string> = {}

@@ -68,7 +68,7 @@ export function FollowListPage({ selfMode = false }: { selfMode?: boolean }) {
   const { sliceId: rawHandle = '' } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
   const activeTab = parseTab(searchParams.get('tab'))
-  const { visitorId, location, blockTick, notifySocialChanged } = useShell()
+  const { visitorId, location, blockTick, notifySocialChanged, isRegistered, requireRegistered } = useShell()
   const navigate = useNavigate()
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
   const originPoint = location.origin?.point ?? null
@@ -222,6 +222,10 @@ export function FollowListPage({ selfMode = false }: { selfMode?: boolean }) {
   async function handleToggleFollow(item: FollowItemView) {
     const targetId = item.user.id
     if (busyIds.has(targetId) || state.status !== 'ready') return
+    if (!isRegistered) {
+      requireRegistered(() => void handleToggleFollow(item), '登录后就能关注。')
+      return
+    }
     setBusyIds((prev) => new Set(prev).add(targetId))
     try {
       const result = item.relation.isFollowing

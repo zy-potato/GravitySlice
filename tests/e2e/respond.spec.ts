@@ -7,7 +7,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { enter, expect, shot, test, toasts, wide } from './helpers'
+import { enterAsRegistered, expect, shot, storeCall, test, toasts, wide } from './helpers'
 
 const ORIGIN = { lat: 31.2304, lng: 121.4737 } // 拒绝定位 → 默认地标人民广场
 const OWNER = { id: 'rsp-owner', name: '回应测试发起人' }
@@ -16,19 +16,6 @@ const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
 const pinned = (page: Page) => page.getByRole('region', { name: /^我发起的「.+」信号$/ })
 
 /** 对页面里的内存 store 调一个方法（同步），返回 JSON 化的结果 */
-async function storeCall<T = unknown>(page: Page, method: string, ...args: unknown[]): Promise<T> {
-  return page.evaluate(
-    async ({ method, args }) => {
-      const url =
-        performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/src\/data\/index\.ts/.test(n)) ??
-        '/src/data/index.ts'
-      const mod = (await import(/* @vite-ignore */ url)) as { store: Record<string, (...a: unknown[]) => unknown> }
-      return JSON.parse(JSON.stringify(mod.store[method]!(...args) ?? null))
-    },
-    { method, args },
-  )
-}
-
 const myId = async (page: Page) => page.evaluate(() => localStorage.getItem('gs.visitorId')!)
 
 /** 让两个 15 秒轮询（附近 + 我的信号）立刻补一次 */
@@ -50,7 +37,7 @@ const rowOf = (page: Page, id: string): Locator => page.locator(`article[data-si
 
 async function openSeeded(page: Page, id: string, extra: Record<string, unknown> = {}): Promise<Locator> {
   await page.context().grantPermissions([])
-  await enter(page)
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await page.getByRole('tab', { name: '咖啡' }).click()
   await seedSignal(page, id, extra)
@@ -134,7 +121,7 @@ test.describe('发起方', () => {
   /** 自己用数据层发一条咖啡信号（等价于发起抽屉），并注入两位回应者 */
   async function ownSignalWithResponders(page: Page): Promise<string> {
     await page.context().grantPermissions([])
-    await enter(page)
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await page.getByRole('tab', { name: '咖啡' }).click()
     const me = await myId(page)
@@ -204,7 +191,7 @@ test.describe('发起方', () => {
 
 test('回归：附近列表加了按钮后行高在合理范围，页面无横向滚动，演示行同样有回应区', async ({ page }, testInfo) => {
   await page.context().grantPermissions([])
-  await enter(page)
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   const first = page.locator('#nearby-panel li').first()
   await expect(first).toBeVisible()
@@ -219,7 +206,7 @@ test('回归：附近列表加了按钮后行高在合理范围，页面无横�
 test('回归：375 宽度、长地标 + 演示徽章，未举手 / 等待 / 婉拒 / 再举手四种状态行高一致，回应区宽度恒定', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await page.context().grantPermissions([])
-  await enter(page)
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await page.getByRole('tab', { name: '咖啡' }).click()
   await seedSignal(page, 'rsp-h', {

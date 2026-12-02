@@ -9,7 +9,7 @@
  */
 import type { Browser, BrowserContext, Locator, Page, TestInfo } from '@playwright/test'
 
-import { enter, expect, grantGeolocation, test } from './helpers'
+import { enter, expect, grantGeolocation, openEmitSignal, test } from './helpers'
 
 const PUSH_MS = 3_000
 const POLL_FALLBACK_MS = 12_000
@@ -67,7 +67,7 @@ async function enterNearby(page: Page): Promise<void> {
 }
 
 async function emitCoffeeSignal(page: Page, note: string): Promise<void> {
-  await page.getByRole('button', { name: '发起', exact: true }).click()
+  await openEmitSignal(page)
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
   await dialog.getByRole('list', { name: '话题' }).getByRole('button', { name: /^咖啡/ }).click()

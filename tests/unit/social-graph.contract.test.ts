@@ -36,6 +36,7 @@ import {
 import { clearDemoPosts, ensureDemoPosts } from '@/demo/posts'
 import { newId } from '@/lib/id'
 import { CITIES } from '@/lib/places'
+import { registerVisitor } from '../support/auth-helper'
 
 const T0 = Date.UTC(2026, 10, 24, 8, 0, 0)
 const ORIGIN = { lat: 31.2304, lng: 121.4737 }
@@ -65,6 +66,13 @@ function makeEnv(startMs = T0) {
       name,
       ageConfirmedAt: ageConfirmed ? isoNow() : null,
     })
+  }
+
+  /** V1.3-3：业务写流程的参与者默认是正式账号（游客只读）；需要游客身份时用 makeGuest */
+  function makeUser(name?: string, ageConfirmed = true) {
+    const visitor = makeGuest(name, ageConfirmed)
+    if (ageConfirmed) registerVisitor(store, visitor.id)
+    return visitor
   }
 
   function registerWithPhone(phone: string, opts: { nickname?: string; bio?: string; adminReservedSliceId?: string } = {}) {
@@ -108,7 +116,7 @@ function makeEnv(startMs = T0) {
     return room
   }
 
-  return { store, api, now: () => t, advance, isoNow, makeGuest, registerWithPhone, makeBuddies }
+  return { store, api, now: () => t, advance, isoNow, makeGuest, makeUser, registerWithPhone, makeBuddies }
 }
 
 function catchDataError(fn: () => unknown): DataError {
@@ -160,8 +168,8 @@ const FORBIDDEN_CREDENTIAL_KEYS = [
 
 describe('1. 个人主页查询、大小写兼容、演示/游客支持与键集契约', () => {
   it('/u/:sliceId 大小写不敏感查找（含首尾空白）并返回规范大写 sliceId', () => {
-    const { store, makeGuest, registerWithPhone } = makeEnv()
-    const viewer = makeGuest('查看者')
+    const { store, makeUser, registerWithPhone } = makeEnv()
+    const viewer = makeUser('查看者')
     const alice = registerWithPhone('13800138001', { nickname: '阿梨', bio: '喜欢手冲和夜跑' })
     const sliceId = alice.sliceId!
     expect(sliceId).toMatch(/^(XL|GS)\d{8}$/)
@@ -201,8 +209,8 @@ describe('1. 个人主页查询、大小写兼容、演示/游客支持与键集
   })
 
   it('无 sliceId 的未升级游客与演示访客（含 bio）均可按 visitorId 查找；不存在/空串返回 null；未登录 viewerId 抛 unauthorized', () => {
-    const { store, makeGuest } = makeEnv()
-    const viewer = makeGuest('查看者')
+    const { store, makeUser, makeGuest } = makeEnv()
+    const viewer = makeUser('查看者')
     const guest = makeGuest('普通游客')
 
     const guestProfile = store.getUserProfile(viewer.id, guest.id)
@@ -258,18 +266,19 @@ describe('1. 个人主页查询、大小写兼容、演示/游客支持与键集
   })
 
   it('VisitorPublic 4 键与 PostView 24 键契约未被破坏；listUserPosts 过滤隐藏帖与分页排序正确', () => {
-    const { store, advance, makeGuest, registerWithPhone } = makeEnv()
-    const viewer = makeGuest('读者')
-    const author = makeGuest('发帖游客')
+    const { store, advance, makeUser, registerWithPhone } = makeEnv()
+    const viewer = makeUser('读者')
+    // V1.3-3 起游客不能发帖：作者也是正式账号（无手机号绑定的测试账号）
+    const author = makeUser('发帖作者')
     const regAuthor = registerWithPhone('13800138003', { nickname: '正式作者', bio: '个人简介' })
 
-    const p1 = store.createPost(author.id, { text: '游客第一篇', slice: 'coffee', cityId: SH_CITY })
+    const p1 = store.createPost(author.id, { text: '作者第一篇', slice: 'coffee', cityId: SH_CITY })
     advance(1000)
-    const p2 = store.createPost(author.id, { text: '游客第二篇', slice: 'meal', cityId: SH_CITY })
+    const p2 = store.createPost(author.id, { text: '作者第二篇', slice: 'meal', cityId: SH_CITY })
     const regPost = store.createPost(regAuthor.id, { text: '正式作者帖子', slice: 'coffee', cityId: SH_CITY })
 
-    // 游客帖子 Author 严格 4 键；PostView 严格 24 键
-    expect(Object.keys(p1.author).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
+    // 正式账号作者 Author 严格 5 键（含 sliceId）；PostView 严格 24 键
+    expect(Object.keys(p1.author).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name', 'sliceId'])
     expect(Object.keys(p1).sort()).toEqual([
       'aspect',
       'author',
@@ -342,9 +351,9 @@ describe('1. 个人主页查询、大小写兼容、演示/游客支持与键集
 
 describe('2. 关注 / 回关 / 取关、幂等性与每小时 60 次频控', () => {
   it('正常关注、回关成立互关与计数同步、单向取关不波及对方关注边', () => {
-    const { store, makeGuest } = makeEnv()
-    const a = makeGuest('用户A')
-    const b = makeGuest('用户B')
+    const { store, makeUser } = makeEnv()
+    const a = makeUser('用户A')
+    const b = makeUser('用户B')
 
     // A 关注 B
     const f1 = store.followUser(a.id, b.id)
@@ -377,9 +386,9 @@ describe('2. 关注 / 回关 / 取关、幂等性与每小时 60 次频控', () 
   })
 
   it('重复 followUser / unfollowUser 幂等；重复关注与取关均不消耗小时频控；第 61 次新关注 rate_limited，满 1 小时恢复', () => {
-    const { store, advance, makeGuest } = makeEnv()
-    const a = makeGuest('高频用户')
-    const targets = Array.from({ length: FOLLOW_HOURLY_LIMIT + 2 }, (_, i) => makeGuest(`目标-${i}`))
+    const { store, advance, makeUser } = makeEnv()
+    const a = makeUser('高频用户')
+    const targets = Array.from({ length: FOLLOW_HOURLY_LIMIT + 2 }, (_, i) => makeUser(`目标-${i}`))
 
     // 关注第 0 号后反复幂等关注，不占配额
     const first = store.followUser(a.id, targets[0]!.id)
@@ -413,9 +422,9 @@ describe('2. 关注 / 回关 / 取关、幂等性与每小时 60 次频控', () 
   })
 
   it('禁止自关注/自取关、注销冷静期内禁止关注、目标不存在与未认证 viewerId 校验', () => {
-    const { store, advance, makeGuest, registerWithPhone } = makeEnv()
+    const { store, advance, makeUser, registerWithPhone } = makeEnv()
     const acc = registerWithPhone('13800138010', { nickname: '冷静期测试' })
-    const peer = makeGuest('对方')
+    const peer = makeUser('对方')
 
     // 自关注 / 自取关
     const selfFollow = catchDataError(() => store.followUser(acc.id, acc.id))
@@ -457,13 +466,16 @@ describe('2. 关注 / 回关 / 取关、幂等性与每小时 60 次频控', () 
 
 describe('3. 三 Tab 列表、排序、游标分页、viewerId 视角与计数一致性', () => {
   it('following/followers/mutual 排序（followedAt DESC, userId ASC；互关取较晚时刻）与游标分页（默认 40 / 上限 100）', () => {
-    const { store, advance, makeGuest } = makeEnv()
-    const hub = makeGuest('核心用户')
+    const { store, advance, makeUser } = makeEnv()
+    const hub = makeUser('核心用户')
     // 准备 45 个用户且控制 id 字典序，验证同毫秒按 userId 升序 + 默认分页 40
     const peerIds = Array.from({ length: 45 }, (_, i) => `u-${String(i).padStart(2, '0')}`)
     store.seed({
       visitors: peerIds.map((id, i) => ({ id, name: `伙伴${i}`, avatarSeed: `abcd${String(i).padStart(4, '0')}` })),
     })
+    // u-00 / u-01 后面要回关 hub：写操作要求正式账号
+    registerVisitor(store, 'u-00')
+    registerVisitor(store, 'u-01')
 
     // 0..44 中，同一毫秒建 0..4，之后每 1 秒建 1 个；这样 44 最新，0..4 同刻按 id 升序 u-00 < u-01 ...
     for (let i = 0; i < 45; i += 1) {
@@ -532,13 +544,13 @@ describe('3. 三 Tab 列表、排序、游标分页、viewerId 视角与计数�
   })
 
   it('relation 严格以 viewerId 视角计算；拉黑/prune 后 counts 与 listFollows.total 100% 一致', () => {
-    const { store, makeGuest, makeBuddies } = makeEnv()
-    const viewerA = makeGuest('观察者A')
-    const targetB = makeGuest('目标B')
-    const c = makeGuest('互关C')
-    const d = makeGuest('粉丝D')
-    const e = makeGuest('被A拉黑E')
-    const f = makeGuest('被B拉黑F')
+    const { store, makeUser, makeBuddies } = makeEnv()
+    const viewerA = makeUser('观察者A')
+    const targetB = makeUser('目标B')
+    const c = makeUser('互关C')
+    const d = makeUser('粉丝D')
+    const e = makeUser('被A拉黑E')
+    const f = makeUser('被B拉黑F')
 
     // B 关注 C、D、E、F；其中 C 与 B 互关
     store.followUser(targetB.id, c.id)
@@ -605,9 +617,9 @@ describe('3. 三 Tab 列表、排序、游标分页、viewerId 视角与计数�
 
 describe('4. 双层关系严格正交（互关 vs 搭子）', () => {
   it('removeBuddy 不取消关注与互关；unfollowUser 不解除搭子', () => {
-    const { store, makeGuest, makeBuddies } = makeEnv()
-    const a = makeGuest('用户A')
-    const b = makeGuest('用户B')
+    const { store, makeUser, makeBuddies } = makeEnv()
+    const a = makeUser('用户A')
+    const b = makeUser('用户B')
 
     makeBuddies(a.id, b.id)
     store.followUser(a.id, b.id)
@@ -648,10 +660,10 @@ describe('4. 双层关系严格正交（互关 vs 搭子）', () => {
 
 describe('5. 拉黑双向清零与防探测', () => {
   it('block(A, B) 双向清除关注/互关/搭子/意愿；双向隐身与中性防探测拦截', () => {
-    const { store, makeGuest, makeBuddies, registerWithPhone } = makeEnv()
+    const { store, makeUser, makeBuddies, registerWithPhone } = makeEnv()
     const a = registerWithPhone('13800138020', { nickname: '甲' })
     const b = registerWithPhone('13800138021', { nickname: '乙' })
-    const c = makeGuest('丙')
+    const c = makeUser('丙')
 
     makeBuddies(a.id, b.id)
     store.followUser(a.id, b.id)
@@ -712,11 +724,11 @@ describe('5. 拉黑双向清零与防探测', () => {
 
 describe('6. 广场三流 listPosts（local / discover / following）', () => {
   it('local 按城市/切片/排序兼容；discover 忽略 cityId 按衰减热度排序并服从显式 sort；following 仅看已关注作者', () => {
-    const { store, advance, makeGuest } = makeEnv()
-    const viewer = makeGuest('浏览者')
-    const alice = makeGuest('上海作者')
-    const bob = makeGuest('北京作者')
-    const carol = makeGuest('杭州未关注')
+    const { store, advance, makeUser } = makeEnv()
+    const viewer = makeUser('浏览者')
+    const alice = makeUser('上海作者')
+    const bob = makeUser('北京作者')
+    const carol = makeUser('杭州未关注')
 
     // 建帖子验证三条流的过滤与排序
     store.seed({
@@ -792,13 +804,17 @@ describe('6. 广场三流 listPosts（local / discover / following）', () => {
 
 describe('7. 生命周期（升级/合并/注销/prune）、本机持久化、隐私守卫与 site 降级', () => {
   it('游客原地升级保持关注；游客登录合并至已有正式账号（无损迁移、去自关注、保较早时间、拉黑优先）', () => {
-    const { store, advance, makeGuest, registerWithPhone } = makeEnv()
+    const { store, advance, makeGuest, makeUser, registerWithPhone } = makeEnv()
+    // V1.3-3 起游客不能直接关注：游客侧的关注边用本机恢复导入（旧版本留在设备上的数据），检验升级 / 合并照样无损迁移
+    const importFollows = (records: { followerId: string; followeeId: string; createdAt: string }[]) =>
+      (store as unknown as import('@/data/store').MemoryStoreFollows).importFollows(records)
 
     // A) 游客原地升级保持关注与粉丝
     const upgradingGuest = makeGuest('待升级游客')
-    const idol = makeGuest('偶像')
-    const fan = makeGuest('粉丝')
-    store.followUser(upgradingGuest.id, idol.id)
+    const idol = makeUser('偶像')
+    const fan = makeUser('粉丝')
+    expect(catchDataError(() => store.followUser(upgradingGuest.id, idol.id)).code).toBe('auth_required')
+    importFollows([{ followerId: upgradingGuest.id, followeeId: idol.id, createdAt: new Date(T0).toISOString() }])
     store.followUser(fan.id, upgradingGuest.id)
     const sentUp = store.sendAuthCode({
       visitorId: upgradingGuest.id,
@@ -816,10 +832,10 @@ describe('7. 生命周期（升级/合并/注销/prune）、本机持久化、�
 
     // B) 游客登录合并至已有正式账号
     const existing = registerWithPhone('13800138031', { nickname: '老正式号' })
-    const sharedFollowee = makeGuest('共同关注')
-    const guestOnlyFollowee = makeGuest('游客独关')
-    const guestOnlyFan = makeGuest('游客独粉')
-    const blockedByExisting = makeGuest('被老号拉黑')
+    const sharedFollowee = makeUser('共同关注')
+    const guestOnlyFollowee = makeUser('游客独关')
+    const guestOnlyFan = makeUser('游客独粉')
+    const blockedByExisting = makeUser('被老号拉黑')
 
     // 老号在 T0 关注 sharedFollowee，并拉黑 blockedByExisting
     store.followUser(existing.id, sharedFollowee.id)
@@ -829,11 +845,14 @@ describe('7. 生命周期（升级/合并/注销/prune）、本机持久化、�
     advance(10_000)
     const guest2 = makeGuest('要合并的游客')
     // 游客关注：老号自己（合并后应剔除自关注）、sharedFollowee（较晚）、guestOnlyFollowee、blockedByExisting（拉黑优先应清除）
-    store.followUser(guest2.id, existing.id)
+    const guestAt = new Date(T0 + 10_000).toISOString()
+    importFollows([
+      { followerId: guest2.id, followeeId: existing.id, createdAt: guestAt },
+      { followerId: guest2.id, followeeId: sharedFollowee.id, createdAt: guestAt },
+      { followerId: guest2.id, followeeId: guestOnlyFollowee.id, createdAt: guestAt },
+      { followerId: guest2.id, followeeId: blockedByExisting.id, createdAt: guestAt },
+    ])
     store.followUser(existing.id, guest2.id)
-    store.followUser(guest2.id, sharedFollowee.id)
-    store.followUser(guest2.id, guestOnlyFollowee.id)
-    store.followUser(guest2.id, blockedByExisting.id)
     store.followUser(guestOnlyFan.id, guest2.id)
 
     const loginCode = store.sendAuthCode({
@@ -861,9 +880,9 @@ describe('7. 生命周期（升级/合并/注销/prune）、本机持久化、�
   })
 
   it('7 天注销期满彻底清理关注边与频控；prune 保护真实访客对固定 ID 演示作者的关注', () => {
-    const { store, advance, makeGuest, registerWithPhone } = makeEnv()
+    const { store, advance, makeUser, registerWithPhone } = makeEnv()
     const doomed = registerWithPhone('13800138040', { nickname: '将注销' })
-    const peer = makeGuest('旁人')
+    const peer = makeUser('旁人')
 
     store.followUser(doomed.id, peer.id)
     store.followUser(peer.id, doomed.id)
@@ -910,9 +929,9 @@ describe('7. 生命周期（升级/合并/注销/prune）、本机持久化、�
   })
 
   it('exportLocalFollows / restoreLocalFollows 脏数据/自关注/未来时间/超限截断防御与运行时键名隐私守卫', () => {
-    const { store, makeGuest } = makeEnv()
-    const real = makeGuest('真实人')
-    const target = makeGuest('被关人')
+    const { store, makeUser } = makeEnv()
+    const real = makeUser('真实人')
+    const target = makeUser('被关人')
     store.followUser(real.id, target.id)
 
     const exported = store.exportFollows()
@@ -954,6 +973,7 @@ describe('7. 生命周期（升级/合并/注销/prune）、本机持久化、�
     expect(restoreLocalFollows('not-an-array')).toBe(0)
     expect(restoreLocalFollows(null)).toBe(0)
     const gUser = globalStore.ensureVisitor({ id: newId(), ageConfirmedAt: new Date().toISOString() })
+    registerVisitor(globalStore, gUser.id)
     const gDemoTarget = `demo-pv-${SH_CITY}-2`
     const nowIso = new Date().toISOString()
     expect(

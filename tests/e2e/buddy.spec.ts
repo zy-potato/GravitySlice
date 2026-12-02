@@ -7,7 +7,7 @@
  */
 import type { Locator, Page, TestInfo } from '@playwright/test'
 
-import { ageCheckbox, assertPrivacy, expect, recordTiming, shot, test, toasts, wide } from './helpers'
+import { assertPrivacy, enterAsRegistered, expect, openEmitSignal, recordTiming, shot, test, toasts, wide } from './helpers'
 
 const WAIT_BUDDY_MS = 10_000
 const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
@@ -16,9 +16,8 @@ const sheet = (page: Page) => page.getByTestId('safety-sheet')
 
 async function openAsNewVisitor(page: Page): Promise<void> {
   await page.context().grantPermissions([])
-  await page.goto('/')
-  await ageCheckbox(page).check()
-  await page.getByRole('button', { name: '进入' }).click()
+  // V1.3-3 游客只读：写流程以正式账号进入（首屏「账号登录」验证码注册）
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 }
 
@@ -210,7 +209,7 @@ test.describe('举报与拉黑：附近信号行', () => {
 
   test('本人发起的信号没有「更多」', async ({ page }) => {
     await openAsNewVisitor(page)
-    await page.getByRole('button', { name: '发起', exact: true }).click()
+    await openEmitSignal(page)
     const d = page.getByRole('dialog')
     await d.getByRole('list', { name: '话题' }).getByRole('button', { name: /^咖啡/ }).click()
     await d.getByRole('textbox', { name: /^说一句/ }).fill('来杯美式')

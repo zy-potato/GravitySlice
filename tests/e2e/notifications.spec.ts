@@ -6,7 +6,7 @@
  */
 import type { Page } from '@playwright/test'
 
-import { assertPrivacy, enter, expect, shot, test } from './helpers'
+import { assertPrivacy, enterAsRegistered, expect, shot, test } from './helpers'
 import { noOverflow, openPlaza, publish } from './plaza-helpers'
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
@@ -16,7 +16,7 @@ test.describe('V1.1-2 互动通知', () => {
   test('1. 发帖 → 演示互动 → 徽标 → 筛选已读 → 楼层直达 → 快捷回复 → 免打扰', async ({ page, context }, testInfo) => {
     test.setTimeout(120_000)
     await context.grantPermissions([])
-    await enter(page)
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await openPlaza(page)
     await publish(page, { text: '周末想在江边散步，有人一起吗' })
@@ -90,7 +90,7 @@ test.describe('V1.1-2 互动通知', () => {
 
   test('2. 「我的」不再有找人入口（V1.1-6b）：搜索页空输入不跳转', async ({ page, context }) => {
     await context.grantPermissions([])
-    await enter(page)
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await nav(page).getByRole('link', { name: '我的', exact: true }).first().click()
     await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()

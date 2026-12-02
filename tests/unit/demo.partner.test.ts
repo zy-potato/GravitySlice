@@ -6,10 +6,11 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { createLocalApi, type DataApi } from '@/data/api'
-import { createMemoryStore, type DataStore, type EmitSignalInput, type MemoryStorePrune } from '@/data/store'
+import { type DataStore, type EmitSignalInput, type MemoryStorePrune } from '@/data/store'
 import { DEMO_PARTNER_DELAYS, DEMO_PARTNER_MAX_REPLIES, clearDemoSignals, generateDemoSignals, withDemoPartner } from '@/demo'
 import { DEMO_PARTNER_OPENERS, DEMO_PARTNER_REPLIES } from '@/demo/phrases'
 import { containsSensitive } from '@/lib/sensitive'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 const BASE = { lat: 31.2304, lng: 121.4737 }
 const T0 = Date.UTC(2026, 10, 12, 4, 0, 0)
@@ -47,7 +48,7 @@ type Store = DataStore & MemoryStorePrune
 
 function setup(opts: { random?: () => number; demo?: boolean } = {}) {
   let t = T0
-  const store: Store = createMemoryStore({ now: () => t })
+  const store: Store = createRegisteredMemoryStore({ now: () => t })
   const sched = fakeScheduler()
   const base: DataApi = createLocalApi(store)
   const api = withDemoPartner(base, { store, schedule: sched.schedule, random: opts.random })

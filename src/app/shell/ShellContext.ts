@@ -36,7 +36,20 @@ export interface ShellValue {
   openPlacePicker: () => void
   /** 清掉「最近地点」（内存与 gs.recentPlaces 一起），设置页「清除搜索历史与最近地点」用（DATA §39.3） */
   clearRecentPlaces: () => void
+  /** 直接打开发起信号抽屉（游客先经 requireRegistered 拦到登录抽屉，登录后自动续接） */
   openCompose: () => void
+  /** 导航栏「发起」：打开双选面板（发起信号 / 发广场帖子，V1.3-3） */
+  openComposeMenu: () => void
+  /** 打开广场发帖抽屉：已在 /plaza 原地打开，其他路由跳到 /plaza 再打开（游客先拦到登录抽屉） */
+  openPostComposer: () => void
+  /** 当前是否为正式账号（游客只读 + 分享，V1.3-3 §2） */
+  isRegistered: boolean
+  /**
+   * 游客写拦截（V1.3-3 §4.1）：正式账号直接执行 action；游客暂存 action 并打开全局登录抽屉，
+   * 登录 / 升级成功后自动续接（换成另一个账号 id 时，为免拿旧身份写入，页面级动作不自动续接，需再点一次）。
+   * hint 写在登录抽屉说明前，如「登录后就能回应这条信号。」
+   */
+  requireRegistered: (action: () => void, hint?: string) => void
   /**
    * 「转成信号」（DATA §27.5）：打开发起抽屉并按这篇帖子预填（有切片直达第 ③ 步，没有停在第 ① 步），发出时带 sourcePostId。
    * 与 openCompose 分开：openCompose 常直接当 onClick 用，不能多收一个参数

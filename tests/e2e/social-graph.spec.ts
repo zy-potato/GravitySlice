@@ -7,7 +7,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { assertPrivacy, confirmAndEnter, enter, expect, shot, test, toasts } from './helpers'
+import { assertPrivacy, confirmAndEnter, enter, enterAsRegistered, expect, openEmitSignal, shot, test, toasts } from './helpers'
 import { cards, noOverflow, openPlaza, publish } from './plaza-helpers'
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
@@ -112,7 +112,7 @@ async function editProfile(page: Page, opts: { name?: string; bio?: string }): P
 }
 
 async function emitCoffeeSignal(page: Page, note: string, label: string, need = 1): Promise<void> {
-  await page.getByRole('button', { name: '发起', exact: true }).click()
+  await openEmitSignal(page)
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
   await dialog.getByRole('list', { name: '话题' }).getByRole('button', { name: /^咖啡/ }).click()
@@ -129,7 +129,7 @@ async function emitCoffeeSignal(page: Page, note: string, label: string, need = 
 test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
   test('1. 广场三流（发现/同城/关注）+ 演示作者主页（简介/计数/关注/评论作者）+ 刷新保留关注流', async ({ page, context }, testInfo) => {
     await context.grantPermissions([])
-    await enter(page)
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await openPlaza(page)
 

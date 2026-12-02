@@ -7,7 +7,7 @@ import path from 'node:path'
 
 import type { Locator, Page } from '@playwright/test'
 
-import { enter, expect, recordTiming, shot, test } from './helpers'
+import { enterAsRegistered, expect, recordTiming, shot, test } from './helpers'
 import { cards, composer, mineCards, narrow, noOverflow, openPlaza, plazaDbCounts } from './plaza-helpers'
 
 const FIX = path.join(process.cwd(), 'tests', 'fixtures', 'plaza')
@@ -19,7 +19,7 @@ const VIDEOS = {
 }
 
 test.beforeEach(async ({ page }) => {
-  await enter(page)
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await openPlaza(page)
 })

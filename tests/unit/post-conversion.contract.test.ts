@@ -10,7 +10,6 @@ import {
   POST_AUTO_HIDE_REPORTS,
   SIGNAL_NOTE_MAX,
   SOURCE_POST_ID_MAX,
-  createMemoryStore,
   exportLocalPostConversions,
   normalizeSourcePostId,
   restoreLocalPostConversions,
@@ -27,6 +26,7 @@ import {
 import { demoPostSourceFor, generateDemoSignals } from '@/demo'
 import { SLICE_PHRASES } from '@/demo/phrases'
 import { BASE } from '../support/contract-suite'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 type Store = DataStore & MemoryStorePrune & MemoryStorePostMarks & MemoryStorePostConversions
 
@@ -55,7 +55,7 @@ const memoryImpl: Impl = {
   site: false,
   create() {
     let t = T0
-    const store = createMemoryStore({ now: () => t })
+    const store = createRegisteredMemoryStore({ now: () => t })
     const api = createLocalApi(store)
     let n = 0
     return {
@@ -269,7 +269,7 @@ for (const impl of IMPLS) {
 
 function makeStore() {
   let t = T0
-  const store = createMemoryStore({ now: () => t })
+  const store = createRegisteredMemoryStore({ now: () => t })
   const api = createLocalApi(store)
   const ok = new Date(T0).toISOString()
   store.seed({
@@ -367,11 +367,15 @@ describe('内存实现：计数口径（seed）', () => {
     store.prune({ signalIds: ['s1'] })
     expect(store.exportPostConversions('real1')).toHaveLength(1) // 信号被清，真实访客的记录仍保留（计数累计）
 
+    // V1.3-3：写数据的都是正式账号，prune 按契约不删正式账号及其记录；清访客连带清记录只对演示访客（与本机旧游客）生效
+    expect(store.getAccount('real2')?.isRegistered).toBe(true)
     store.prune({ visitorIds: ['real2'] })
-    expect(store.exportPostConversions('real2')).toEqual([])
+    expect(store.exportPostConversions('real2')).toHaveLength(1)
+    store.prune({ visitorIds: ['demo1'] })
+    expect(store.exportPostConversions('demo1')).toEqual([])
     // 帖子清掉后重建：保留的真实记录继续计入
     store.seed({ posts: [{ id: 'p1', visitorId: 'author', text: '重建', signalCount: 0 }] })
-    expect(await countOf(api, 'author', 'p1')).toBe(1)
+    expect(await countOf(api, 'author', 'p1')).toBe(2) // real1 与仍受保护的 real2
   })
 
   it('导出只含本人记录，按 at 降序、同刻按 signalId；记录里没有坐标字段', () => {
@@ -622,7 +626,7 @@ describe('normalizeSourcePostId 与常量', () => {
 describe('引用演示帖的演示信号（DATA §27.3）', () => {
   it('一句话用该切片的演示短语，不等于演示帖标题；切片与引用的帖子一致', () => {
     const seeded: SeedSignalInput[] = []
-    const store = createMemoryStore({ now: () => T0 })
+    const store = createRegisteredMemoryStore({ now: () => T0 })
     const original = store.seed.bind(store)
     store.seed = (input) => {
       seeded.push(...(input.signals ?? []))

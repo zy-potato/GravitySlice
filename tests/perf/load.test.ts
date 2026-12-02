@@ -13,7 +13,7 @@ import { performance } from 'node:perf_hooks'
 
 import { afterAll, describe, expect, it } from 'vitest'
 
-import { DataError, NEARBY_LIMIT, createMemoryStore, type RadiusMeters, type SliceKey } from '@/data/store'
+import { DataError, NEARBY_LIMIT, type RadiusMeters, type SliceKey } from '@/data/store'
 import {
   BASE_POINT,
   FIXED_NOW,
@@ -21,6 +21,7 @@ import {
   mulberry32,
 } from '../fixtures/virtual-users'
 import { REPORT_DATE, writeTextReport } from '../report-output'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 // ---------- 结果收集，afterAll 统一落盘 ----------
 
@@ -262,7 +263,7 @@ describe('混合负载压测（100 虚拟用户，20k 交错操作）', () => {
 
 describe('规模测试：10k 信号 getNearbySignals', () => {
   it('中位数 < 50ms', { timeout: 60_000 }, () => {
-    const store = createMemoryStore({ now: () => FIXED_NOW })
+    const store = createRegisteredMemoryStore({ now: () => FIXED_NOW })
     const rng = mulberry32(11223344)
     const VISITORS = 200
     const SIGNALS = 10_000

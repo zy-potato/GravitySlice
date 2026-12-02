@@ -9,7 +9,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { ageCheckbox, assertPrivacy, expect, readLocalStorage, shot, test, toasts, wide } from './helpers'
+import { assertPrivacy, enterAsRegistered, expect, openEmitSignal, readLocalStorage, shot, test, toasts, wide } from './helpers'
 import { noOverflow } from './plaza-helpers'
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
@@ -19,9 +19,8 @@ const historyTab = (page: Page) => page.getByTestId('me-signals-tab-history')
 
 async function openAsNewVisitor(page: Page): Promise<void> {
   await page.context().grantPermissions([])
-  await page.goto('/')
-  await ageCheckbox(page).check()
-  await page.getByRole('button', { name: '进入' }).click()
+  // V1.3-3 游客只读：写流程以正式账号进入（首屏「账号登录」验证码注册）
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 }
 
@@ -31,7 +30,7 @@ async function goMe(page: Page): Promise<void> {
 }
 
 async function emitCoffee(page: Page, note: string): Promise<void> {
-  await page.getByRole('button', { name: '发起', exact: true }).click()
+  await openEmitSignal(page)
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
   await dialog.getByRole('list', { name: '话题' }).getByRole('button', { name: /^咖啡/ }).click()

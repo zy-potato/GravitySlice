@@ -74,6 +74,7 @@ export function PlazaPage() {
     addMySignal,
     setSlice,
     composeFromPost,
+    openPostComposer,
     blockTick,
     socialTick,
   } = useShell()
@@ -122,6 +123,8 @@ export function PlazaPage() {
   })
   const [freshId, setFreshId] = useState<string | null>(null)
   const [composeOpen, setComposeOpen] = useState(false)
+  /** 打开发帖抽屉的时刻：「同时发起信号」按它判断哪些信号还在进行中（同发起抽屉，不订阅秒级时钟） */
+  const [composeOpenedAt, setComposeOpenedAt] = useState(0)
   /**
    * 从「我的 → 草稿箱」点一篇续写（DATA §38.4）：带着 { openDraft } 来到广场，进页即打开发帖抽屉并读进那一篇。
    * 用渲染期对比路由 state 接住（不在 effect 里 setState），读完把 state 清掉，刷新或返回不会再打开一次。
@@ -130,12 +133,20 @@ export function PlazaPage() {
   const routeState = routeLocation.state as {
     openDraft?: unknown
     recapFromMeet?: { slice?: SliceKey; cityId?: string | null }
+    /** 外壳「发起 → 发广场帖子」的一次性触发器（V1.3-3）：值为点下的时刻 */
+    openComposer?: unknown
   } | null
   const routeDraft = routeState?.openDraft
   const routeRecap = routeState?.recapFromMeet
   const [draftToLoad, setDraftToLoad] = useState<string | null>(null)
   const [recapToLoad, setRecapToLoad] = useState<{ slice: SliceKey; cityId: string | null } | null>(null)
   const [seenRouteKey, setSeenRouteKey] = useState<string | null>(null)
+  const routeOpenComposer = typeof routeState?.openComposer === 'number' ? routeState.openComposer : null
+  if (routeOpenComposer !== null && seenRouteKey !== routeLocation.key) {
+    setSeenRouteKey(routeLocation.key)
+    setComposeOpenedAt(routeOpenComposer)
+    setComposeOpen(true)
+  }
   if ((typeof routeDraft === 'string' || routeRecap?.slice) && seenRouteKey !== routeLocation.key) {
     setSeenRouteKey(routeLocation.key)
     if (typeof routeDraft === 'string') setDraftToLoad(routeDraft)
@@ -153,12 +164,15 @@ export function PlazaPage() {
     setRecapToLoad(null)
     navigate({ pathname: routePath, search: routeSearch }, { replace: true, state: null })
   }, [navigate, routePath, routeSearch])
+  // 「发广场帖子」触发器用过即清：刷新或返回不会再打开一次
+  useEffect(() => {
+    if (routeOpenComposer === null) return
+    navigate({ pathname: routePath, search: routeSearch }, { replace: true, state: null })
+  }, [routeOpenComposer, navigate, routePath, routeSearch])
   // P1 顶部下拉换新手势（仅 scrollY === 0 下拉 >= 56px 触发 refresh()）
   const pullStartY = useRef<number | null>(null)
   const [pullOffset, setPullOffset] = useState(0)
   const pullOffsetRef = useRef(0)
-  /** 打开发帖抽屉的时刻：「同时发起信号」按它判断哪些信号还在进行中（同发起抽屉，不订阅秒级时钟） */
-  const [composeOpenedAt, setComposeOpenedAt] = useState(0)
   /** 发布成功后关抽屉，焦点交给新帖子的卡片 */
   const focusAfterPublish = useRef<string | null>(null)
 
@@ -368,7 +382,7 @@ export function PlazaPage() {
             variant="secondary"
             className="gap-1.5 px-4"
             data-testid="plaza-compose"
-            onClick={openComposer}
+            onClick={openPostComposer}
             onPointerEnter={() => void PostComposer.preload()}
             onFocus={() => void PostComposer.preload()}
           >

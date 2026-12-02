@@ -5,13 +5,14 @@
 import { describe, expect, it } from 'vitest'
 
 import { createLocalApi } from '@/data/api'
-import { DataError, createMemoryStore, normalizePostText } from '@/data/store'
+import { DataError, normalizePostText } from '@/data/store'
+import { createRegisteredMemoryStore } from '../support/auth-helper'
 
 const T0 = Date.UTC(2026, 10, 17, 4, 0, 0)
 const ZWJ = '\u{200D}'
 
 async function me() {
-  const api = createLocalApi(createMemoryStore({ now: () => T0 }))
+  const api = createLocalApi(createRegisteredMemoryStore({ now: () => T0 }))
   const v = await api.ensureVisitor({ id: 'v1', ageConfirmedAt: new Date(T0).toISOString() })
   return { api, id: v.id }
 }

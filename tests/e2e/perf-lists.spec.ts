@@ -9,7 +9,7 @@
  */
 import type { Page } from '@playwright/test'
 
-import { enter, expect, test } from './helpers'
+import { enter, enterAsRegistered, expect, storeCall, test } from './helpers'
 import { allCities, noOverflow, openPlaza, publish, cards } from './plaza-helpers'
 
 const POSTS = 66
@@ -20,41 +20,39 @@ interface Seeded {
   commentIds: string[]
 }
 
-/** 注入：66 篇他人帖、1 篇我的帖、70 位访客各评论我的帖一次（产生 70 条评论通知） */
+/**
+ * 注入：66 篇他人帖、1 篇我的帖、70 位访客各评论我的帖一次（产生 70 条评论通知）。
+ * V1.3-3 游客只读：seed 经 helpers.storeCall，70 位评论者随 seed 走公开契约原地升级为正式账号后再评论。
+ */
 async function seedHeavy(page: Page): Promise<Seeded> {
+  const me = await page.evaluate(() => localStorage.getItem('gs.visitorId') ?? '')
+  const visitors = Array.from({ length: COMMENTERS }, (_, i) => ({ id: `perf-v-${i}`, name: i % 7 === 0 ? 'J' : `性能访客${i}` }))
+  const base = Date.now() - 3 * 60 * 60_000
+  const feed = Array.from({ length: POSTS }, (_, i) => ({
+    id: `perf-post-${i}`,
+    visitorId: `perf-v-${i % COMMENTERS}`,
+    text: `性能帖 ${i} ${'江边散步聊聊 '.repeat(1 + (i % 4))}`,
+    slice: 'coffee',
+    cityId: null,
+    createdAt: new Date(base + i * 60_000).toISOString(),
+  }))
+  await storeCall(page, 'seed', {
+    visitors,
+    posts: [...feed, { id: MY_POST, visitorId: me, text: '我的长楼层帖', slice: 'coffee', cityId: null }],
+  })
   return page.evaluate(
-    async ({ posts, commenters, myPost }) => {
+    async ({ ids, myPost }) => {
       const url =
         performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/src\/data\/index\.ts/.test(n)) ??
         '/src/data/index.ts'
       const mod = (await import(/* @vite-ignore */ url)) as {
-        store: {
-          seed: (input: unknown) => unknown
-          createComment: (visitorId: string, input: { postId: string; text: string }) => { id: string }
-        }
+        store: { createComment: (visitorId: string, input: { postId: string; text: string }) => { id: string } }
       }
-      const me = localStorage.getItem('gs.visitorId') ?? ''
-      const visitors = Array.from({ length: commenters }, (_, i) => ({ id: `perf-v-${i}`, name: i % 7 === 0 ? 'J' : `性能访客${i}` }))
-      const base = Date.now() - 3 * 60 * 60_000
-      const feed = Array.from({ length: posts }, (_, i) => ({
-        id: `perf-post-${i}`,
-        visitorId: `perf-v-${i % commenters}`,
-        text: `性能帖 ${i} ${'江边散步聊聊 '.repeat(1 + (i % 4))}`,
-        slice: 'coffee',
-        cityId: null,
-        createdAt: new Date(base + i * 60_000).toISOString(),
-      }))
-      mod.store.seed({
-        visitors,
-        posts: [...feed, { id: myPost, visitorId: me, text: '我的长楼层帖', slice: 'coffee', cityId: null }],
-      })
       const commentIds: string[] = []
-      for (const v of visitors) {
-        commentIds.push(mod.store.createComment(v.id, { postId: myPost, text: `楼层评论来自 ${v.id}` }).id)
-      }
+      for (const id of ids) commentIds.push(mod.store.createComment(id, { postId: myPost, text: `楼层评论来自 ${id}` }).id)
       return { commentIds }
     },
-    { posts: POSTS, commenters: COMMENTERS, myPost: MY_POST },
+    { ids: visitors.map((v) => v.id), myPost: MY_POST },
   )
 }
 
@@ -90,7 +88,7 @@ async function loadAllNotifications(page: Page): Promise<void> {
 test.describe('V1.1-7 长列表', () => {
   test('1. 广场 66 帖：DOM 受限、滚动挂载新条目、详情返回位置恢复、哨兵不发请求', async ({ page }) => {
     test.setTimeout(90_000)
-    await enter(page)
+    await enterAsRegistered(page)
     await seedHeavy(page)
     const requests: string[] = []
     page.on('request', (r) => requests.push(r.url()))
@@ -133,7 +131,7 @@ test.describe('V1.1-7 长列表', () => {
 
   test('2. 通知 70 条：DOM 受限、点行进楼层再返回位置恢复与焦点回行、楼层直达高亮', async ({ page }) => {
     test.setTimeout(90_000)
-    await enter(page)
+    await enterAsRegistered(page)
     const { commentIds } = await seedHeavy(page)
     await spaGo(page, '/messages?tab=notifications')
     await expect(page.getByTestId('notification-row').first()).toBeVisible()
@@ -175,7 +173,7 @@ test.describe('V1.1-7 长列表', () => {
 
   test('3. 评论 70 组：DOM 受限、滚动后挂载后面的楼层；?comment= 直达目标高亮', async ({ page }) => {
     test.setTimeout(90_000)
-    await enter(page)
+    await enterAsRegistered(page)
     const { commentIds } = await seedHeavy(page)
     // 目标取最老的一批（列表按时间倒序时落在很后面），验证直达仍被置顶挂载并高亮
     const targetId = commentIds[3]!
@@ -217,7 +215,7 @@ test.describe('V1.1-7 长列表', () => {
 test.describe('V1.1-7 懒加载路由', () => {
   test('4. /me/settings、/search、/plaza/:id 直接打开与刷新都正常', async ({ page }) => {
     test.setTimeout(90_000)
-    await enter(page)
+    await enterAsRegistered(page)
     await openPlaza(page)
     await publish(page, { text: '懒加载路由直达测试帖' })
     await cards(page).first().click()
@@ -270,31 +268,20 @@ test.describe('V1.1-7 懒加载路由', () => {
 
   test('6. 通知返回快照不绕过拉黑（code-v1.1-7 H-1）：楼层拉黑评论者 + 主页拉黑关注者', async ({ page }) => {
     test.setTimeout(90_000)
-    await enter(page)
-    await page.evaluate(async () => {
-      const url =
-        performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/src\/data\/index\.ts/.test(n)) ??
-        '/src/data/index.ts'
-      const mod = (await import(/* @vite-ignore */ url)) as {
-        store: {
-          seed: (input: unknown) => unknown
-          createComment: (visitorId: string, input: { postId: string; text: string }) => { id: string }
-          followUser: (viewerId: string, targetVisitorId: string) => unknown
-        }
-      }
-      const me = localStorage.getItem('gs.visitorId') ?? ''
-      mod.store.seed({
-        visitors: [
-          { id: 'h1-commenter', name: '待拉黑评友' },
-          { id: 'h1-follower', name: '待拉黑粉丝' },
-          { id: 'h1-keeper', name: '保留邻友' },
-        ],
-        posts: [{ id: 'h1-post', visitorId: me, text: 'H1 拉黑返回快照回归测试帖', slice: 'coffee', cityId: null }],
-      })
-      mod.store.createComment('h1-keeper', { postId: 'h1-post', text: '正常保留的评论' })
-      mod.store.createComment('h1-commenter', { postId: 'h1-post', text: '待拉黑的楼层评论' })
-      mod.store.followUser('h1-follower', me)
+    await enterAsRegistered(page)
+    const me = await page.evaluate(() => localStorage.getItem('gs.visitorId') ?? '')
+    // V1.3-3：seed 的三位访客经 helpers.storeCall 原地升级为正式账号后才能评论 / 关注
+    await storeCall(page, 'seed', {
+      visitors: [
+        { id: 'h1-commenter', name: '待拉黑评友' },
+        { id: 'h1-follower', name: '待拉黑粉丝' },
+        { id: 'h1-keeper', name: '保留邻友' },
+      ],
+      posts: [{ id: 'h1-post', visitorId: me, text: 'H1 拉黑返回快照回归测试帖', slice: 'coffee', cityId: null }],
     })
+    await storeCall(page, 'createComment', 'h1-keeper', { postId: 'h1-post', text: '正常保留的评论' })
+    await storeCall(page, 'createComment', 'h1-commenter', { postId: 'h1-post', text: '待拉黑的楼层评论' })
+    await storeCall(page, 'followUser', 'h1-follower', me)
 
     await spaGo(page, '/messages?tab=notifications')
     const rows = page.getByTestId('notification-row')

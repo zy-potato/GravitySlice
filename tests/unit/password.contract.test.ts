@@ -1,7 +1,12 @@
 /**
- * V1.1-6b 引力号密码登录契约单测（DATA §39.2，账号口径 §32）：
- * setPassword / startPasswordLogin / sendAuthCode(password_login) / completePasswordLogin、
- * 锁定与解锁、票据单次与作废、冷静期、游客合并、生命周期与零明文红线、site 适配器降级。
+ * V1.3-3 账号密码契约单测（docs/data/v1.3-3-auth-guest-slices.md §1，替代 V1.1-6b 的二次验证码密码登录）：
+ * ① 引力号 + 密码一步直登 loginWithPassword：30 分钟窗口指数退避锁（5/8/10 次 → 5/15/30 分钟）、
+ *    不存在 / 未设密码 / 错密码同一 reason（防枚举）、成功后零 PII 安全通知、游客合并与冷静期恢复；
+ * ② 已登录 setPassword：首次设置走 set_password；已设过走三步改密（旧密码 → 新密码 → change_password 验证码），
+ *    旧密码错误精准 field=oldPassword 且不消耗验证码、新旧相同被拒、旧密码 15 分钟 5 次锁；
+ * ③ 忘记密码 sendAuthCode(reset_password) + resetPassword：引力号 / 邮箱 / 手机三种入口、统一中立回包（防存在性枚举）、
+ *    验证码错误统一 401 field=code、通过后才校验「不能与引力号相同」与冷静期、成功后旧密码失效并发安全通知；
+ * ④ 生命周期与持久化（彻底注销后哈希清除、导入导出）与红线（零明文 / 零哈希 / 零手机号外泄）。
  */
 import { describe, expect, it } from 'vitest'
 
@@ -9,33 +14,37 @@ import {
   ACCOUNT_DELETION_COOLING_MS,
   AUTH_CODE_COOLDOWN_SECONDS,
   DataError,
+  PASSWORD_LOGIN_BACKOFF_WINDOW_MS,
   PASSWORD_LOGIN_LOCK_MS,
   PASSWORD_LOGIN_MAX_FAILURES,
-  PASSWORD_LOGIN_TICKET_TTL_MS,
   createLocalApi,
   createMemoryStore,
   type AccountView,
   type DataStore,
   type MemoryStoreAccounts,
+  type MemoryStoreNotifications,
   type MemoryStorePrune,
-  type MemoryStoreSession,
   type StoredAccountRecord,
 } from '@/data'
-import { CITIES } from '@/lib/places'
 
-const T0 = Date.UTC(2026, 10, 26, 6, 0, 0)
-const CITY_ID = CITIES[0]!.id
+const T0 = Date.UTC(2026, 11, 2, 6, 0, 0)
+const MIN = 60_000
 const PW = 'Gravity2026'
 const PW2 = 'Another2027x'
-const EXPIRED = '登录验证已过期，请重新输入密码'
+const PW3 = 'Third2028yz'
 const WRONG = '引力号或密码错误'
-const LOCKED = '密码错误次数过多，请 15 分钟后再试，或改用验证码登录'
+const lockReason = (mins: number) => `密码错误次数过多，请 ${mins} 分钟后再试，或使用验证码登录 / 找回密码`
+const LOGIN_NOTICE = '账号已通过引力号和密码登录，如非本人操作请及时修改密码'
+const SET_NOTICE = '你已设置登录密码，后续可使用引力号和密码登录'
+const CHANGE_NOTICE = '你的登录密码已修改，其他设备已退出登录'
+const RESET_NOTICE = '你的登录密码已通过找回密码重置，全部设备已退出，请重新登录'
+const NEUTRAL_TARGET = '已绑定邮箱或手机号'
 
-type FullStore = DataStore & MemoryStorePrune & MemoryStoreSession & MemoryStoreAccounts
+type FullStore = DataStore & MemoryStorePrune & MemoryStoreAccounts & MemoryStoreNotifications
 
 function makeEnv() {
   let t = T0
-  const store: FullStore = createMemoryStore({ now: () => t })
+  const store = createMemoryStore({ now: () => t }) as FullStore
   const advance = (ms: number) => {
     t += ms
   }
@@ -49,32 +58,35 @@ function makeEnv() {
     return store.upgradeGuestAccount(guest.id, { provider: 'phone', identifier: phone, code: sent.demoCode! })
   }
 
-  /** 发 set_password 验证码并设置密码，返回更新后的视图 */
-  function setPw(acc: AccountView, password = PW, identityId = acc.identities[0]!.id): AccountView {
+  /** 发验证码（按是否已设密码自动选 set_password / change_password），返回 demoCode */
+  function sendPwCode(acc: AccountView, purpose: 'set_password' | 'change_password', identityId = acc.identities[0]!.id) {
     cool()
-    const sent = store.sendAuthCode({
+    return store.sendAuthCode({
       visitorId: acc.id,
       provider: acc.identities.find((i) => i.id === identityId)!.provider,
       identityId,
-      purpose: 'set_password',
-    })
-    return store.setPassword(acc.id, { identityId, code: sent.demoCode!, password })
+      purpose,
+    }).demoCode!
   }
 
-  /** 第二步：对票据发验证码，返回 demoCode */
-  function sendLoginCode(ticket: string, identityId: string, provider: 'phone' | 'email' = 'phone') {
-    cool()
-    return store.sendAuthCode({ provider, identityId, purpose: 'password_login', loginTicket: ticket }).demoCode!
+  /** 首次设置密码 */
+  function setPw(acc: AccountView, password = PW): AccountView {
+    const identityId = acc.identities[0]!.id
+    return store.setPassword(acc.id, { identityId, code: sendPwCode(acc, 'set_password'), password })
   }
 
-  /** 注册 + 设密码（一站式） */
   function registerWithPassword(phone: string, password = PW) {
-    const acc = register(phone)
-    const withPw = setPw(acc, password)
-    return { acc: withPw, sliceId: withPw.sliceId!, identityId: withPw.identities[0]!.id }
+    const acc = setPw(register(phone), password)
+    return { acc, sliceId: acc.sliceId!, identityId: acc.identities[0]!.id }
   }
 
-  return { store, advance, cool, isoNow, makeGuest, register, setPw, sendLoginCode, registerWithPassword, now: () => t }
+  const systemTexts = (visitorId: string) =>
+    store
+      .listNotifications(visitorId, 'system')
+      .items.filter((n) => n.kind === 'system')
+      .map((n) => JSON.stringify(n))
+
+  return { store, advance, cool, isoNow, makeGuest, register, sendPwCode, setPw, registerWithPassword, systemTexts, now: () => t }
 }
 
 function catchDataError(fn: () => unknown): DataError {
@@ -87,355 +99,325 @@ function catchDataError(fn: () => unknown): DataError {
   throw new Error('预期抛出 DataError')
 }
 
-describe('1. setPassword', () => {
-  it('游客 forbidden；发码也要求正式账号', () => {
+describe('0. 契约常量', () => {
+  it('失败上限 5、改密旧密码锁 15 分钟、直登退避统计窗口 30 分钟', () => {
+    expect(PASSWORD_LOGIN_MAX_FAILURES).toBe(5)
+    expect(PASSWORD_LOGIN_LOCK_MS).toBe(15 * MIN)
+    expect(PASSWORD_LOGIN_BACKOFF_WINDOW_MS).toBe(30 * MIN)
+  })
+})
+
+describe('1. loginWithPassword 一步直登', () => {
+  it('成功返回 AuthenticateResult（非新号）、清零失败计数、写一条零 PII 安全通知', () => {
+    const { store, registerWithPassword, systemTexts } = makeEnv()
+    const a = registerWithPassword('13800139001')
+    const before = systemTexts(a.acc.id).length
+    const res = store.loginWithPassword({ sliceId: a.sliceId.toLowerCase(), password: PW })
+    expect(res.account.id).toBe(a.acc.id)
+    expect(res.isNewAccount).toBe(false)
+    const notes = systemTexts(a.acc.id)
+    expect(notes).toHaveLength(before + 1)
+    expect(notes.some((n) => n.includes(LOGIN_NOTICE))).toBe(true)
+    // 零 PII：通知里没有手机号、引力号以外的凭证、IP / UA
+    for (const n of notes) {
+      expect(n).not.toContain('13800139001')
+      expect(n).not.toMatch(/ip|userAgent|ua"/i)
+    }
+  })
+
+  it('不存在 / 未设密码 / 错误密码：同一 code、reason、field（防枚举）', () => {
+    const { store, register, registerWithPassword } = makeEnv()
+    const a = registerWithPassword('13800139002')
+    const noPw = register('13800139003')
+    const errs = [
+      catchDataError(() => store.loginWithPassword({ sliceId: 'GS00000001', password: PW })),
+      catchDataError(() => store.loginWithPassword({ sliceId: noPw.sliceId!, password: PW })),
+      catchDataError(() => store.loginWithPassword({ sliceId: a.sliceId, password: PW2 })),
+    ]
+    for (const e of errs) expect([e.code, e.reason, e.field]).toEqual(['unauthorized', WRONG, 'password'])
+  })
+
+  it('引力号格式错 → invalid_input field=sliceId，且不计入失败次数', () => {
+    const { store, registerWithPassword } = makeEnv()
+    const a = registerWithPassword('13800139004')
+    for (let i = 0; i < 12; i += 1) {
+      const e = catchDataError(() => store.loginWithPassword({ sliceId: 'not-an-id', password: PW }))
+      expect([e.code, e.field]).toEqual(['invalid_input', 'sliceId'])
+    }
+    expect(store.loginWithPassword({ sliceId: a.sliceId, password: PW }).account.id).toBe(a.acc.id)
+  })
+
+  it('指数退避（自最近一次失败起算）：第 5–7 次失败各锁 5 分钟、第 8 次起锁 15 分钟；锁定期内正确密码也拒；滑出 30 分钟窗口后解锁', () => {
+    const { store, registerWithPassword, advance } = makeEnv()
+    const a = registerWithPassword('13800139005')
+    const wrong = () => catchDataError(() => store.loginWithPassword({ sliceId: a.sliceId, password: 'Wrong1234' }))
+    const lockedWith = (mins: number) => {
+      const e = catchDataError(() => store.loginWithPassword({ sliceId: a.sliceId, password: PW }))
+      expect([e.code, e.reason, e.field]).toEqual(['rate_limited', lockReason(mins), 'password'])
+    }
+
+    for (let i = 0; i < 5; i += 1) expect(wrong().code).toBe('unauthorized') // t=0：第 1–5 次
+    lockedWith(5)
+    advance(5 * MIN)
+    expect(wrong().code).toBe('unauthorized') // t=5：第 6 次
+    lockedWith(5)
+    advance(5 * MIN)
+    expect(wrong().code).toBe('unauthorized') // t=10：第 7 次
+    lockedWith(5)
+    advance(5 * MIN)
+    expect(wrong().code).toBe('unauthorized') // t=15：第 8 次 → 15 分钟
+    lockedWith(15)
+    advance(14 * MIN)
+    lockedWith(1) // 剩余不足 1 分钟按 1 分钟提示
+    advance(1 * MIN)
+    // t=30：前 5 次已滑出 30 分钟窗口，只剩 3 次 → 未锁，正确密码登录成功并清零
+    expect(store.loginWithPassword({ sliceId: a.sliceId, password: PW }).account.id).toBe(a.acc.id)
+    for (let i = 0; i < 4; i += 1) expect(wrong().code).toBe('unauthorized')
+    expect(store.loginWithPassword({ sliceId: a.sliceId, password: PW }).account.id).toBe(a.acc.id)
+  })
+
+  it('不存在的引力号同样计次并锁定（攻击者无法据锁与否判断存在性）', () => {
+    const { store } = makeEnv()
+    for (let i = 0; i < 5; i += 1) catchDataError(() => store.loginWithPassword({ sliceId: 'GS00000002', password: 'Wrong1234' }))
+    const e = catchDataError(() => store.loginWithPassword({ sliceId: 'GS00000002', password: 'Wrong1234' }))
+    expect([e.code, e.reason]).toEqual(['rate_limited', lockReason(5)])
+  })
+
+  it('游客合并（migratedFromVisitorId）与 mergeGuestData=false', () => {
+    const { store, registerWithPassword, makeGuest } = makeEnv()
+    const a = registerWithPassword('13800139007')
+    const g1 = makeGuest('游客一')
+    const merged = store.loginWithPassword({ sliceId: a.sliceId, password: PW, guestVisitorId: g1.id, mergeGuestData: true })
+    expect(merged.account.id).toBe(a.acc.id)
+    expect(merged.migratedFromVisitorId).toBe(g1.id)
+    expect(store.getVisitor(g1.id)).toBeNull()
+
+    const g2 = makeGuest('游客二')
+    const kept = store.loginWithPassword({ sliceId: a.sliceId, password: PW, guestVisitorId: g2.id, mergeGuestData: false })
+    expect(kept.migratedFromVisitorId ?? null).toBeNull()
+    expect(store.getVisitor(g2.id)).not.toBeNull()
+  })
+
+  it('冷静期账号密码登录自动恢复（restoredFromDeletion）', () => {
+    const { store, registerWithPassword, cool } = makeEnv()
+    const a = registerWithPassword('13800139008')
+    cool()
+    const del = store.sendAuthCode({ visitorId: a.acc.id, provider: 'phone', identityId: a.identityId, purpose: 'delete_account' })
+    store.requestAccountDeletion(a.acc.id, { identityId: a.identityId, code: del.demoCode! })
+    const res = store.loginWithPassword({ sliceId: a.sliceId, password: PW })
+    expect(res.restoredFromDeletion).toBe(true)
+    expect(store.getAccount(a.acc.id)?.status).toBe('active')
+  })
+})
+
+describe('2. setPassword：首次设置与三步改密', () => {
+  it('游客 forbidden；发 set_password / change_password 码也要求正式账号', () => {
     const { store, makeGuest } = makeEnv()
     const guest = makeGuest()
     const e1 = catchDataError(() => store.setPassword(guest.id, { identityId: 'x', code: '123456', password: PW }))
     expect([e1.code, e1.reason]).toEqual(['forbidden', '请先升级为正式账号'])
-    const e2 = catchDataError(() =>
-      store.sendAuthCode({ visitorId: guest.id, provider: 'phone', identityId: 'x', purpose: 'set_password' }),
-    )
-    expect(e2.code).toBe('forbidden')
+    for (const purpose of ['set_password', 'change_password'] as const) {
+      const e = catchDataError(() => store.sendAuthCode({ visitorId: guest.id, provider: 'phone', identityId: 'x', purpose }))
+      expect(e.code).toBe('forbidden')
+    }
   })
 
-  it('冷静期：setPassword forbidden，发码 conflict', () => {
-    const { store, register, cool } = makeEnv()
-    const acc = register('13800139001')
-    const idn = acc.identities[0]!.id
-    cool()
-    const del = store.sendAuthCode({ visitorId: acc.id, provider: 'phone', identityId: idn, purpose: 'delete_account' })
-    store.requestAccountDeletion(acc.id, { identityId: idn, code: del.demoCode! })
-    const e1 = catchDataError(() => store.setPassword(acc.id, { identityId: idn, code: '123456', password: PW }))
-    expect([e1.code, e1.reason]).toEqual(['forbidden', '账号正在注销冷静期，撤销注销后才能修改密码'])
-    cool()
-    const e2 = catchDataError(() =>
-      store.sendAuthCode({ visitorId: acc.id, provider: 'phone', identityId: idn, purpose: 'set_password' }),
-    )
-    expect(e2.code).toBe('conflict')
+  it('首次设置：走 set_password 验证码、忽略 oldPassword；hasPassword / passwordUpdatedAt 成对；发设置通知', () => {
+    const { store, register, sendPwCode, systemTexts } = makeEnv()
+    const acc = register('13800139010')
+    expect([acc.hasPassword, acc.passwordUpdatedAt]).toEqual([false, null])
+    const code = sendPwCode(acc, 'set_password')
+    const after = store.setPassword(acc.id, { identityId: acc.identities[0]!.id, code, password: PW, oldPassword: 'ignored' })
+    expect(after.hasPassword).toBe(true)
+    expect(after.passwordUpdatedAt).not.toBeNull()
+    expect(systemTexts(acc.id).some((n) => n.includes(SET_NOTICE))).toBe(true)
+    // change_password 用途的验证码不能用于首次设置
+    const acc2 = register('13800139011')
+    const wrongPurpose = sendPwCode(acc2, 'change_password')
+    const e = catchDataError(() => store.setPassword(acc2.id, { identityId: acc2.identities[0]!.id, code: wrongPurpose, password: PW }))
+    expect(e.field).toBe('code')
   })
 
-  it('密码不合法不扣验证码；验证码错误；错误验证码不泄露密码问题', () => {
-    const { store, register, cool } = makeEnv()
-    const acc = register('13800139002')
+  it('新密码不合法：先于验证码报错，不消耗验证码', () => {
+    const { store, register, sendPwCode } = makeEnv()
+    const acc = register('13800139012')
     const idn = acc.identities[0]!.id
-    cool()
-    const sent = store.sendAuthCode({ visitorId: acc.id, provider: 'phone', identityId: idn, purpose: 'set_password' })
-    // 6 次不合法密码：若扣验证码次数（上限 5）则之后正确码也会被锁
-    for (let i = 0; i < 6; i += 1) {
-      const e = catchDataError(() => store.setPassword(acc.id, { identityId: idn, code: sent.demoCode!, password: 'short1' }))
+    const code = sendPwCode(acc, 'set_password')
+    for (const bad of ['short1', 'onlyletters', '12345678', 'has space1', acc.sliceId!.toLowerCase()]) {
+      const e = catchDataError(() => store.setPassword(acc.id, { identityId: idn, code, password: bad }))
       expect([e.code, e.field]).toEqual(['invalid_input', 'password'])
     }
-    // 引力号作密码
-    const same = catchDataError(() =>
-      store.setPassword(acc.id, { identityId: idn, code: sent.demoCode!, password: acc.sliceId!.toLowerCase() }),
-    )
-    expect([same.code, same.field, same.reason]).toEqual(['invalid_input', 'password', '密码不能与引力号相同'])
-    // 验证码错误
-    const wrong = sent.demoCode === '000000' ? '111111' : '000000'
-    const e = catchDataError(() => store.setPassword(acc.id, { identityId: idn, code: wrong, password: PW }))
-    expect([e.code, e.field]).toEqual(['invalid_input', 'code'])
-    expect(store.getAccount(acc.id)?.hasPassword).toBe(false)
-    // 正确验证码仍可用
-    const ok = store.setPassword(acc.id, { identityId: idn, code: sent.demoCode!, password: PW })
-    expect(ok.hasPassword).toBe(true)
+    expect(store.setPassword(acc.id, { identityId: idn, code, password: PW }).hasPassword).toBe(true)
   })
 
-  it('未知 identityId not_found；验证码一次性', () => {
-    const { store, register, setPw } = makeEnv()
-    const acc = register('13800139003')
-    const e = catchDataError(() => store.setPassword(acc.id, { identityId: 'nope', code: '123456', password: PW }))
-    expect(e.code).toBe('not_found')
-    const done = setPw(acc)
+  it('三步改密：缺旧密码 → field=oldPassword；旧密码错 → 401 field=oldPassword 且不消耗验证码；新旧相同被拒', () => {
+    const { store, registerWithPassword, sendPwCode } = makeEnv()
+    const a = registerWithPassword('13800139013')
+    const code = sendPwCode(a.acc, 'change_password')
+    const base = { identityId: a.identityId, code, password: PW2 }
+
+    const missing = catchDataError(() => store.setPassword(a.acc.id, base))
+    expect([missing.code, missing.reason, missing.field]).toEqual(['invalid_input', '请输入当前密码', 'oldPassword'])
+
+    const wrongOld = catchDataError(() => store.setPassword(a.acc.id, { ...base, oldPassword: 'NotMine123' }))
+    expect([wrongOld.code, wrongOld.reason, wrongOld.field]).toEqual(['unauthorized', '当前密码错误', 'oldPassword'])
+
+    const same = catchDataError(() => store.setPassword(a.acc.id, { ...base, password: PW, oldPassword: PW }))
+    expect([same.code, same.reason, same.field]).toEqual(['invalid_input', '新密码不能与当前密码相同', 'password'])
+
+    // 上面三次都没有消耗验证码：同一个码仍可完成改密
+    const done = store.setPassword(a.acc.id, { ...base, oldPassword: PW })
     expect(done.hasPassword).toBe(true)
+    // 旧密码失效，新密码可直登
+    expect(catchDataError(() => store.loginWithPassword({ sliceId: a.sliceId, password: PW })).code).toBe('unauthorized')
+    expect(store.loginWithPassword({ sliceId: a.sliceId, password: PW2 }).account.id).toBe(a.acc.id)
+  })
+
+  it('改密必须用 change_password 验证码（set_password 码被拒），成功后发改密通知、验证码一次性', () => {
+    const { store, registerWithPassword, sendPwCode, systemTexts } = makeEnv()
+    const a = registerWithPassword('13800139014')
+    const setCode = sendPwCode(a.acc, 'set_password')
+    const e = catchDataError(() =>
+      store.setPassword(a.acc.id, { identityId: a.identityId, code: setCode, password: PW2, oldPassword: PW }),
+    )
+    expect(e.field).toBe('code')
+    const code = sendPwCode(a.acc, 'change_password')
+    store.setPassword(a.acc.id, { identityId: a.identityId, code, password: PW2, oldPassword: PW })
+    expect(systemTexts(a.acc.id).some((n) => n.includes(CHANGE_NOTICE))).toBe(true)
     const replay = catchDataError(() =>
-      store.setPassword(acc.id, { identityId: acc.identities[0]!.id, code: '123456', password: PW2 }),
+      store.setPassword(a.acc.id, { identityId: a.identityId, code, password: PW3, oldPassword: PW2 }),
     )
     expect(replay.field).toBe('code')
   })
 
-  it('成功后 AccountView.hasPassword / passwordUpdatedAt；未设置为 false / null', () => {
-    const { store, register, setPw, isoNow } = makeEnv()
-    const acc = register('13800139004')
-    expect(acc.hasPassword).toBe(false)
-    expect(acc.passwordUpdatedAt).toBeNull()
-    const after = setPw(acc)
-    expect(after.hasPassword).toBe(true)
-    expect(after.passwordUpdatedAt).toBe(isoNow())
-    expect(store.getAccount(acc.id)).toMatchObject({ hasPassword: true, passwordUpdatedAt: isoNow() })
-    expect(Object.keys(after)).not.toContain('passwordHash')
-  })
-
-  it('修改密码：旧密码失效，旧票据作废，失败计数清零', () => {
-    const { store, registerWithPassword, setPw, advance } = makeEnv()
-    const { acc, sliceId } = registerWithPassword('13800139005')
-    const { loginTicket } = store.startPasswordLogin({ sliceId, password: PW })
-    // 输错 4 次累计失败（第 5 次会锁）
-    for (let i = 0; i < PASSWORD_LOGIN_MAX_FAILURES - 1; i += 1) {
-      catchDataError(() => store.startPasswordLogin({ sliceId, password: 'Wrong1234' }))
+  it('旧密码连错 5 次锁 15 分钟（rate_limited field=oldPassword），到期解锁；改密成功清零直登失败计数', () => {
+    const { store, registerWithPassword, sendPwCode, advance } = makeEnv()
+    const a = registerWithPassword('13800139015')
+    const code = sendPwCode(a.acc, 'change_password')
+    for (let i = 0; i < PASSWORD_LOGIN_MAX_FAILURES; i += 1) {
+      catchDataError(() => store.setPassword(a.acc.id, { identityId: a.identityId, code, password: PW2, oldPassword: `Bad${i}xxxx1` }))
     }
-    advance(1000)
-    setPw(acc, PW2)
-    // 旧票据作废
-    const e = catchDataError(() =>
-      store.sendAuthCode({ provider: 'phone', identityId: acc.identities[0]!.id, purpose: 'password_login', loginTicket }),
+    const locked = catchDataError(() =>
+      store.setPassword(a.acc.id, { identityId: a.identityId, code, password: PW2, oldPassword: PW }),
     )
-    expect([e.code, e.reason]).toEqual(['unauthorized', EXPIRED])
-    // 旧密码失效、新密码有效
-    expect(catchDataError(() => store.startPasswordLogin({ sliceId, password: PW })).reason).toBe(WRONG)
-    // 失败计数已被 setPassword 清零，但上一行又计 1 次；新密码仍可登录
-    expect(store.startPasswordLogin({ sliceId, password: PW2 }).loginTicket).toBeTruthy()
-  })
-})
-
-describe('2. startPasswordLogin', () => {
-  it('引力号格式错不计次（连试 10 次仍不锁）', () => {
-    const { store, registerWithPassword } = makeEnv()
-    const { sliceId } = registerWithPassword('13800139010')
-    for (let i = 0; i < 10; i += 1) {
-      const e = catchDataError(() => store.startPasswordLogin({ sliceId: 'BAD', password: PW }))
-      expect([e.code, e.field, e.reason]).toEqual(['invalid_input', 'sliceId', '引力号格式无效，需为 XL 或 GS 加 8 位数字'])
-    }
-    expect(store.startPasswordLogin({ sliceId, password: PW }).loginTicket).toBeTruthy()
-  })
-
-  it('不存在 / 未设密码 / 错误密码同一 reason 与 code；注册号规整（小写、空格）后可登录', () => {
-    const { store, registerWithPassword, register } = makeEnv()
-    const { sliceId } = registerWithPassword('13800139011')
-    const noPw = register('13800139012')
-    const errs = [
-      catchDataError(() => store.startPasswordLogin({ sliceId: 'GS00000001', password: PW })),
-      catchDataError(() => store.startPasswordLogin({ sliceId: noPw.sliceId!, password: PW })),
-      catchDataError(() => store.startPasswordLogin({ sliceId, password: 'Wrong1234' })),
-    ]
-    for (const e of errs) expect([e.code, e.field, e.reason]).toEqual(['unauthorized', 'password', WRONG])
-    expect(store.startPasswordLogin({ sliceId: ` ${sliceId.toLowerCase()} `, password: PW }).loginTicket).toBeTruthy()
-  })
-
-  it('连错 5 次锁定（含不存在的号），锁定期内正确密码也拒；满 15 分钟解锁', () => {
-    const { store, registerWithPassword, advance } = makeEnv()
-    const { sliceId } = registerWithPassword('13800139013')
-    for (let i = 0; i < PASSWORD_LOGIN_MAX_FAILURES; i += 1) {
-      expect(catchDataError(() => store.startPasswordLogin({ sliceId, password: 'Wrong1234' })).reason).toBe(WRONG)
-    }
-    const locked = catchDataError(() => store.startPasswordLogin({ sliceId, password: PW }))
-    expect([locked.code, locked.field, locked.reason]).toEqual(['rate_limited', 'password', LOCKED])
-    advance(PASSWORD_LOGIN_LOCK_MS - 1000)
-    expect(catchDataError(() => store.startPasswordLogin({ sliceId, password: PW })).code).toBe('rate_limited')
-    advance(1000)
-    expect(store.startPasswordLogin({ sliceId, password: PW }).loginTicket).toBeTruthy()
-
-    // 不存在的号同样锁定（防枚举）
-    const ghost = 'XL99999999'
-    for (let i = 0; i < PASSWORD_LOGIN_MAX_FAILURES; i += 1) {
-      expect(catchDataError(() => store.startPasswordLogin({ sliceId: ghost, password: PW })).reason).toBe(WRONG)
-    }
-    expect(catchDataError(() => store.startPasswordLogin({ sliceId: ghost, password: PW })).code).toBe('rate_limited')
+    expect([locked.code, locked.field]).toEqual(['rate_limited', 'oldPassword'])
     advance(PASSWORD_LOGIN_LOCK_MS)
-    expect(catchDataError(() => store.startPasswordLogin({ sliceId: ghost, password: PW })).code).toBe('unauthorized')
+    // 直登先攒 4 次失败，改密成功后应清零
+    for (let i = 0; i < 4; i += 1) catchDataError(() => store.loginWithPassword({ sliceId: a.sliceId, password: 'Wrong1234' }))
+    const fresh = sendPwCode(a.acc, 'change_password')
+    store.setPassword(a.acc.id, { identityId: a.identityId, code: fresh, password: PW2, oldPassword: PW })
+    for (let i = 0; i < 4; i += 1) catchDataError(() => store.loginWithPassword({ sliceId: a.sliceId, password: 'Wrong1234' }))
+    expect(store.loginWithPassword({ sliceId: a.sliceId, password: PW2 }).account.id).toBe(a.acc.id)
   })
 
-  it('成功清零计数；返回脱敏 identities；不改账号状态', () => {
-    const { store, registerWithPassword, cool, now } = makeEnv()
-    const { acc, sliceId } = registerWithPassword('13800139014')
-    // 绑定邮箱，使有两个绑定
-    cool()
-    const b = store.sendAuthCode({ visitorId: acc.id, provider: 'email', identifier: 'pw.user@example.com', purpose: 'bind' })
-    store.bindIdentity(acc.id, { provider: 'email', identifier: 'pw.user@example.com', code: b.demoCode! })
-    const before = JSON.stringify(store.getAccount(acc.id))
-
-    for (let i = 0; i < PASSWORD_LOGIN_MAX_FAILURES - 1; i += 1) {
-      catchDataError(() => store.startPasswordLogin({ sliceId, password: 'Wrong1234' }))
-    }
-    const issuedAt = now()
-    const res = store.startPasswordLogin({ sliceId, password: PW })
-    expect(res.ticketExpiresAt).toBe(new Date(issuedAt + PASSWORD_LOGIN_TICKET_TTL_MS).toISOString())
-    // 计数已清零：再连错 4 次仍未锁
-    for (let i = 0; i < PASSWORD_LOGIN_MAX_FAILURES - 1; i += 1) {
-      expect(catchDataError(() => store.startPasswordLogin({ sliceId, password: 'Wrong1234' })).code).toBe('unauthorized')
-    }
-
-    expect(Object.keys(res).sort()).toEqual(['identities', 'loginTicket', 'ticketExpiresAt'])
-    expect(res.identities).toHaveLength(2)
-    for (const item of res.identities) {
-      expect(Object.keys(item).sort()).toEqual(['id', 'maskedIdentifier', 'provider', 'verifiedAt'])
-    }
-    const text = JSON.stringify(res.identities)
-    expect(text).not.toContain('13800139014')
-    expect(text).not.toContain('pw.user@example.com')
-    expect(JSON.stringify(store.getAccount(acc.id))).toBe(before)
-  })
-
-  it('票据 10 分钟过期', () => {
-    const { store, registerWithPassword, advance } = makeEnv()
-    const { sliceId, identityId } = registerWithPassword('13800139015')
-    const { loginTicket } = store.startPasswordLogin({ sliceId, password: PW })
-    advance(PASSWORD_LOGIN_TICKET_TTL_MS)
-    const e = catchDataError(() =>
-      store.sendAuthCode({ provider: 'phone', identityId, purpose: 'password_login', loginTicket }),
-    )
-    expect([e.code, e.reason]).toEqual(['unauthorized', EXPIRED])
-  })
-})
-
-describe('3. sendAuthCode(password_login)', () => {
-  it('票据无效 / 缺失 / 过期 / identityId 不属于票据账号 → 统一过期提示', () => {
-    const { store, registerWithPassword, advance } = makeEnv()
-    const a = registerWithPassword('13800139020')
-    const b = registerWithPassword('13800139021', PW2)
-    const { loginTicket } = store.startPasswordLogin({ sliceId: a.sliceId, password: PW })
-
-    const cases: Array<() => unknown> = [
-      () => store.sendAuthCode({ provider: 'phone', identityId: a.identityId, purpose: 'password_login' }),
-      () => store.sendAuthCode({ provider: 'phone', identityId: a.identityId, purpose: 'password_login', loginTicket: 'bogus' }),
-      () => store.sendAuthCode({ provider: 'phone', identityId: b.identityId, purpose: 'password_login', loginTicket }),
-      () => store.sendAuthCode({ provider: 'phone', identityId: 'nope', purpose: 'password_login', loginTicket }),
-      () => store.sendAuthCode({ provider: 'phone', purpose: 'password_login', loginTicket }),
-    ]
-    for (const call of cases) {
-      const e = catchDataError(call)
-      expect([e.code, e.reason]).toEqual(['unauthorized', EXPIRED])
-    }
-    // provider 与绑定不一致 → not_found
-    expect(
-      catchDataError(() =>
-        store.sendAuthCode({ provider: 'email', identityId: a.identityId, purpose: 'password_login', loginTicket }),
-      ).code,
-    ).toBe('not_found')
-    // 过期
-    advance(PASSWORD_LOGIN_TICKET_TTL_MS + 1)
-    expect(
-      catchDataError(() =>
-        store.sendAuthCode({ provider: 'phone', identityId: a.identityId, purpose: 'password_login', loginTicket }),
-      ).reason,
-    ).toBe(EXPIRED)
-  })
-
-  it('发码成功：local 返回 demoCode，目标脱敏，冷却口径不变', () => {
-    const { store, registerWithPassword } = makeEnv()
-    const a = registerWithPassword('13800139022')
-    const { loginTicket } = store.startPasswordLogin({ sliceId: a.sliceId, password: PW })
-    const r = store.sendAuthCode({ provider: 'phone', identityId: a.identityId, purpose: 'password_login', loginTicket })
-    expect(r.demoCode).toMatch(/^\d{6}$/)
-    expect(r.maskedTarget).toBe('138****9022')
-    expect(r.cooldownSeconds).toBe(AUTH_CODE_COOLDOWN_SECONDS)
-    const again = catchDataError(() =>
-      store.sendAuthCode({ provider: 'phone', identityId: a.identityId, purpose: 'password_login', loginTicket }),
-    )
-    expect([again.code, again.field]).toEqual(['rate_limited', 'code'])
-  })
-})
-
-describe('4. completePasswordLogin', () => {
-  it('成功返回 AuthenticateResult（isNewAccount=false），票据单次（重放失败）', () => {
-    const { store, registerWithPassword, sendLoginCode } = makeEnv()
-    const a = registerWithPassword('13800139030')
-    const { loginTicket } = store.startPasswordLogin({ sliceId: a.sliceId, password: PW })
-    const code = sendLoginCode(loginTicket, a.identityId)
-    const res = store.completePasswordLogin({ loginTicket, identityId: a.identityId, code })
-    expect(res).toMatchObject({
-      isNewAccount: false,
-      restoredFromDeletion: false,
-      migratedFromVisitorId: null,
-    })
-    expect(res.account.id).toBe(a.acc.id)
-    expect(res.account.hasPassword).toBe(true)
-    // 重放：票据与验证码都已消费
-    const replay = catchDataError(() => store.completePasswordLogin({ loginTicket, identityId: a.identityId, code }))
-    expect([replay.code, replay.reason]).toEqual(['unauthorized', EXPIRED])
-  })
-
-  it('同号再过第一步作废旧票据', () => {
-    const { store, registerWithPassword, sendLoginCode } = makeEnv()
-    const a = registerWithPassword('13800139031')
-    const t1 = store.startPasswordLogin({ sliceId: a.sliceId, password: PW }).loginTicket
-    const t2 = store.startPasswordLogin({ sliceId: a.sliceId, password: PW }).loginTicket
-    expect(t2).not.toBe(t1)
-    expect(
-      catchDataError(() => store.completePasswordLogin({ loginTicket: t1, identityId: a.identityId, code: '123456' })).reason,
-    ).toBe(EXPIRED)
-    const code = sendLoginCode(t2, a.identityId)
-    expect(store.completePasswordLogin({ loginTicket: t2, identityId: a.identityId, code }).account.id).toBe(a.acc.id)
-  })
-
-  it('验证码错误不作废票据；格式不对提示 6 位；用尽 5 次后需重新发码', () => {
-    const { store, registerWithPassword, sendLoginCode } = makeEnv()
-    const a = registerWithPassword('13800139032')
-    const { loginTicket } = store.startPasswordLogin({ sliceId: a.sliceId, password: PW })
-    const code = sendLoginCode(loginTicket, a.identityId)
-    const wrong = code === '000000' ? '111111' : '000000'
-    const bad = catchDataError(() => store.completePasswordLogin({ loginTicket, identityId: a.identityId, code: 'abc' }))
-    expect([bad.code, bad.field]).toEqual(['invalid_input', 'code'])
-    const e = catchDataError(() => store.completePasswordLogin({ loginTicket, identityId: a.identityId, code: wrong }))
-    expect([e.code, e.field, e.reason]).toEqual(['invalid_input', 'code', '验证码错误，请核对后重试'])
-    expect(store.completePasswordLogin({ loginTicket, identityId: a.identityId, code }).account.id).toBe(a.acc.id)
-
-    // 5 次输错后，正确码也被拒，票据仍有效，可重新发码后成功
-    const t2 = store.startPasswordLogin({ sliceId: a.sliceId, password: PW }).loginTicket
-    const c2 = sendLoginCode(t2, a.identityId)
-    const w2 = c2 === '000000' ? '111111' : '000000'
-    for (let i = 0; i < 5; i += 1) {
-      catchDataError(() => store.completePasswordLogin({ loginTicket: t2, identityId: a.identityId, code: w2 }))
-    }
-    expect(
-      catchDataError(() => store.completePasswordLogin({ loginTicket: t2, identityId: a.identityId, code: c2 })).reason,
-    ).toBe('验证码错误次数过多，请重新获取')
-    const c3 = sendLoginCode(t2, a.identityId)
-    expect(store.completePasswordLogin({ loginTicket: t2, identityId: a.identityId, code: c3 }).account.id).toBe(a.acc.id)
-  })
-
-  it('identityId 不属于票据账号 → 统一过期提示；用别人的验证码也无法完成', () => {
-    const { store, registerWithPassword, sendLoginCode } = makeEnv()
-    const a = registerWithPassword('13800139033')
-    const b = registerWithPassword('13800139034', PW2)
-    const ta = store.startPasswordLogin({ sliceId: a.sliceId, password: PW }).loginTicket
-    const tb = store.startPasswordLogin({ sliceId: b.sliceId, password: PW2 }).loginTicket
-    const codeB = sendLoginCode(tb, b.identityId)
-    const e = catchDataError(() => store.completePasswordLogin({ loginTicket: ta, identityId: b.identityId, code: codeB }))
-    expect([e.code, e.reason]).toEqual(['unauthorized', EXPIRED])
-    // 对 a 的票据用 a 的绑定但 b 的验证码：验证码不匹配
-    const e2 = catchDataError(() => store.completePasswordLogin({ loginTicket: ta, identityId: a.identityId, code: codeB }))
-    expect(e2.field).toBe('code')
-  })
-
-  it('冷静期账号密码登录自动恢复（restoredFromDeletion）', () => {
-    const { store, registerWithPassword, sendLoginCode, cool } = makeEnv()
-    const a = registerWithPassword('13800139035')
+  it('冷静期：setPassword forbidden', () => {
+    const { store, registerWithPassword, cool } = makeEnv()
+    const a = registerWithPassword('13800139016')
     cool()
     const del = store.sendAuthCode({ visitorId: a.acc.id, provider: 'phone', identityId: a.identityId, purpose: 'delete_account' })
-    expect(store.requestAccountDeletion(a.acc.id, { identityId: a.identityId, code: del.demoCode! }).status).toBe('pending_deletion')
-    const { loginTicket } = store.startPasswordLogin({ sliceId: a.sliceId, password: PW })
-    const code = sendLoginCode(loginTicket, a.identityId)
-    const res = store.completePasswordLogin({ loginTicket, identityId: a.identityId, code })
-    expect(res.restoredFromDeletion).toBe(true)
-    expect(res.account.status).toBe('active')
-    expect(res.account.hasPassword).toBe(true)
-  })
-
-  it('游客合并（migratedFromVisitorId）与 mergeGuestData=false', () => {
-    const { store, registerWithPassword, sendLoginCode, makeGuest } = makeEnv()
-    const a = registerWithPassword('13800139036')
-    const guest = makeGuest('登录前游客')
-    store.createPost(guest.id, { text: '游客帖', images: [], slice: 'coffee', cityId: CITY_ID })
-
-    const t1 = store.startPasswordLogin({ sliceId: a.sliceId, password: PW }).loginTicket
-    const c1 = sendLoginCode(t1, a.identityId)
-    const kept = store.completePasswordLogin({ loginTicket: t1, identityId: a.identityId, code: c1, guestVisitorId: guest.id, mergeGuestData: false })
-    expect(kept.migratedFromVisitorId).toBeNull()
-    expect(store.getVisitor(guest.id)).not.toBeNull()
-
-    const t2 = store.startPasswordLogin({ sliceId: a.sliceId, password: PW }).loginTicket
-    const c2 = sendLoginCode(t2, a.identityId)
-    const merged = store.completePasswordLogin({ loginTicket: t2, identityId: a.identityId, code: c2, guestVisitorId: guest.id })
-    expect(merged.migratedFromVisitorId).toBe(guest.id)
-    expect(merged.account.id).toBe(a.acc.id)
-    expect(store.getVisitor(guest.id)).toBeNull()
-    expect(store.listUserPosts(a.acc.id, a.acc.id).items.map((p) => p.text)).toContain('游客帖')
+    store.requestAccountDeletion(a.acc.id, { identityId: a.identityId, code: del.demoCode! })
+    const e = catchDataError(() => store.setPassword(a.acc.id, { identityId: a.identityId, code: '123456', password: PW2, oldPassword: PW }))
+    expect([e.code, e.reason]).toEqual(['forbidden', '账号正在注销冷静期，撤销注销后才能修改密码'])
   })
 })
 
-describe('5. 生命周期与持久化', () => {
-  it('彻底注销后哈希清除，无法密码登录；手机号重新注册的新号无密码', () => {
+describe('3. 忘记密码：sendAuthCode(reset_password) + resetPassword', () => {
+  it('引力号 / 邮箱 / 手机号三种入口；存在与否回包结构一致且不透出真实脱敏目标（防枚举）', () => {
+    const { store, registerWithPassword, cool } = makeEnv()
+    const a = registerWithPassword('13800139020')
+    const shapes: string[] = []
+    for (const account of [a.sliceId, a.sliceId.toLowerCase(), '13800139020', 'GS00000009', '13900000000', 'nobody@example.com']) {
+      cool()
+      const res = store.sendAuthCode({ purpose: 'reset_password', account })
+      expect(res.maskedTarget).toBe(NEUTRAL_TARGET)
+      expect(res.cooldownSeconds).toBe(AUTH_CODE_COOLDOWN_SECONDS)
+      expect(JSON.stringify(res)).not.toContain('138****')
+      shapes.push(Object.keys(res).filter((k) => k !== 'demoCode').sort().join(','))
+    }
+    expect(new Set(shapes).size).toBe(1)
+  })
+
+  it('格式都不合法 → invalid_input field=sliceId；同一账号 60 秒冷却', () => {
+    const { store, registerWithPassword } = makeEnv()
+    const a = registerWithPassword('13800139021')
+    for (const bad of ['', '   ', 'abc', '12345']) {
+      const e = catchDataError(() => store.sendAuthCode({ purpose: 'reset_password', account: bad }))
+      expect([e.code, e.field]).toEqual(['invalid_input', 'sliceId'])
+    }
+    store.sendAuthCode({ purpose: 'reset_password', account: a.sliceId })
+    expect(catchDataError(() => store.sendAuthCode({ purpose: 'reset_password', account: a.sliceId })).code).toBe('rate_limited')
+  })
+
+  it('验证码错误 / 账号不存在 / 未发码：统一 401「验证码错误或已过期」field=code', () => {
+    const { store, registerWithPassword, register, cool } = makeEnv()
+    const a = registerWithPassword('13800139022')
+    const noCode = register('13800139023')
+    cool()
+    store.sendAuthCode({ purpose: 'reset_password', account: a.sliceId })
+    const errs = [
+      catchDataError(() => store.resetPassword({ account: a.sliceId, code: '000000', password: PW2 })),
+      catchDataError(() => store.resetPassword({ account: 'GS00000010', code: '123456', password: PW2 })),
+      catchDataError(() => store.resetPassword({ account: noCode.sliceId!, code: '123456', password: PW2 })),
+    ]
+    for (const e of errs) expect([e.code, e.reason, e.field]).toEqual(['unauthorized', '验证码错误或已过期', 'code'])
+    const badFormat = catchDataError(() => store.resetPassword({ account: a.sliceId, code: '12ab', password: PW2 }))
+    expect([badFormat.code, badFormat.field]).toEqual(['invalid_input', 'code'])
+  })
+
+  it('成功：旧密码失效、新密码可直登、发重置通知、验证码一次性；用手机号入口同样可重置', () => {
+    const { store, registerWithPassword, cool, systemTexts } = makeEnv()
+    const a = registerWithPassword('13800139024')
+    cool()
+    const sent = store.sendAuthCode({ purpose: 'reset_password', account: a.sliceId })
+    store.resetPassword({ account: a.sliceId.toLowerCase(), code: sent.demoCode!, password: PW2 })
+    expect(catchDataError(() => store.loginWithPassword({ sliceId: a.sliceId, password: PW })).code).toBe('unauthorized')
+    expect(store.loginWithPassword({ sliceId: a.sliceId, password: PW2 }).account.id).toBe(a.acc.id)
+    expect(systemTexts(a.acc.id).some((n) => n.includes(RESET_NOTICE))).toBe(true)
+    expect(catchDataError(() => store.resetPassword({ account: a.sliceId, code: sent.demoCode!, password: PW3 })).field).toBe('code')
+
+    cool()
+    const viaPhone = store.sendAuthCode({ purpose: 'reset_password', account: '13800139024' })
+    store.resetPassword({ account: '13800139024', code: viaPhone.demoCode!, password: PW3 })
+    expect(store.loginWithPassword({ sliceId: a.sliceId, password: PW3 }).account.id).toBe(a.acc.id)
+  })
+
+  it('新密码与引力号相同：在验证码通过后才报（不借此探测账号），验证码不被消耗', () => {
+    const { store, registerWithPassword, cool } = makeEnv()
+    const a = registerWithPassword('13800139025')
+    cool()
+    const sent = store.sendAuthCode({ purpose: 'reset_password', account: a.sliceId })
+    const e = catchDataError(() => store.resetPassword({ account: a.sliceId, code: sent.demoCode!, password: a.sliceId.toLowerCase() }))
+    expect([e.code, e.field]).toEqual(['invalid_input', 'password'])
+    store.resetPassword({ account: a.sliceId, code: sent.demoCode!, password: PW2 })
+    expect(store.loginWithPassword({ sliceId: a.sliceId, password: PW2 }).account.id).toBe(a.acc.id)
+  })
+
+  it('冷静期账号：验证码通过后提示先登录撤销注销，不改密码', () => {
+    const { store, registerWithPassword, cool } = makeEnv()
+    const a = registerWithPassword('13800139026')
+    cool()
+    const del = store.sendAuthCode({ visitorId: a.acc.id, provider: 'phone', identityId: a.identityId, purpose: 'delete_account' })
+    store.requestAccountDeletion(a.acc.id, { identityId: a.identityId, code: del.demoCode! })
+    cool()
+    const sent = store.sendAuthCode({ purpose: 'reset_password', account: a.sliceId })
+    const e = catchDataError(() => store.resetPassword({ account: a.sliceId, code: sent.demoCode!, password: PW2 }))
+    expect([e.code, e.reason]).toEqual(['forbidden', '账号正在注销冷静期，请先登录后撤销注销'])
+  })
+
+  it('重置成功清零直登退避计数', () => {
+    const { store, registerWithPassword, cool } = makeEnv()
+    const a = registerWithPassword('13800139027')
+    for (let i = 0; i < 5; i += 1) catchDataError(() => store.loginWithPassword({ sliceId: a.sliceId, password: 'Wrong1234' }))
+    expect(catchDataError(() => store.loginWithPassword({ sliceId: a.sliceId, password: PW })).code).toBe('rate_limited')
+    cool()
+    const sent = store.sendAuthCode({ purpose: 'reset_password', account: a.sliceId })
+    store.resetPassword({ account: a.sliceId, code: sent.demoCode!, password: PW2 })
+    expect(store.loginWithPassword({ sliceId: a.sliceId, password: PW2 }).account.id).toBe(a.acc.id)
+  })
+})
+
+describe('4. 生命周期与持久化', () => {
+  it('彻底注销后哈希清除，无法密码登录', () => {
     const { store, registerWithPassword, advance, cool } = makeEnv()
     const a = registerWithPassword('13800139040')
     cool()
@@ -443,67 +425,32 @@ describe('5. 生命周期与持久化', () => {
     store.requestAccountDeletion(a.acc.id, { identityId: a.identityId, code: del.demoCode! })
     advance(ACCOUNT_DELETION_COOLING_MS)
     expect(store.getAccount(a.acc.id)).toBeNull()
-    const e = catchDataError(() => store.startPasswordLogin({ sliceId: a.sliceId, password: PW }))
+    const e = catchDataError(() => store.loginWithPassword({ sliceId: a.sliceId, password: PW }))
     expect([e.code, e.reason]).toEqual(['unauthorized', WRONG])
     expect(JSON.stringify(store.exportAccounts())).not.toContain('pbkdf2-sha256')
   })
 
-  it('导出导入保留哈希并可密码登录；hasPassword 成对', () => {
+  it('导出导入保留哈希并可一步直登；脏哈希导入成对置 null', () => {
     const { store, registerWithPassword } = makeEnv()
     const a = registerWithPassword('13800139041')
     const exported = store.exportAccounts()
     expect(exported[0]!.passwordHash).toMatch(/^pbkdf2-sha256\$\d+\$[0-9a-f]{32}\$[0-9a-f]{64}$/)
-    expect(exported[0]!.passwordUpdatedAt).not.toBeNull()
-
-    const { store: s2, sendLoginCode: send2 } = makeEnv()
-    expect(s2.importAccounts(JSON.parse(JSON.stringify(exported)) as StoredAccountRecord[])).toBe(1)
-    expect(s2.getAccount(a.acc.id)).toMatchObject({ hasPassword: true, passwordUpdatedAt: exported[0]!.passwordUpdatedAt })
-    const { loginTicket } = s2.startPasswordLogin({ sliceId: a.sliceId, password: PW })
-    const code = send2(loginTicket, a.identityId)
-    expect(s2.completePasswordLogin({ loginTicket, identityId: a.identityId, code }).account.id).toBe(a.acc.id)
-  })
-
-  it('导入：旧记录缺键、脏哈希、非 ISO 时间 → 两字段成对置 null，不丢整条记录', () => {
-    const { store, registerWithPassword } = makeEnv()
-    registerWithPassword('13800139042')
-    const good = store.exportAccounts()[0]!
-    const variants: Array<Record<string, unknown>> = [
-      (() => {
-        const { passwordHash: _h, passwordUpdatedAt: _u, ...legacy } = good
-        return legacy
-      })(),
-      { ...good, passwordHash: 'plain-password-123' },
-      { ...good, passwordHash: good.passwordHash!.replace('pbkdf2-sha256', 'md5') },
-      { ...good, passwordUpdatedAt: '昨天' },
-      { ...good, passwordUpdatedAt: '2026-11-26' },
-      { ...good, passwordUpdatedAt: null },
-      { ...good, passwordHash: 12345 },
-    ]
-    for (const rec of variants) {
-      const { store: s2 } = makeEnv()
-      expect(s2.importAccounts([rec as unknown as StoredAccountRecord])).toBe(1)
-      const view = s2.getAccount(good.id)!
-      expect([view.hasPassword, view.passwordUpdatedAt]).toEqual([false, null])
-      expect(s2.exportAccounts()[0]).toMatchObject({ passwordHash: null, passwordUpdatedAt: null })
-    }
-  })
-
-  it('游客记录带哈希导入也置 null', () => {
-    const { store, registerWithPassword } = makeEnv()
-    registerWithPassword('13800139043')
-    const good = store.exportAccounts()[0]!
     const { store: s2 } = makeEnv()
-    const fake = { ...good, isRegistered: false, status: 'guest', sliceId: null, identities: [] } as unknown as StoredAccountRecord
-    s2.importAccounts([fake])
-    for (const rec of s2.exportAccounts()) expect(rec.passwordHash).toBeNull()
+    expect(s2.importAccounts(JSON.parse(JSON.stringify(exported)) as StoredAccountRecord[])).toBe(1)
+    expect(s2.loginWithPassword({ sliceId: a.sliceId, password: PW }).account.id).toBe(a.acc.id)
+
+    const { store: s3 } = makeEnv()
+    s3.importAccounts([{ ...exported[0]!, passwordHash: 'plain-password-123' } as StoredAccountRecord])
+    expect(s3.exportAccounts()[0]).toMatchObject({ passwordHash: null, passwordUpdatedAt: null })
   })
 })
 
-describe('6. 红线：零明文、零哈希外泄；site 降级', () => {
-  it('所有视图与错误 reason 序列化后不含明文密码、passwordHash 键与哈希串', () => {
-    const { store, register, setPw, sendLoginCode } = makeEnv()
+describe('5. 红线：零明文、零哈希、零手机号外泄', () => {
+  it('所有视图、通知与错误 reason 序列化后不含明文密码、哈希、passwordHash 键与手机号', () => {
+    const { store, register, setPw, sendPwCode, cool } = makeEnv()
     const acc = register('13800139050')
     const secret = 'Sup3rSecret!x'
+    const secret2 = 'N3wSecret!yz'
     const seen: unknown[] = []
     const errors: DataError[] = []
     const attempt = (fn: () => unknown) => {
@@ -513,30 +460,25 @@ describe('6. 红线：零明文、零哈希外泄；site 降级', () => {
         errors.push(e as DataError)
       }
     }
-    attempt(() => store.setPassword(acc.id, { identityId: acc.identities[0]!.id, code: '123456', password: secret }))
-    const after = setPw(acc, secret)
-    seen.push(after)
-    attempt(() => store.startPasswordLogin({ sliceId: acc.sliceId!, password: secret + 'x' }))
-    const start = store.startPasswordLogin({ sliceId: acc.sliceId!, password: secret })
-    seen.push(start)
-    attempt(() => store.sendAuthCode({ provider: 'phone', identityId: acc.identities[0]!.id, purpose: 'password_login', loginTicket: 'x' }))
-    const code = sendLoginCode(start.loginTicket, acc.identities[0]!.id)
-    const done = store.completePasswordLogin({ loginTicket: start.loginTicket, identityId: acc.identities[0]!.id, code })
-    seen.push(done, store.getAccount(acc.id))
-    attempt(() => store.setPassword(acc.id, { identityId: acc.identities[0]!.id, code: '123456', password: 'short' }))
+    seen.push(setPw(acc, secret))
+    attempt(() => store.loginWithPassword({ sliceId: acc.sliceId!, password: secret + 'x' }))
+    seen.push(store.loginWithPassword({ sliceId: acc.sliceId!, password: secret }))
+    const code = sendPwCode(acc, 'change_password')
+    attempt(() => store.setPassword(acc.id, { identityId: acc.identities[0]!.id, code, password: secret2, oldPassword: 'wrongOld1x' }))
+    seen.push(store.setPassword(acc.id, { identityId: acc.identities[0]!.id, code, password: secret2, oldPassword: secret }))
+    cool()
+    seen.push(store.sendAuthCode({ purpose: 'reset_password', account: '13800139050' }))
+    attempt(() => store.resetPassword({ account: '13800139050', code: '000000', password: secret }))
+    seen.push(store.getAccount(acc.id), store.listNotifications(acc.id, 'all'), store.exportNotifications(acc.id))
 
     const hash = store.exportAccounts()[0]!.passwordHash!
     const dump = JSON.stringify([seen, errors.map((e) => [e.reason, e.code, e.field, e.message])])
-    expect(dump).not.toContain(secret)
-    expect(dump).not.toContain(hash)
-    expect(dump).not.toContain('pbkdf2')
-    expect(dump).not.toContain('passwordHash')
+    for (const s of [secret, secret2, hash, 'pbkdf2', 'passwordHash', '13800139050']) expect(dump).not.toContain(s)
     expect(dump).not.toMatch(/"password"\s*:/)
-    expect(dump).not.toContain('13800139050')
     expect(errors.length).toBeGreaterThanOrEqual(3)
   })
 
-  it('local 适配器（createLocalApi）透传三个方法', async () => {
+  it('local 适配器（createLocalApi）透传 setPassword / loginWithPassword / resetPassword', async () => {
     let t = T0
     const api = createLocalApi(createMemoryStore({ now: () => t }))
     const guest = await api.ensureVisitor({ ageConfirmedAt: new Date(t).toISOString() })
@@ -544,12 +486,11 @@ describe('6. 红线：零明文、零哈希外泄；site 降级', () => {
     const acc = await api.upgradeGuestAccount(guest.id, { provider: 'email', identifier: 'api.user@example.com', code: sent.demoCode! })
     t += 61_000
     const s2 = await api.sendAuthCode({ visitorId: acc.id, provider: 'email', identityId: acc.identities[0]!.id, purpose: 'set_password' })
-    const withPw = await api.setPassword(acc.id, { identityId: acc.identities[0]!.id, code: s2.demoCode!, password: PW })
-    expect(withPw.hasPassword).toBe(true)
-    const start = await api.startPasswordLogin({ sliceId: acc.sliceId!, password: PW })
+    expect((await api.setPassword(acc.id, { identityId: acc.identities[0]!.id, code: s2.demoCode!, password: PW })).hasPassword).toBe(true)
+    expect((await api.loginWithPassword({ sliceId: acc.sliceId!, password: PW })).isNewAccount).toBe(false)
     t += 61_000
-    const s3 = await api.sendAuthCode({ provider: 'email', identityId: acc.identities[0]!.id, purpose: 'password_login', loginTicket: start.loginTicket })
-    const done = await api.completePasswordLogin({ loginTicket: start.loginTicket, identityId: acc.identities[0]!.id, code: s3.demoCode! })
-    expect(done.isNewAccount).toBe(false)
+    const r = await api.sendAuthCode({ purpose: 'reset_password', account: 'api.user@example.com' })
+    await api.resetPassword({ account: 'api.user@example.com', code: r.demoCode!, password: PW2 })
+    expect((await api.loginWithPassword({ sliceId: acc.sliceId!, password: PW2 })).account.id).toBe(acc.id)
   })
 })

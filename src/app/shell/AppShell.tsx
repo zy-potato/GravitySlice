@@ -4,7 +4,7 @@ import { Images, MessageCircle, Plus, Radar, type LucideIcon } from 'lucide-reac
 import { clsx as cx } from 'clsx'
 import { useDataMode } from '@/app/dataMode'
 import { NAV_PRELOAD } from '@/app/lazyPages'
-import { ComposeDrawer } from '@/app/lazySheets'
+import { ComposeActionSheet, ComposeDrawer } from '@/app/lazySheets'
 import { useShell } from '@/app/shell/ShellContext'
 
 const RightRail = lazy(() => import('@/app/shell/RightRail').then((m) => ({ default: m.RightRail })))
@@ -61,11 +61,15 @@ function preloadProps(to: string) {
   return { onPointerEnter: run, onPointerDown: run, onFocus: run }
 }
 
-/** 「发起」按钮：按下之前先把发起抽屉的分块拉下来 */
+/** 「发起」按钮：按下之前先把双选面板与发起抽屉的分块拉下来（V1.3-3） */
+function preloadCompose() {
+  void ComposeActionSheet.preload()
+  void ComposeDrawer.preload()
+}
 const composePreload = {
-  onPointerEnter: () => void ComposeDrawer.preload(),
-  onPointerDown: () => void ComposeDrawer.preload(),
-  onFocus: () => void ComposeDrawer.preload(),
+  onPointerEnter: preloadCompose,
+  onPointerDown: preloadCompose,
+  onFocus: preloadCompose,
 }
 
 /** 一级页面（标题行）还是二级页（返回键吸顶条）：只决定懒加载骨架的样子 */
@@ -222,14 +226,15 @@ function ComposeLabel() {
 
 /** 手机：底部标签栏（实底 + 顶部 1px 分隔线，不用毛玻璃）+ 右下角发起按钮 */
 function MobileTabBar({ inRoom, showCompose }: { inRoom: boolean; showCompose: boolean }) {
-  const { openCompose } = useShell()
+  const { openComposeMenu } = useShell()
   return (
     <div className="md:hidden">
       {showCompose ? (
         <button
           type="button"
-          onClick={openCompose}
+          onClick={openComposeMenu}
           {...composePreload}
+          aria-haspopup="dialog"
           className={cx(
             'focus-ring fixed right-4 bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+var(--site-badge-reserve)+16px)] z-30',
             'inline-flex h-12 cursor-pointer items-center gap-2 rounded-full bg-accent pr-5 pl-4 text-sm font-medium text-on-accent shadow-float select-none',
@@ -278,7 +283,7 @@ function MobileNavLink({ to, label, icon, end, unread, inRoom }: NavItem & { inR
 
 /** 平板：左侧 80px 图标栏（图标 + 13px 小字），发起为圆形主按钮 */
 function TabletRail({ inRoom }: { inRoom: boolean }) {
-  const { openCompose } = useShell()
+  const { openComposeMenu } = useShell()
   return (
     <div className="fixed inset-y-0 left-0 z-30 hidden w-20 flex-col items-center border-r border-line bg-bg pt-6 md:flex lg:hidden">
       {/* 品牌链接用 Link 而不是 NavLink：同一页只让导航项带 aria-current */}
@@ -320,8 +325,9 @@ function TabletRail({ inRoom }: { inRoom: boolean }) {
       </nav>
       <button
         type="button"
-        onClick={openCompose}
+        onClick={openComposeMenu}
         {...composePreload}
+        aria-haspopup="dialog"
         aria-label="发起"
         title="发起"
         className={cx(
@@ -340,7 +346,7 @@ function TabletRail({ inRoom }: { inRoom: boolean }) {
  * 身份条底边留 24px +「站点标识预留」，标识若落在左下角，只调 --site-badge-reserve 即可让开。
  */
 function DesktopRail({ localOnly, inRoom }: { localOnly: boolean; inRoom: boolean }) {
-  const { openCompose, me } = useShell()
+  const { openComposeMenu, me } = useShell()
   return (
     <div className="sticky top-0 hidden h-dvh flex-col pt-6 pb-[calc(var(--site-badge-reserve)+24px)] lg:flex">
       <Link
@@ -381,8 +387,9 @@ function DesktopRail({ localOnly, inRoom }: { localOnly: boolean; inRoom: boolea
       </nav>
       <button
         type="button"
-        onClick={openCompose}
+        onClick={openComposeMenu}
         {...composePreload}
+        aria-haspopup="dialog"
         className={cx(
           'focus-ring mt-6 inline-flex h-12 cursor-pointer items-center justify-center gap-2 rounded-card bg-accent px-4 text-base font-medium text-on-accent select-none',
           press,

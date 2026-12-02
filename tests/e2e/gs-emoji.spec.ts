@@ -5,7 +5,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { enter, expect, test, wide } from './helpers'
+import { enterAsRegistered, expect, test, wide } from './helpers'
 import { noOverflow, openPlaza } from './plaza-helpers'
 
 const EMPTY = 'demo-p-sh-8'
@@ -15,7 +15,7 @@ const picker = (page: Page): Locator => page.getByTestId('gs-emoji-picker')
 const toggle = (page: Page): Locator => page.getByTestId('gs-emoji-toggle')
 
 async function openEmptyPostInput(page: Page): Promise<void> {
-  await enter(page)
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await openPlaza(page)
   const card = page.locator(`[data-testid="post-card"][data-post-id="${EMPTY}"]`)

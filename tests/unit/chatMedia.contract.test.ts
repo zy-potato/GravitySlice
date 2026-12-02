@@ -129,8 +129,8 @@ describe('V1.2-6 聊天图片 / 视频 / 贴纸与 meet_message 举报契约', (
 
   it('接头房间支持图片 / 视频 / 贴纸消息，且支持举报 meet_message', () => {
     const env = setupEnv()
-    const a = env.makeGuest('发起人')
-    const b = env.makeGuest('回应人')
+    const a = env.makeFormal('发起人')
+    const b = env.makeFormal('回应人')
 
     const sig = env.store.emitSignal(a.id, {
       slice: 'coffee',

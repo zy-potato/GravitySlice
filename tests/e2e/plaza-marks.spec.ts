@@ -5,11 +5,11 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { enter, expect, locationButton, pickPlace, shot, test, toasts } from './helpers'
+import { enterAsRegistered, expect, locationButton, pickPlace, shot, test, toasts } from './helpers'
 import { cards, composer, mineCards, narrow, noOverflow, openComposer, openPlaza, publish } from './plaza-helpers'
 
 test.beforeEach(async ({ page }) => {
-  await enter(page)
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await openPlaza(page)
 })

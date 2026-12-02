@@ -5,7 +5,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { assertPrivacy, enter, expect, pickPlace, shot, test, wide } from './helpers'
+import { assertPrivacy, enterAsRegistered, expect, openEmitSignal, pickPlace, shot, test, wide } from './helpers'
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
 const drawer = (page: Page) => page.getByRole('dialog')
@@ -22,8 +22,9 @@ async function openEditSheetFromMe(page: Page): Promise<Locator> {
   return sheet
 }
 
+/** V1.3-3：「发起」先出双选面板，再选「发起信号」 */
 async function openEmit(page: Page): Promise<Locator> {
-  await page.getByRole('button', { name: '发起', exact: true }).click()
+  await openEmitSignal(page)
   const d = drawer(page)
   await expect(d).toBeVisible()
   return d
@@ -57,13 +58,14 @@ async function mySignalsInRail(page: Page): Promise<Locator> {
 test.describe('发起抽屉', () => {
   test.beforeEach(async ({ page, context }) => {
     await context.grantPermissions([])
-    await enter(page)
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   })
 
-  test('点「发起」打开三步抽屉（取代旧说明抽屉）', async ({ page }, testInfo) => {
+  test('点「发起 → 发起信号」打开三步抽屉（7 个话题含「其他」）', async ({ page }, testInfo) => {
     const d = await openEmit(page)
-    await expect(d.getByRole('list', { name: '话题' }).getByRole('button')).toHaveCount(6)
+    await expect(d.getByRole('list', { name: '话题' }).getByRole('button')).toHaveCount(7)
+    await expect(d.getByRole('list', { name: '话题' }).getByRole('button', { name: /^其他/ })).toBeVisible()
     await expect(d.getByText('发起信号，马上开放')).toHaveCount(0)
     await expect(d.getByRole('button', { name: '取消' })).toBeVisible()
     await shot(page, testInfo, 'emit-step1')
@@ -253,7 +255,7 @@ test.describe('发起抽屉', () => {
 
 test.describe('我的页', () => {
   test.beforeEach(async ({ page }) => {
-    await enter(page)
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await nav(page).getByRole('link', { name: '我的', exact: true }).click()
     await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()

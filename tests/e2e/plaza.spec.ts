@@ -5,13 +5,13 @@
  */
 import fs from 'node:fs'
 
-import { assertPrivacy, enter, expect, readLocalStorage, recordTiming, shot, test } from './helpers'
+import { assertPrivacy, enterAsRegistered, expect, readLocalStorage, recordTiming, shot, test } from './helpers'
 import {
   IMAGES, allCities, cards, composer, demoCards, mineCards, narrow, noOverflow, openComposer, openPlaza, plazaDbCounts, publish, slideSizes,
 } from './plaza-helpers'
 
 test.beforeEach(async ({ page }) => {
-  await enter(page)
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await openPlaza(page)
 })

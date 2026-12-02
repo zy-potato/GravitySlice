@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createLocalApi } from '@/data/api'
 import { DataError, createMemoryStore } from '@/data/store'
+import { makeRegisteredVisitorAsync } from '../support/auth-helper'
 import { isAvatarSeed, isVisitorId, isVisitorKey, newAvatarSeed, newId, newVisitorKey } from '@/lib/id'
 
 describe('createLocalApi', () => {
@@ -34,7 +35,7 @@ describe('createLocalApi', () => {
         'markDirectConversationRead', 'ignoreDirectRequest', 'deleteDirectConversation', 'getDmUnread', 'getDmRequestPolicy', 'setDmRequestPolicy',
         'unblock', 'listBlockedUsers', 'getPrivacySettings', 'setPrivacySettings', 'searchUsers', 'searchPosts',
         'editPost', 'recordPostView', 'getMyFootprint', 'submitPostFeedback',
-        'setPassword', 'startPasswordLogin', 'completePasswordLogin',
+        'setPassword', 'loginWithPassword', 'resetPassword',
       ].sort(),
     )
     for (const fn of Object.values(api)) expect(typeof fn).toBe('function')
@@ -42,7 +43,8 @@ describe('createLocalApi', () => {
 
   it('C-4：异步 updateVisitorName 成功时 resolve 新 Visitor，失败时 reject DataError 且 reason 与契约一致', async () => {
     const api = createLocalApi(createMemoryStore({ now: () => T0 }))
-    await api.ensureVisitor({ id: 'u1', name: '原名' })
+    // V1.3-3：改代号要求正式账号（游客 auth_required 由 guest-readonly 契约覆盖）
+    await makeRegisteredVisitorAsync(api, { id: 'u1', name: '原名' })
     const updated = await api.updateVisitorName('u1', ' 新名 ')
     expect(updated.name).toBe('新名')
     expect((await api.getVisitor('u1'))?.name).toBe('新名')
@@ -92,7 +94,7 @@ describe('createLocalApi', () => {
       'markDirectConversationRead', 'ignoreDirectRequest', 'deleteDirectConversation', 'getDmUnread', 'getDmRequestPolicy', 'setDmRequestPolicy',
       'unblock', 'listBlockedUsers', 'getPrivacySettings', 'setPrivacySettings', 'searchUsers', 'searchPosts',
         'editPost', 'recordPostView', 'getMyFootprint', 'submitPostFeedback',
-        'setPassword', 'startPasswordLogin', 'completePasswordLogin',
+        'setPassword', 'loginWithPassword', 'resetPassword',
     ] as const
     for (const name of names) {
       const spy = vi.spyOn(store, name as 'getVisitor').mockReturnValue(`ret-${name}` as never)

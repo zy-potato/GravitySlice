@@ -1,4 +1,5 @@
 import { createHttpApi, type HttpApiOptions, type HttpDataApi } from '@/data/http'
+import type { AccountView } from '@/data'
 
 import { buildServer } from '../../server/src/app'
 import { loadConfig, type ServerConfig } from '../../server/src/config'
@@ -350,4 +351,25 @@ export async function createTestServer(
       await pool.end()
     },
   }
+}
+
+let registeredSeq = 0
+
+/**
+ * V1.3-3 API 测试登录底座（docs/data/v1.3-3-auth-guest-slices.md §4.4）：游客只读之后，要写的测试先用它拿一个正式账号会话。
+ * 只走公开接口：ensureVisitor（游客会话）→ sendAuthCode(upgrade) → 从 otpObserver 取码 → upgradeGuestAccount（原地升级，visitorId 不变）。
+ * 需要 createTestServer 开着 otpObserver（缺省开）；每次生成不冲突的测试邮箱。
+ */
+export async function createRegisteredClient(
+  env: TestServerContext,
+  opts: { email?: string; nickname?: string; client?: TestHttpClient; clientOptions?: HttpClientOptions } = {},
+): Promise<{ client: TestHttpClient; api: HttpDataApi; account: AccountView; visitorId: string; email: string }> {
+  const client = opts.client ?? env.createClient(opts.clientOptions)
+  const api = client.api()
+  const email = (opts.email ?? `reg-${Date.now().toString(36)}-${(registeredSeq += 1)}@gs-test.example.com`).toLowerCase()
+  const guest = await api.ensureVisitor({ ageConfirmedAt: env.isoNow() })
+  await api.sendAuthCode({ visitorId: guest.id, provider: 'email', identifier: email, purpose: 'upgrade' })
+  const code = env.lastOtpFor(email, 'upgrade').code
+  const account = await api.upgradeGuestAccount(guest.id, { provider: 'email', identifier: email, code, nickname: opts.nickname })
+  return { client, api, account, visitorId: account.id, email }
 }

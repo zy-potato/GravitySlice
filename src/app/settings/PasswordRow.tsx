@@ -36,7 +36,7 @@ export function PasswordRow({ account, onUpdated }: { account: AccountView; onUp
         <LockKeyhole size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
         <span className="min-w-0 flex-1">
           <span className="block">登录密码</span>
-          <span className="block text-xs text-text-secondary">引力号 + 密码 + 验证码</span>
+          <span className="block text-xs text-text-secondary">引力号 + 密码登录</span>
         </span>
         <span className="shrink-0 text-xs text-text-secondary tnum" data-testid="settings-password-state">
           {state}
@@ -49,9 +49,12 @@ export function PasswordRow({ account, onUpdated }: { account: AccountView; onUp
 }
 
 /**
- * 设置 / 修改登录密码抽屉：选一个已绑定的方式发 set_password 验证码 → 新密码 + 确认（共用一个显示 / 隐藏开关）。
- * 修改也只认验证码、不要旧密码（DATA §39.2）。提交前先在本地按同一规则校验，不浪费验证码；
- * 抽屉关掉即清空密码。隐藏的 username 字段让密码管理器把新密码记在引力号名下。
+ * 设置 / 修改登录密码抽屉（V1.3-3，docs/data/v1.3-3-auth-guest-slices.md §1.3）：
+ * - 首次设置：新密码 + 确认 → 选已绑定方式发 set_password 验证码；
+ * - 已设过（三步改密）：当前密码 → 新密码 + 确认 → 选已绑定方式发 change_password 验证码。
+ *   服务端先核旧密码、错了不消耗验证码；旧密码错误精准聚焦到「当前密码」一栏。
+ * 提交前先在本地按同一规则校验（含新旧不能相同），不浪费验证码；抽屉关掉即清空全部密码。
+ * 隐藏的 username 字段让密码管理器把新密码记在引力号名下。
  */
 function PasswordSheet({
   open,
@@ -66,6 +69,7 @@ function PasswordSheet({
 }) {
   const returnFocus = useReturnFocus(open)
   const codeRef = useRef<HTMLInputElement>(null)
+  const oldPasswordRef = useRef<HTMLInputElement>(null)
   const passwordRef = useRef<HTMLInputElement>(null)
   const confirmRef = useRef<HTMLInputElement>(null)
   const identities = account.identities
@@ -73,6 +77,9 @@ function PasswordSheet({
 
   const [identityId, setIdentityId] = useState('')
   const [code, setCode] = useState('')
+  const [oldPassword, setOldPassword] = useState('')
+  const [oldVisible, setOldVisible] = useState(false)
+  const [oldPasswordError, setOldPasswordError] = useState<string | null>(null)
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [visible, setVisible] = useState(false)
@@ -92,6 +99,9 @@ function PasswordSheet({
     // 开和关都清一遍：关掉后不在内存里留密码
     setIdentityId(identities[0]?.id ?? '')
     setCode('')
+    setOldPassword('')
+    setOldVisible(false)
+    setOldPasswordError(null)
     setPassword('')
     setConfirm('')
     setVisible(false)
@@ -113,6 +123,7 @@ function PasswordSheet({
   const identity = identities.find((item) => item.id === identityId) ?? identities[0] ?? null
 
   function clearErrors() {
+    setOldPasswordError(null)
     setCodeError(null)
     setPasswordError(null)
     setConfirmError(null)
@@ -128,7 +139,7 @@ function PasswordSheet({
         visitorId: account.id,
         provider: identity.provider,
         identityId: identity.id,
-        purpose: 'set_password',
+        purpose: editing ? 'change_password' : 'set_password',
       })
       cooldown.start(res.cooldownSeconds)
       setMaskedSentTo(res.maskedTarget)
@@ -147,10 +158,20 @@ function PasswordSheet({
     if (!identity || submitting || sending) return
     clearErrors()
     // 先在本地按同一规则校验，错了不消耗验证码
+    if (editing && !oldPassword) {
+      setOldPasswordError('请输入当前密码')
+      oldPasswordRef.current?.focus()
+      return
+    }
     try {
       validatePassword(password, account.sliceId)
     } catch (err) {
       setPasswordError(err instanceof DataError ? err.reason : '密码格式不对')
+      passwordRef.current?.focus()
+      return
+    }
+    if (editing && oldPassword === password) {
+      setPasswordError('新密码不能与当前密码相同')
       passwordRef.current?.focus()
       return
     }
@@ -166,12 +187,23 @@ function PasswordSheet({
     }
     setSubmitting(true)
     try {
-      const updated = await data.setPassword(account.id, { identityId: identity.id, code, password })
+      const updated = await data.setPassword(account.id, {
+        identityId: identity.id,
+        code,
+        password,
+        ...(editing ? { oldPassword } : {}),
+      })
       onUpdated(updated)
-      toast.success(editing ? '登录密码已更新' : '登录密码已设置', { id: 'password-saved' })
+      toast.success(editing ? '登录密码已修改，其他设备已退出登录' : '登录密码已设置', { id: 'password-saved' })
       onOpenChange(false)
     } catch (err) {
-      if (err instanceof DataError && err.field === 'password') {
+      if (err instanceof DataError && err.field === 'oldPassword') {
+        setOldPasswordError(err.reason)
+        // 被锁或输错：这次输的旧密码不再保留
+        setOldPassword('')
+        setOldVisible(false)
+        oldPasswordRef.current?.focus()
+      } else if (err instanceof DataError && err.field === 'password') {
         setPasswordError(err.reason)
         passwordRef.current?.focus()
       } else if (err instanceof DataError && err.field === 'code') {
@@ -194,7 +226,9 @@ function PasswordSheet({
           <header className="shrink-0 px-4 pt-3 pb-3">
             <Drawer.Title className="text-base font-semibold">{editing ? '修改登录密码' : '设置登录密码'}</Drawer.Title>
             <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty">
-              设置后可以用引力号 + 密码登录；为了确认是你本人，登录时仍会向绑定的手机号或邮箱发验证码。
+              {editing
+                ? '先输入当前密码，再设新密码，最后用绑定的手机号或邮箱验证。修改后其他设备会退出登录。'
+                : '设置后可以直接用引力号 + 密码登录；设置时需要用绑定的手机号或邮箱验证一次。'}
             </Drawer.Description>
           </header>
 
@@ -212,6 +246,23 @@ function PasswordSheet({
                 className="sr-only"
               />
 
+              {editing ? (
+                <PasswordField
+                  inputRef={oldPasswordRef}
+                  label="当前密码"
+                  testId="password-old"
+                  toggleTestId="password-old-visibility-toggle"
+                  autoComplete="current-password"
+                  value={oldPassword}
+                  onChange={(next) => {
+                    setOldPassword(next)
+                    if (oldPasswordError) setOldPasswordError(null)
+                  }}
+                  visible={oldVisible}
+                  onToggleVisible={() => setOldVisible((v) => !v)}
+                  error={oldPasswordError}
+                />
+              ) : null}
               <PasswordField
                 inputRef={passwordRef}
                 label={editing ? '新密码' : '登录密码'}
