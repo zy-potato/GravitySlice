@@ -1,7 +1,7 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**`V1.3-2`（云对象存储 OSS/COS 平滑切换 + CDN 卸载、云端图文机审、可观测性与 Sentry、`R4` 脱敏推荐漏斗、`P7` 广场官方精选专题、DeepSeek 辅助帖子转信号、比赛版 `site` 模式退役）已全部完成并通过独立对抗审查与全套自动化验收**；下一步按路线图进入 **`V1.3-3`（企业主体/ICP 与公安联网备案、同一套镜像迁回国内云节点、国内短信与微信公众号登录）**，或先将 `V1.3-2` 镜像发布至香港节点启用 OSS/COS、云审、Sentry 与 DeepSeek；`V1.3-3` 完成后统一实施 **`V1.3-4`（[docs/V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) 9 项产品/UI/后台升级）**。
-> 新会话只需读：`CLAUDE.md` + `docs/COLLABORATION.md`（含 §5.1 省流约定）+ 本文件 + `docs/STATUS.md` 中 `V1.3-3` 与遗留小项节 + `docs/DEPLOY.md`（按需查章节）。严禁整份通读 `src/data/store.ts` 或 `docs/DATA.md`。
+> 当前接棒：**`V1.3-2`（提交 `0a8a412`）已全部完成并通过独立对抗审查与全套自动化验收**；经用户于 2026-12-02 确认重排路线图：原国内备案/国内短信/微信登录整体移至最终待资质触发里程碑 **`VX`**；下一步直接启动新 **`V1.3-3`（账号密码直登、游客只读边界、第 7 切片「其他」与全局双选「发起」）** → **`V1.3-4`（广场与信号解耦、独立搜索热榜、后台流量大屏与分享卡精修）** → **`V1.3-5`（独立后台运维与内容审计 Agent，作为秋招核心 Agent 开发项目单独深度打造）**；DeepSeek API 待上线香港服务器后再配置接入。
+> 新会话只需读：`CLAUDE.md` + `docs/COLLABORATION.md`（含 §5.1 省流约定）+ 本文件 + `docs/STATUS.md`（`V1.3-3` 与遗留小项节）+ `docs/V1.3-PRODUCT-ITERATION.md`（§4–§7）。严禁整份通读 `src/data/store.ts` 或 `docs/DATA.md`。
 
 ## 当前位置（2026-12-02，Antigravity 完成 `V1.3-2` 全量开发、独立对抗审查与验收）
 
@@ -29,9 +29,16 @@
 
 ## 下一步
 
-1. **可选（运维发布 `V1.3-2` 到香港节点）**：用户按需在香港 `.env` 填入 OSS/COS、阿里云/腾讯云机审、Sentry DSN 或 DeepSeek Key，自行或授权后执行 `git push` 与 `scripts/build-push-prod.sh` 滚动升级香港节点（如迁移旧 RustFS 媒体，按 `docs/DEPLOY.md §6` 跑 `server/scripts/migrate-s3.sh`）。
-2. **下一开发里程碑：`V1.3-3`（备案与国内正式上线）**：企业主体、ICP 备案与公安联网备案；同一套镜像迁回国内云节点；接入国内短信验证码与微信公众号登录（主体认证后）；实名与未成年人合规。
-3. **`V1.3-3` 完成后：`V1.3-4`（[docs/V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md)）**：集中落地线上首测沉淀的 9 项产品/后台/视觉升级。
+1. **当前可立即启动：`V1.3-3`（账号密码直登、游客只读边界、第 7 切片「其他」与全局双选「发起」）**（详案 [docs/V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) §4–§7）：
+   - 引力号+密码一步直登、已登录改密（旧密码+双次确认+验证码）、忘记密码；
+   - 游客前后端收紧为「只读 + 分享」并统一改造历史 E2E 登录辅助函数；
+   - 新增第 7 个信号切片 `other`（「其他」）与全局「发起」双选 Action Sheet。
+2. **随后顺接 `V1.3-4` → `V1.3-5`（独立秋招 Agent 项目）**：
+   - `V1.3-4`：广场四列频道与 6 内容分区解耦、独立搜索热榜页（顺收 `code-v1.2-4b` M-1）、`/admin/` 运营数据大屏（`admin_daily_metrics` 为 Agent 提供数据源）与分享卡 Canvas 精修；
+   - `V1.3-5`：独立生产级后台运维与内容审计 Agent（自研轻量 ReAct/Tool-Calling Runtime、只读脱敏工具集、Indirect Prompt Injection 防御、SSE 推理流、Human-in-the-Loop 审批提案、`agent_runs/steps` 审计持久化与 Vitest 自动化 Eval 评测集）。
+3. **可选运维发布 & 远期 `VX`**：
+   - DeepSeek API 待后续发布香港服务器后再在服务器 `.env` 填入 `GS_LLM_API_KEY` 启用（未配时自动降级本地规则）；
+   - 原国内企业主体备案迁移、国内短信验证码与微信公众号扫码登录已整体移至最终里程碑 **`VX`**，待具备企业资质与备案条件后随时启动。
 
 ## 未完成与提醒
 

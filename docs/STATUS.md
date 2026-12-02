@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **当前最新进度：`V1.3-2`（云存储 OSS/COS 平滑切换 + CDN 卸载、云端图文机审、可观测性与 Sentry、`R4` 脱敏推荐漏斗、`P7` 广场官方精选专题、DeepSeek 辅助转信号、比赛版 `site` 模式退役）已于 2026-12-02 全部完成并通过独立对抗审查与全套验收；下一步进入 `V1.3-3`（国内备案迁移），待 `V1.3-3` 完成后统一实施 `V1.3-4`（[docs/V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md)）**——`V1.3-2` 交付契约 [docs/data/v1.3-2-ops-curation.md](data/v1.3-2-ops-curation.md)、迁移 `0009_v13_2_ops_curation.sql`、Node 与 C++20 `video-worker` 双端 Virtual-Hosted Style SigV4 与公域 `posts/*`/`videos/*` CDN 302 卸载（私域 `chat_media/*`/`chat_videos/*` 严禁外泄）、零 SDK 阿里云 Green 2.0 / 腾讯云 TMS·IMS / 本地兜底云审与人工复审闭环、零依赖深度脱敏 Sentry Envelope 与 `x-request-id`/慢请求/`/api/admin/ops/health`、`R4` 零 PII 日聚合推荐漏斗、`P7` 专题 CRUD 与前端入口、DeepSeek 零 PII 辅助转信号（自动规则降级）、以及比赛版 `site` 模式彻底退役（服务端校验与断网降级用例迁入 `api-smoke.spec.ts`）。独立 `code-reviewer` 对抗审（[reviews/code-v1.3-2.md](../reviews/code-v1.3-2.md)）检出 5 项 High 已在一轮内全部修复并复验全绿（另顺手加固安全相关 Medium #1/#2/#4 与 Low #1/#3）。验收门禁全绿：`typecheck`/`lint` 0 错 0 警、`pnpm test` 61 组 1,155 过/3 跳、`VITE_DATA_MODE=api` 首包 **`147.40KB gzip`**（`/admin/` 独占 `25.13KB`）、C++20 `ctest` 5/5、`pnpm test:api` 13 组 69 过/1 跳、`pnpm test:e2e:api` 17/17、`test:e2e:smoke` 58/58、受影响本地 E2E 129 过/3 跳（[reports/test-v1.3-2.md](../reports/test-v1.3-2.md)）。
+> **当前最新进度：`V1.3-2`（云存储 OSS/COS 平滑切换 + CDN 卸载、云端图文机审、可观测性与 Sentry、`R4` 脱敏推荐漏斗、`P7` 广场官方精选专题、DeepSeek 辅助转信号、比赛版 `site` 模式退役）已于 2026-12-02 全部完成并通过独立对抗审查与全套验收；经用户确认重排路线图：原国内备案/短信/微信登录整体移至最终待条件触发里程碑 `VX`，原 `V1.3-4` 前置并拆为 `V1.3-3`（账号直登/游客只读/第 7 切片/双选发起）→ `V1.3-4`（广场解耦/搜索热榜/后台流量大屏/分享卡精修）→ `V1.3-5`（独立运维与内容审计 Agent 秋招核心项目）；当前下一步直接启动 `V1.3-3`**——`V1.3-2` 交付契约 [docs/data/v1.3-2-ops-curation.md](data/v1.3-2-ops-curation.md)、迁移 `0009_v13_2_ops_curation.sql`、Node 与 C++20 `video-worker` 双端 Virtual-Hosted Style SigV4 与公域 `posts/*`/`videos/*` CDN 302 卸载（私域 `chat_media/*`/`chat_videos/*` 严禁外泄）、零 SDK 阿里云 Green 2.0 / 腾讯云 TMS·IMS / 本地兜底云审与人工复审闭环、零依赖深度脱敏 Sentry Envelope 与 `x-request-id`/慢请求/`/api/admin/ops/health`、`R4` 零 PII 日聚合推荐漏斗、`P7` 专题 CRUD 与前端入口、DeepSeek 零 PII 辅助转信号（自动规则降级，待上线香港节点后接入真 Key）、以及比赛版 `site` 模式彻底退役（服务端校验与断网降级用例迁入 `api-smoke.spec.ts`）。独立 `code-reviewer` 对抗审（[reviews/code-v1.3-2.md](../reviews/code-v1.3-2.md)）检出 5 项 High 已在一轮内全部修复并复验全绿（另顺手加固安全相关 Medium #1/#2/#4 与 Low #1/#3）。验收门禁全绿：`typecheck`/`lint` 0 错 0 警、`pnpm test` 61 组 1,155 过/3 跳、`VITE_DATA_MODE=api` 首包 **`147.40KB gzip`**（`/admin/` 独占 `25.13KB`）、C++20 `ctest` 5/5、`pnpm test:api` 13 组 69 过/1 跳、`pnpm test:e2e:api` 17/17、`test:e2e:smoke` 58/58、受影响本地 E2E 129 过/3 跳（[reports/test-v1.3-2.md](../reports/test-v1.3-2.md)）。
 
 ---
 
@@ -56,8 +56,10 @@
 | --- | --- | --- | --- | --- |
 | **V1.3-1 香港种子内测上线** | 域名 `gravityslice.cn` + 香港 2C2G（+2Gi Swap）+ 阿里云香港 ACR + Resend SMTP `465 TLS` + 方案 A 轻量 RustFS 经 Caddy 同域 HTTPS 预签名直传（`/gs-media/staging/*`）；`docker-compose.prod.yml` + `deploy/Caddyfile` + 日志轮转 + 零 Node `backup.sh` 每日 cron + `scripts/build-push-prod.sh` + `docs/DEPLOY.md`；仅邮箱登录开关 + 新用户邀请码原子核销；合规页（《用户服务协议》《隐私政策》含 `G2` 算法披露、注销与 `/appeal` 无会话申诉）；`G1` 主页/帖子带引力号二维码分享卡片；版本号 `1.1.0`；同步落地 `plan-v1.2-7 §6` 轻量运营三项（公告横幅、举报系统回执、违规资料重置）与 `code-v1.2-5/7` 遗留收口 | 服务器 | code（上线终审 `APPROVE`） | **已完成**（2026-12-02，契约 [v1.3-1-launch.md](data/v1.3-1-launch.md)，报告 [test-v1.3-1.md](../reports/test-v1.3-1.md)，终审 [code-v1.3-1.md](../reviews/code-v1.3-1.md)） |
 | **V1.3-2 云存储、机审与可观测性** | Node + C++20 `video-worker` OSS/COS Virtual-Hosted Style + CDN 公域白名单 302 卸载（私域聊天严禁外泄）+ `local-s3` profile 与 `migrate-s3.sh`；零 SDK 阿里云 Green 2.0 / 腾讯云 TMS·IMS / 本地兜底云审与人工复审队列；零依赖深度脱敏 Sentry Envelope + `x-request-id` + 慢请求 + 同源前端报错上报 + `/api/admin/ops/health`；`R4` 脱敏推荐漏斗、`P7` 官方精选专题、DeepSeek 零 PII 辅助转信号（自动降级）；`S4` 延后；比赛版 `site` 模式退役（断言迁至 `api-smoke.spec.ts`） | 服务器 / Docker | code（对抗审修复复验通过） | **已完成**（2026-12-02，契约 [v1.3-2-ops-curation.md](data/v1.3-2-ops-curation.md)，报告 [test-v1.3-2.md](../reports/test-v1.3-2.md)，审查 [code-v1.3-2.md](../reviews/code-v1.3-2.md)） |
-| **V1.3-3 备案与国内正式上线** | 企业主体、ICP 备案与公安联网备案；同一套镜像迁回国内云节点；接国内短信验证码；微信公众号登录（主体认证后）；实名与未成年人合规 | 服务器 | code + design | 未开始 |
-| **V1.3-4 产品体验、后台大屏与视觉精修包** | `V1.3-1` 线上实测 9 项集中升级（详案 [docs/V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md)）：① `/admin/` 数据流量大屏 + 脱敏趋势分析 Agent；② 独立搜索探索页与广场/同城信号热榜；③ 广场与信号解耦（发现/关注/同城/引力精选 + 精选视频/学习站/生活分享等分区）；④ 引力号+密码直登与改密旧密码+双次确认+验证码；⑤ 游客只读+分享权限收紧；⑥ 全局「发起」按钮双选信号/发帖；⑦ 新增第 7 个信号切片「其他」；⑧ 主页/帖子二维码分享卡片视觉精修（Logo+轨道纹+头像+引力号）；⑨ 前端 UI 分批精修（含 Opus 省额度指南） | 本机 + Docker | code + design | 已立项（待 `V1.3-3` 后统一实施） |
+| **V1.3-3 账号密码直登、游客只读边界与第 7 切片「其他」** | 详案 [V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) §4–§7：① 引力号+密码一步直登、已登录改密（旧密码+双次确认+验证码）与忘记密码重置；② 游客全面收紧为「只读 + 分享」（前后端拦截 + 统一升级历史 E2E 登录 helper）；③ 新增第 7 个信号切片「其他（`other`）」（DB 约束 + 几何图标与双色令牌）；④ 全局「发起」双选 Action Sheet（发起信号 / 发广场帖子） | 本机 + Docker | code + design | **下一待启动** |
+| **V1.3-4 广场解耦、独立搜索热榜、后台流量大屏与分享卡精修** | 详案 [V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) §1.1/§2/§3/§8：① 广场与信号解耦——四列一级频道（发现/关注/同城/引力精选）+ 6 个内容分区（`posts.category` 迁移与推荐适配）；② 独立 `/search` 探索页与 `GET /api/search/trending` 站内热榜（收口 `code-v1.2-4b` M-1）；③ `/admin/` 运营数据流量大屏（`admin_daily_metrics` 聚合表 + 轻量 SVG 趋势图，为 `V1.3-5` Agent 提供数据底座）；④ 主页/帖子二维码分享卡片 Canvas 视觉精修 | 本机 + Docker | code + design | 未开始 |
+| **V1.3-5 后台运维与内容审计 Agent（秋招核心 Agent 项目）** | 独立生产级 Agent 里程碑（由原 §1.2 升级）：自研轻量 ReAct/Plan-and-Execute Tool-Calling Runtime（适配 DeepSeek 等 OpenAI-compatible）、只读脱敏工具集（漏斗/大屏/热榜/机审异常/运维健康/公开帖聚合）、UGC 间接 Prompt Injection 防御与零 PII 沙箱、`/admin/` SSE 实时推理流、Human-in-the-Loop 结构化审批提案（专题/公告/异常工单，绝不直接改业务库）、`agent_sessions`/`agent_runs`/`agent_steps` 持久化审计回放、Vitest 自动化 Eval 评测集（工具准确率/无幻觉引用/防注入/降级） | 本机 + Docker | code | 未开始（独立项目） |
+| **V1.3-6 前端 UI 分批精修（可选）** | 按 [V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) §9 使用 Opus 按页逐批打磨视觉与交互（不改契约与 `data-testid`，守 `<150KB` 首包） | 本机 | design | 按需穿插 |
 
 ### 第四段 · V2.0 多端原生化
 
@@ -67,6 +69,12 @@
 | **V2.0-2 原生 App（React Native / Expo）** | iOS & Android、`S5` 离线系统 Push（APNs / FCM / 国内厂商通道，覆盖举手 / 同意 / 接头消息 / 搭子信号）、原生相机相册、Apple Sign In、App 备案 | 未开始 |
 | **V2.0-3 微信小程序与冷启动工具** | 微信一键登录 + `S5` 订阅消息（举手 / 同意 / 接头 / 评论）、公众号与微信群分享回流、校园/园区密度运营 | 未开始 |
 | **V2.0-4 规模化推荐升级（阶段 2，万级 DAU 触发）** | `R5` `pgvector` 语义向量召回 + ItemCF/Swing 协同过滤；`R6` 轻量精排模型（LightGBM）与 A/B 灰度实验（北极星：次周留存 + 转信号/促成线下局转化率，而非纯停留时长） | 未开始 |
+
+### 第五段 · VX 商业主体资质与国内正式上线（原 `V1.3-3`，具备企业主体与备案条件后随时启动）
+
+| 小里程碑 | 范围 | 需要什么 | 审查 | 状态 |
+| --- | --- | --- | --- | --- |
+| **VX 国内企业主体备案迁移、国内短信与微信公众号登录** | 企业主体资质、ICP 备案与公安联网备案；同一套 Docker 镜像迁回国内云节点；接入国内短信验证码适配器（阿里云/腾讯云短信）；微信公众号/开放平台扫码登录（企业认证后）；实名与未成年人合规 | 企业资质 + 备案 + 服务器 | code + design | 待资质就绪后启动 |
 
 
 #### V1.2-7 任务表（按两阶段额度拆分：方案 [reports/plan-v1.2-7.md §7](../reports/plan-v1.2-7.md)；第 1 棒 `V1.2-7a` ~25% 额度纯后端闭环，第 2 棒 `V1.2-7b` 独立 5h 额度完成 UI + 备份压测 + 合并终审与 `V1.2` 封版）
