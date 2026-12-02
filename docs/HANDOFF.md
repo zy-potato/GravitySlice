@@ -1,9 +1,9 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**`V1.3-1`（香港种子内测上线代码、部署编排与安全终审）已完成并本地提交；待用户按 `docs/DEPLOY.md` 手动执行跨架构推镜像与 `gs-hk` 首次上线冒烟，随后新开会话启动 `V1.3-2`（云对象存储 OSS/COS、云端机审、可观测性与 `R4`/`P7`/`S4`）**。
+> 当前接棒：**`V1.3-1`（香港种子内测）已正式部署上线运行（`https://gravityslice.cn`，真恢复备份与每日 cron 已生效），并已将用户线上首测的 9 项产品/UI/后台升级蓝图归档至 `docs/V1.3-PRODUCT-ITERATION.md`（排期于 `V1.3-3` 后统一作为 `V1.3-4` 实施）；下一步可直接启动 `V1.3-2`（云对象存储 OSS/COS、云端机审、可观测性与 `R4`/`P7`/`S4`）**。
 > 新会话只需读：`CLAUDE.md` + `docs/COLLABORATION.md`（含 §5.1 省流约定）+ 本文件 + `docs/STATUS.md` 中 `V1.3-2` 与遗留小项节 + `docs/DEPLOY.md`（按需查章节）。严禁整份通读 `src/data/store.ts` 或 `docs/DATA.md`。
 
-## 当前位置（2026-12-02，Antigravity 完成 `V1.3-1` 并通过独立上线安全终审 `APPROVE`）
+## 当前位置（2026-12-02，Antigravity 完成 `V1.3-1` 并协助上线香港节点，同步归档 `V1.3-4` 升级蓝图）
 
 - **已完成**：比赛版（`2a60628`）→ `V1.0-2`–`V1.1-7`（本机闭环）→ `V1.2-1`–`V1.2-7b`（本机 Docker 独立后端封版）→ **`V1.3-1`（香港种子内测上线全套交付）**：
   - **SMTP 生产发信升级**：`server/src/config.ts` 新增 `SMTP_SECURE`/`SMTP_USER`/`SMTP_PASS`/`SMTP_TIMEOUT_MS`（`app.ts` `redact` 增 `*.smtpPass`），`server/src/mailer/index.ts` 支持 Resend `465 TLS`、587 STARTTLS 与本机 Mailpit `1025` 三档模式及脱敏错误处理。
@@ -24,15 +24,14 @@
     - 独立 `code-reviewer` 终审结论 **`APPROVE`**（[reviews/code-v1.3-1.md](../reviews/code-v1.3-1.md)，0 阻塞项），且顺手闭环 `M-1`/`M-2`/`M-3`/`L-1`/`L-2`；
     - 门禁全绿：`typecheck`/`lint` 0 错 0 警、`pnpm test` 76 组 2334 过/28 跳、`VITE_DATA_MODE=api` 首包 **`147.74KB gzip`**（`/admin/` 专属 JS **`20.01KB gzip`**）、`pnpm test:api` 12 组 63 过/1 跳、`pnpm ops:backup` `restore_check ok`、`pnpm test:e2e:api` 15/15、全量 `pnpm test:e2e` 718 例修复复验全绿、`test:e2e:smoke` 58/58（[reports/test-v1.3-1.md](../reports/test-v1.3-1.md)）；同步归档 `docs/LEARNING.md §5` `V1.3-1` 研读卡。
 
-## 下一步（用户手动上线 → 启动 `V1.3-2`）
+## 下一步（启动 `V1.3-2`；`V1.3-3` 完成后统一落地 `V1.3-4`）
 
-1. **用户侧上线动作（由用户本人核对并执行，助手未代操作）**：
-   - 如需将本地提交推送至远程仓库，由用户确认或显式授权执行 `git push`；
-   - 按 [docs/DEPLOY.md](DEPLOY.md) §1–§4 在 `gs-hk` 初始化 `/opt/gravityslice/.env`（填入高熵随机密钥与 Resend API Key）、在 Mac 运行 `GS_ACR_REGISTRY=... bash scripts/build-push-prod.sh --latest`、`rsync` 同步部署文件并启动服务、配置每日 04:00 备份 cron 与生成首枚内测邀请码。
-2. **下一开发里程碑：`V1.3-2`（云存储、机审与可观测性）**：
+1. **当前可立即启动：`V1.3-2`（云存储、机审与可观测性）**：
    - 将内测期 RustFS 平滑切换至阿里云 OSS / 腾讯云 COS + CDN（只换配置 + 数据迁移）；
    - 接入云端图文机审、Sentry 与脱敏结构化日志；
    - 落地 `R4` 脱敏推荐漏斗埋点、`P7` 广场官方精选专题/合集，并按内测数据评估是否上线 `S4` 今日预约型信号；顺手评估彻底退役比赛版 `site` 模式与 `tests/e2e/site/`（迁走前端离线降级断言至 `api` E2E）。
+2. **`V1.3-3`（国内备案迁移）后统一实施：`V1.3-4`（[docs/V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md)）**：
+   - 集中落地线上首测沉淀的 9 项升级：后台数据大屏 + 脱敏趋势分析 Agent、独立搜索热榜页、广场与信号解耦（发现/关注/同城/引力精选 + 内容分区）、引力号+密码直登与改密双验证、游客只读+分享收紧、全局「发起」双选、第 7 个信号切片「其他」、分享卡片视觉精修，以及 Opus 前端 UI 分批精修指南。
 
 ## 未完成与提醒
 
