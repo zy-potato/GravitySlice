@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Check } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import type { AuthenticateResult } from '@/data'
@@ -78,6 +79,19 @@ export function Welcome({
             怎么玩
           </h2>
           <HowToPlay />
+          <p className="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-text-secondary">
+            <Link to="/legal/terms" data-testid="welcome-terms-link" className="underline underline-offset-4 hover:text-text">
+              用户服务协议
+            </Link>
+            <span aria-hidden>·</span>
+            <Link to="/legal/privacy" data-testid="welcome-privacy-link" className="underline underline-offset-4 hover:text-text">
+              隐私政策
+            </Link>
+            <span aria-hidden>·</span>
+            <Link to="/appeal" data-testid="welcome-appeal-link" className="underline underline-offset-4 hover:text-text">
+              账号申诉
+            </Link>
+          </p>
         </section>
 
         <div className="mt-auto pt-10 sm:mt-10 sm:pt-0">

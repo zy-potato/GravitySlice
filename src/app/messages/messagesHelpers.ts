@@ -25,8 +25,9 @@ export function mutedCount(settings: NotificationSettings | null): number {
 
 /** 通知点进去的地方（DATA §34.7）：评论 / 回复带楼层；关注去对方主页；成就去组局足迹；其余去帖子 */
 export function notificationHref(item: NotificationView): string | null {
-  // 成就（DATA §38.5）：去「我的 → 组局足迹」，并高亮那一枚
+  // 成就（DATA §38.5）：去「我的 → 组局足迹」，并高亮那一枚；系统回执仅原地阅读
   if (item.kind === 'achievement') return item.achievement ? footprintPath(item.achievement) : footprintPath()
+  if (item.kind === 'system') return null
   if (item.kind === 'follow') return item.actors[0] ? userProfilePath(item.actors[0]) : null
   if (!item.post) return null
   if ((item.kind === 'comment' || item.kind === 'reply' || item.kind === 'mention') && item.comment) {

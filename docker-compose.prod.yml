@@ -1,0 +1,225 @@
+# 引力切片 GravitySlice — V1.3-1 香港 2C2G 种子内测生产编排
+#
+# 设计说明（LEARNING §2）：
+# 1. 网络最小暴露面：仅 caddy 绑定宿主机 80/443（配合 ufw + 云安全组 22/80/443）；
+#    postgres / redis / rustfs（含 9001 控制台）/ api / realtime（含 /metrics）/ video-worker
+#    一律不发布宿主机 ports，全部收敛在默认隔离桥接内网（收口 code-v1.2-5 L-2）。
+# 2. 2C2G + 2Gi Swap 内存预算（稳态总常驻 < 1.1Gi）：
+#    caddy 128m + postgres 384m + redis 128m + rustfs 256m + api 400m + realtime 64m + video-worker 512m(单核锁1)。
+# 3. 统一 json-file 日志轮转（每容器 10m x 3 压缩），杜绝长期运行写满轻量盘。
+# 4. 方案 A（内测期 RustFS 随 Compose 持久化）：保留标准 S3_* 环境变量，V1.3-2 切阿里云 OSS / 腾讯云 COS 零改代码。
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+    compress: 'true'
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      api:
+        condition: service_healthy
+      realtime:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      GS_DOMAIN: ${GS_DOMAIN:-gravityslice.cn}
+      S3_BUCKET: ${S3_BUCKET:-gs-media}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./dist:/srv/www:ro
+      - gs_caddy_data:/data
+      - gs_caddy_config:/config
+    mem_limit: 128m
+
+  postgres:
+    image: imresamu/postgis:16-3.5
+    restart: unless-stopped
+    logging: *default-logging
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=50
+    environment:
+      POSTGRES_USER: ${GS_PG_USER:?GS_PG_USER is required}
+      POSTGRES_PASSWORD: ${GS_PG_PASSWORD:?GS_PG_PASSWORD is required}
+      POSTGRES_DB: ${GS_PG_DB:-gravityslice}
+    volumes:
+      - gs_pg_data:/var/lib/postgresql/data
+    mem_limit: 384m
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${GS_PG_USER} -d ${GS_PG_DB:-gravityslice}']
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    command:
+      - redis-server
+      - --appendonly
+      - 'yes'
+      - --maxmemory
+      - 96mb
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - gs_redis_data:/data
+    mem_limit: 128m
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 3s
+      retries: 20
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      RUSTFS_ACCESS_KEY: ${GS_S3_ACCESS_KEY:?GS_S3_ACCESS_KEY is required}
+      RUSTFS_SECRET_KEY: ${GS_S3_SECRET_KEY:?GS_S3_SECRET_KEY is required}
+      RUSTFS_VOLUMES: /data
+    volumes:
+      - gs_rustfs_data:/data
+    mem_limit: 256m
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fsS http://localhost:9000/health/ready >/dev/null || exit 1']
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  api:
+    image: ${GS_ACR_REGISTRY:?GS_ACR_REGISTRY is required}/api:${GS_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=256
+      HOST: 0.0.0.0
+      PORT: 8787
+      DATABASE_URL: postgresql://${GS_PG_USER}:${GS_PG_PASSWORD}@postgres:5432/${GS_PG_DB:-gravityslice}
+      REDIS_URL: redis://redis:6379/0
+      GS_AUTH_PEPPER: ${GS_AUTH_PEPPER:?GS_AUTH_PEPPER is required}
+      GS_OTP_PEPPER: ${GS_OTP_PEPPER:?GS_OTP_PEPPER is required}
+      GS_ENC_KEY: ${GS_ENC_KEY:?GS_ENC_KEY is required}
+      GS_ADMIN_TOKEN: ${GS_ADMIN_TOKEN:?GS_ADMIN_TOKEN is required}
+      GS_ALLOWED_ORIGINS: ${GS_ALLOWED_ORIGINS:-https://gravityslice.cn}
+      GS_COOKIE_SECURE: 'true'
+      # 仅信任 Docker 内网代理（Caddy），防伪造 X-Forwarded-For / X-Forwarded-Proto
+      GS_TRUST_PROXY: ${GS_TRUST_PROXY:-loopback, linklocal, uniquelocal}
+      # 2C2G Argon2id 并发保护（峰值 38MiB）
+      GS_ARGON2_MAX_CONCURRENCY: ${GS_ARGON2_MAX_CONCURRENCY:-2}
+      GS_ARGON2_MAX_QUEUE: ${GS_ARGON2_MAX_QUEUE:-16}
+      GS_ARGON2_QUEUE_TIMEOUT_MS: ${GS_ARGON2_QUEUE_TIMEOUT_MS:-3000}
+      GS_ADMIN_OPERATOR: ${GS_ADMIN_OPERATOR:-admin}
+      # V1.3-1 种子内测认证收敛：仅邮箱 + 新用户邀请码
+      GS_AUTH_EMAIL_ONLY: ${GS_AUTH_EMAIL_ONLY:-true}
+      GS_INVITE_REQUIRED: ${GS_INVITE_REQUIRED:-true}
+      # Resend 生产 SMTP（465 TLS）
+      SMTP_HOST: ${SMTP_HOST:-smtp.resend.com}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURE: ${SMTP_SECURE:-true}
+      SMTP_USER: ${SMTP_USER:-resend}
+      SMTP_PASS: ${SMTP_PASS:?SMTP_PASS is required}
+      SMTP_FROM: ${SMTP_FROM:-引力切片 <no-reply@gravityslice.cn>}
+      SMTP_TIMEOUT_MS: ${SMTP_TIMEOUT_MS:-10000}
+      # RustFS 方案 A：内网读写走 rustfs:9000，预签名直传走同域 Caddy HTTPS（V1.3-2 切云存储只改此段变量）
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-https://gravityslice.cn}
+      S3_BUCKET: ${S3_BUCKET:-gs-media}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      GS_S3_ACCESS_KEY: ${GS_S3_ACCESS_KEY:?GS_S3_ACCESS_KEY is required}
+      GS_S3_SECRET_KEY: ${GS_S3_SECRET_KEY:?GS_S3_SECRET_KEY is required}
+      AMAP_KEY: ${AMAP_KEY:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      GS_REALTIME_PUBLIC_URL: ${GS_REALTIME_PUBLIC_URL:-wss://gravityslice.cn/rt}
+      GS_RT_CHANNEL_PREFIX: ${GS_RT_CHANNEL_PREFIX:-gs:rt}
+      GS_VID_STREAM_PREFIX: ${GS_VID_STREAM_PREFIX:-gs:vid}
+    mem_limit: 400m
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:8787/api/health >/dev/null || exit 1']
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  realtime:
+    image: ${GS_ACR_REGISTRY:?GS_ACR_REGISTRY is required}/realtime:${GS_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      GS_RT_PORT: 8788
+      GS_RT_REDIS_URL: redis://redis:6379/0
+      GS_RT_CHANNEL_PREFIX: ${GS_RT_CHANNEL_PREFIX:-gs:rt}
+      GS_ALLOWED_ORIGINS: ${GS_ALLOWED_ORIGINS:-https://gravityslice.cn}
+      GS_RT_MAX_CONNS: ${GS_RT_MAX_CONNS:-5000}
+      GS_RT_MAX_PER_USER: ${GS_RT_MAX_PER_USER:-5}
+    mem_limit: 64m
+    stop_grace_period: 5s
+    healthcheck:
+      test: ['CMD', '/usr/local/bin/gs-realtime', '--healthcheck']
+      interval: 10s
+      timeout: 3s
+      retries: 20
+
+  video-worker:
+    image: ${GS_ACR_REGISTRY:?GS_ACR_REGISTRY is required}/video-worker:${GS_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+    environment:
+      GS_VID_REDIS_URL: redis://redis:6379/0
+      GS_VID_STREAM_PREFIX: ${GS_VID_STREAM_PREFIX:-gs:vid}
+      GS_VID_GROUP: vid-workers
+      GS_VID_S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
+      GS_VID_S3_BUCKET: ${S3_BUCKET:-gs-media}
+      GS_VID_S3_REGION: ${S3_REGION:-us-east-1}
+      GS_VID_S3_ACCESS_KEY: ${GS_S3_ACCESS_KEY:?GS_S3_ACCESS_KEY is required}
+      GS_VID_S3_SECRET_KEY: ${GS_S3_SECRET_KEY:?GS_S3_SECRET_KEY is required}
+      GS_VID_FFMPEG_THREADS: 1
+    cpus: '1.0'
+    mem_limit: 512m
+    stop_grace_period: 15s
+    healthcheck:
+      test: ['CMD', '/usr/local/bin/gs-video-worker', '--healthcheck']
+      interval: 15s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  gs_caddy_data:
+  gs_caddy_config:
+  gs_pg_data:
+  gs_redis_data:
+  gs_rustfs_data:

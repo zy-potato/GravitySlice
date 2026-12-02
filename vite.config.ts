@@ -6,7 +6,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 /** 「设置 → 关于」显示的版本号（DATA §39.3 ⑦）：产品版本 + 构建时的提交短号；拿不到 git 时写 dev */
-const APP_VERSION = 'V1.1'
+const APP_VERSION = '1.1.0'
 function buildId(): string {
   try {
     return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || 'dev'

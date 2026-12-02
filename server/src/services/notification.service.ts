@@ -57,7 +57,7 @@ const NOTIFICATION_FILTER_KINDS: Readonly<Record<NotificationFilter, readonly No
   comments: ['comment', 'reply', 'mention'],
   reactions: ['like', 'favorite'],
   follows: ['follow'],
-  system: ['achievement'],
+  system: ['achievement', 'system'],
 }
 
 function defaultSettings(): NotificationSettings {
@@ -86,6 +86,8 @@ interface VisibleNotifRow {
   reply_target_id: string | null
   signal_id: string | null
   achievement: AchievementKey | null
+  system_title: string | null
+  system_body: string | null
   read: boolean
   created_at: Date | string
   updated_at: Date | string
@@ -112,6 +114,7 @@ interface VisibleNotifRow {
 function visibleNotificationsSql(alias: string, viewerParam: string): string {
   return `(
     (${alias}.kind = 'achievement' AND ${alias}.achievement IS NOT NULL)
+    OR (${alias}.kind = 'system' AND ${alias}.system_title IS NOT NULL)
     OR (
       ${alias}.kind = 'conversion'
       AND p.id IS NOT NULL
@@ -274,6 +277,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
 
       const res = await pool.query<VisibleNotifRow>(
         `SELECT n.id, n.kind, n.post_id, n.comment_id, n.reply_target_id, n.signal_id, n.achievement,
+                n.system_title, n.system_body,
                 n.read, n.created_at, n.updated_at,
                 p.title AS post_title, p.text AS post_text, p.slice AS post_slice, p.is_demo AS post_is_demo,
                 c.parent_id AS comment_parent_id, c.text AS comment_text,
@@ -297,7 +301,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const rows = hasMore ? res.rows.slice(0, limit) : res.rows
       const settings = await readSettings(viewerId)
 
-      const actorNotifIds = rows.filter((r) => r.kind !== 'conversion' && r.kind !== 'achievement').map((r) => r.id)
+      const actorNotifIds = rows
+        .filter((r) => r.kind !== 'conversion' && r.kind !== 'achievement' && r.kind !== 'system')
+        .map((r) => r.id)
       const actorsByNotif = new Map<string, VisitorPublic[]>()
       const actorCountByNotif = new Map<string, number>()
 
@@ -354,9 +360,12 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const nowMs = now()
       const items: NotificationView[] = rows.map((row) => {
         const actors = actorsByNotif.get(row.id) ?? []
-        const actorCount = row.kind === 'conversion' || row.kind === 'achievement' ? 0 : (actorCountByNotif.get(row.id) ?? 0)
+        const actorCount =
+          row.kind === 'conversion' || row.kind === 'achievement' || row.kind === 'system'
+            ? 0
+            : (actorCountByNotif.get(row.id) ?? 0)
         let post: NotificationPostRef | null = null
-        if (row.kind !== 'follow' && row.kind !== 'achievement' && row.post_id) {
+        if (row.kind !== 'follow' && row.kind !== 'achievement' && row.kind !== 'system' && row.post_id) {
           let source = row.post_title ?? ''
           if (bareText(source).trim() === '') {
             source = ''
@@ -419,6 +428,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           signal,
           relation,
           achievement: row.kind === 'achievement' ? row.achievement : null,
+          ...(row.kind === 'system'
+            ? { system: { title: row.system_title ?? '系统通知', body: row.system_body ?? '' } }
+            : {}),
           isDemo: Boolean(row.post_is_demo) || actors.some((a) => a.isDemo),
           read: row.read,
           muted: settings[NOTIFICATION_GROUP_OF[row.kind]],

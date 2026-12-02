@@ -204,6 +204,37 @@ export function clearSessionAdminToken(): void {
   }
 }
 
+export interface AdminAnnouncementView {
+  id: string
+  title: string
+  body: string
+  startsAt: string
+  endsAt: string | null
+  active: boolean
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminInviteCodeView {
+  code: string
+  label: string
+  maxUses: number
+  usedCount: number
+  expiresAt: string | null
+  disabled: boolean
+  createdBy: string
+  createdAt: string
+}
+
+export interface AdminProfileResetResult {
+  userId: string
+  name: string
+  bio: string
+  avatarUrl: string | null
+  resetFields: string[]
+}
+
 export interface AdminClient {
   getStats(): Promise<AdminStatsView>
   listReports(params?: {
@@ -223,6 +254,30 @@ export interface AdminClient {
   ): Promise<{ reportIds: string[]; decision: ReportDecision; penaltyId: string | null; hidden: boolean }>
   getUserDetail(idOrSliceId: string): Promise<AdminUserDetailView>
   forceLogoutUser(idOrSliceId: string, note?: string): Promise<{ ok: true; revoked: number }>
+  profileResetUser(
+    idOrSliceId: string,
+    input: { resetNickname?: boolean; resetBio?: boolean; resetAvatar?: boolean; reason: string },
+  ): Promise<AdminProfileResetResult>
+  listAnnouncements(): Promise<{ items: AdminAnnouncementView[] }>
+  createAnnouncement(input: {
+    title: string
+    body: string
+    startsAt?: string
+    endsAt?: string | null
+  }): Promise<AdminAnnouncementView>
+  updateAnnouncement(
+    id: string,
+    input: { title?: string; body?: string; startsAt?: string; endsAt?: string | null; active?: boolean },
+  ): Promise<AdminAnnouncementView>
+  listInvites(): Promise<{ items: AdminInviteCodeView[] }>
+  createInvites(input: {
+    code?: string
+    count?: number
+    maxUses?: number
+    label?: string
+    expiresInDays?: number | null
+  }): Promise<{ items: AdminInviteCodeView[] }>
+  disableInvite(code: string): Promise<AdminInviteCodeView>
   listPenalties(params?: {
     userId?: string
     status?: 'active' | 'all'
@@ -255,7 +310,7 @@ export interface AdminClient {
 export function createAdminClient(getToken: () => string, onUnauthorized?: () => void): AdminClient {
   async function requestJson<T>(
     path: string,
-    options: { method?: 'GET' | 'POST'; body?: unknown; includeAdminToken?: boolean } = {},
+    options: { method?: 'GET' | 'POST' | 'PATCH'; body?: unknown; includeAdminToken?: boolean } = {},
   ): Promise<T> {
     const method = options.method ?? 'GET'
     const token = getToken().trim()
@@ -300,7 +355,7 @@ export function createAdminClient(getToken: () => string, onUnauthorized?: () =>
       const rawReason =
         errObj?.reason ??
         (res.status === 429
-          ? '试得太频繁，10 分钟后再来'
+          ? '试得太频繁，请 1 分钟后再试'
           : res.status === 403
             ? '口令不对或后台未开启'
             : `请求失败（${res.status}）`)
@@ -341,6 +396,43 @@ export function createAdminClient(getToken: () => string, onUnauthorized?: () =>
       return requestJson<{ ok: true; revoked: number }>(`/admin/users/${encodeURIComponent(id)}/logout`, {
         method: 'POST',
         body: note ? { note } : {},
+      })
+    },
+    profileResetUser(idOrSliceId, input) {
+      const id = normalizeUserLookupInput(idOrSliceId)
+      return requestJson<AdminProfileResetResult>(`/admin/users/${encodeURIComponent(id)}/profile-reset`, {
+        method: 'POST',
+        body: input,
+      })
+    },
+    listAnnouncements() {
+      return requestJson<{ items: AdminAnnouncementView[] }>('/admin/announcements')
+    },
+    createAnnouncement(input) {
+      return requestJson<AdminAnnouncementView>('/admin/announcements', {
+        method: 'POST',
+        body: input,
+      })
+    },
+    updateAnnouncement(id, input) {
+      return requestJson<AdminAnnouncementView>(`/admin/announcements/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: input,
+      })
+    },
+    listInvites() {
+      return requestJson<{ items: AdminInviteCodeView[] }>('/admin/invites')
+    },
+    createInvites(input) {
+      return requestJson<{ items: AdminInviteCodeView[] }>('/admin/invites', {
+        method: 'POST',
+        body: input,
+      })
+    },
+    disableInvite(code) {
+      return requestJson<AdminInviteCodeView>(`/admin/invites/${encodeURIComponent(code)}/disable`, {
+        method: 'POST',
+        body: {},
       })
     },
     listPenalties(params = {}) {

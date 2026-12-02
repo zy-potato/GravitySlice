@@ -57,6 +57,36 @@ const publicAppealSchema = z.object({
   reason: z.string(),
 })
 
+const profileResetSchema = z.object({
+  resetNickname: z.boolean().optional(),
+  resetBio: z.boolean().optional(),
+  resetAvatar: z.boolean().optional(),
+  reason: z.string(),
+})
+
+const createAnnouncementSchema = z.object({
+  title: z.string(),
+  body: z.string(),
+  startsAt: z.string().optional(),
+  endsAt: z.string().nullable().optional(),
+})
+
+const updateAnnouncementSchema = z.object({
+  title: z.string().optional(),
+  body: z.string().optional(),
+  startsAt: z.string().optional(),
+  endsAt: z.string().nullable().optional(),
+  active: z.boolean().optional(),
+})
+
+const createInvitesSchema = z.object({
+  code: z.string().optional(),
+  count: z.number().int().optional(),
+  maxUses: z.number().int().optional(),
+  label: z.string().optional(),
+  expiresInDays: z.number().int().nullable().optional(),
+})
+
 export function registerAdminRoutes(
   app: FastifyInstance,
   deps: {
@@ -260,5 +290,71 @@ export function registerAdminRoutes(
     const body = parseBody(publicAppealSchema, req.body)
     const result = await adminService.submitPublicAppeal(body, req.ip)
     return reply.status(202).send(result)
+  })
+
+  // 15. GET /api/announcements/active（V1.3-1 零扇出公开公告横幅）
+  app.get('/api/announcements/active', async (_req, reply) => {
+    const announcement = await adminService.getActiveAnnouncement()
+    reply.header('Cache-Control', 'public, max-age=30')
+    return reply.status(200).send({ announcement })
+  })
+
+  // 16. POST /api/admin/users/:id/profile-reset（V1.3-1 违规资料重置）
+  app.post('/api/admin/users/:id/profile-reset', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    await requireAdmin(req)
+    const { id } = req.params as { id: string }
+    const body = parseBody(profileResetSchema, req.body)
+    const result = await adminService.profileResetUser(id, body)
+    return reply.status(200).send(result)
+  })
+
+  // 17. GET / POST / PATCH /api/admin/announcements（V1.3-1 公告管理）
+  app.get('/api/admin/announcements', async (req, reply) => {
+    await requireAdmin(req)
+    const result = await adminService.listAnnouncements()
+    reply.header('Cache-Control', 'no-store')
+    return reply.status(200).send(result)
+  })
+
+  app.post('/api/admin/announcements', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    await requireAdmin(req)
+    const body = parseBody(createAnnouncementSchema, req.body)
+    const created = await adminService.createAnnouncement(body)
+    return reply.status(201).send(created)
+  })
+
+  app.patch('/api/admin/announcements/:id', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    await requireAdmin(req)
+    const { id } = req.params as { id: string }
+    const body = parseBody(updateAnnouncementSchema, req.body)
+    const updated = await adminService.updateAnnouncement(id, body)
+    return reply.status(200).send(updated)
+  })
+
+  // 18. GET / POST /api/admin/invites & POST /api/admin/invites/:code/disable（V1.3-1 内测邀请码管理）
+  app.get('/api/admin/invites', async (req, reply) => {
+    await requireAdmin(req)
+    const result = await adminService.listInvites()
+    reply.header('Cache-Control', 'no-store')
+    return reply.status(200).send(result)
+  })
+
+  app.post('/api/admin/invites', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    await requireAdmin(req)
+    const body = parseBody(createInvitesSchema, req.body ?? {})
+    const created = await adminService.createInvites(body)
+    return reply.status(201).send(created)
+  })
+
+  app.post('/api/admin/invites/:code/disable', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    await requireAdmin(req)
+    const { code } = req.params as { code: string }
+    const updated = await adminService.disableInvite(code)
+    return reply.status(200).send(updated)
   })
 }

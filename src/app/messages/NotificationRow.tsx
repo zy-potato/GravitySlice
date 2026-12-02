@@ -78,6 +78,13 @@ function Sentence({ item }: { item: NotificationView }) {
           解锁成就「<Name>{item.achievement ? ACHIEVEMENT_META[item.achievement].name : '新成就'}</Name>」
         </>
       )
+    case 'system':
+      return (
+        <>
+          <Name>{item.system?.title ?? '系统通知'}</Name>
+          {item.system?.body ? `：${item.system.body}` : ''}
+        </>
+      )
     case 'conversion':
       // 不显示是谁转的（DATA §34 前言 ④）
       return (
@@ -90,12 +97,12 @@ function Sentence({ item }: { item: NotificationView }) {
 
 /** 左侧头像位（44×44）：点进第一位发起人的主页；聚合通知叠两枚；转信号没有发起人，放切片图标 */
 function AvatarSlot({ item }: { item: NotificationView }) {
-  if (item.kind === 'achievement') {
-    const Icon = item.achievement ? ACHIEVEMENT_META[item.achievement].icon : Award
+  if (item.kind === 'achievement' || item.kind === 'system') {
+    const Icon = item.kind === 'achievement' && item.achievement ? ACHIEVEMENT_META[item.achievement].icon : Award
     return (
       <span
         aria-hidden
-        data-testid="notification-achievement-icon"
+        data-testid={item.kind === 'system' ? 'notification-system-icon' : 'notification-achievement-icon'}
         className="relative z-10 flex size-11 shrink-0 items-center justify-center rounded-full bg-subtle text-text"
       >
         <Icon size={20} strokeWidth={1.5} />

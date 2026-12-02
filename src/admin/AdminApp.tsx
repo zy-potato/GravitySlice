@@ -11,7 +11,9 @@ import {
   type AdminStatsView,
 } from './client'
 import { AdminLayout, type AdminModuleKey } from './components/AdminLayout'
+import { AnnouncementPage } from './pages/AnnouncementPage'
 import { AppealPage } from './pages/AppealPage'
+import { InvitePage } from './pages/InvitePage'
 import { ReportQueuePage } from './pages/ReportQueuePage'
 import { SliceIdPage } from './pages/SliceIdPage'
 import { UserPage } from './pages/UserPage'
@@ -112,7 +114,7 @@ export function AdminApp() {
         if (err.status === 403) {
           setUnlockError({ message: '口令不对', canRetry: false })
         } else if (err.status === 429) {
-          setUnlockError({ message: '试得太频繁，10 分钟后再来', canRetry: false })
+          setUnlockError({ message: '试得太频繁，请 1 分钟后再试', canRetry: false })
         } else if (err.status === 0) {
           setUnlockError({ message: '没能连上', canRetry: true })
         } else {
@@ -261,6 +263,8 @@ export function AdminApp() {
           />
         ) : null}
         {activeModule === 'slice-id' ? <SliceIdPage client={client} onToast={showToast} /> : null}
+        {activeModule === 'announcements' ? <AnnouncementPage client={client} onToast={showToast} /> : null}
+        {activeModule === 'invites' ? <InvitePage client={client} onToast={showToast} /> : null}
       </AdminLayout>
 
       {toastMessage ? (

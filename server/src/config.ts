@@ -15,7 +15,17 @@ export interface ServerConfig {
   allowedOrigins: Set<string>
   smtpHost: string
   smtpPort: number
+  /** V1.3-1：465 TLS 直连时为 true；未显式配置时按 smtpPort === 465 自动推断 */
+  smtpSecure: boolean
+  smtpUser: string
+  smtpPass: string
   smtpFrom: string
+  /** V1.3-1：SMTP 建连与收发超时毫秒，防止外部发信慢响应拖死 Fastify worker */
+  smtpTimeoutMs: number
+  /** V1.3-1：香港种子内测仅允许邮箱验证开关（开启后拒绝 phone OTP/登录/升级/绑定） */
+  authEmailOnly: boolean
+  /** V1.3-1：新账号注册与游客升级强制要求有效内测邀请码开关（老用户登录免填） */
+  inviteRequired: boolean
   s3Endpoint: string
   s3PublicEndpoint: string
   s3Bucket: string
@@ -52,8 +62,8 @@ const DEFAULT_ORIGINS = 'http://localhost:5173,http://127.0.0.1:5173,http://loca
 const DEFAULT_TRUST_PROXY = 'loopback, linklocal, uniquelocal'
 
 /**
- * 解析 GS_TRUST_PROXY：支持 'false'/'true'/跳数整数/逗号分隔 proxy-addr CIDR 或预设。
- * 收口 code-v1.2-1 M-1，避免无条件 trustProxy: true 被公网直连伪造 X-Forwarded-For / X-Forwarded-Proto。
+ * 解析 GS_TRUST_PROXY：支持 'false'/'true'/逗号分隔 proxy-addr CIDR 或预设列表（loopback/linklocal/uniquelocal）。
+ * 收口 code-v1.2-1 M-1 与 code-v1.2-7 L-3，避免无条件 trustProxy: true 被公网直连伪造 X-Forwarded-For / X-Forwarded-Proto。
  */
 export function parseTrustProxy(raw: string | undefined): boolean | string | string[] {
   const trimmed = raw?.trim()
@@ -67,6 +77,14 @@ export function parseTrustProxy(raw: string | undefined): boolean | string | str
     .filter(Boolean)
   if (parts.length === 0) return false
   return parts.length === 1 ? parts[0]! : parts
+}
+
+function parseBoolEnv(raw: string | undefined, fallback: boolean): boolean {
+  if (raw === undefined || raw.trim() === '') return fallback
+  const lower = raw.trim().toLowerCase()
+  if (lower === 'true' || lower === '1' || lower === 'yes') return true
+  if (lower === 'false' || lower === '0' || lower === 'no') return false
+  return fallback
 }
 
 function parseIntEnv(raw: string | undefined, fallback: number, min: number): number {
@@ -144,13 +162,31 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     allowedOrigins: overrides.allowedOrigins ?? parseOrigins(process.env.GS_ALLOWED_ORIGINS ?? DEFAULT_ORIGINS),
     smtpHost: overrides.smtpHost ?? process.env.SMTP_HOST ?? '127.0.0.1',
     smtpPort: overrides.smtpPort ?? (Number.isInteger(smtpPortRaw) && smtpPortRaw > 0 ? smtpPortRaw : 1025),
+    smtpSecure:
+      overrides.smtpSecure !== undefined
+        ? overrides.smtpSecure
+        : parseBoolEnv(
+            process.env.SMTP_SECURE,
+            (overrides.smtpPort ?? (Number.isInteger(smtpPortRaw) && smtpPortRaw > 0 ? smtpPortRaw : 1025)) === 465,
+          ),
+    smtpUser: overrides.smtpUser ?? process.env.SMTP_USER?.trim() ?? '',
+    smtpPass: overrides.smtpPass ?? process.env.SMTP_PASS ?? '',
     smtpFrom: overrides.smtpFrom ?? process.env.SMTP_FROM ?? 'no-reply@gravityslice.local',
+    smtpTimeoutMs: overrides.smtpTimeoutMs ?? parseIntEnv(process.env.SMTP_TIMEOUT_MS, 10_000, 1000),
+    authEmailOnly:
+      overrides.authEmailOnly !== undefined
+        ? overrides.authEmailOnly
+        : parseBoolEnv(process.env.GS_AUTH_EMAIL_ONLY, false),
+    inviteRequired:
+      overrides.inviteRequired !== undefined
+        ? overrides.inviteRequired
+        : parseBoolEnv(process.env.GS_INVITE_REQUIRED, false),
     s3Endpoint,
     s3PublicEndpoint,
     s3Bucket: overrides.s3Bucket ?? process.env.S3_BUCKET?.trim() ?? 'gs-media',
     s3Region: overrides.s3Region ?? process.env.S3_REGION?.trim() ?? 'us-east-1',
-    s3AccessKey: overrides.s3AccessKey ?? process.env.GS_S3_ACCESS_KEY?.trim() ?? 'gravityslice',
-    s3SecretKey: overrides.s3SecretKey ?? process.env.GS_S3_SECRET_KEY?.trim() ?? 'gravityslice123',
+    s3AccessKey: overrides.s3AccessKey ?? readSecret('GS_S3_ACCESS_KEY', 'gravityslice', nodeEnv),
+    s3SecretKey: overrides.s3SecretKey ?? readSecret('GS_S3_SECRET_KEY', 'gravityslice123', nodeEnv),
     amapKey: overrides.amapKey ?? process.env.AMAP_KEY?.trim() ?? '',
     logLevel: overrides.logLevel ?? process.env.LOG_LEVEL ?? 'info',
     cookieSecureOverride,

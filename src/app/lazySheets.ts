@@ -27,3 +27,6 @@ export const DeleteAccountSheet = lazyWithPreload(() =>
 export const AdminSliceIdSheet = lazyWithPreload(() =>
   import('@/app/me/AdminSliceIdSheet').then((m) => m.AdminSliceIdSheet),
 )
+export const ShareCardSheet = lazyWithPreload(() =>
+  import('@/components/ShareCardSheet').then((m) => m.ShareCardSheet),
+)

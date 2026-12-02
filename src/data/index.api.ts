@@ -42,6 +42,18 @@ export type {
 export const loadRealtimeClient = (): Promise<import('./realtime').RealtimeClient | null> =>
   import('./realtime').then((m) => m.getApiRealtimeClient())
 
+export const fetchPublicConfig = (mode: 'local' | 'site' | 'api', baseUrl?: string) =>
+  import('./publicConfig').then((m) => m.fetchPublicConfig(mode, baseUrl))
+
+export const fetchActiveAnnouncement = (mode: 'local' | 'site' | 'api', baseUrl?: string) =>
+  import('./publicConfig').then((m) => m.fetchActiveAnnouncement(mode, baseUrl))
+
+export const submitUnauthAppeal = (
+  input: { sliceId: string; reason: string },
+  mode: 'local' | 'site' | 'api',
+  baseUrl?: string,
+) => import('./publicConfig').then((m) => m.submitUnauthAppeal(input, mode, baseUrl))
+
 export type SitePostImageBody = Blob | ArrayBuffer | Uint8Array
 export type SitePostImageUploader = (
   visitorId: string,

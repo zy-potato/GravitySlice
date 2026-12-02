@@ -139,7 +139,10 @@ function makePerfSliceId(i: number): string {
 }
 
 function parseContainerRssMb(): { raw: string; rssMb: number } {
-  const out = execSync('docker stats --no-stream --format "{{.MemUsage}}" gravityslice-api-1', {
+  // 收口 code-v1.2-7 L-1：通过 docker compose ps -q 动态获取 api 容器 ID，不再硬编码项目默认容器名
+  const cid = execSync('docker compose ps -q api', { encoding: 'utf8' }).trim()
+  if (!cid) return { raw: 'N/A', rssMb: 0 }
+  const out = execSync(`docker stats --no-stream --format "{{.MemUsage}}" ${cid}`, {
     encoding: 'utf8',
   }).trim()
   const firstPart = out.split('/')[0]?.trim() ?? ''

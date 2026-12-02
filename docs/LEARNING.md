@@ -264,3 +264,25 @@
      - 框架：Linux TCP 存在两端内核缓冲（对端内核 `SO_RCVBUF` + 服务端内核 `SO_SNDBUF`，回环/网桥下动态调优可达数 MB）；客户端调用 `socket.pause()` 仅停止应用层 `read()`，内核仍继续接收并确认数据包直到接收窗口降为 0（TCP Zero Window），随后服务端内核 `SO_SNDBUF` 被填满，`write()` 返回 `EAGAIN`，uWebSockets 才把后续帧积压到用户态缓冲（`getBufferedAmount()`），超过 `kSlowConsumerBytes`（64KB）时主动摘表并排队写出 `4008` Close 帧保护服务端不 OOM。
    - **Q3：登录接口引入了内存硬开销的 Argon2id，高并发突发流量下怎么防止 OOM 或把正常读请求一起拖死？**
      - 框架：识别 CPU/内存密集型计算与普通 I/O 请求的隔离边界——用公平 FIFO 有界信号量将 Argon2id 最大并发限制在 `2`（2C2G 下峰值内存锁定在 `38 MiB`）、队列上限 `16`、超时 `3s`，超限快速失败返回 `429 rate_limited`（不计入用户密码错误次数避免误锁账号），从而保住事件循环响应与主业务读接口 P95（实测 50 VU 混合负载下核心 P95 仅 `71.88ms`、Argon2id P95 `71.26ms`）。
+
+### V1.3-1 · 2C2G 生产容器隔离、Caddy 同域 SigV4 反代、PG 原子配额扣减与跨架构构建（2026-12-02）
+
+1. **必读源码路径（精确到核心片段）**：
+   - [deploy/Caddyfile](file:///Users/zy/Personal/引力切片GravitySlice/deploy/Caddyfile#L1-L82) 与 [docker-compose.prod.yml](file:///Users/zy/Personal/引力切片GravitySlice/docker-compose.prod.yml#L1-L210)：仅 `caddy` 暴露 80/443 的内网最小暴露面、`/gs-media/staging/*` 同域 AWS SigV4 保真反代（`PUT/OPTIONS` + `X-Amz-Signature` + 原样 `Host` + 52MB 限流）、7 容器 2C2G 内存限额（`NODE_OPTIONS=--max-old-space-size=256`、`redis 96mb noeviction`、统一 `json-file` 日志轮转）。
+   - [server/migrations/0008_v13_launch.sql](file:///Users/zy/Personal/引力切片GravitySlice/server/migrations/0008_v13_launch.sql#L1-L66) 与 [server/src/services/account.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/account.service.ts#L340-L398)：邀请码单条条件更新 `UPDATE invite_codes SET used_count = used_count + 1 WHERE ... used_count < max_uses` + 数据库 `CHECK (used_count <= max_uses)` 防并发超发、防邮箱存在性探测的校验时序与封禁前置校验（`code-v1.2-7` M-3）。
+   - [server/src/mailer/index.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/mailer/index.ts#L48-L106)、[server/scripts/backup.sh](file:///Users/zy/Personal/引力切片GravitySlice/server/scripts/backup.sh#L1-L185) 与 [scripts/build-push-prod.sh](file:///Users/zy/Personal/引力切片GravitySlice/scripts/build-push-prod.sh#L1-L135)：SMTPS 465 TLS / 587 STARTTLS / Mailpit 三档传输与错误脱敏、零宿主机 Node 的 Ubuntu/macOS 通用真恢复备份、Apple Silicon `docker buildx --platform linux/amd64 --push` 多架构 digest 锁定与构建产物密钥扫描。
+2. **核心原理与设计取舍**：
+   - **Caddy 同域反代 S3 预签名直传为何绝不能 `handle_path` 剥离前缀**：AWS Signature Version 4 会将 `Host` 头与规范路径（Canonical URI，例如 `/gs-media/staging/xxx.webp`）一并参与 HMAC-SHA256 签名；如果反代改写路径或改写 `Host`，后端 RustFS 验签必报 `SignatureDoesNotMatch`。采用同域 `S3_PUBLIC_ENDPOINT=https://gravityslice.cn` + Caddy 精确匹配 `@s3_staging_upload`（仅 `PUT/OPTIONS` 且含 `X-Amz-Signature`）并原样透传 `Host` 与路径，既零新增 DNS/免跨域预检，又把非 staging 路径与桶列举全部锁死在 `403`。
+   - **邀请码「单条条件 `UPDATE` + 事务回滚」vs 「先 `SELECT` 判断再 `UPDATE`」**：并发下 `SELECT used_count` 读到同一旧值会导致两人同时通过检查把 `max_uses=1` 扣成 `2`（典型 TOCTOU 竞态）；在 PostgreSQL 默认 `READ COMMITTED` 下，单条带条件的 `UPDATE ... WHERE used_count < max_uses RETURNING code` 会对目标行加排他行锁，第二个并发事务阻塞等待第一事务提交后重评 `WHERE` 条件并直接返回 0 行（403），配合表级 `CHECK (used_count <= max_uses)` 双保险，且注册事务失败自动归还配额。
+   - **防侧信道校验顺序（先验 OTP 再判邀请码与封禁态）**：若在 `sendAuthCode` 或验码前先检查「该邮箱未注册所以缺邀请码」或「该账号已封禁」，未持有邮箱的攻击者即可通过返回错误差异批量枚举全站已注册邮箱与封禁名单；将校验放在 `verifyAndConsumeOtp` 确认邮箱归属之后、游客合并与旧会话吊销之前，同时兼顾防枚举与零脏写。
+3. **动手验证命令**：
+   - 校验生产编排语法与脚本语法：`GS_ACR_REGISTRY=registry.cn-hongkong.aliyuncs.com/demo GS_PG_USER=u GS_PG_PASSWORD=p GS_AUTH_PEPPER=a GS_OTP_PEPPER=b GS_ENC_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef GS_ADMIN_TOKEN=t SMTP_PASS=s GS_S3_ACCESS_KEY=k GS_S3_SECRET_KEY=sk docker compose -f docker-compose.prod.yml config --quiet && bash -n server/scripts/backup.sh scripts/build-push-prod.sh`
+   - 运行邀请码并发竞态、仅邮箱开关、M-3 封禁前置与公告/回执/资料重置集成测试：`pnpm exec vitest run --config vitest.api.config.ts tests/api/launch.api.test.ts`
+   - 运行零宿主机 Node 逻辑备份与临时库真恢复核验：`pnpm ops:backup`
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：在反向代理（Caddy / Nginx）后面部署 S3 兼容对象存储做浏览器预签名直传，最容易踩什么坑？怎么保证直传安全又不暴露整个存储桶？**
+     - 框架：核心坑是 **AWS SigV4 对 `Host` 和规范 URI 敏感**——任何 `strip_prefix`/`rewrite` 或修改 `Host` 为内网容器名都会导致 `SignatureDoesNotMatch`；安全上要区分「公私域读」与「临时直传写」：所有业务读图/视频走业务 API 鉴权代理，反代仅对 `staging/*` 前缀放行 `PUT/OPTIONS` 且校验带 `X-Amz-Signature` 与请求体上限（52MB），同时禁止公网访问控制台与桶根目录（恒 403）。
+   - **Q2：秒杀或限量邀请码扣减，在 PostgreSQL 里怎么防并发超发？用 Redis 预扣和 PG 条件更新怎么取舍？**
+     - 框架：高并发万级 QPS 秒杀适合 Redis Lua 原子预扣 + 异步落库；但像内测邀请码注册这种低中频强一致事务（需要与创建用户、绑定凭证、核销明细同生共死），直接在同一个 PG ACID 事务里执行单条条件更新 `UPDATE invite_codes SET used_count = used_count + 1 WHERE code = $1 AND used_count < max_uses RETURNING code` + `CHECK (used_count <= max_uses)` 最稳——行锁天然串行化同码争抢、注册任一步失败自动回滚归还名额，零 Redis/DB 双写不一致风险。
+   - **Q3：在 2C2G 小内存云主机上跑多容器全栈服务（PG + Redis + Node + C++ + 对象存储），如何系统性地防止 OOM 和磁盘打满？**
+     - 框架：四层防线：① **硬限额与堆控制**——每个容器设 `mem_limit`、PG 限制 `shared_buffers=128MB` / `max_connections=50`、Redis 设 `maxmemory 96mb`、Node 设 `--max-old-space-size=256` 留原生堆给 Sharp/Argon2id、C++ 视频转码单并发 + `cpus: 1.0`；② **应用层削峰**——Argon2id 并发信号量锁 2（38MiB 峰值）；③ **系统兜底**——宿主机配 2Gi Swap（`vm.swappiness=10`）吸收瞬时毛刺；④ **磁盘防爆**——全容器统一 `json-file` 日志轮转（`10m×3` 压缩）与备份 14 日/8 周自动清理。

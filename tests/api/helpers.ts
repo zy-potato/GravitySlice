@@ -324,7 +324,10 @@ export async function createTestServer(
           media_videos,
           chat_images,
           admin_penalties,
-          admin_appeals
+          admin_appeals,
+          invite_codes,
+          invite_code_redemptions,
+          admin_announcements
          CASCADE`,
       )
       await redis.flushdb()

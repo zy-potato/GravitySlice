@@ -278,7 +278,7 @@ test.describe('V1.1-6b 设置', () => {
     await page.getByTestId('settings-about-entry').click()
     await expect(page).toHaveURL(/\/me\/settings\/about$/)
     await expect(page.getByTestId('settings-about-page')).toBeVisible()
-    await expect(page.getByTestId('settings-about-version')).toHaveText(/^版本 V1\.1 · 构建 \S+$/)
+    await expect(page.getByTestId('settings-about-version')).toHaveText(/^版本 1\.1\.0 · 构建 \S+$/)
     await expect(page.getByTestId('settings-about-boundaries').locator('li')).toHaveCount(5)
     await expect(page.getByTestId('settings-about-pact').locator('li')).toHaveCount(4)
     await expect(page.getByTestId('settings-about-boundaries')).toContainText('不做颜值打分')

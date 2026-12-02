@@ -1,4 +1,5 @@
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import { ChevronRight } from 'lucide-react'
 import { canHistoryBack } from '@/app/profile/profileHelpers'
 import { BackHeader } from '@/components/BackHeader'
 import { BrandMark } from '@/components/BrandMark'
@@ -71,6 +72,44 @@ export function AboutPage() {
               </li>
             ))}
           </ol>
+        </section>
+
+        <section aria-labelledby="about-compliance" className="mt-8">
+          <h2 id="about-compliance" className="mb-2 px-4 text-xs text-text-secondary">
+            协议、隐私与申诉
+          </h2>
+          <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface" data-testid="settings-about-compliance">
+            <li>
+              <Link
+                to="/legal/terms"
+                data-testid="about-terms-link"
+                className="focus-ring-inset flex min-h-12 items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-subtle"
+              >
+                <span>用户服务协议</span>
+                <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+              </Link>
+            </li>
+            <li>
+              <Link
+                to="/legal/privacy"
+                data-testid="about-privacy-link"
+                className="focus-ring-inset flex min-h-12 items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-subtle"
+              >
+                <span>隐私政策（含推荐算法披露）</span>
+                <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+              </Link>
+            </li>
+            <li>
+              <Link
+                to="/appeal"
+                data-testid="about-appeal-link"
+                className="focus-ring-inset flex min-h-12 items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-subtle"
+              >
+                <span>账号处罚申诉入口</span>
+                <ChevronRight size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+              </Link>
+            </li>
+          </ul>
         </section>
       </div>
     </div>

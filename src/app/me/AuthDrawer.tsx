@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { Check, ChevronLeft, Hash, X } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
@@ -7,12 +8,15 @@ import {
   AUTH_CODE_COOLDOWN_SECONDS,
   DataError,
   data,
+  fetchPublicConfig,
   type AccountView,
   type ActiveAuthProvider,
   type AuthCodePurpose,
   type AuthenticateResult,
   type AuthIdentityView,
+  type PublicRuntimeConfig,
 } from '@/data'
+import { useDataMode } from '@/app/dataMode'
 import { PasswordLogin } from '@/app/me/PasswordLogin'
 import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { Button } from '@/components/Button'
@@ -96,8 +100,17 @@ export function AuthDrawer({
   const codeErrorId = useId()
   const nicknameId = useId()
   const nicknameErrorId = useId()
+  const inviteCodeId = useId()
+  const inviteCodeErrorId = useId()
   const ageCheckboxId = useId()
   const ageHintId = useId()
+
+  const dataMode = useDataMode()
+  const [publicConfig, setPublicConfig] = useState<PublicRuntimeConfig>({
+    authProviders: ['phone', 'email'],
+    inviteRequired: false,
+  })
+  const emailOnly = !publicConfig.authProviders.includes('phone')
 
   const titleRef = useRef<HTMLHeadingElement>(null)
   const phoneTabRef = useRef<HTMLButtonElement>(null)
@@ -105,6 +118,7 @@ export function AuthDrawer({
   const identifierRef = useRef<HTMLInputElement>(null)
   const codeRef = useRef<HTMLInputElement>(null)
   const nicknameRef = useRef<HTMLInputElement>(null)
+  const inviteCodeRef = useRef<HTMLInputElement>(null)
   const ageCheckboxRef = useRef<HTMLInputElement>(null)
 
   const [overrideTarget, setOverrideTarget] = useState<AuthDrawerTarget | null>(null)
@@ -115,6 +129,7 @@ export function AuthDrawer({
   const [emailValue, setEmailValue] = useState('')
   const [code, setCode] = useState('')
   const [nickname, setNickname] = useState('')
+  const [inviteCode, setInviteCode] = useState('')
   const [mergeGuest, setMergeGuest] = useState(true)
   const [ageConfirmed, setAgeConfirmed] = useState(initialAgeConfirmed)
 
@@ -136,6 +151,7 @@ export function AuthDrawer({
   const [identifierError, setIdentifierError] = useState<string | null>(null)
   const [codeError, setCodeError] = useState<string | null>(null)
   const [nicknameError, setNicknameError] = useState<string | null>(null)
+  const [inviteCodeError, setInviteCodeError] = useState<string | null>(null)
   const [ageError, setAgeError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [conflictCanLogin, setConflictCanLogin] = useState(false)
@@ -162,6 +178,7 @@ export function AuthDrawer({
       setEmailValue('')
       setCode('')
       setNickname(target.mode === 'upgrade' ? currentName : '')
+      setInviteCode('')
       setMergeGuest(true)
       setAgeConfirmed(initialAgeConfirmed)
       setRebindStep('verify_old')
@@ -178,6 +195,7 @@ export function AuthDrawer({
       setIdentifierError(null)
       setCodeError(null)
       setNicknameError(null)
+      setInviteCodeError(null)
       setAgeError(null)
       setFormError(null)
       setConflictCanLogin(false)
@@ -185,8 +203,20 @@ export function AuthDrawer({
   }
 
   useEffect(() => {
-    if (open) toast.dismiss()
-  }, [open])
+    if (!open) return
+    toast.dismiss()
+    let alive = true
+    void fetchPublicConfig(dataMode === 'fallback' ? 'local' : dataMode).then((cfg) => {
+      if (!alive) return
+      setPublicConfig(cfg)
+      if (!cfg.authProviders.includes('phone')) {
+        setProvider('email')
+      }
+    })
+    return () => {
+      alive = false
+    }
+  }, [open, dataMode])
 
   const now = useNow(open && cooldownUntil > 0)
   const effectiveNow = Math.max(now, cooldownStartedAt)
@@ -201,9 +231,12 @@ export function AuthDrawer({
       ? activeTarget.identity.provider === 'email'
         ? 'email'
         : 'phone'
-      : provider
+      : emailOnly
+        ? 'email'
+        : provider
   const identifier = effectiveProvider === 'phone' ? phoneValue : emailValue
-  const showTabs = mode === 'upgrade' || mode === 'login' || mode === 'bind'
+  const showTabs = !emailOnly && (mode === 'upgrade' || mode === 'login' || mode === 'bind')
+  const showInviteCode = publicConfig.inviteRequired && (mode === 'upgrade' || mode === 'login')
   const usesExistingIdentity =
     mode === 'unbind' || (mode === 'rebind' && rebindStep === 'verify_old')
 
@@ -211,6 +244,7 @@ export function AuthDrawer({
     setIdentifierError(null)
     setCodeError(null)
     setNicknameError(null)
+    setInviteCodeError(null)
     setAgeError(null)
     setFormError(null)
     setConflictCanLogin(false)
@@ -266,6 +300,11 @@ export function AuthDrawer({
     if (err.field === 'name') {
       setNicknameError(err.reason)
       nicknameRef.current?.focus()
+      return
+    }
+    if (err.field === 'inviteCode') {
+      setInviteCodeError(err.reason)
+      inviteCodeRef.current?.focus()
       return
     }
     if (err.reason.includes('18 岁')) {
@@ -348,6 +387,7 @@ export function AuthDrawer({
           code,
           nickname: trimmedName ? trimmedName : undefined,
           adminReservedSliceId: reservedSliceId ?? undefined,
+          ...(inviteCode.trim() ? { inviteCode: inviteCode.trim() } : {}),
         })
         if (reservedSliceId) onClearReservedSliceId?.()
         onAccountUpdated?.(account)
@@ -372,6 +412,7 @@ export function AuthDrawer({
           guestVisitorId: isGuestLogin && visitorId ? visitorId : undefined,
           mergeGuestData: isGuestLogin ? mergeGuest : undefined,
           adminReservedSliceId: reservedSliceId ?? undefined,
+          ...(inviteCode.trim() ? { inviteCode: inviteCode.trim() } : {}),
         })
         if (reservedSliceId) onClearReservedSliceId?.()
         await onAuthenticated?.(result)
@@ -919,9 +960,52 @@ export function AuthDrawer({
                   </div>
                 ) : null}
 
+                {showInviteCode ? (
+                  <div>
+                    <label htmlFor={inviteCodeId} className="mb-1.5 block px-1 text-xs text-text-secondary">
+                      {mode === 'upgrade' ? '内测邀请码（必填）' : '内测邀请码（新用户注册必填，老用户可留空）'}
+                    </label>
+                    <input
+                      ref={inviteCodeRef}
+                      id={inviteCodeId}
+                      data-testid="auth-invite-code-input"
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="例如 GS-XXXX-XXXX"
+                      value={inviteCode}
+                      onChange={(event) => {
+                        setInviteCode(event.target.value.toUpperCase())
+                        if (inviteCodeError) setInviteCodeError(null)
+                      }}
+                      aria-invalid={inviteCodeError ? true : undefined}
+                      aria-describedby={inviteCodeError ? inviteCodeErrorId : undefined}
+                      className={cx(
+                        'focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base outline-none transition-[box-shadow] duration-micro tnum',
+                        inviteCodeError && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
+                      )}
+                    />
+                    {inviteCodeError ? (
+                      <p id={inviteCodeErrorId} role="alert" className="mt-1.5 px-1 text-xs text-danger text-pretty">
+                        {inviteCodeError}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 {formError ? (
                   <p role="alert" className="px-1 text-xs text-danger text-pretty">
                     {formError}
+                    {formError.includes('封禁') ? (
+                      <Link
+                        to="/appeal"
+                        onClick={() => onOpenChange(false)}
+                        data-testid="auth-banned-appeal-link"
+                        className="ml-2 underline underline-offset-4 text-text"
+                      >
+                        去提交申诉
+                      </Link>
+                    ) : null}
                   </p>
                 ) : null}
 

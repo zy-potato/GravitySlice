@@ -77,8 +77,13 @@ while [ ! -f "$READY_FILE" ]; do
   sleep 0.2
 done
 
-# 采样 200 连接在线时的 C++ 实时网关真实容器内存 RSS，随后发 SIGTERM 触发 1001 广播
-docker stats --no-stream --format "{{.MemUsage}} ({{.MemPerc}})" gravityslice-realtime-1 > "$RSS_FILE" || echo "N/A" > "$RSS_FILE"
+# 采样 200 连接在线时的 C++ 实时网关真实容器内存 RSS，随后发 SIGTERM 触发 1001 广播（收口 code-v1.2-7 L-1）
+RT_CID="$(docker compose ps -q realtime)"
+if [ -n "$RT_CID" ]; then
+  docker stats --no-stream --format "{{.MemUsage}} ({{.MemPerc}})" "$RT_CID" > "$RSS_FILE" || echo "N/A" > "$RSS_FILE"
+else
+  echo "N/A" > "$RSS_FILE"
+fi
 echo "[test:rt] realtime RSS at peak load: $(cat "$RSS_FILE") -> sending SIGTERM..."
 docker compose kill -s SIGTERM realtime
 

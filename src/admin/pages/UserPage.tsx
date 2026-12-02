@@ -31,6 +31,7 @@ type PendingConfirm =
   | { type: 'create_penalty' }
   | { type: 'lift_penalty'; penaltyId: string }
   | { type: 'force_logout' }
+  | { type: 'profile_reset' }
 
 export function UserPage({ client, initialLookup = '', onRefreshStats, onToast }: UserPageProps) {
   const h1Ref = useRef<HTMLHeadingElement>(null)
@@ -47,6 +48,12 @@ export function UserPage({ client, initialLookup = '', onRefreshStats, onToast }
 
   // 解封备注
   const [liftNote, setLiftNote] = useState('')
+
+  // V1.3-1 违规资料重置表单
+  const [resetNickname, setResetNickname] = useState(false)
+  const [resetBio, setResetBio] = useState(false)
+  const [resetAvatar, setResetAvatar] = useState(false)
+  const [resetReason, setResetReason] = useState('')
 
   // 全局处罚列表（进行中 / 历史）
   const [listTab, setListTab] = useState<'active' | 'all'>('active')
@@ -178,6 +185,20 @@ export function UserPage({ client, initialLookup = '', onRefreshStats, onToast }
         const res = await client.forceLogoutUser(userDetail.user.id)
         setPendingConfirm(null)
         onToast(`已强制下线（吊销 ${res.revoked} 个会话）`)
+      } else if (pendingConfirm.type === 'profile_reset') {
+        const res = await client.profileResetUser(userDetail.user.id, {
+          resetNickname,
+          resetBio,
+          resetAvatar,
+          reason: resetReason.trim(),
+        })
+        setPendingConfirm(null)
+        setResetNickname(false)
+        setResetBio(false)
+        setResetAvatar(false)
+        setResetReason('')
+        await searchUser(userDetail.user.id)
+        onToast(`已重置资料（${res.resetFields.join('、')}）`)
       }
     } catch (err) {
       setPendingConfirm(null)
@@ -222,6 +243,81 @@ export function UserPage({ client, initialLookup = '', onRefreshStats, onToast }
               </Button>
             }
           />
+
+          {/* V1.3-1 违规资料重置面板（不改密码/凭证/引力号） */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!resetNickname && !resetBio && !resetAvatar) {
+                setActionError('请至少选择一项需要重置的资料字段')
+                return
+              }
+              const trimmed = resetReason.trim()
+              if (trimmed.length < 2 || trimmed.length > 200) {
+                setActionError('重置原因需在 2–200 字之间')
+                return
+              }
+              setActionError(null)
+              setPendingConfirm({ type: 'profile_reset' })
+            }}
+            data-testid="user-profile-reset-form"
+            className="space-y-3 rounded-card border border-line bg-surface p-4"
+            noValidate
+          >
+            <div>
+              <h2 className="text-sm font-semibold text-text">重置违规资料</h2>
+              <p className="mt-0.5 text-xs text-text-secondary">
+                仅将勾选的昵称/简介/头像恢复默认并发送系统通知，绝不修改密码、登录凭证或引力号。
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-4 text-sm">
+              <label className="inline-flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  data-testid="reset-nickname-checkbox"
+                  checked={resetNickname}
+                  onChange={(e) => setResetNickname(e.target.checked)}
+                />
+                <span>重置昵称</span>
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  data-testid="reset-bio-checkbox"
+                  checked={resetBio}
+                  onChange={(e) => setResetBio(e.target.checked)}
+                />
+                <span>清空简介</span>
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  data-testid="reset-avatar-checkbox"
+                  checked={resetAvatar}
+                  onChange={(e) => setResetAvatar(e.target.checked)}
+                />
+                <span>清除头像</span>
+              </label>
+            </div>
+            <div>
+              <label htmlFor="user-reset-reason" className="mb-1 block text-xs text-text-secondary">
+                重置原因（必填，2–200 字）
+              </label>
+              <input
+                id="user-reset-reason"
+                type="text"
+                data-testid="user-reset-reason-input"
+                maxLength={200}
+                placeholder="例如：昵称含引流广告"
+                value={resetReason}
+                onChange={(e) => setResetReason(e.target.value)}
+                className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-sm text-text outline-none"
+              />
+            </div>
+            <Button type="submit" variant="secondary" data-testid="user-profile-reset-submit">
+              重置所选资料
+            </Button>
+          </form>
 
           {/* 处罚或解封面板 */}
           {userDetail.activePenalty ? (
@@ -426,21 +522,27 @@ export function UserPage({ client, initialLookup = '', onRefreshStats, onToast }
             ? '确认对该账号执行处罚？'
             : pendingConfirm?.type === 'lift_penalty'
               ? '确认解除当前处罚？'
-              : '确认强制该账号全端下线？'
+              : pendingConfirm?.type === 'profile_reset'
+                ? '确认重置该账号的违规资料？'
+                : '确认强制该账号全端下线？'
         }
         description={
           pendingConfirm?.type === 'create_penalty'
             ? `将对「${userDetail?.user.name ?? ''}」执行 ${kind === 'mute' ? '禁言' : '封禁'}（${PENALTY_LEVEL_LABELS[level]}）。`
             : pendingConfirm?.type === 'lift_penalty'
               ? '解封后该账号立即恢复正常权限，封禁缓存将同步移除。'
-              : '将立即吊销该账号全部 Redis 会话并向实时网关广播 4001 踢线，不会写入处罚记录。'
+              : pendingConfirm?.type === 'profile_reset'
+                ? '所选资料将立即恢复为默认安全状态，旧自定义头像文件将被清理，并向用户发送系统通知。'
+                : '将立即吊销该账号全部 Redis 会话并向实时网关广播 4001 踢线，不会写入处罚记录。'
         }
         confirmLabel={
           pendingConfirm?.type === 'create_penalty'
             ? '确认处罚'
             : pendingConfirm?.type === 'lift_penalty'
               ? '确认解封'
-              : '确认强制下线'
+              : pendingConfirm?.type === 'profile_reset'
+                ? '确认重置'
+                : '确认强制下线'
         }
         danger
         busy={submitting}

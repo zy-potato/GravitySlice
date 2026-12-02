@@ -3,11 +3,13 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { NearbyPage } from '@/app/nearby/NearbyPage'
 import {
   AboutPage,
+  AppealPage,
   DmRoomRoute,
   DraftsPage,
   FollowListPage,
   FootprintDetailPage,
   FootprintPage,
+  LegalDocPage,
   MarkedPostsPage,
   MeetRoomRoute,
   MePage,
@@ -56,6 +58,31 @@ export function App() {
               }
             />
           )}
+          {/* V1.3-1 独立合规页与无会话申诉页：置于 AppRoot 之外，未进入首屏与被封禁用户均可直达 */}
+          <Route
+            path="/legal/terms"
+            element={
+              <Suspense fallback={null}>
+                <LegalDocPage doc="terms" />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/legal/privacy"
+            element={
+              <Suspense fallback={null}>
+                <LegalDocPage doc="privacy" />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/appeal"
+            element={
+              <Suspense fallback={null}>
+                <AppealPage />
+              </Suspense>
+            }
+          />
           {/* 通配跳转放在外壳之外：新访客打开未知路径也立即 replace 回 /，再由首屏判断（K-1） */}
           <Route path="*" element={<Navigate to="/" replace />} />
           <Route element={<AppRoot />}>

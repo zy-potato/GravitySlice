@@ -8,7 +8,7 @@ import {
 } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { AtSign, ChevronLeft, CloudOff, FileQuestion, MapPin, X } from 'lucide-react'
+import { AtSign, ChevronLeft, CloudOff, FileQuestion, MapPin, QrCode, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { clsx as cx } from 'clsx'
 import { COMMENT_MENTIONS_MAX, DataError, data, type CommentView, type PostView, type SocialRelation, type VisitorPublic } from '@/data'
@@ -58,7 +58,8 @@ import { sliceMeta } from '@/components/slices'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { scrollBehavior } from '@/components/motionPreference'
-import { OwnPostMoreSheet, PostEditSheet, SafetyDrawer } from '@/app/lazySheets'
+import { OwnPostMoreSheet, PostEditSheet, SafetyDrawer, ShareCardSheet } from '@/app/lazySheets'
+import { buildPostShareCard } from '@/lib/shareCard'
 import { LazySheet } from '@/components/LazySheet'
 import { useIdlePreload } from '@/components/lazyLoad'
 
@@ -109,6 +110,7 @@ export function PostDetailPage() {
     readSimulate() === 'error' ? { status: 'error', reason: '网络开小差了，请稍后重试' } : { status: 'loading' },
   )
   const [reloadTick, setReloadTick] = useState(0)
+  const [shareCardOpen, setShareCardOpen] = useState(false)
 
   // 刚发完就点进自己的帖子：收起「帖子发好了」，不盖住轮播右上角的页码
   useEffect(() => {
@@ -203,6 +205,22 @@ export function PostDetailPage() {
           </h1>
         )}
         {post?.isDemo ? <DemoBadge /> : null}
+        {post ? (
+          <button
+            type="button"
+            onClick={() => setShareCardOpen(true)}
+            onPointerEnter={() => void ShareCardSheet.preload()}
+            aria-label="分享二维码卡片"
+            aria-haspopup="dialog"
+            data-testid="post-share-card-btn"
+            className={cx(
+              'focus-ring ml-auto flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary hover:text-text',
+              press,
+            )}
+          >
+            <QrCode size={19} strokeWidth={1.5} aria-hidden />
+          </button>
+        ) : null}
         {post ? <ConvertAction post={post} /> : null}
       </header>
 
@@ -257,6 +275,26 @@ export function PostDetailPage() {
           onGone={leave}
         />
       )}
+
+      <LazySheet open={shareCardOpen}>
+        <ShareCardSheet
+          open={shareCardOpen}
+          onOpenChange={setShareCardOpen}
+          payload={
+            post
+              ? buildPostShareCard({
+                  origin: window.location.origin,
+                  path: postPath(post.id),
+                  title: post.title,
+                  text: post.text,
+                  authorName: post.author.name,
+                  authorSliceId: post.author.sliceId ?? null,
+                  sliceLabel: post.slice ? sliceMeta(post.slice).name : null,
+                })
+              : null
+          }
+        />
+      </LazySheet>
     </article>
   )
 }

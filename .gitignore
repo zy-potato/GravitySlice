@@ -10,6 +10,7 @@ sites-validation/
 .env
 .env.*
 !.env.example
+!.env.prod.example
 .DS_Store
 *.local
 

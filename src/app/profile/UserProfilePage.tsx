@@ -8,6 +8,7 @@ import {
   Lock,
   MessageCircle,
   MoreHorizontal,
+  QrCode,
   Share,
   UserCheck,
   UserPlus,
@@ -36,7 +37,8 @@ import { DemoBadge } from '@/components/DemoBadge'
 import { EmptyState } from '@/components/EmptyState'
 import { RelationBadges } from '@/components/RelationBadges'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
-import { AuthDrawer, ProfileEditSheet, SafetyDrawer } from '@/app/lazySheets'
+import { AuthDrawer, ProfileEditSheet, SafetyDrawer, ShareCardSheet } from '@/app/lazySheets'
+import { buildProfileShareCard } from '@/lib/shareCard'
 import { LazySheet } from '@/components/LazySheet'
 import { useIdlePreload } from '@/components/lazyLoad'
 
@@ -85,6 +87,7 @@ export function UserProfilePage() {
   const [authOpen, setAuthOpen] = useState(false)
   const [safetyOpen, setSafetyOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
+  const [qrOpen, setQrOpen] = useState(false)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const canonicalSkipRef = useRef<{
     toHandle: string
@@ -316,6 +319,22 @@ export function UserProfilePage() {
         <h1 ref={titleRef} tabIndex={-1} className="min-w-0 flex-1 truncate text-base font-semibold outline-none">
           {profile ? profile.visitor.name : '个人主页'}
         </h1>
+        {profile && !profile.isDemo ? (
+          <button
+            type="button"
+            onClick={() => setQrOpen(true)}
+            onPointerEnter={() => void ShareCardSheet.preload()}
+            aria-label="分享二维码名片"
+            aria-haspopup="dialog"
+            data-testid="profile-qr-btn"
+            className={cx(
+              'focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary hover:text-text',
+              press,
+            )}
+          >
+            <QrCode size={20} strokeWidth={1.5} aria-hidden />
+          </button>
+        ) : null}
         {profile && !profile.isMe ? (
           <button
             type="button"
@@ -685,6 +704,24 @@ export function UserProfilePage() {
           descriptionHint="升级正式账号后才能发私信。"
           onAccountUpdated={applyAccount}
           onAuthenticated={switchAccountSession}
+        />
+      </LazySheet>
+
+      <LazySheet open={qrOpen}>
+        <ShareCardSheet
+          open={qrOpen}
+          onOpenChange={setQrOpen}
+          payload={
+            profile
+              ? buildProfileShareCard({
+                  origin: window.location.origin,
+                  path: userProfilePath({ id: profile.visitor.id, sliceId: profile.sliceId }),
+                  name: profile.visitor.name,
+                  sliceId: profile.sliceId,
+                  bio: profile.bio,
+                })
+              : null
+          }
         />
       </LazySheet>
     </div>

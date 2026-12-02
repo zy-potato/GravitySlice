@@ -54,6 +54,7 @@ import {
   type AuthProvider,
 } from '@/lib/auth'
 import { newAvatarSeed } from '@/lib/id'
+import { isValidInviteCodeFormat, normalizeInviteCode } from '@/lib/invite'
 import { validatePassword } from '@/lib/password'
 import { STRIPPED_CHARS } from '@/lib/searchText'
 import { containsSensitive } from '@/lib/sensitive'
@@ -70,6 +71,7 @@ import {
   encryptText,
   generateOpaqueToken,
   generateSixDigitCode,
+  hmacSha256Hex,
   otpDigestHash,
   sha256HexNode,
 } from '../security/crypto'
@@ -84,6 +86,9 @@ const API_AVATAR_REF = /^\/api\/post-images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4
 const AVATAR_SEED_SAFE = /^[A-Za-z0-9_-]{1,64}$/
 const PASSWORD_LOGIN_EXPIRED = '登录验证已过期，请重新输入密码'
 const PASSWORD_LOGIN_IP_MAX_FAILURES = 20
+const INVITE_FAIL_WINDOW_MS = 10 * 60_000
+const INVITE_FAIL_LIMIT = 10
+const EMAIL_ONLY_REJECT_REASON = '内测阶段暂仅支持邮箱验证，手机号登录将在备案完成后开放'
 
 const AUTH_CODE_PURPOSES: readonly AuthCodePurpose[] = [
   'login_or_register',
@@ -300,11 +305,103 @@ export interface AccountServiceDeps {
   mailer?: Mailer
   s3?: S3Storage
   otpObserver?: OtpObserver
+  /** V1.3-1（收口 code-v1.2-7 M-3）：登录前封禁校验回调，阻止被封禁账号合并游客或吊销旧会话 */
+  assertNotBanned?: (userId: string) => Promise<void>
 }
 
 export function createAccountService(deps: AccountServiceDeps) {
-  const { pool, redis, config, now, mailer, s3, otpObserver } = deps
+  const { pool, redis, config, now, mailer, s3, otpObserver, assertNotBanned } = deps
   const iso = (): string => new Date(now()).toISOString()
+
+  /** V1.3-1 仅邮箱开关守卫：开启后阻断手机号注册/登录/升级/绑定/换绑，不影响既有账号解绑或注销 */
+  function assertProviderAllowedForWrite(provider: ActiveAuthProvider): void {
+    if (config.authEmailOnly && provider === 'phone') {
+      throw new DataError(EMAIL_ONLY_REJECT_REASON, 'forbidden', 'phone')
+    }
+  }
+
+  /** V1.3-1 邀请码 IP 失败滑窗键（经 HMAC-SHA256 脱敏，不存明文 IP） */
+  function inviteFailKey(clientIp: string): string {
+    const ipHash = hmacSha256Hex(config.authPepper, `invite-fail:${clientIp || 'unknown'}`)
+    return `gs:rl:invite_fail:${ipHash}`
+  }
+
+  async function checkInviteRateLimit(clientIp: string): Promise<void> {
+    const nowMs = now()
+    const current = await redis.gsSlidingWindow(
+      inviteFailKey(clientIp),
+      String(nowMs),
+      String(INVITE_FAIL_WINDOW_MS),
+      String(INVITE_FAIL_LIMIT),
+      'check',
+      '',
+    )
+    if (current >= INVITE_FAIL_LIMIT) {
+      throw new DataError('邀请码尝试过于频繁，请 10 分钟后再试', 'rate_limited', 'inviteCode')
+    }
+  }
+
+  async function recordInviteFailure(clientIp: string): Promise<never> {
+    const nowMs = now()
+    const after = await redis.gsSlidingWindow(
+      inviteFailKey(clientIp),
+      String(nowMs),
+      String(INVITE_FAIL_WINDOW_MS),
+      String(INVITE_FAIL_LIMIT),
+      'record',
+      `${nowMs}:${crypto.randomUUID()}`,
+    )
+    if (after >= INVITE_FAIL_LIMIT) {
+      throw new DataError('邀请码尝试过于频繁，请 10 分钟后再试', 'rate_limited', 'inviteCode')
+    }
+    throw new DataError('邀请码无效或已用完', 'forbidden', 'inviteCode')
+  }
+
+  async function parseRequiredInviteCode(raw: unknown, clientIp: string): Promise<string | null> {
+    if (!config.inviteRequired) return null
+    await checkInviteRateLimit(clientIp)
+    const normalized = normalizeInviteCode(raw)
+    if (!normalized) {
+      throw new DataError('内测阶段需凭邀请码注册', 'forbidden', 'inviteCode')
+    }
+    if (!isValidInviteCodeFormat(normalized)) {
+      await recordInviteFailure(clientIp)
+    }
+    return normalized
+  }
+
+  /**
+   * 事务内原子扣减邀请码名额（LEARNING §2）：
+   * 依靠单条条件 UPDATE 的 PostgreSQL 行级排他锁与 CHECK (used_count <= max_uses) 约束，
+   * 并发注册同一多人码时绝对不会超发；若后续步骤失败，整个注册事务回滚自动归还名额。
+   */
+  async function redeemInviteCodeInTx(
+    client: PoolClient,
+    code: string,
+    userId: string,
+    clientIp: string,
+    nowIso: string,
+  ): Promise<void> {
+    const res = await client.query<{ code: string }>(
+      `UPDATE invite_codes
+       SET used_count = used_count + 1
+       WHERE code = $1
+         AND disabled = false
+         AND (expires_at IS NULL OR expires_at > $2::timestamptz)
+         AND used_count < max_uses
+       RETURNING code`,
+      [code, nowIso],
+    )
+    if (res.rows.length === 0) {
+      await recordInviteFailure(clientIp)
+    }
+    await client.query(
+      `INSERT INTO invite_code_redemptions (code, user_id, redeemed_at)
+       VALUES ($1, $2, $3::timestamptz)
+       ON CONFLICT (code, user_id) DO NOTHING`,
+      [code, userId, nowIso],
+    )
+  }
 
   async function collectUserMediaKeys(queryable: Pool | PoolClient, userId: string): Promise<string[]> {
     // 同一事务连接 PoolClient 上不可并发调用 query()（pg@9 弃用并抛错），顺序执行三次轻索引扫描
@@ -883,6 +980,14 @@ export function createAccountService(deps: AccountServiceDeps) {
         throw new DataError('验证码用途无效', 'invalid_input')
       }
       const provider = requireActiveProvider(input.provider)
+      if (
+        purpose === 'login_or_register' ||
+        purpose === 'upgrade' ||
+        purpose === 'bind' ||
+        purpose === 'rebind_bind_new'
+      ) {
+        assertProviderAllowedForWrite(provider)
+      }
 
       let identifierHash: string
       let maskedTarget: string
@@ -1079,7 +1184,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
     },
 
-    async authenticateWithCode(input: AuthenticateWithCodeInput): Promise<AuthenticateResult> {
+    async authenticateWithCode(input: AuthenticateWithCodeInput, clientIp = ''): Promise<AuthenticateResult> {
       await settleOverdueDeletions()
       if (typeof input !== 'object' || input === null) {
         throw new DataError('请求内容无效', 'invalid_input')
@@ -1088,12 +1193,17 @@ export function createAccountService(deps: AccountServiceDeps) {
         throw new DataError('无管理员权限', 'forbidden', 'sliceId')
       }
       const provider = requireActiveProvider(input.provider)
+      assertProviderAllowedForWrite(provider)
       const { normalized, identifierHash, maskedTarget } = normalizeTarget(provider, input.identifier)
       validateCodeFormat(input.code)
 
       const existingOwner = await findUserByIdentity(provider, identifierHash)
       if (existingOwner) {
         await verifyAndConsumeOtp(provider, identifierHash, 'login_or_register', input.code)
+        // 收口 code-v1.2-7 M-3：封禁校验前置至合并游客与吊销旧会话之前
+        if (assertNotBanned) {
+          await assertNotBanned(existingOwner.user.id)
+        }
         return loginExistingAccountTx(existingOwner.user.id, {
           ageConfirmed: input.ageConfirmed,
           guestVisitorId: input.guestVisitorId,
@@ -1111,7 +1221,9 @@ export function createAccountService(deps: AccountServiceDeps) {
         throw new DataError('请先确认年满 18 岁', 'invalid_input')
       }
 
+      // 先核验 OTP 再核验邀请码，避免在未验证邮箱归属前借邀请码错误探测目标邮箱是否已注册
       await verifyAndConsumeOtp(provider, identifierHash, 'login_or_register', input.code)
+      const inviteCode = await parseRequiredInviteCode(input.inviteCode, clientIp)
 
       const nowIso = iso()
       const encrypted = encryptText(config.encKeyHex, normalized)
@@ -1169,6 +1281,10 @@ export function createAccountService(deps: AccountServiceDeps) {
           )
         }
 
+        if (inviteCode) {
+          await redeemInviteCodeInTx(client, inviteCode, targetUserId, clientIp, nowIso)
+        }
+
         await client.query(
           `INSERT INTO user_auth_identities (
              id, user_id, provider, identifier_hash, masked_identifier, identifier_enc, verified_at, created_at
@@ -1186,7 +1302,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       })
     },
 
-    async upgradeGuestAccount(visitorId: string, input: UpgradeGuestInput): Promise<AccountView> {
+    async upgradeGuestAccount(visitorId: string, input: UpgradeGuestInput, clientIp = ''): Promise<AccountView> {
       await settleOverdueDeletions()
       if (typeof input !== 'object' || input === null) {
         throw new DataError('请求内容无效', 'invalid_input')
@@ -1200,6 +1316,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       if (!existing.user.age_confirmed_at) throw new DataError('请先确认年满 18 岁', 'forbidden')
 
       const provider = requireActiveProvider(input.provider)
+      assertProviderAllowedForWrite(provider)
       const { normalized, identifierHash, maskedTarget } = normalizeTarget(provider, input.identifier)
       if (await findUserByIdentity(provider, identifierHash)) {
         throw new DataError(
@@ -1212,6 +1329,8 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
       const nextNickname = input.nickname !== undefined ? normalizeNicknameField(input.nickname) : undefined
       validateCodeFormat(input.code)
+      // 游客升级恒为新正式账号，先做格式与限流初检避免误消耗有效 OTP
+      const inviteCode = await parseRequiredInviteCode(input.inviteCode, clientIp)
       await verifyAndConsumeOtp(provider, identifierHash, 'upgrade', input.code, visitorId)
 
       const nowIso = iso()
@@ -1228,6 +1347,9 @@ export function createAccountService(deps: AccountServiceDeps) {
             'conflict',
             provider,
           )
+        }
+        if (inviteCode) {
+          await redeemInviteCodeInTx(client, inviteCode, visitorId, clientIp, nowIso)
         }
         const allocatedSliceId = await allocateRandomSliceId(client)
         await client.query(
@@ -1264,6 +1386,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       if (current.user.status === 'pending_deletion') throw new DataError('账号处于注销冷静期，请先撤销注销申请', 'conflict')
 
       const provider = requireActiveProvider(input.provider)
+      assertProviderAllowedForWrite(provider)
       const { normalized, identifierHash, maskedTarget } = normalizeTarget(provider, input.identifier)
       if (current.identities.some((item) => item.provider === provider)) {
         throw new DataError('已绑定该类型登录方式，请使用换绑', 'conflict')
@@ -1383,6 +1506,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
 
       const activeProvider: ActiveAuthProvider = bound.provider
+      assertProviderAllowedForWrite(activeProvider)
       const { normalized, identifierHash: newHash, maskedTarget: newMasked } = normalizeTarget(
         activeProvider,
         input.newIdentifier,
@@ -1788,6 +1912,10 @@ export function createAccountService(deps: AccountServiceDeps) {
         await pool.query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [user.id, upgradedHash])
       }
 
+      if (assertNotBanned) {
+        await assertNotBanned(user.id)
+      }
+
       await redis.del(sliceKey)
       await revokePasswordLoginTickets(user.id)
 
@@ -1825,6 +1953,10 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
       if (!isActiveAuthProvider(bound.provider)) {
         throw new DataError('该登录方式将在后续版本开放', 'not_implemented')
+      }
+      // 收口 code-v1.2-7 M-3：封禁校验前置至消耗 OTP、合并游客与吊销旧会话之前
+      if (assertNotBanned) {
+        await assertNotBanned(ticket.user.id)
       }
 
       await verifyAndConsumeOtp(bound.provider, bound.identifier_hash, 'password_login', input.code, ticket.user.id)

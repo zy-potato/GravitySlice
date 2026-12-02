@@ -37,6 +37,7 @@ const ZOD_ERROR_FIELDS = new Set<string>([
   'sliceId',
   'name',
   'password',
+  'inviteCode',
 ])
 
 function parseBody<T>(schema: ZodSchema<T>, raw: unknown): T {
@@ -82,6 +83,7 @@ const authenticateWithCodeSchema = z.object({
   guestVisitorId: z.string().nullable().optional(),
   mergeGuestData: z.boolean().optional(),
   adminReservedSliceId: z.unknown().optional(),
+  inviteCode: z.unknown().optional(),
 })
 
 const upgradeGuestSchema = z.object({
@@ -91,6 +93,7 @@ const upgradeGuestSchema = z.object({
   code: z.unknown(),
   nickname: z.unknown().optional(),
   adminReservedSliceId: z.unknown().optional(),
+  inviteCode: z.unknown().optional(),
 })
 
 const bindIdentitySchema = z.object({
@@ -210,6 +213,15 @@ export function registerAuthRoutes(
     attachSessionCookies(req, reply, config, created.token, created.record.csrfToken)
   }
 
+  // 0. GET /api/config/public（V1.3-1 公开运行配置：仅邮箱登录开关与邀请码开关）
+  app.get('/api/config/public', async (_req, reply) => {
+    reply.header('Cache-Control', 'public, max-age=30')
+    return reply.status(200).send({
+      authProviders: config.authEmailOnly ? ['email'] : ['phone', 'email'],
+      inviteRequired: config.inviteRequired,
+    })
+  })
+
   // 1. POST /api/visitors/ensure
   app.post('/api/visitors/ensure', async (req, reply) => {
     assertWriteOriginAndHeader(req, config)
@@ -318,7 +330,7 @@ export function registerAuthRoutes(
     assertWriteOriginAndHeader(req, config)
     const body = parseBody(authenticateWithCodeSchema, req.body)
     const session = await verifyGuestClaimIfPresent(req, body.guestVisitorId)
-    const result = await accountService.authenticateWithCode(body as never)
+    const result = await accountService.authenticateWithCode(body as never, req.ip)
     if (session) {
       await revokeSession(redis, session.tokenHash, session.userId, { deferKickMs: 800 })
     }
@@ -331,7 +343,7 @@ export function registerAuthRoutes(
     assertWriteOriginAndHeader(req, config)
     const body = parseBody(upgradeGuestSchema, req.body)
     const session = await requireAuthSession(req, body.visitorId)
-    const account = await accountService.upgradeGuestAccount(session.userId, body as never)
+    const account = await accountService.upgradeGuestAccount(session.userId, body as never, req.ip)
     await revokeSession(redis, session.tokenHash, session.userId, { deferKickMs: 800 })
     await issueSessionForReply(req, reply, account.id, true)
     return reply.status(200).send(account)

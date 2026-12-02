@@ -1,0 +1,94 @@
+# 引力切片 GravitySlice — V1.3-1 生产 Caddyfile（自动 Let's Encrypt HTTPS + 最小暴露面反代）
+#
+# 关键安全设计（LEARNING §2）：
+# 1. RustFS 预签名直传 SigV4 保真：S3_PUBLIC_ENDPOINT=https://gravityslice.cn，预签名 URL 为
+#    https://gravityslice.cn/{S3_BUCKET}/staging/...?...；Caddy 绝不剥离路径且原样透传 Host，
+#    保证客户端与 RustFS 计算的 AWS SigV4 规范请求逐字节一致；同时严格限定只放行
+#    PUT / OPTIONS 且必须携带 X-Amz-Signature 参数，阻断任何公网桶列举与非 staging 读写。
+# 2. 实时网关仅暴露 /rt 升级入口，不暴露 /metrics 或 /healthz（收口 code-v1.2-5 L-2）。
+# 3. 后台 /admin/ 强制 noindex + no-store，避免搜索引擎收录与浏览器缓存 HTML。
+
+{
+	admin off
+	servers {
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
+}
+
+www.{$GS_DOMAIN:gravityslice.cn} {
+	redir https://{$GS_DOMAIN:gravityslice.cn}{uri} permanent
+}
+
+{$GS_DOMAIN:gravityslice.cn} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(self), geolocation=(self), microphone=()"
+		-Server
+	}
+
+	# 1. 业务 API 反代（Fastify 5，开启 GS_TRUST_PROXY=loopback, linklocal, uniquelocal）
+	handle /api/* {
+		request_body {
+			max_size 12MB
+		}
+		reverse_proxy api:8787
+	}
+
+	# 2. C++20 实时网关 WebSocket 入口（Caddy v2 自动处理 Upgrade；屏蔽 /metrics 与 /healthz）
+	handle /rt {
+		reverse_proxy realtime:8788
+	}
+
+	# 3. RustFS 预签名直传（方案 A）：严格限定 staging 前缀 + PUT/OPTIONS + 含 SigV4 签名参数
+	@s3_staging_upload {
+		path /{$S3_BUCKET:gs-media}/staging/*
+		method PUT OPTIONS
+		query X-Amz-Signature=*
+	}
+	handle @s3_staging_upload {
+		request_body {
+			max_size 52MB
+		}
+		reverse_proxy rustfs:9000 {
+			header_up Host {http.request.host}
+			flush_interval -1
+		}
+	}
+
+	# 拦截其他所有直接访问 S3 桶路径的请求
+	handle /{$S3_BUCKET:gs-media}/* {
+		respond "Forbidden" 403
+	}
+
+	# 4. 独立管理后台静态入口（与主站零混包）
+	redir /admin /admin/ 302
+	handle /admin/* {
+		header X-Robots-Tag "noindex, nofollow"
+		header Cache-Control "no-store"
+		root * /srv/www
+		try_files {path} /admin/index.html
+		file_server
+	}
+
+	# 5. 主站 SPA 静态产物（哈希资源强缓存，入口 HTML 与 PWA manifest 协商缓存）
+	handle {
+		root * /srv/www
+
+		@immutable path /assets/* /stickers/*
+		header @immutable Cache-Control "public, max-age=31536000, immutable"
+
+		@nocache path / /index.html /manifest.webmanifest
+		header @nocache Cache-Control "no-cache"
+
+		try_files {path} /index.html
+		file_server
+	}
+}

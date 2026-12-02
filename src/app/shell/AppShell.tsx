@@ -8,6 +8,9 @@ import { ComposeDrawer } from '@/app/lazySheets'
 import { useShell } from '@/app/shell/ShellContext'
 
 const RightRail = lazy(() => import('@/app/shell/RightRail').then((m) => ({ default: m.RightRail })))
+const AnnouncementBanner = lazy(() =>
+  import('@/components/AnnouncementBanner').then((m) => ({ default: m.AnnouncementBanner })),
+)
 import { BrandLockup, BrandMark } from '@/components/BrandMark'
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary'
 import { LocalOnlyNote } from '@/components/LocalOnlyNote'
@@ -138,7 +141,9 @@ const press = 'transition-[transform,background-color,color] duration-press ease
  */
 export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) {
   const { pathname } = useLocation()
-  const localOnly = useDataMode() === 'fallback'
+  const dataMode = useDataMode()
+  const localOnly = dataMode === 'fallback'
+  const isApiMode = dataMode === 'api'
   const prevPath = useRef<string | null>(null)
   // 接头房间与文字私信对话：手机上收起底部标签栏与「发起」，输入区贴底（DESIGN §8.1、DATA §35.5）；页面自己留安全区
   const inRoom = pathname.startsWith('/meet/')
@@ -184,6 +189,11 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
         <div className="mx-auto w-full max-w-[600px]">
           {/* 退回本机演示时的常驻说明：<1024 在内容列最上方，电脑在左栏「发起」下方（DESIGN §8） */}
           {localOnly ? <LocalOnlyNote variant="strip" className="lg:hidden" /> : null}
+          {isApiMode && !inConversation ? (
+            <Suspense fallback={null}>
+              <AnnouncementBanner />
+            </Suspense>
+          ) : null}
           {/* 懒加载页面（DATA §40.4）：首次直达时显示同结构骨架；站内换页走过渡，旧页留到新页就绪，不闪。
               分块加载失败就地给「刷新重试」，导航照常可用；换页即清掉错误态 */}
           <ChunkErrorBoundary resetKey={pathname}>

@@ -83,6 +83,8 @@ export async function loadRealtimeClient(): Promise<import('./realtime').Realtim
   return null
 }
 
+export { fetchActiveAnnouncement, fetchPublicConfig, submitUnauthAppeal } from './publicConfig'
+
 /** 默认单例：同步 store 只给 src/demo 与 tests 使用 */
 export const store = createMemoryStore()
 
@@ -527,6 +529,7 @@ const NOTIFICATION_REF_SHAPE: Readonly<
   mention: { post: true, comment: true, replyTarget: false, signal: false, aggregated: false },
   conversion: { post: true, comment: false, replyTarget: false, signal: true, aggregated: false },
   achievement: { post: false, comment: false, replyTarget: false, signal: false, aggregated: false },
+  system: { post: false, comment: false, replyTarget: false, signal: false, aggregated: false },
 }
 
 function restorableNotification(entry: unknown, recipientId: string, retentionCutoffMs: number): StoredNotification | null {
@@ -535,6 +538,8 @@ function restorableNotification(entry: unknown, recipientId: string, retentionCu
     entry as Record<string, unknown>
   if (!isNotificationId(id)) return null
   if (typeof kind !== 'string' || !(NOTIFICATION_KINDS as readonly string[]).includes(kind)) return null
+  // local 模式不持久化服务端 system 通知
+  if (kind === 'system') return null
   const shape = NOTIFICATION_REF_SHAPE[kind as NotificationKind]
   // achievement 无发起人（DATA §38.3）：actorIds 必须为空，且带合法的成就 key；其余类型 achievement 必须缺省或 null
   const isAchievement = kind === 'achievement'

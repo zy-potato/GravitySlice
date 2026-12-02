@@ -340,3 +340,28 @@ export async function evaluateBuddyAchievement(
   await emitAchievementNotification(client, userA, 'first-buddy', nowIso)
   await emitAchievementNotification(client, userB, 'first-buddy', nowIso)
 }
+
+/**
+ * V1.3-1 系统通知（举报处理回执、违规资料重置）：
+ * 与 achievement 一致严禁写入 notification_actors，防止通过拉黑反推操作人或被举报人状态。
+ */
+export async function emitSystemNotification(
+  client: PoolClient,
+  recipientId: string,
+  title: string,
+  body: string,
+  nowIso: string,
+): Promise<void> {
+  if (!isUuid(recipientId)) return
+  const rec = await client.query<{ is_demo: boolean }>(`SELECT is_demo FROM users WHERE id = $1`, [recipientId])
+  if (!rec.rows[0] || rec.rows[0].is_demo) return
+
+  const notifId = crypto.randomUUID()
+  await client.query(
+    `INSERT INTO notifications (id, recipient_id, kind, system_title, system_body, read, created_at, updated_at)
+     VALUES ($1, $2, 'system', $3, $4, false, $5::timestamptz, $5::timestamptz)`,
+    [notifId, recipientId, title, body, nowIso],
+  )
+  await trimRecipientNotifications(client, recipientId, nowIso)
+  queueRealtime(client, [recipientId], 'notify')
+}

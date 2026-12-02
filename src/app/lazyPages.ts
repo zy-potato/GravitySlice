@@ -26,6 +26,8 @@ export const UserProfilePage = lazyWithPreload(() =>
   import('@/app/profile/UserProfilePage').then((m) => m.UserProfilePage),
 )
 export const FollowListPage = lazyWithPreload(() => import('@/app/profile/FollowListPage').then((m) => m.FollowListPage))
+export const LegalDocPage = lazyWithPreload(() => import('@/app/legal/LegalDocPage').then((m) => m.LegalDocPage))
+export const AppealPage = lazyWithPreload(() => import('@/app/legal/AppealPage').then((m) => m.AppealPage))
 
 /** 主导航四项对应的页面分块（附近已在首包里） */
 export const NAV_PRELOAD: Readonly<Record<string, () => Promise<unknown>>> = {

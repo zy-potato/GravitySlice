@@ -433,7 +433,7 @@ const NOTIFICATION_FILTER_KINDS: Readonly<Record<NotificationFilter, readonly No
   comments: ['comment', 'reply', 'mention'],
   reactions: ['like', 'favorite'],
   follows: ['follow'],
-  system: ['achievement'],
+  system: ['achievement', 'system'],
 }
 
 function defaultNotificationSettings(): NotificationSettings {

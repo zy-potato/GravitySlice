@@ -755,6 +755,8 @@ export interface AuthenticateWithCodeInput {
   guestVisitorId?: string | null
   mergeGuestData?: boolean
   adminReservedSliceId?: string
+  /** V1.3-1：内测邀请码（GS_INVITE_REQUIRED=true 时新用户注册必填，老用户登录可省） */
+  inviteCode?: string
 }
 
 export interface AuthenticateResult {
@@ -770,6 +772,23 @@ export interface UpgradeGuestInput {
   code: string
   nickname?: string
   adminReservedSliceId?: string
+  /** V1.3-1：内测邀请码（GS_INVITE_REQUIRED=true 时升级正式账号必填） */
+  inviteCode?: string
+}
+
+/** V1.3-1 公开运行配置（GET /api/config/public） */
+export interface PublicRuntimeConfig {
+  authProviders: ('phone' | 'email')[]
+  inviteRequired: boolean
+}
+
+/** V1.3-1 公开生效公告（GET /api/announcements/active） */
+export interface PublicAnnouncementView {
+  id: string
+  title: string
+  body: string
+  startsAt: string
+  endsAt: string | null
 }
 
 export interface BindIdentityInput {
@@ -959,7 +978,16 @@ export const NOTIFICATION_RETENTION_DAYS = 90
 /** 摘要截断长度（帖子与评论摘要，按字符计、不切代理对与组合表情） */
 export const NOTIFICATION_EXCERPT_MAX = 40
 
-export type NotificationKind = 'follow' | 'like' | 'favorite' | 'comment' | 'reply' | 'mention' | 'conversion' | 'achievement'
+export type NotificationKind =
+  | 'follow'
+  | 'like'
+  | 'favorite'
+  | 'comment'
+  | 'reply'
+  | 'mention'
+  | 'conversion'
+  | 'achievement'
+  | 'system'
 export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
   'follow',
   'like',
@@ -969,11 +997,12 @@ export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
   'mention',
   'conversion',
   'achievement',
+  'system',
 ]
-/** 列表筛选：comments = comment + reply + mention；reactions = like + favorite；follows = follow；system = achievement；all = 全部（含 conversion） */
+/** 列表筛选：comments = comment + reply + mention；reactions = like + favorite；follows = follow；system = achievement + system；all = 全部（含 conversion） */
 export type NotificationFilter = 'all' | 'comments' | 'reactions' | 'follows' | 'system'
 export const NOTIFICATION_FILTERS: readonly NotificationFilter[] = ['all', 'comments', 'reactions', 'follows', 'system']
-/** 免打扰分组：comments = comment + reply + mention；reactions = like + favorite；follows；conversions；system = achievement */
+/** 免打扰分组：comments = comment + reply + mention；reactions = like + favorite；follows；conversions；system = achievement + system */
 export type NotificationGroup = 'comments' | 'reactions' | 'follows' | 'conversions' | 'system'
 export const NOTIFICATION_GROUPS: readonly NotificationGroup[] = ['comments', 'reactions', 'follows', 'conversions', 'system']
 /** 每类通知所属的免打扰分组 */
@@ -986,6 +1015,7 @@ export const NOTIFICATION_GROUP_OF: Readonly<Record<NotificationKind, Notificati
   mention: 'comments',
   conversion: 'conversions',
   achievement: 'system',
+  system: 'system',
 })
 
 export interface NotificationPostRef {
@@ -1024,6 +1054,8 @@ export interface NotificationView {
   relation: SocialRelation | null
   /** achievement：解锁的成就 key；其余 null（DATA §38.3）。achievement 类 actors 恒 []、post 恒 null */
   achievement: AchievementKey | null
+  /** V1.3-1 system：系统通知（举报处理回执、违规资料重置等），actors 恒 []、post 恒 null，不含敏感细节 */
+  system?: { title: string; body: string } | null
   /** 任一发起人是演示访客，或帖子是演示帖；achievement 为演示成就 */
   isDemo: boolean
   read: boolean
@@ -1461,8 +1493,8 @@ export type PostField = 'title' | 'text' | 'place' | 'images' | 'video'
 /** createComment 的输入拒绝（空、超长、敏感词）与频控带的字段（DATA §26.1） */
 export type CommentField = 'comment'
 
-/** 账号与资料接口出错字段（DATA §32.3） */
-export type AccountField = 'phone' | 'email' | 'code' | 'bio' | 'avatar' | 'sliceId' | 'name' | 'password'
+/** 账号与资料接口出错字段（DATA §32.3 / V1.3-1） */
+export type AccountField = 'phone' | 'email' | 'code' | 'bio' | 'avatar' | 'sliceId' | 'name' | 'password' | 'inviteCode'
 
 export type DataErrorField = EmitField | PostField | CommentField | AccountField
 

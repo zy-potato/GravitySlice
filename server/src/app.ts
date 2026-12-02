@@ -71,13 +71,11 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   const ownsPool = !deps.pool
   const ownsRedis = !deps.redis
   const ownsMailer = !deps.mailer && !deps.otpObserver
-
   const pool = deps.pool ?? createPool(config.databaseUrl)
   const redis = deps.redis ? attachRedisScripts(deps.redis) : createRedisClient(config.redisUrl)
   const ownsS3 = !deps.s3
   const s3 = deps.s3 ?? createS3Storage(config)
   const now = deps.now ?? (() => Date.now())
-  const mailer = deps.mailer ?? (deps.otpObserver ? undefined : createMailer(config))
 
   await initPasswordSecurity()
 
@@ -134,6 +132,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
                 '*.amapKey',
                 '*.uploadUrl',
                 '*.s3SecretKey',
+                '*.smtpPass',
               ],
               censor: '[REDACTED]',
             },
@@ -177,6 +176,8 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   // V1.2-7：同步写路径处罚校验使用的时钟源
   const unbindClock = configureActiveUserClock(now)
 
+  const mailer = deps.mailer ?? (deps.otpObserver ? undefined : createMailer(config, app.log))
+  const adminService = createAdminService({ pool, redis, config, now, s3 })
   const accountService = createAccountService({
     pool,
     redis,
@@ -185,8 +186,8 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     mailer,
     s3,
     otpObserver: deps.otpObserver,
+    assertNotBanned: adminService.assertNotBanned,
   })
-  const adminService = createAdminService({ pool, redis, config, now, s3 })
   const signalService = createSignalService({ pool, redis, config, now })
   const meetService = createMeetService({ pool, redis, now })
   const safetyService = createSafetyService({ pool, redis, s3, now })

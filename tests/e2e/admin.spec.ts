@@ -393,6 +393,40 @@ test.describe('V1.2-7b 独立管理后台 /admin/ 全流程 E2E（Docker 8787）
     await expect(page.getByTestId('slice-id-success-card')).toContainText('已写入审计')
     await expect(page.getByTestId('slice-id-success-card')).toContainText(candidatePrettyId)
 
+    // 6.5 V1.3-1 轻量运营项：公告发布与下线、内测邀请码生成与停用、违规资料重置
+    await page.getByTestId('admin-nav-announcements').click()
+    await expect(page.getByRole('heading', { level: 1, name: '公告横幅' })).toBeVisible()
+    const annTitle = `E2E内测公告_${Date.now()}`
+    await page.getByTestId('admin-ann-title').fill(annTitle)
+    await page.getByTestId('admin-ann-body').fill('自动化验收公告内容')
+    await page.getByTestId('admin-ann-submit').click()
+    await expect(page.getByTestId('admin-toast')).toContainText('公告已发布')
+    await expect(page.getByTestId('admin-announcements-list')).toContainText(annTitle)
+    // 清理：立刻下线避免干扰后续其他用例
+    await page.getByTestId('admin-announcements-list').getByRole('button', { name: '下线' }).first().click()
+    await expect(page.getByTestId('admin-toast')).toContainText('公告已下线')
+
+    await page.getByTestId('admin-nav-invites').click()
+    await expect(page.getByRole('heading', { level: 1, name: '内测邀请码' })).toBeVisible()
+    const customInvite = `E2E-${String(Date.now()).slice(-6)}`
+    await page.getByTestId('admin-invite-custom').fill(customInvite)
+    await page.getByTestId('admin-invite-max-uses').fill('5')
+    await page.getByTestId('admin-invite-submit').click()
+    await expect(page.getByTestId('admin-toast')).toContainText('已生成 1 个邀请码')
+    await expect(page.getByTestId('admin-invites-list')).toContainText(customInvite)
+    await page.getByTestId(`admin-invite-disable-${customInvite}`).click()
+    await expect(page.getByTestId('admin-toast')).toContainText(`已停用 ${customInvite}`)
+
+    await page.getByTestId('admin-nav-users').click()
+    await page.getByTestId('user-search-input').fill(userA.id)
+    await page.getByTestId('user-search-submit').click()
+    await expect(page.getByTestId('user-profile-reset-form')).toBeVisible({ timeout: 10_000 })
+    await page.getByTestId('reset-nickname-checkbox').check()
+    await page.getByTestId('user-reset-reason-input').fill('自动化验收重置昵称')
+    await page.getByTestId('user-profile-reset-submit').click()
+    await page.getByTestId('admin-confirm-submit').click()
+    await expect(page.getByTestId('admin-toast')).toContainText('已重置资料')
+
     // 7. 锁定退出：回到解锁门并清空 sessionStorage 口令
     await page.getByTestId('admin-lock-btn').click()
     await expect(page.getByTestId('admin-unlock-gate')).toBeVisible()

@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronRight, Hash, KeyRound, LogIn, Mail, Smartphone, UserRoundPlus } from 'lucide-react'
-import type { AccountView, AuthIdentityView } from '@/data'
+import { fetchPublicConfig, type AccountView, type AuthIdentityView } from '@/data'
 import { useDataMode } from '@/app/dataMode'
 import type { AuthDrawerTarget } from '@/app/me/AuthDrawer'
 import { Button } from '@/components/Button'
@@ -32,6 +32,18 @@ export function AccountSecuritySection({
   const mode = useDataMode()
   const isLocalMode = mode === 'local' || mode === 'fallback'
   const isRegistered = Boolean(account?.isRegistered)
+  const [phoneAllowed, setPhoneAllowed] = useState(true)
+
+  useEffect(() => {
+    if (mode !== 'api') return
+    let alive = true
+    void fetchPublicConfig('api').then((cfg) => {
+      if (alive) setPhoneAllowed(cfg.authProviders.includes('phone'))
+    })
+    return () => {
+      alive = false
+    }
+  }, [mode])
 
   const identities = account?.identities ?? []
   const phoneIdentity = identities.find((item) => item.provider === 'phone') ?? null
@@ -54,19 +66,21 @@ export function AccountSecuritySection({
                 {account?.sliceId}
               </span>
             </li>
-            <IdentityBindingRow
-              rowTestId="security-phone-row"
-              bindTestId="security-phone-bind"
-              rebindTestId="security-phone-rebind"
-              unbindTestId="security-phone-unbind"
-              icon={Smartphone}
-              label="手机号"
-              identity={phoneIdentity}
-              canUnbind={canUnbind}
-              onBind={() => onOpenAuth({ mode: 'bind', initialProvider: 'phone' })}
-              onRebind={(identity) => onOpenAuth({ mode: 'rebind', identity })}
-              onUnbind={(identity) => onOpenAuth({ mode: 'unbind', identity })}
-            />
+            {phoneAllowed || phoneIdentity ? (
+              <IdentityBindingRow
+                rowTestId="security-phone-row"
+                bindTestId="security-phone-bind"
+                rebindTestId="security-phone-rebind"
+                unbindTestId="security-phone-unbind"
+                icon={Smartphone}
+                label="手机号"
+                identity={phoneIdentity}
+                canUnbind={canUnbind}
+                onBind={() => onOpenAuth({ mode: 'bind', initialProvider: 'phone' })}
+                onRebind={(identity) => onOpenAuth({ mode: 'rebind', identity })}
+                onUnbind={(identity) => onOpenAuth({ mode: 'unbind', identity })}
+              />
+            ) : null}
             <IdentityBindingRow
               rowTestId="security-email-row"
               bindTestId="security-email-bind"
@@ -100,7 +114,7 @@ export function AccountSecuritySection({
                 <span className="min-w-0 flex-1">
                   <span className="block">升级正式账号</span>
                   <span className="block text-xs text-text-secondary text-pretty">
-                    绑定手机号或邮箱，领取专属引力号，本机内容全部保留
+                    {phoneAllowed ? '绑定手机号或邮箱，领取专属引力号，本机内容全部保留' : '绑定邮箱，领取专属引力号，本机内容全部保留'}
                     {pendingReservedSliceId ? (
                       <>
                         （已选预留靓号 <span className="tnum">{pendingReservedSliceId}</span>）

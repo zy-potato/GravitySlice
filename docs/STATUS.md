@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **下一个开工小里程碑：`V1.3-1` 香港种子内测上线（涉及买域名 + 租香港 2C2G 云服务器月付 + 云对象存储等付费与上线动作，开工前必须逐项询问用户确认后再执行）**——**`V1.2` 本机 Docker 独立后端阶段（`V1.2-1` ~ `V1.2-7b`）已于 2026-12-02 全部完成封版**：`V1.2-7b` 交付 `/admin/` 独立 Vite 多入口四模块后台 UI（主站 `api` 首包 **147.07KB gzip**，较单入口还降 843B，后台专属 JS **17.6KB gzip**，全产物零 `VITE_ADMIN` / 口令泄漏）、`pnpm ops:backup` 临时库真恢复备份（`restore_check ok`）、`pnpm perf:core` 10→25→50 VU × 60s 基准压测（峰值 `804.25 RPS` / 核心 P95 `71.88ms` / Argon2 P95 `71.26ms` / 0 错误 / RSS `139.6MB`）、`pnpm test:rt` C++20 实时网关 200 WS 压测（推送 P95 `3.59–6.67ms` / 4008 / 4001 / 1001 全过 / RSS `7.715 MiB`）、`tests/e2e/admin.spec.ts`；独立 `code-reviewer` 合并审阅 `7a+7b` 并在修复 H-1/H-2/M-1/M-2/L-2 后复审 **`APPROVE`**（[reviews/code-v1.2-7.md](../reviews/code-v1.2-7.md)）；全量门禁 `typecheck`/`lint` 0 错 0 警、单测 75 组 2327 过/28 跳、`test:api` 11 组 58 过/1 跳、`test:e2e:api` 15/15、V1.2 封版全量 `test:e2e` 714 例复验全绿（[reports/test-v1.2-7.md](../reports/test-v1.2-7.md)）。
+> **当前最新进度：`V1.3-1` 香港种子内测上线代码、部署编排、跨架构构建脚本、合规页/G1/G2、轻量后台三项及独立安全终审已于 2026-12-02 全部完成（待用户手动执行 `scripts/build-push-prod.sh` 与 `gs-hk` 上线操作后启动 `V1.3-2`）**——交付 `0008_v13_launch.sql`、SMTP 465 TLS/STARTTLS/Mailpit 三档发信、`GS_AUTH_EMAIL_ONLY` + `GS_INVITE_REQUIRED` 原子核销、`docker-compose.prod.yml` + `deploy/Caddyfile`（同域 RustFS `/gs-media/staging/*` SigV4 预签名直传 + 零内网宿主机端口 + 日志轮转）、零宿主机 Node 依赖的 `backup.sh`、`scripts/build-push-prod.sh`、`docs/DEPLOY.md`、合规与申诉页（`/legal/terms`、`/legal/privacy` 含 `G2`、`/appeal`）、`G1` 二维码分享卡片、版本 `1.1.0` 及 `plan-v1.2-7 §6` 轻量运营三项（公告横幅、举报系统回执、违规资料重置）；顺手收口 `code-v1.2-5` L-2/L-3 与 `code-v1.2-7` M-3/L-1/L-3。独立 `code-reviewer` 终审 **`APPROVE`**（[reviews/code-v1.3-1.md](../reviews/code-v1.3-1.md)），并顺手闭环其 `M-1`/`M-2`/`M-3`/`L-1`/`L-2` 建议。全量门禁全绿：`typecheck`/`lint` 0 错 0 警、`pnpm test` 76 组 2334 过/28 跳、`VITE_DATA_MODE=api` 首包 **`147.74KB gzip`**（`/admin/` `20.01KB`）、`pnpm test:api` 12 组 63 过/1 跳、`pnpm ops:backup` `restore_check ok`（8 迁移）、`pnpm test:e2e:api` 15/15、全量 `pnpm test:e2e` 718 例修复复验全绿、`test:e2e:smoke` 58/58（[reports/test-v1.3-1.md](../reports/test-v1.3-1.md)）。
 
 ---
 
@@ -54,7 +54,7 @@
 
 | 小里程碑 | 范围 | 需要什么 | 审查 | 状态 |
 | --- | --- | --- | --- | --- |
-| **V1.3-1 香港种子内测上线** | 买域名（国内注册商实名）+ **香港云服务器（2C2G 月付过渡 + 2GB Swap）**；同一份 compose 部署，Caddy 自动 HTTPS，`https://域名` 直接访问；多阶段镜像在本机构建后推送；图片视频直连云对象存储（不自建 MinIO）；每日异地备份；内测期登录只开邮箱验证码 + 邀请码；最小合规页（《用户服务协议》《隐私政策》补充 `G2` 算法推荐机制与关闭开关披露、注销与申诉入口）；`G1` 帖子 / 主页带引力号二维码分享卡片（微信群回流） | 服务器 | code（上线终审） | 未开始 |
+| **V1.3-1 香港种子内测上线** | 域名 `gravityslice.cn` + 香港 2C2G（+2Gi Swap）+ 阿里云香港 ACR + Resend SMTP `465 TLS` + 方案 A 轻量 RustFS 经 Caddy 同域 HTTPS 预签名直传（`/gs-media/staging/*`）；`docker-compose.prod.yml` + `deploy/Caddyfile` + 日志轮转 + 零 Node `backup.sh` 每日 cron + `scripts/build-push-prod.sh` + `docs/DEPLOY.md`；仅邮箱登录开关 + 新用户邀请码原子核销；合规页（《用户服务协议》《隐私政策》含 `G2` 算法披露、注销与 `/appeal` 无会话申诉）；`G1` 主页/帖子带引力号二维码分享卡片；版本号 `1.1.0`；同步落地 `plan-v1.2-7 §6` 轻量运营三项（公告横幅、举报系统回执、违规资料重置）与 `code-v1.2-5/7` 遗留收口 | 服务器 | code（上线终审 `APPROVE`） | **已完成**（2026-12-02，契约 [v1.3-1-launch.md](data/v1.3-1-launch.md)，报告 [test-v1.3-1.md](../reports/test-v1.3-1.md)，终审 [code-v1.3-1.md](../reviews/code-v1.3-1.md)） |
 | **V1.3-2 云存储、机审与可观测性** | MinIO 换成云对象存储（R2 / COS / OSS）+ CDN；云端图文机审（昵称、简介、帖子、评论、私信图片）；Sentry 与结构化日志（零坐标 / 手机号 / Token）；`R4` 脱敏推荐漏斗埋点（曝光→点击→互动→转信号/促成线下局，零坐标）、`P7` 广场官方精选专题/合集、`S4` 依内测数据评估并按需上线「今日预约型信号（2–12h，限当日过期）」；可选：发帖反查公开地标（高德服务端代理）、大模型辅助转信号 | 服务器 | code | 未开始 |
 | **V1.3-3 备案与国内正式上线** | 企业主体、ICP 备案与公安联网备案；同一套镜像迁回国内云节点；接国内短信验证码；微信公众号登录（主体认证后）；实名与未成年人合规 | 服务器 | code + design | 未开始 |
 
@@ -251,12 +251,13 @@
 | `reviews/code-v1.2-4b.md` L-1~L-2 | `recommend.service.ts` 快照翻页固定 `+25` 前瞻窗极端删帖提前终止；全冷启动用户 `city_hot` 与 `pref_slice` 重复查询 | 后续后端/推荐打磨 |
 | `reviews/design-v1.2-5.md` 低 1–6 | 表情选择器触屏插入后显示名称、超字数提示撑宽面板、按钮读屏名改「插入表情」、`NotificationRow` 缩略字按短码边界截、接头 40 字上限下短码计数提示、首屏空闲预取 `gsEmojiChunk` 消除「原文闪一下」 | **已收口（V1.2-6）** |
 | `reviews/code-v1.2-5.md` 中 2 | 网关握手中途断开 / 4008 / 1001 停机缺默认自动化：加 compose 网络内可选 `test:rt` 容器内客户端脚本，4008 用不读数据的 raw socket 验证 | **已收口（V1.2-7b）** |
-| `reviews/code-v1.2-5.md` L-1~L-4 | L-1（升级完成前踢线竞态）与 L-4（`main.cpp` `SA_RESTART/EINTR` 注释）**已于 `V1.2-6` 联合复核收口**；余 L-2（`realtime` 端口与 `/metrics` 仅经 Caddy 反代 `/rt` 或绑 `127.0.0.1`）与 L-3（`debian:bookworm(-slim)` 按 digest 锁定，含 `video-worker`） | `V1.3-1` 上线前 |
+| `reviews/code-v1.2-5.md` L-1~L-4 | L-1/L-4 已于 `V1.2-6` 收口；L-2（生产仅经 Caddy 暴露 `/rt`，不发布 `realtime` 端口与 `/metrics`）与 L-3（双 C++20 Dockerfile `debian:bookworm(-slim)` 按多架构 digest 锁定）已于 `V1.3-1` 收口 | **已收口（V1.3-1）** |
 | V1.2-5 frontend | 回应方「等对方同意 → 已同意」接 `signal` 事件（`useJoinWatch`）及 `local` 模式不加载 `realtimeWire` 分块 | **已收口（V1.2-6）** |
 | V1.2-5 首包余量 | `VITE_DATA_MODE=api` 首包腾挪（拆 `Welcome` 与 `geolocation` 懒加载后实测 **147.90KB**，余量 **2.10KB**） | **已收口（V1.2-6）** |
 | `reviews/code-v1.2-6.md` L-1 | 历史过期 `meet_rooms` 归档清理任务落地时，同步批量删除关联 `chat_images`/`media_videos` 的 S3 对象（私信拉黑删会话已实时清理） | 后续后端打磨 |
 | V1.2-5 负责人 | 根目录缺 `.dockerignore`，`api` 构建上下文含整仓（含宿主 `node_modules`、网关源码） | **已收口（V1.2-7a）** |
-| `reviews/code-v1.2-7.md` M-3 / L-1 / L-3 | M-3：`routes/auth.ts` 封禁校验前置至 OTP 消耗/游客合并/旧会话吊销之前；L-1：`test-rt.sh`/`perf-core.ts` 改用 `docker compose ps -q <svc>` 替代默认容器名；L-3：`GS_TRUST_PROXY` 文档收敛为 `false \| true \| CIDR/预设列表`，前端 429 提示「10 分钟」与后端 60s 滑窗对齐（注：H-1/H-2/M-1/M-2/L-2 已在 V1.2-7b 当场闭环） | `V1.3-1` 上线前顺手收口 |
+| `reviews/code-v1.2-7.md` M-3 / L-1 / L-3 | M-3（封禁校验前置至游客合并与旧会话吊销前）、L-1（`test-rt.sh`/`perf-core.ts` 改用 `docker compose ps -q`）、L-3（`GS_TRUST_PROXY` 文档与后台 429「1 分钟」文案对齐）均已收口 | **已收口（V1.3-1）** |
+| `reviews/code-v1.3-1.md` L-1（余项） | `docker-compose.prod.yml` `rustfs/rustfs:latest` 首次线上拉通后按具体版本或 digest 锁定（`M-1`/`M-2`/`M-3`/`L-2` 与 `NODE_OPTIONS` 已当场闭环） | 线上首跑后或 `V1.3-2` 切云存储时移除 |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

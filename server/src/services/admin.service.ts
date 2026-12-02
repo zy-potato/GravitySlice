@@ -15,6 +15,7 @@
 import crypto from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { DataError } from '@/data/errors'
+import { isValidInviteCodeFormat, normalizeInviteCode } from '@/lib/invite'
 import { isValidSliceId, normalizeSliceId } from '@/lib/sliceId'
 
 import type { ServerConfig } from '../config'
@@ -23,6 +24,7 @@ import type { RedisClient } from '../redis/client'
 import { hmacSha256Hex } from '../security/crypto'
 import { revokeUserSessions } from '../security/session'
 import type { S3Storage } from '../storage/s3'
+import { emitSystemNotification } from './notification.shared'
 import { signCursor, verifyCursor } from './plaza.shared'
 import {
   consumeRateBucket,
@@ -82,7 +84,38 @@ const AUDIT_META_ALLOWED_KEYS = new Set([
   'reportCount',
   'hidden',
   'sourceReportId',
+  'announcementId',
+  'inviteCode',
+  'inviteCount',
+  'maxUses',
+  'resetFields',
 ])
+
+const API_AVATAR_REF = /^\/api\/post-images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+const INVITE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+
+export interface AdminAnnouncementView {
+  id: string
+  title: string
+  body: string
+  startsAt: string
+  endsAt: string | null
+  active: boolean
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminInviteCodeView {
+  code: string
+  label: string
+  maxUses: number
+  usedCount: number
+  expiresAt: string | null
+  disabled: boolean
+  createdBy: string
+  createdAt: string
+}
 
 export interface AdminStatsView {
   openReports: number
@@ -1195,14 +1228,15 @@ export function createAdminService(deps: AdminServiceDeps) {
           targetUserSliceId = uRes.rows[0]?.slice_id ?? null
         }
 
-        const openRes = await client.query<{ id: string }>(
-          `SELECT id FROM reports
+        const openRes = await client.query<{ id: string; reporter_id: string }>(
+          `SELECT id, reporter_id FROM reports
            WHERE target_type = $1 AND target_id = $2 AND status = 'open'
            ORDER BY created_at ASC
            FOR UPDATE`,
           [targetType, targetId],
         )
         const reportIds = openRes.rows.map((r) => r.id)
+        const reporterIds = [...new Set(openRes.rows.map((r) => r.reporter_id).filter((uid) => uid && uid !== targetUserId))]
         if (reportIds.length === 0) {
           throw new DataError('没有待处理的举报', 'not_found')
         }
@@ -1276,6 +1310,15 @@ export function createAdminService(deps: AdminServiceDeps) {
              WHERE target_type = $1 AND target_id = $2 AND status = 'open'`,
             [targetType, targetId, nowIso, penaltyId],
           )
+        }
+
+        // V1.3-1（plan-v1.2-7 §6）：同一事务内向去重举报人写入固定安全模板系统回执，不泄露被举报人处罚细节
+        const receiptBody =
+          decision === 'dismiss'
+            ? '你提交的举报已完成核查，暂未发现明确违规，感谢反馈。'
+            : '你提交的举报已核实并处理，感谢你维护社区秩序。'
+        for (const reporterId of reporterIds) {
+          await emitSystemNotification(client, reporterId, '举报处理回执', receiptBody, nowIso)
         }
 
         await writeAuditLog(client, {
@@ -1915,6 +1958,521 @@ export function createAdminService(deps: AdminServiceDeps) {
       )
 
       return { ok: true }
+    },
+
+    /**
+     * V1.3-1 违规资料重置（plan-v1.2-7 §6）：
+     * 仅允许将昵称/简介/头像重置为安全默认值并清理旧头像 S3 对象，严禁修改密码、绑定凭证或 slice_id。
+     */
+    async profileResetUser(
+      idOrSliceId: string,
+      input: {
+        resetNickname?: boolean
+        resetBio?: boolean
+        resetAvatar?: boolean
+        reason: string
+      },
+    ): Promise<{
+      userId: string
+      name: string
+      bio: string
+      avatarUrl: string | null
+      resetFields: string[]
+    }> {
+      const resetNickname = input.resetNickname === true
+      const resetBio = input.resetBio === true
+      const resetAvatar = input.resetAvatar === true
+      const resetFields: string[] = []
+      if (resetNickname) resetFields.push('nickname')
+      if (resetBio) resetFields.push('bio')
+      if (resetAvatar) resetFields.push('avatar')
+      if (resetFields.length === 0) {
+        throw new DataError('请至少选择一项需要重置的资料字段', 'invalid_input')
+      }
+      const reason = normalizeReason(input.reason, 2, 200, '重置原因')
+
+      const trimmed = idOrSliceId.trim()
+      if (!trimmed) {
+        throw new DataError('请提供用户 ID 或引力号', 'invalid_input', 'userId' as never)
+      }
+      const byUuid = isUuid(trimmed)
+      const normalizedSlice = byUuid ? null : normalizeSliceId(trimmed)
+      if (!byUuid && !isValidSliceId(normalizedSlice!)) {
+        throw new DataError('请输入有效的用户 ID 或引力号', 'invalid_input', 'userId' as never)
+      }
+
+      const nowIso = iso()
+
+      return withTransaction(pool, async (client) => {
+        const uRes = await client.query<{
+          id: string
+          name: string
+          bio: string
+          avatar_url: string | null
+          slice_id: string | null
+          is_registered: boolean
+        }>(
+          byUuid
+            ? `SELECT id, name, bio, avatar_url, slice_id, is_registered FROM users WHERE id = $1 AND is_demo = false FOR UPDATE`
+            : `SELECT id, name, bio, avatar_url, slice_id, is_registered FROM users WHERE slice_id = $1 AND is_demo = false FOR UPDATE`,
+          [byUuid ? trimmed : normalizedSlice],
+        )
+        const user = uRes.rows[0]
+        if (!user) {
+          throw new DataError('没找到这个账号', 'not_found')
+        }
+
+        const nextName = resetNickname
+          ? user.is_registered && user.slice_id
+            ? `引力用户${user.slice_id.slice(-4)}`
+            : '切片访客'
+          : user.name
+        const nextBio = resetBio ? '' : user.bio
+        const nextAvatarUrl = resetAvatar ? null : user.avatar_url
+
+        const oldS3Keys: string[] = []
+        if (resetAvatar && user.avatar_url) {
+          const match = API_AVATAR_REF.exec(user.avatar_url)
+          if (match?.[1]) {
+            const imgRes = await client.query<{ staging_key: string; object_key: string | null; thumb_key: string | null }>(
+              `DELETE FROM post_images WHERE id = $1 AND uploader_id = $2 AND post_id IS NULL RETURNING staging_key, object_key, thumb_key`,
+              [match[1], user.id],
+            )
+            for (const row of imgRes.rows) {
+              for (const k of [row.staging_key, row.object_key, row.thumb_key]) {
+                if (k && !k.startsWith('/demo/')) oldS3Keys.push(k)
+              }
+            }
+          }
+        }
+
+        await client.query(
+          `UPDATE users
+           SET name = $2,
+               bio = $3,
+               avatar_url = $4,
+               nickname_changed_at = CASE WHEN $5::boolean THEN '[]'::jsonb ELSE nickname_changed_at END,
+               updated_at = $6::timestamptz
+           WHERE id = $1`,
+          [user.id, nextName, nextBio, nextAvatarUrl, resetNickname, nowIso],
+        )
+
+        const labels = [
+          ...(resetNickname ? ['昵称'] : []),
+          ...(resetBio ? ['简介'] : []),
+          ...(resetAvatar ? ['头像'] : []),
+        ]
+        await emitSystemNotification(
+          client,
+          user.id,
+          '资料已重置',
+          `因涉及社区规范问题，你的${labels.join('、')}已被重置为默认状态，请重新设置合规资料。`,
+          nowIso,
+        )
+
+        await writeAuditLog(client, {
+          action: 'profile_reset',
+          targetUserId: user.id,
+          sliceId: user.slice_id,
+          meta: { resetFields: resetFields.join(',') },
+          nowIso,
+        })
+
+        // 保留 reason 校验用于合法性，不写入免密审计表外露明文（符合最小化留痕原则）
+        void reason
+
+        if (oldS3Keys.length > 0 && s3) {
+          onCommit(client, () => {
+            void s3.deleteObjects(oldS3Keys).catch(() => undefined)
+          })
+        }
+
+        return {
+          userId: user.id,
+          name: nextName,
+          bio: nextBio,
+          avatarUrl: nextAvatarUrl,
+          resetFields,
+        }
+      })
+    },
+
+    // ==================== V1.3-1 零扇出公告横幅 ====================
+
+    async getActiveAnnouncement(): Promise<{
+      id: string
+      title: string
+      body: string
+      startsAt: string
+      endsAt: string | null
+    } | null> {
+      const nowIso = iso()
+      const res = await pool.query<{
+        id: string
+        title: string
+        body: string
+        starts_at: Date | string
+        ends_at: Date | string | null
+      }>(
+        `SELECT id, title, body, starts_at, ends_at
+         FROM admin_announcements
+         WHERE active = true
+           AND starts_at <= $1::timestamptz
+           AND (ends_at IS NULL OR ends_at > $1::timestamptz)
+         ORDER BY created_at DESC, id ASC
+         LIMIT 1`,
+        [nowIso],
+      )
+      const row = res.rows[0]
+      if (!row) return null
+      return {
+        id: row.id,
+        title: row.title,
+        body: row.body,
+        startsAt: toIsoRequired(row.starts_at),
+        endsAt: toIso(row.ends_at),
+      }
+    },
+
+    async listAnnouncements(): Promise<{ items: AdminAnnouncementView[] }> {
+      const res = await pool.query<{
+        id: string
+        title: string
+        body: string
+        starts_at: Date | string
+        ends_at: Date | string | null
+        active: boolean
+        created_by: string
+        created_at: Date | string
+        updated_at: Date | string
+      }>(
+        `SELECT id, title, body, starts_at, ends_at, active, created_by, created_at, updated_at
+         FROM admin_announcements
+         ORDER BY created_at DESC, id ASC
+         LIMIT 50`,
+      )
+      return {
+        items: res.rows.map((r) => ({
+          id: r.id,
+          title: r.title,
+          body: r.body,
+          startsAt: toIsoRequired(r.starts_at),
+          endsAt: toIso(r.ends_at),
+          active: r.active,
+          createdBy: r.created_by,
+          createdAt: toIsoRequired(r.created_at),
+          updatedAt: toIsoRequired(r.updated_at),
+        })),
+      }
+    },
+
+    async createAnnouncement(input: {
+      title: string
+      body: string
+      startsAt?: string
+      endsAt?: string | null
+    }): Promise<AdminAnnouncementView> {
+      const title = normalizeReason(input.title, 1, 60, '公告标题')
+      const body = normalizeReason(input.body, 1, 500, '公告内容')
+      const nowIso = iso()
+      const startsAt =
+        input.startsAt !== undefined && input.startsAt !== ''
+          ? (() => {
+              const ms = Date.parse(input.startsAt)
+              if (Number.isNaN(ms)) throw new DataError('生效时间格式无效', 'invalid_input')
+              return new Date(ms).toISOString()
+            })()
+          : nowIso
+      let endsAt: string | null = null
+      if (input.endsAt !== undefined && input.endsAt !== null && input.endsAt !== '') {
+        const ms = Date.parse(input.endsAt)
+        if (Number.isNaN(ms) || ms <= Date.parse(startsAt)) {
+          throw new DataError('结束时间必须晚于生效时间', 'invalid_input')
+        }
+        endsAt = new Date(ms).toISOString()
+      }
+
+      const id = crypto.randomUUID()
+      return withTransaction(pool, async (client) => {
+        await client.query(
+          `INSERT INTO admin_announcements (id, title, body, starts_at, ends_at, active, created_by, created_at, updated_at)
+           VALUES ($1, $2, $3, $4::timestamptz, $5::timestamptz, true, $6, $7::timestamptz, $7::timestamptz)`,
+          [id, title, body, startsAt, endsAt, config.adminOperator, nowIso],
+        )
+        await writeAuditLog(client, {
+          action: 'announcement_create',
+          targetUserId: id,
+          sliceId: null,
+          meta: { announcementId: id },
+          nowIso,
+        })
+        return {
+          id,
+          title,
+          body,
+          startsAt,
+          endsAt,
+          active: true,
+          createdBy: config.adminOperator,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }
+      })
+    },
+
+    async updateAnnouncement(
+      id: string,
+      input: { title?: string; body?: string; startsAt?: string; endsAt?: string | null; active?: boolean },
+    ): Promise<AdminAnnouncementView> {
+      if (!isUuid(id)) {
+        throw new DataError('公告 ID 无效', 'invalid_input')
+      }
+      const nowIso = iso()
+      return withTransaction(pool, async (client) => {
+        const curRes = await client.query<{
+          id: string
+          title: string
+          body: string
+          starts_at: Date | string
+          ends_at: Date | string | null
+          active: boolean
+          created_by: string
+          created_at: Date | string
+        }>(`SELECT * FROM admin_announcements WHERE id = $1 FOR UPDATE`, [id])
+        const cur = curRes.rows[0]
+        if (!cur) {
+          throw new DataError('公告不存在', 'not_found')
+        }
+        const nextTitle = input.title !== undefined ? normalizeReason(input.title, 1, 60, '公告标题') : cur.title
+        const nextBody = input.body !== undefined ? normalizeReason(input.body, 1, 500, '公告内容') : cur.body
+        const nextStartsAt =
+          input.startsAt !== undefined
+            ? (() => {
+                const ms = Date.parse(input.startsAt)
+                if (Number.isNaN(ms)) throw new DataError('生效时间格式无效', 'invalid_input')
+                return new Date(ms).toISOString()
+              })()
+            : toIsoRequired(cur.starts_at)
+        let nextEndsAt = toIso(cur.ends_at)
+        if (input.endsAt !== undefined) {
+          if (input.endsAt === null || input.endsAt === '') {
+            nextEndsAt = null
+          } else {
+            const ms = Date.parse(input.endsAt)
+            if (Number.isNaN(ms) || ms <= Date.parse(nextStartsAt)) {
+              throw new DataError('结束时间必须晚于生效时间', 'invalid_input')
+            }
+            nextEndsAt = new Date(ms).toISOString()
+          }
+        }
+        if (nextEndsAt && Date.parse(nextEndsAt) <= Date.parse(nextStartsAt)) {
+          throw new DataError('结束时间必须晚于生效时间', 'invalid_input')
+        }
+        const nextActive = typeof input.active === 'boolean' ? input.active : cur.active
+
+        await client.query(
+          `UPDATE admin_announcements
+           SET title = $2, body = $3, starts_at = $4::timestamptz, ends_at = $5::timestamptz,
+               active = $6, updated_at = $7::timestamptz
+           WHERE id = $1`,
+          [id, nextTitle, nextBody, nextStartsAt, nextEndsAt, nextActive, nowIso],
+        )
+        await writeAuditLog(client, {
+          action: 'announcement_update',
+          targetUserId: id,
+          sliceId: null,
+          meta: { announcementId: id },
+          nowIso,
+        })
+        return {
+          id,
+          title: nextTitle,
+          body: nextBody,
+          startsAt: nextStartsAt,
+          endsAt: nextEndsAt,
+          active: nextActive,
+          createdBy: cur.created_by,
+          createdAt: toIsoRequired(cur.created_at),
+          updatedAt: nowIso,
+        }
+      })
+    },
+
+    // ==================== V1.3-1 内测邀请码管理 ====================
+
+    async listInvites(): Promise<{ items: AdminInviteCodeView[] }> {
+      const res = await pool.query<{
+        code: string
+        label: string
+        max_uses: number
+        used_count: number
+        expires_at: Date | string | null
+        disabled: boolean
+        created_by: string
+        created_at: Date | string
+      }>(
+        `SELECT code, label, max_uses, used_count, expires_at, disabled, created_by, created_at
+         FROM invite_codes
+         ORDER BY created_at DESC, code ASC
+         LIMIT 100`,
+      )
+      return {
+        items: res.rows.map((r) => ({
+          code: r.code,
+          label: r.label,
+          maxUses: r.max_uses,
+          usedCount: r.used_count,
+          expiresAt: toIso(r.expires_at),
+          disabled: r.disabled,
+          createdBy: r.created_by,
+          createdAt: toIsoRequired(r.created_at),
+        })),
+      }
+    },
+
+    async createInvites(input: {
+      code?: string
+      count?: number
+      maxUses?: number
+      label?: string
+      expiresInDays?: number | null
+    }): Promise<{ items: AdminInviteCodeView[] }> {
+      const maxUses = input.maxUses === undefined ? 1 : Math.floor(Number(input.maxUses))
+      if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 1000) {
+        throw new DataError('可使用次数需在 1–1000 之间', 'invalid_input')
+      }
+      const label = typeof input.label === 'string' ? input.label.trim().slice(0, 40) : ''
+      let expiresAt: string | null = null
+      if (input.expiresInDays !== undefined && input.expiresInDays !== null) {
+        const days = Math.floor(Number(input.expiresInDays))
+        if (!Number.isInteger(days) || days < 1 || days > 365) {
+          throw new DataError('有效天数需在 1–365 之间', 'invalid_input')
+        }
+        expiresAt = new Date(now() + days * 24 * 60 * 60_000).toISOString()
+      }
+
+      const customCode = input.code !== undefined && input.code.trim() !== '' ? normalizeInviteCode(input.code) : null
+      if (customCode && !isValidInviteCodeFormat(customCode)) {
+        throw new DataError('自定义邀请码需为 4–32 位字母、数字或连字符', 'invalid_input', 'inviteCode')
+      }
+      const count = customCode ? 1 : input.count === undefined ? 1 : Math.floor(Number(input.count))
+      if (!Number.isInteger(count) || count < 1 || count > 20) {
+        throw new DataError('单次最多生成 20 个邀请码', 'invalid_input')
+      }
+
+      const genCode = (): string => {
+        const bytes = crypto.randomBytes(8)
+        let part1 = ''
+        let part2 = ''
+        for (let i = 0; i < 4; i += 1) {
+          part1 += INVITE_ALPHABET[bytes[i]! % INVITE_ALPHABET.length]!
+          part2 += INVITE_ALPHABET[bytes[i + 4]! % INVITE_ALPHABET.length]!
+        }
+        return `GS-${part1}-${part2}`
+      }
+
+      const nowIso = iso()
+      return withTransaction(pool, async (client) => {
+        const created: AdminInviteCodeView[] = []
+        for (let i = 0; i < count; i += 1) {
+          let insertedCode: string | null = null
+          if (customCode) {
+            const ins = await client.query<{ code: string }>(
+              `INSERT INTO invite_codes (code, label, max_uses, used_count, expires_at, disabled, created_by, created_at)
+               VALUES ($1, $2, $3, 0, $4::timestamptz, false, $5, $6::timestamptz)
+               ON CONFLICT (code) DO NOTHING
+               RETURNING code`,
+              [customCode, label, maxUses, expiresAt, config.adminOperator, nowIso],
+            )
+            if (ins.rows.length === 0) {
+              throw new DataError('该邀请码已存在', 'conflict', 'inviteCode')
+            }
+            insertedCode = ins.rows[0]!.code
+          } else {
+            for (let attempt = 0; attempt < 8; attempt += 1) {
+              const candidate = genCode()
+              const ins = await client.query<{ code: string }>(
+                `INSERT INTO invite_codes (code, label, max_uses, used_count, expires_at, disabled, created_by, created_at)
+                 VALUES ($1, $2, $3, 0, $4::timestamptz, false, $5, $6::timestamptz)
+                 ON CONFLICT (code) DO NOTHING
+                 RETURNING code`,
+                [candidate, label, maxUses, expiresAt, config.adminOperator, nowIso],
+              )
+              if (ins.rows.length > 0) {
+                insertedCode = ins.rows[0]!.code
+                break
+              }
+            }
+          }
+          if (!insertedCode) {
+            throw new DataError('生成邀请码失败，请重试', 'internal')
+          }
+          created.push({
+            code: insertedCode,
+            label,
+            maxUses,
+            usedCount: 0,
+            expiresAt,
+            disabled: false,
+            createdBy: config.adminOperator,
+            createdAt: nowIso,
+          })
+        }
+
+        await writeAuditLog(client, {
+          action: 'invite_create',
+          targetUserId: crypto.randomUUID(),
+          sliceId: null,
+          meta: { inviteCount: created.length, maxUses, ...(created.length === 1 ? { inviteCode: created[0]!.code } : {}) },
+          nowIso,
+        })
+
+        return { items: created }
+      })
+    },
+
+    async disableInvite(rawCode: string): Promise<AdminInviteCodeView> {
+      const code = normalizeInviteCode(rawCode)
+      if (!isValidInviteCodeFormat(code)) {
+        throw new DataError('邀请码格式无效', 'invalid_input', 'inviteCode')
+      }
+      const nowIso = iso()
+      return withTransaction(pool, async (client) => {
+        const res = await client.query<{
+          code: string
+          label: string
+          max_uses: number
+          used_count: number
+          expires_at: Date | string | null
+          disabled: boolean
+          created_by: string
+          created_at: Date | string
+        }>(
+          `UPDATE invite_codes SET disabled = true WHERE code = $1 RETURNING *`,
+          [code],
+        )
+        const row = res.rows[0]
+        if (!row) {
+          throw new DataError('邀请码不存在', 'not_found')
+        }
+        await writeAuditLog(client, {
+          action: 'invite_disable',
+          targetUserId: crypto.randomUUID(),
+          sliceId: null,
+          meta: { inviteCode: row.code },
+          nowIso,
+        })
+        return {
+          code: row.code,
+          label: row.label,
+          maxUses: row.max_uses,
+          usedCount: row.used_count,
+          expiresAt: toIso(row.expires_at),
+          disabled: row.disabled,
+          createdBy: row.created_by,
+          createdAt: toIsoRequired(row.created_at),
+        }
+      })
     },
   }
 }
