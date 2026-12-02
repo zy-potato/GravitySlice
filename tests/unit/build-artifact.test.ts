@@ -57,8 +57,8 @@ describe('前端与数据层共用常量单源引用', () => {
   })
 })
 
-describe('构建产物校验（local 与 site）', () => {
-  for (const mode of ['local', 'site'] as const) {
+describe('构建产物校验（local 与 api）', () => {
+  for (const mode of ['local', 'api'] as const) {
     describe(`VITE_DATA_MODE=${mode}`, () => {
       let outDir = ''
       let files: string[] = []

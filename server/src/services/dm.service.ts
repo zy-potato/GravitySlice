@@ -41,6 +41,7 @@ import { containsSensitive } from '@/lib/sensitive'
 
 import type { ServerConfig } from '../config'
 import { onCommit, withTransaction } from '../db/pool'
+import type { ModerationService } from '../moderation'
 import { publishRealtime } from '../realtime/publisher'
 import type { RedisClient } from '../redis/client'
 import {
@@ -207,10 +208,11 @@ export interface DmServiceDeps {
   redis: RedisClient
   config: ServerConfig
   now: () => number
+  moderationService?: ModerationService
 }
 
 export function createDmService(deps: DmServiceDeps) {
-  const { pool, redis, config, now } = deps
+  const { pool, redis, config, now, moderationService } = deps
   const iso = () => new Date(now()).toISOString()
 
   async function readDmPolicy(queryable: Queryable, userId: string): Promise<DmRequestPolicy> {
@@ -605,6 +607,15 @@ export function createDmService(deps: DmServiceDeps) {
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
 
+      // V1.3-2：私信文字机审（block 同步拦截，review 落入机审待审队列）
+      const dmModVerdict =
+        moderationService && typeof rawText === 'string' && rawText.trim().length > 0
+          ? await moderationService.moderateText('dm_message', rawText)
+          : null
+      if (dmModVerdict?.decision === 'block') {
+        throw new DataError('消息包含违规信息，请修改后重试', 'invalid_input', 'text')
+      }
+
       return withTransaction(pool, async (client) => {
         // 全局锁序：users(升序) FOR UPDATE -> direct_conversations FOR UPDATE
         const [aId, bId] = orderedBuddyPair(viewerId, targetVisitorId)
@@ -767,6 +778,16 @@ export function createDmService(deps: DmServiceDeps) {
         )
         const msgRow = msgIns.rows[0]!
         const msgSeq = Number(msgRow.seq)
+        if (dmModVerdict?.decision === 'review' && moderationService) {
+          await moderationService.enqueueTask(client, {
+            targetType: 'dm_message',
+            targetId: msgRow.id,
+            ownerId: viewerId,
+            scene: 'dm_message',
+            verdict: dmModVerdict,
+            snippet: text,
+          })
+        }
 
         if (isFirstRequest) {
           // 独立写入陌生人请求去重配额表：即使随后拉黑删对话，24h 20 人上限仍不可重置（code-v1.2-4 M-3）

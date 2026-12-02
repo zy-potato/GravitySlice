@@ -369,7 +369,7 @@ for (const impl of IMPLS) {
 
     describe('deletePost 连带清掉记录', () => {
       it('删帖后同感、收藏、举报隐藏记录都不再导出；别人的收藏夹也不出现', async () => {
-        const { api, store, mk, kind, h } = impl.create()
+        const { api, store, mk } = impl.create()
         const author = await mk()
         const fan = await mk()
         const reporter = await mk()
@@ -379,15 +379,6 @@ for (const impl of IMPLS) {
           await api.setPostLike(fan, q.id, true)
           await api.setPostFavorite(fan, q.id, true)
           await api.report(reporter, { targetType: 'post', targetId: q.id, reason: 'x' })
-        }
-        if (kind === 'site') {
-          // 站点：标记在 post_marks 表，举报在 reports 表（不再有本机导出）
-          const ids = () => h!.fake.dump('post_marks').map((m) => m.post_id)
-          expect(ids().sort()).toEqual([keep.id, keep.id, p.id, p.id].sort())
-          await api.deletePost(author, p.id)
-          expect(ids()).toEqual([keep.id, keep.id])
-          expect(h!.fake.dump('reports').filter((r) => r.target_id === p.id)).toEqual([])
-          return
         }
         expect(store.exportPostMarks(fan).liked.map((m) => m.postId).sort()).toEqual([keep.id, p.id].sort())
         await api.deletePost(author, p.id)
@@ -444,7 +435,7 @@ for (const impl of IMPLS) {
     })
 
     describe('发帖频控', () => {
-      it.skipIf(impl.kind === 'site')(`1 小时内第 ${POST_HOURLY_LIMIT + 1} 帖 rate_limited「一小时内最多发 10 篇，晚点再发」；过 1 小时后可以发`, async () => {
+      it(`1 小时内第 ${POST_HOURLY_LIMIT + 1} 帖 rate_limited「一小时内最多发 10 篇，晚点再发」；过 1 小时后可以发`, async () => {
         const { api, mk, advance } = impl.create()
         const me = await mk()
         const other = await mk()
@@ -460,7 +451,7 @@ for (const impl of IMPLS) {
         expect((await api.createPost(me, { text: 'later' })).text).toBe('later')
       })
 
-      it.skipIf(impl.kind === 'site')('滚动窗口：最早的一批滑出窗口后按剩余数量放行；删帖不能刷新额度之外的限制', async () => {
+      it('滚动窗口：最早的一批滑出窗口后按剩余数量放行；删帖不能刷新额度之外的限制', async () => {
         const { api, mk, advance } = impl.create()
         const me = await mk()
         await api.createPost(me, { text: 'early' })
@@ -472,7 +463,7 @@ for (const impl of IMPLS) {
         expect(await errOf(api.createPost(me, { text: 'z' }))).toMatchObject({ code: 'rate_limited' })
       })
 
-      it.skipIf(impl.kind === 'site')('seed 不受限但计入：恢复出来的近期帖子占额度', async () => {
+      it('seed 不受限但计入：恢复出来的近期帖子占额度', async () => {
         const ctx = impl.create()
         const { api, store, mk } = ctx
         const me = await mk()

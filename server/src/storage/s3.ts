@@ -144,31 +144,61 @@ export async function sanitizeAndThumbnailImage(rawBuffer: Buffer, expectedMime:
   }
 }
 
+/**
+ * 仅允许公域已挂载前缀（posts/*、videos/*）构造 CDN 直链；
+ * 严格按白名单放行，杜绝 chat_media/*、chat_videos/*、staging/* 或路径穿越泄露至公网 CDN。
+ */
+export function buildPublicCdnUrlFromBase(base: string, key: string): string | null {
+  const cleanBase = base.trim().replace(/\/+$/, '')
+  if (!cleanBase) return null
+  const cleanKey = key.replace(/^\/+/, '')
+  if (
+    !cleanKey ||
+    cleanKey.includes('..') ||
+    cleanKey.includes('\\') ||
+    /[?#\s]/.test(cleanKey) ||
+    /%2e/i.test(cleanKey)
+  ) {
+    return null
+  }
+  if (!cleanKey.startsWith('posts/') && !cleanKey.startsWith('videos/')) return null
+  return `${cleanBase}/${cleanKey}`
+}
+
 export function createS3Storage(config: ServerConfig) {
   const credentials = {
     accessKeyId: config.s3AccessKey,
     secretAccessKey: config.s3SecretKey,
   }
-  const internalClient = new S3Client({
+  // V1.3-2（LEARNING §2）：
+  // 1. 阿里云 OSS / 腾讯云 COS 强制要求 Virtual-Hosted Style（forcePathStyle: false），
+  //    而本机 RustFS / R2 走 Path-Style（forcePathStyle: true），由 S3_FORCE_PATH_STYLE 统一切换；
+  // 2. AWS SDK v3 >= 3.729 默认 WHEN_SUPPORTED 会在预签名 PUT 附加 CRC32 校验和头，
+  //    部分 OSS/COS S3 兼容网关不认该参数会导致 403/400，显式锁定 WHEN_REQUIRED 规避。
+  const commonClientOpts = {
     region: config.s3Region,
-    endpoint: config.s3Endpoint,
-    forcePathStyle: true,
+    forcePathStyle: config.s3ForcePathStyle,
+    requestChecksumCalculation: 'WHEN_REQUIRED' as const,
+    responseChecksumValidation: 'WHEN_REQUIRED' as const,
     credentials,
+  }
+  const internalClient = new S3Client({
+    ...commonClientOpts,
+    endpoint: config.s3Endpoint,
   })
-  // 预签名 URL 供宿主浏览器 / 测试直连 RustFS，Host 必须匹配对外端点
+  // 预签名 URL 供宿主浏览器 / 测试直连 S3/OSS/COS，Host 必须匹配对外端点
   const presignClient =
     config.s3PublicEndpoint === config.s3Endpoint
       ? internalClient
       : new S3Client({
-          region: config.s3Region,
+          ...commonClientOpts,
           endpoint: config.s3PublicEndpoint,
-          forcePathStyle: true,
-          credentials,
         })
 
   let bucketReadyPromise: Promise<void> | null = null
 
   async function ensureBucket(): Promise<void> {
+    if (config.s3SkipBucketInit) return
     if (!bucketReadyPromise) {
       bucketReadyPromise = (async () => {
         try {
@@ -229,6 +259,11 @@ export function createS3Storage(config: ServerConfig) {
 
   return {
     ensureBucket,
+
+    /** 仅限公域已挂载对象（posts/*、videos/*）构造 CDN 直链；私域 chat_media/* / chat_videos/* 严禁外泄 */
+    buildPublicCdnUrl(key: string): string | null {
+      return buildPublicCdnUrlFromBase(config.s3CdnBaseUrl, key)
+    },
 
     async presignStagingPut(key: string, contentType: AllowedImageMime | AllowedVideoMime): Promise<string> {
       await ensureBucket()

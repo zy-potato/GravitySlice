@@ -18,7 +18,6 @@ import {
   USER_SEARCH_MINUTE_LIMIT,
   createLocalApi,
   createMemoryStore,
-  createSiteApi,
   type AccountView,
   type DataStore,
   type MemoryStoreAccounts,
@@ -32,8 +31,6 @@ import {
 import { newId } from '@/lib/id'
 import { PLACES } from '@/lib/places'
 import { matchesAllTerms, normalizeSearchQuery, searchTerms } from '@/lib/searchText'
-import { application } from '../../sites/functions/routes.mjs'
-import { createSiteHarness, handlerFetch, type SiteApplication } from '../support/site-impl'
 
 const T0 = Date.UTC(2026, 10, 25, 12, 0, 0)
 
@@ -585,30 +582,5 @@ describe('11. createLocalApi 透传与 site 降级（§37.2）', () => {
     const api = createLocalApi(env.store)
     const page = await api.searchPosts(viewer.id, '透传')
     expect(page.items.map((p) => p.id)).toEqual(['api-1'])
-  })
-
-  it('createSiteApi.searchPosts 返回空结果、零网络请求、零 localStorage 访问', async () => {
-    const h = createSiteHarness({ application: application as SiteApplication })
-    const alice = await h.newVisitor()
-    let storageCalls = 0
-    const tracked = {
-      getItem: () => { storageCalls += 1; throw new Error('site 模式禁止读 localStorage') },
-      setItem: () => { storageCalls += 1; throw new Error('site 模式禁止写 localStorage') },
-      removeItem: () => { storageCalls += 1; throw new Error('site 模式禁止删 localStorage') },
-    }
-    vi.stubGlobal('localStorage', tracked)
-    vi.stubGlobal('window', { localStorage: tracked })
-    let fetchCalls = 0
-    const inner = handlerFetch(h.handler)
-    const siteApi = createSiteApi({
-      getKey: (id) => h.identities.get(id)?.key ?? null,
-      getVisitorId: () => alice.visitor.id,
-      demo: createLocalApi(createMemoryStore({ now: h.now })),
-      fetch: (async (input, init) => { fetchCalls += 1; return inner(input, init) }) as typeof fetch,
-    })
-    expect(await siteApi.searchPosts(alice.visitor.id, '咖啡')).toEqual({ items: [], nextCursor: null })
-    expect(await siteApi.searchPosts(alice.visitor.id, '', { slice: 'x' as never })).toEqual({ items: [], nextCursor: null })
-    expect(fetchCalls).toBe(0)
-    expect(storageCalls).toBe(0)
   })
 })

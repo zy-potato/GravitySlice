@@ -63,6 +63,7 @@ import { generateRandomSliceId, inspectSliceId, isValidSliceId, normalizeSliceId
 import type { ServerConfig } from '../config'
 import { withTransaction } from '../db/pool'
 import type { Mailer, OtpObserver } from '../mailer'
+import type { ModerationService } from '../moderation'
 import type { RedisClient } from '../redis/client'
 import type { S3Storage } from '../storage/s3'
 import {
@@ -307,10 +308,11 @@ export interface AccountServiceDeps {
   otpObserver?: OtpObserver
   /** V1.3-1（收口 code-v1.2-7 M-3）：登录前封禁校验回调，阻止被封禁账号合并游客或吊销旧会话 */
   assertNotBanned?: (userId: string) => Promise<void>
+  moderationService?: ModerationService
 }
 
 export function createAccountService(deps: AccountServiceDeps) {
-  const { pool, redis, config, now, mailer, s3, otpObserver, assertNotBanned } = deps
+  const { pool, redis, config, now, mailer, s3, otpObserver, assertNotBanned, moderationService } = deps
   const iso = (): string => new Date(now()).toISOString()
 
   /** V1.3-1 仅邮箱开关守卫：开启后阻断手机号注册/登录/升级/绑定/换绑，不影响既有账号解绑或注销 */
@@ -1604,6 +1606,21 @@ export function createAccountService(deps: AccountServiceDeps) {
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
 
+      // V1.3-2：资料昵称/简介云端机审（事务外执行避免长持行锁）
+      const profileTextToCheck = [
+        typeof input.name === 'string' ? input.name.trim() : '',
+        typeof input.bio === 'string' ? input.bio.trim() : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+      const profileVerdict =
+        moderationService && profileTextToCheck
+          ? await moderationService.moderateText('user_profile', profileTextToCheck)
+          : null
+      if (profileVerdict?.decision === 'block') {
+        throw new DataError('资料包含违规内容，请修改后重试', 'invalid_input', typeof input.name === 'string' ? 'name' : 'bio')
+      }
+
       return withTransaction(pool, async (client) => {
         const found = await getUserAndIdentities(visitorId, client, true)
         if (!found) throw new DataError('身份校验失败，请重新进入', 'unauthorized')
@@ -1636,6 +1653,16 @@ export function createAccountService(deps: AccountServiceDeps) {
         }
 
         const nextBio = input.bio !== undefined ? normalizeBioField(input.bio) : user.bio
+        if (profileVerdict?.decision === 'review' && moderationService) {
+          await moderationService.enqueueTask(client, {
+            targetType: 'user_profile',
+            targetId: user.id,
+            ownerId: user.id,
+            scene: 'user_profile',
+            verdict: profileVerdict,
+            snippet: profileTextToCheck,
+          })
+        }
         let nextAvatarUrl = user.avatar_url
         if (input.avatarUrl !== undefined) {
           if (input.avatarUrl !== null && !isAvatarUrl(input.avatarUrl)) {

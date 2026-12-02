@@ -143,7 +143,7 @@ export function useNotificationUnread(visitorId: string | null, originPoint: Gri
       hasLocalWriteRef.current = true
       void refresh()
       const mode = getDataMode()
-      if (mode === 'site' || mode === 'api') return
+      if (mode === 'api') return
       until = Date.now() + BURST_MAX_MS
       if (burst) return
       burst = setInterval(() => {

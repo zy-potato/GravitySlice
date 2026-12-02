@@ -220,8 +220,8 @@ export function PostComposer({
   const returnFocus = useReturnFocus(open)
   /** site 模式（DATA §29.5）：没有视频入口、图片压小并逐张上传、地点可以搜索；api 为独立后端远端模式（V1.2-3 开放 RustFS 图片直传与高德地点搜索）；fallback 按本机走 */
   const mode = useDataMode()
-  const remoteMode = mode === 'site' || mode === 'api'
-  const videoDisabled = mode === 'site'
+  const remoteMode = mode === 'api'
+  const videoDisabled = false
   const ids = { images: useId(), imageFile: useId(), videoFile: useId(), mediaNote: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId(), placeNote: useId() }
   const titleRef = useRef<HTMLHeadingElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
@@ -1177,13 +1177,11 @@ export function PostComposer({
   })()
 
   const note =
-    (mode === 'site'
-      ? '发出后，广场上的人都能看到。图片会压缩后上传。'
-      : mode === 'api'
-        ? '发出后，广场上的人都能看到。图片会压缩、视频会安全转码后上传。'
-        : persist === false
-          ? '图片、视频和文字只存在这台设备上，只有你自己看得到。这个浏览器存不下来，刷新后这篇帖子就没了。'
-          : '图片、视频和文字只存在这台设备上，只有你自己看得到。') +
+    (mode === 'api'
+      ? '发出后，广场上的人都能看到。图片会压缩、视频会安全转码后上传。'
+      : persist === false
+        ? '图片、视频和文字只存在这台设备上，只有你自己看得到。这个浏览器存不下来，刷新后这篇帖子就没了。'
+        : '图片、视频和文字只存在这台设备上，只有你自己看得到。') +
     // IndexedDB 用不了（无痕窗口）：没有草稿箱，说一句（DATA §38.4）
     (drafts.available === false ? '这个浏览器也存不了草稿，关掉抽屉写的内容不会留到下次。' : '')
   const composerHasContent = draftHasContent({ title: postTitle, text, imageCount: images.length, hasVideo: video !== null })

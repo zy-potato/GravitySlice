@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { DataError, data, type CommentThread, type CommentView } from '@/data'
-import { getDataMode } from '@/app/dataMode'
 import { persistComments } from '@/app/plaza/localPosts'
 
 export const COMMENTS_TITLE_ID = 'post-comments-title'
@@ -159,9 +158,7 @@ export function useComments(
             next = [pinned, ...next.filter((thread) => thread.comment.id !== pinned.comment.id)]
             setFocus({ status: 'found', targetId: found.targetId, threadId: pinned.comment.id })
           } else {
-            // site 模式下 getCommentContext 返回 null 时静默退回普通列表，不弹「这条评论已经看不到了」（DATA §34.4 / code L-6）
-            const mode = getDataMode()
-            setFocus(found === null && mode !== 'site' ? { status: 'missing' } : { status: 'none' })
+            setFocus(found === null ? { status: 'missing' } : { status: 'none' })
           }
         }
         setThreads(next)

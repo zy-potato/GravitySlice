@@ -153,10 +153,25 @@ ssh gs-hk 'cd /opt/gravityslice \
 
 ---
 
-## 6. `V1.3-2` 平滑切换至阿里云 OSS / 腾讯云 COS 指南（零改业务代码）
+## 6. `V1.3-2` 平滑切换至阿里云 OSS / 腾讯云 COS / Cloudflare R2 + CDN 指南
 
-内测期结束后如需停用本地 RustFS 容器并切云对象存储：
-1. 在云控制台创建私有桶并配置 Bucket CORS 允许 `https://gravityslice.cn` 执行 `PUT / OPTIONS`；
-2. 用 `rclone` 或 `aws s3 sync` 将 `gs_rustfs_data` 中 `gs-media` 桶内 `posts/`、`videos/`、`chat/` 对象同步至云桶；
-3. 更新 `/opt/gravityslice/.env` 中的 `S3_ENDPOINT`、`S3_PUBLIC_ENDPOINT`、`S3_BUCKET`、`S3_REGION`、`GS_S3_ACCESS_KEY`、`GS_S3_SECRET_KEY`；
-4. 重启 `api` 与 `video-worker` 验证上传与播放无误后，移除 `docker-compose.prod.yml` 中的 `rustfs` 服务与 `Caddyfile` 中的 `@s3_staging_upload` 块。
+> `V1.3-2` 已在 Node `server/src/storage/s3.ts` 与 C++20 `server/video-worker/src/s3_client.cpp` 双端补齐 **Virtual-Hosted Style（`S3_FORCE_PATH_STYLE=false`）**、AWS SDK `WHEN_REQUIRED` 校验和兼容、`S3_SKIP_BUCKET_INIT=true` 最小权限子账号支持以及公域媒体 `S3_CDN_BASE_URL` 302 卸载（私域聊天媒体 `/api/chat-media/*` 永不走公网 CDN）。
+
+1. **在云控制台创建私有桶并配最小权限子账号（RAM / CAM）**：
+   - 仅授予目标桶的 `GetObject / PutObject / DeleteObject` 权限；
+   - Bucket CORS 放行 `https://gravityslice.cn` 执行 `PUT / OPTIONS / HEAD`（`AllowedHeaders: *`，`ExposeHeaders: ETag`）；
+   - 如启用 CDN 卸载公域帖子媒体：为 CDN 回源配置私有桶回源鉴权（或仅对 `posts/*`、`videos/*` 前缀放行 CDN 回源，严禁公开 `chat_media/*`、`chat_videos/*` 与 `staging/*`）。
+2. **先演练再同步历史对象（仅同步业务前缀，不删源桶）**：
+   ```bash
+   chmod +x server/scripts/migrate-s3.sh
+   # 先 --dry-run 核对对象数，确认无误去掉 --dry-run 执行正式迁移
+   SRC_ENDPOINT=... SRC_BUCKET=gs-media SRC_ACCESS_KEY=... SRC_SECRET_KEY=... \
+   DST_ENDPOINT=https://oss-cn-hongkong.aliyuncs.com DST_BUCKET=<你的云桶> DST_REGION=oss-cn-hongkong \
+   DST_ACCESS_KEY=... DST_SECRET_KEY=... DST_FORCE_PATH_STYLE=false \
+   bash server/scripts/migrate-s3.sh --dry-run
+   ```
+3. **更新 `/opt/gravityslice/.env` 切换云存储并停用本地 RustFS（释放 `256MiB` 内存）**：
+   - 阿里云香港 OSS 示例：`S3_ENDPOINT=https://oss-cn-hongkong-internal.aliyuncs.com`（同地域内网免流量）、`S3_PUBLIC_ENDPOINT=https://oss-cn-hongkong.aliyuncs.com`、`S3_REGION=oss-cn-hongkong`、`S3_FORCE_PATH_STYLE=false`、`S3_SKIP_BUCKET_INIT=true`、`S3_CDN_BASE_URL=https://cdn.gravityslice.cn`（可选）；
+   - 腾讯云香港 COS 示例：`S3_ENDPOINT=https://cos.ap-hongkong.myqcloud.com`、`S3_PUBLIC_ENDPOINT=https://cos.ap-hongkong.myqcloud.com`、`S3_REGION=ap-hongkong`、`S3_FORCE_PATH_STYLE=false`、`S3_SKIP_BUCKET_INIT=true`；
+   - Cloudflare R2 示例：`S3_FORCE_PATH_STYLE=true`、`S3_REGION=auto`、`S3_SKIP_BUCKET_INIT=true`；
+   - 清空 `.env` 中 `COMPOSE_PROFILES=`，执行 `docker compose -f docker-compose.prod.yml up -d --wait --remove-orphans` 验证发图、视频转码与聊天私域图无误即可。

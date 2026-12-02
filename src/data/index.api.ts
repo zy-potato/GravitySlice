@@ -42,17 +42,33 @@ export type {
 export const loadRealtimeClient = (): Promise<import('./realtime').RealtimeClient | null> =>
   import('./realtime').then((m) => m.getApiRealtimeClient())
 
-export const fetchPublicConfig = (mode: 'local' | 'site' | 'api', baseUrl?: string) =>
+export const fetchPublicConfig = (mode: 'local' | 'api', baseUrl?: string) =>
   import('./publicConfig').then((m) => m.fetchPublicConfig(mode, baseUrl))
 
-export const fetchActiveAnnouncement = (mode: 'local' | 'site' | 'api', baseUrl?: string) =>
+export const fetchActiveAnnouncement = (mode: 'local' | 'api', baseUrl?: string) =>
   import('./publicConfig').then((m) => m.fetchActiveAnnouncement(mode, baseUrl))
 
 export const submitUnauthAppeal = (
   input: { sliceId: string; reason: string },
-  mode: 'local' | 'site' | 'api',
+  mode: 'local' | 'api',
   baseUrl?: string,
 ) => import('./publicConfig').then((m) => m.submitUnauthAppeal(input, mode, baseUrl))
+
+export const fetchPlazaCollections = (mode: 'local' | 'api', baseUrl?: string) =>
+  import('./v13Curation').then((m) => m.fetchPlazaCollections(mode, baseUrl))
+
+export const fetchPlazaCollectionDetail = (
+  slug: string,
+  mode: 'local' | 'api',
+  visitorId?: string | null,
+  baseUrl?: string,
+) => import('./v13Curation').then((m) => m.fetchPlazaCollectionDetail(slug, mode, visitorId, baseUrl))
+
+export const suggestSignalFromPost = (
+  postId: string,
+  mode: 'local' | 'api',
+  opts?: { visitorId?: string | null; csrfToken?: string | null; baseUrl?: string },
+) => import('./v13Curation').then((m) => m.suggestSignalFromPost(postId, mode, opts))
 
 export type SitePostImageBody = Blob | ArrayBuffer | Uint8Array
 export type SitePostImageUploader = (
@@ -62,20 +78,12 @@ export type SitePostImageUploader = (
 ) => Promise<PostImage>
 
 const unavailable = async (): Promise<never> => {
-  throw new DataError('当前独立后端模式不启用本机或比赛站点适配器', 'not_implemented')
+  throw new DataError('当前独立后端模式不启用本机内存适配器', 'not_implemented')
 }
 
 export const localData: DataApi = new Proxy({} as DataApi, {
   get: () => unavailable,
 })
-
-export function createSiteApi(_options?: unknown): DataApi {
-  return localData
-}
-
-export function createSitePostImageUploader(_options?: unknown): SitePostImageUploader {
-  return unavailable
-}
 
 export async function ensureLocalViewer(_visitorId: string): Promise<void> {}
 

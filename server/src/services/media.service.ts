@@ -8,6 +8,7 @@ import { DataError } from '@/data/errors'
 
 import type { ServerConfig } from '../config'
 import { withTransaction } from '../db/pool'
+import type { ModerationService } from '../moderation'
 import type { RedisClient } from '../redis/client'
 import {
   isAllowedImageMime,
@@ -86,6 +87,7 @@ export interface MediaServiceDeps {
   s3: S3Storage
   config: ServerConfig
   now: () => number
+  moderationService?: ModerationService
 }
 
 function parsePurpose(raw: unknown): MediaPurpose {
@@ -330,10 +332,28 @@ export function createMediaService(deps: MediaServiceDeps) {
           throw new DataError('图片格式不支持，换一张再试', 'invalid_input', 'images')
         }
         const processed = await sanitizeAndThumbnailImage(rawBuffer, postRow.mime_type)
+        // V1.3-2：去 EXIF 重解码后再执行云端图片机审，block 立即拦截并清临时对象，review 落机审复审队列
+        const imgVerdict = deps.moderationService
+          ? await deps.moderationService.moderateImage('post_image', processed.mainBuffer)
+          : null
+        if (imgVerdict?.decision === 'block') {
+          await s3.deleteObjects([postRow.staging_key])
+          throw new DataError('图片未通过安全审核，请换一张再试', 'invalid_input', 'images')
+        }
         const objectKey = `posts/${postRow.id}.webp`
         const thumbKey = `posts/${postRow.id}_thumb.webp`
         await s3.putObjectBuffer(objectKey, processed.mainBuffer, 'image/webp')
         await s3.putObjectBuffer(thumbKey, processed.thumbBuffer, 'image/webp')
+        if (imgVerdict?.decision === 'review' && deps.moderationService) {
+          void deps.moderationService.enqueueTask(pool, {
+            targetType: 'post_image',
+            targetId: postRow.id,
+            ownerId: visitorId,
+            scene: 'post_image',
+            verdict: imgVerdict,
+            snippet: `post_image:${postRow.id}`,
+          })
+        }
 
         const confirmedIso = new Date(now()).toISOString()
         await withTransaction(pool, async (client) => {
@@ -384,10 +404,27 @@ export function createMediaService(deps: MediaServiceDeps) {
         throw new DataError('图片格式不支持，换一张再试', 'invalid_input', 'images')
       }
       const processed = await sanitizeAndThumbnailImage(rawBuffer, chatRow.mime_type)
+      const chatImgVerdict = deps.moderationService
+        ? await deps.moderationService.moderateImage('chat_image', processed.mainBuffer)
+        : null
+      if (chatImgVerdict?.decision === 'block') {
+        await s3.deleteObjects([chatRow.staging_key])
+        throw new DataError('图片未通过安全审核，请换一张再试', 'invalid_input', 'images')
+      }
       const objectKey = `chat_media/${chatRow.id}.webp`
       const thumbKey = `chat_media/${chatRow.id}_thumb.webp`
       await s3.putObjectBuffer(objectKey, processed.mainBuffer, 'image/webp')
       await s3.putObjectBuffer(thumbKey, processed.thumbBuffer, 'image/webp')
+      if (chatImgVerdict?.decision === 'review' && deps.moderationService) {
+        void deps.moderationService.enqueueTask(pool, {
+          targetType: 'chat_image',
+          targetId: chatRow.id,
+          ownerId: visitorId,
+          scene: 'chat_image',
+          verdict: chatImgVerdict,
+          snippet: `chat_image:${chatRow.id}`,
+        })
+      }
 
       const confirmedIso = new Date(now()).toISOString()
       await withTransaction(pool, async (client) => {
@@ -415,6 +452,28 @@ export function createMediaService(deps: MediaServiceDeps) {
         width: processed.width,
         height: processed.height,
       }
+    },
+
+    async getAttachedImageDelivery(
+      mediaId: string,
+      variant: 'main' | 'thumb',
+    ): Promise<{ redirectUrl: string } | { buffer: Buffer; contentType: string }> {
+      if (!isUuid(mediaId)) {
+        throw new DataError('图片不存在', 'not_found')
+      }
+      const res = await pool.query<{ status: string; object_key: string | null; thumb_key: string | null }>(
+        `SELECT status, object_key, thumb_key FROM post_images WHERE id = $1`,
+        [mediaId],
+      )
+      const row = res.rows[0]
+      if (!row || row.status !== 'attached' || !row.object_key) {
+        throw new DataError('图片不存在', 'not_found')
+      }
+      const key = variant === 'thumb' && row.thumb_key ? row.thumb_key : row.object_key
+      const cdnUrl = s3.buildPublicCdnUrl(key)
+      if (cdnUrl) return { redirectUrl: cdnUrl }
+      const buffer = await s3.getObjectBuffer(key, MEDIA_MAX_BYTES)
+      return { buffer, contentType: 'image/webp' }
     },
 
     async getAttachedImageBytes(
@@ -647,6 +706,27 @@ export function createMediaService(deps: MediaServiceDeps) {
             nowIso,
           ],
         )
+        // V1.3-2：视频抽帧封面异步复审（仅当启用云端机审时拉取去元数据后的封面帧送审）
+        if (deps.moderationService && deps.moderationService.effectiveProvider !== 'local' && result.posterKey) {
+          const posterKey = result.posterKey
+          void s3
+            .getObjectBuffer(posterKey, MEDIA_MAX_BYTES)
+            .then((buf) => deps.moderationService!.moderateImage('video_poster', buf))
+            .then((verdict) => {
+              if (verdict.decision !== 'pass') {
+                return deps.moderationService!.enqueueTask(pool, {
+                  targetType: 'video_poster',
+                  targetId: result.mediaId,
+                  ownerId: null,
+                  scene: 'video_poster',
+                  verdict,
+                  snippet: `video_poster:${result.mediaId}`,
+                })
+              }
+              return undefined
+            })
+            .catch(() => undefined)
+        }
         return
       }
       if (result.status === 'failed') {
@@ -667,6 +747,24 @@ export function createMediaService(deps: MediaServiceDeps) {
       }
     },
 
+    async getAttachedPostVideoDelivery(mediaId: string, rangeHeader?: string) {
+      if (!isUuid(mediaId)) throw new DataError('视频不存在', 'not_found')
+      const res = await pool.query<{ status: string; purpose: string; object_key: string | null }>(
+        `SELECT v.status, v.purpose, v.object_key
+         FROM media_videos v
+         LEFT JOIN posts p ON p.id = v.post_id
+         WHERE v.id = $1 AND (v.post_id IS NULL OR p.auto_hidden = false)`,
+        [mediaId],
+      )
+      const row = res.rows[0]
+      if (!row || row.purpose !== 'post' || row.status !== 'attached' || !row.object_key) {
+        throw new DataError('视频不存在', 'not_found')
+      }
+      const cdnUrl = s3.buildPublicCdnUrl(row.object_key)
+      if (cdnUrl) return { redirectUrl: cdnUrl } as const
+      return s3.getObjectStreamWithRange(row.object_key, rangeHeader)
+    },
+
     async getAttachedPostVideoStream(mediaId: string, rangeHeader?: string) {
       if (!isUuid(mediaId)) throw new DataError('视频不存在', 'not_found')
       const res = await pool.query<{ status: string; purpose: string; object_key: string | null }>(
@@ -681,6 +779,27 @@ export function createMediaService(deps: MediaServiceDeps) {
         throw new DataError('视频不存在', 'not_found')
       }
       return s3.getObjectStreamWithRange(row.object_key, rangeHeader)
+    },
+
+    async getAttachedPostVideoPosterDelivery(
+      mediaId: string,
+    ): Promise<{ redirectUrl: string } | { buffer: Buffer; contentType: string }> {
+      if (!isUuid(mediaId)) throw new DataError('视频不存在', 'not_found')
+      const res = await pool.query<{ status: string; purpose: string; poster_key: string | null }>(
+        `SELECT v.status, v.purpose, v.poster_key
+         FROM media_videos v
+         LEFT JOIN posts p ON p.id = v.post_id
+         WHERE v.id = $1 AND (v.post_id IS NULL OR p.auto_hidden = false)`,
+        [mediaId],
+      )
+      const row = res.rows[0]
+      if (!row || row.purpose !== 'post' || row.status !== 'attached' || !row.poster_key) {
+        throw new DataError('视频不存在', 'not_found')
+      }
+      const cdnUrl = s3.buildPublicCdnUrl(row.poster_key)
+      if (cdnUrl) return { redirectUrl: cdnUrl }
+      const buffer = await s3.getObjectBuffer(row.poster_key, MEDIA_MAX_BYTES)
+      return { buffer, contentType: 'image/jpeg' }
     },
 
     async getAttachedPostVideoPoster(mediaId: string): Promise<{ buffer: Buffer; contentType: string }> {

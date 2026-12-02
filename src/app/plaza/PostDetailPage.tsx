@@ -326,7 +326,7 @@ function PostBody({
 }) {
   /** 自己的帖子只在本机（local / fallback）；site 与 api 模式帖子在服务端，别人打得开（DATA §29.2） */
   const mode = useDataMode()
-  const onDevice = mode === 'local' || mode === 'fallback'
+  const onDevice = mode === 'local'
   const { visitorId, blockTick, socialTick, notifySocialChanged } = useShell()
   const { toggleLike, toggleFavorite } = usePostToggles(visitorId, onPatch)
   const [safetyOpen, setSafetyOpen] = useState(false)
@@ -1305,7 +1305,7 @@ function SignalCount({ post }: { post: PostView }) {
  */
 function DeleteSection({ post, onDeleted }: { post: PostView; onDeleted: () => void }) {
   const mode = useDataMode()
-  const onDevice = mode === 'local' || mode === 'fallback'
+  const onDevice = mode === 'local'
   const { visitorId } = useShell()
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)

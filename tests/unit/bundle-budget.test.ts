@@ -75,7 +75,7 @@ function firstLoad(
   return { chunks, total: chunks.reduce((s, c) => s + c.gzip, 0), css }
 }
 
-async function runProdBuild(dir: string, dataMode?: 'local' | 'site' | 'api'): Promise<void> {
+async function runProdBuild(dir: string, dataMode?: 'local' | 'api'): Promise<void> {
   // vitest 下 NODE_ENV='test'，React 等依赖会走开发版；构建期间强制 production，结束后严格恢复
   const prevNodeEnv = process.env.NODE_ENV
   const prevDataMode = process.env.VITE_DATA_MODE

@@ -81,7 +81,7 @@ let accountsBootstrapped = false
  */
 export function bootstrapLocalAccounts(): void {
   const mode = getDataMode()
-  if (mode === 'site' || mode === 'api' || accountsBootstrapped) return
+  if (mode === 'api' || accountsBootstrapped) return
   accountsBootstrapped = true
   flushPendingAvatarCleanup()
   const stored = storage.getAccounts()
@@ -165,7 +165,7 @@ function saveProfile(name: string, avatarSeed: string, ageConfirmedAt: string) {
  */
 export function persistLocalAccounts(activeAccount?: AccountView | null): void {
   const mode = getDataMode()
-  if (mode !== 'site' && mode !== 'api') {
+  if (mode !== 'api') {
     bootstrapLocalAccounts()
     storage.setAccounts(exportLocalAccounts())
   }
@@ -186,7 +186,7 @@ export function persistLocalFollows(): void {
   // 关注 / 取关 / 拉黑之后都会调到这里：顺手告诉外壳「本机刚写过」，红点立即刷新（DATA §34.6）
   emitLocalWrite()
   const mode = getDataMode()
-  if (mode === 'site' || mode === 'api') return
+  if (mode === 'api') return
   bootstrapLocalAccounts()
   storage.setFollows(exportLocalFollows())
 }
@@ -204,7 +204,7 @@ export function cleanupCompletedAccountDeletion(visitorId: string, oldAvatarUrl?
   if (storage.getVisitorId() === visitorId) {
     storage.clearIdentity()
   }
-  if (mode !== 'site' && mode !== 'api') {
+  if (mode !== 'api') {
     storage.setAccounts(exportLocalAccounts())
     persistLocalFollows()
   }
@@ -349,7 +349,7 @@ export async function logoutCurrentIdentity(): Promise<void> {
           logoutApiSession().catch(() => undefined),
           new Promise<void>((resolve) => setTimeout(resolve, 1500)),
         ])
-      } else if (mode !== 'site') {
+      } else {
         bootstrapLocalAccounts()
         storage.setAccounts(exportLocalAccounts())
       }

@@ -9,7 +9,6 @@ import path from 'node:path'
 import type { Page } from '@playwright/test'
 
 import { stripVideoLocation, scanVideoMetadata } from '@/lib/videoMetadata'
-import * as siteMedia from '../../sites/functions/media.mjs'
 import { injectIntoMoov, ISO6709, LOCATION, metaIso6709, udtaXyz, cat } from '../support/video-samples'
 import { expect, test } from './helpers'
 
@@ -70,10 +69,6 @@ test.describe('去位置后的 MP4 仍可播放与拖动', () => {
     expect(has(stripped.bytes, '+31.2304')).toBe(false)
     expect(has(stripped.bytes, 'com.apple.quicktime.location')).toBe(false)
     expect(scanVideoMetadata(stripped.bytes).findings).toEqual([])
-
-    // 站点副本结果逐字节一致
-    const viaSite = siteMedia.stripVideoLocation(injected)
-    expect(Buffer.compare(Buffer.from(viaSite.bytes), Buffer.from(stripped.bytes))).toBe(0)
 
     // 注入后的文件本身也要能播，才能说明 stco 修对了（否则「去位置后能播」没有意义）
     const control = await playAndSeek(page, injected)

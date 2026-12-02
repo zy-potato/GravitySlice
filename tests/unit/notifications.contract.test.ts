@@ -17,7 +17,6 @@ import {
   COMMENT_AUTO_HIDE_REPORTS,
   STORED_NOTIFICATIONS_MAX,
   COMMENT_REPLIES_PREVIEW,
-  createLocalApi,
   createMemoryStore,
   exportLocalNotifications,
   restoreLocalNotifications,
@@ -848,22 +847,5 @@ describe('9. 隐私守卫：视图 JSON 不含坐标键与高精度经纬度', (
     for (const k of COORD_KEYS) expect(keys.has(k), `键 ${k}`).toBe(false)
     expect(JSON.stringify(payload)).not.toMatch(/-?\d{1,3}\.\d{4,}/)
     expect(payload.page.items.map((x) => x.kind).sort()).toEqual(['comment', 'conversion', 'favorite', 'follow', 'like'])
-  })
-})
-
-describe('10. 站点适配器降级（DATA §34.4 site.ts）', () => {
-  it('listNotifications 空页、未读全 0、markNotificationsRead 全 0、设置默认全 false、getCommentContext 为 null', async () => {
-    const { createSiteApi } = await import('@/data/site')
-    const { store } = makeEnv()
-    const v = store.ensureVisitor({ id: 'site-v1', ageConfirmedAt: new Date(T0).toISOString() })
-    const api = createSiteApi({ getKey: () => 'k', getVisitorId: () => v.id, demo: createLocalApi(store), fetch: (async () => new Response('{}', { status: 500 })) as typeof fetch })
-    expect(await api.listNotifications(v.id, 'all')).toEqual({ items: [], nextCursor: null })
-    const zero = { total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0, system: 0 }
-    expect(await api.getNotificationUnread(v.id)).toEqual(zero)
-    expect(await api.markNotificationsRead(v.id, 'all')).toEqual(zero)
-    const off = { comments: false, reactions: false, follows: false, conversions: false, system: false }
-    expect(await api.getNotificationSettings(v.id)).toEqual(off)
-    expect(await api.setNotificationSettings(v.id, { comments: true })).toEqual(off)
-    expect(await api.getCommentContext(v.id, 'any')).toBeNull()
   })
 })

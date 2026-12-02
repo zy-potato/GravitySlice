@@ -21,9 +21,7 @@ import {
   REPORT_REASON_MAX,
   STORED_DM_CONVERSATIONS_MAX,
   STORED_DM_MESSAGES_PER_CONV_MAX,
-  createLocalApi,
   createMemoryStore,
-  createSiteApi,
   exportLocalDirectMessages,
   normalizeDmText,
   restoreLocalDirectMessages,
@@ -140,16 +138,6 @@ function errOf(fn: () => unknown): DataError {
     return err as DataError
   }
   throw new Error('预期抛出 DataError')
-}
-
-async function asyncErrOf(promise: Promise<unknown>): Promise<DataError> {
-  try {
-    await promise
-  } catch (err) {
-    expect(err).toBeInstanceOf(DataError)
-    return err as DataError
-  }
-  throw new Error('预期 reject DataError')
 }
 
 function keysDeep(value: unknown, out = new Set<string>()): Set<string> {
@@ -1116,44 +1104,5 @@ describe('7. 本机持久化校验、脏数据剔除、零坐标零凭证守卫�
       expect(keys.has(k), `禁止字段 ${k}`).toBe(false)
     }
     expect(JSON.stringify(payload)).not.toMatch(/-?\d{1,3}\.\d{4,}/)
-  })
-
-  it('site.ts 降级空实现与写方法 not_implemented（绝不发起网络请求）', async () => {
-    const { store, makeFormal } = makeEnv()
-    const a = makeFormal('站点甲')
-    const b = makeFormal('站点乙')
-    let fetchCalls = 0
-    const api = createSiteApi({
-      getKey: () => 'fake-key',
-      getVisitorId: () => a.id,
-      demo: createLocalApi(store),
-      fetch: (async () => {
-        fetchCalls += 1
-        return new Response('{}', { status: 500 })
-      }) as typeof fetch,
-    })
-
-    expect(await api.getDirectPeerState(a.id, b.id)).toEqual({
-      peer: null,
-      conversation: null,
-      mode: 'unavailable',
-      maxLength: 0,
-      reason: '当前站点模式暂不支持私信',
-    })
-    expect(await api.listDirectConversations(a.id, 'inbox')).toEqual({ items: [], nextCursor: null })
-    expect(await api.getDirectConversation(a.id, 'c1')).toBeNull()
-    expect(await api.listDirectMessages(a.id, 'c1')).toEqual({ items: [], nextCursor: null })
-    expect(await api.markDirectConversationRead(a.id, 'c1')).toEqual({ normal: 0, requests: 0 })
-    expect(await api.getDmUnread(a.id)).toEqual({ normal: 0, requests: 0 })
-    expect(await api.getDmRequestPolicy(a.id)).toBe('everyone')
-
-    expect((await asyncErrOf(api.sendDirectMessage(a.id, b.id, '你好'))).code).toBe('not_implemented')
-    expect((await asyncErrOf(api.ignoreDirectRequest(a.id, 'c1'))).code).toBe('not_implemented')
-    expect((await asyncErrOf(api.deleteDirectConversation(a.id, 'c1'))).code).toBe('not_implemented')
-    expect((await asyncErrOf(api.setDmRequestPolicy(a.id, 'none'))).code).toBe('not_implemented')
-    expect((await asyncErrOf(api.report(a.id, { targetType: 'dm_message', targetId: 'm1', reason: '骚扰' }))).code).toBe(
-      'not_implemented',
-    )
-    expect(fetchCalls).toBe(0)
   })
 })

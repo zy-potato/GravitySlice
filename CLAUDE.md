@@ -24,10 +24,10 @@
 ## 技术基线
 - **前端与 PWA**：React 19 + Vite + TypeScript strict + pnpm｜Tailwind v4（CSS-first，令牌在 `src/styles/index.css`）｜vaul、sonner、motion、lucide-react（`strokeWidth={1.5}`）｜react-router-dom｜已完成 PWA manifest 与多尺寸图标。
 - **平台无关核心层**：`src/data/`、`src/lib/`、`src/demo/` 严禁引用 React / DOM / `window`（由单测 `platform-guard` 守护），方便 `V2.0-1` 抽离为 Monorepo `packages/core` 复用到 React Native / Expo 原生 App 与微信小程序。
-- **数据层多适配器（同过一套契约测试）**：
+- **数据层双适配器（同过一套契约测试）**：
   - `VITE_DATA_MODE=local`（默认）：内存实现 + 本机存储（`localStorage` / IndexedDB）+ 演示模式，前端开发、原型验证与单测主力模式。
-  - `VITE_DATA_MODE=site`：比赛版 Qoder 站点函数与数据库适配器（`sites/`），作为历史基线保留并持续兼容，直至 V1.2 独立后端全面替代；新功能在 `site.ts` 只做只读降级或 `not_implemented`，不再新增站点 E2E。
-  - `VITE_DATA_MODE=api`（`V1.2-1` 新增）：独立后端 `HttpApi` 适配器，对接 PostgreSQL 16 + PostGIS + Redis（`ST_DWithin` + GiST 索引、ACID 事务、WebSocket/SSE、对象存储直传与云端内容机审）。
+  - `VITE_DATA_MODE=api`（生产主力）：独立后端 `HttpApi` 适配器，对接 PostgreSQL 16 + PostGIS + Redis（`ST_DWithin` + GiST 索引、ACID 事务、WebSocket、对象存储 OSS/COS/RustFS 直传与云端内容机审）。
+  - *(已退役)* 比赛版 `VITE_DATA_MODE=site`（`sites/`、`src/data/site.ts`、`tests/e2e/site/`）已于 `V1.3-2`（2026-12-02）经用户确认正式退役，服务端校验回退与断网降级用例已迁入 `tests/e2e/api-smoke.spec.ts`。
 - **测试与验证**：Vitest（单测/契约测试）+ Playwright（E2E，375×812 WebKit 移动 + 1280×800 Chromium 桌面）。查第三方库用法优先读官方文档，不凭记忆写 API。
 
 ## 开发、协作与部署方式（2026-11-24 定，2026-11-25 重排）
@@ -37,15 +37,15 @@
   2. **V1.2 本机 Docker 独立后端**：用已安装的 **Docker Desktop**（`/Applications/Docker.app`）跑 PostgreSQL 16 + PostGIS + Redis + MinIO（本机 S3 兼容存储），按模块分 8 个小里程碑落地 `server/` 与 `HttpApi` 适配器，和内存实现同过一组契约测试；
   3. **V1.3 服务器与域名上线**：买域名 + 香港服务器（≥2C2G），同一套 `docker compose` 部署，Caddy 自动 HTTPS，域名直接访问；再接云存储/机审，最后办备案迁回国内。
 - **云部署与备案策略**：本机 Docker 开发 → 香港节点种子内测（免 ICP 备案、大陆可直连；国内短信需主体资质，内测期用邮箱验证码登录）→ 正式对外推广、接国内短信/微信公众号登录或上架应用商店与小程序前，办齐企业主体、ICP 备案与公安联网备案，并用同一套 Docker 镜像迁回国内云节点。
-- **比赛版站点基线守卫**：`sites/functions/index.ts` 保持 `dev: false`，未经用户明确同意不发布站点或修改访问范围。
+- **上线操作守卫**：未经用户明确同意不执行 `git push`、发布站点、操作线上服务器或修改线上访问范围。
 
 ## 为多端与 App 留好路
 - `src/data`、`src/lib`、`src/demo` 保持纯 TypeScript 零 DOM 依赖；浏览器专属能力（定位、IndexedDB、localStorage、裁剪压缩）只留在独立适配文件里。
 - 设计令牌以 `docs/DESIGN.md` 为准，全部数值写成平台无关形式（色值、字号、间距、圆角、动效时长），便于 `V2.0-1` 共享给原生 App 与小程序。
 
-## 常用命令
-- 常态验收（小里程碑）：`pnpm typecheck && pnpm lint && pnpm test` + `pnpm test:e2e:local <新增与受影响 spec>` + `pnpm test:e2e:smoke`
-- 分级全量：`pnpm test:e2e:local`（本机全量，改全局底座时跑）、`pnpm test:e2e:site`（站点全量）、`pnpm test:e2e`（完整全量：local + site，大版本封版 / 上线前跑）
+- **常用命令**：
+  - 常态验收（小里程碑）：`pnpm typecheck && pnpm lint && pnpm test` + `pnpm test:e2e:local <新增与受影响 spec>` + `pnpm test:e2e:smoke`（涉及后端同步跑 `pnpm test:api && pnpm test:e2e:api`）
+  - 分级全量：`pnpm test:e2e:local`（本机全量，改全局底座时跑）、`pnpm test:e2e:api`（真后端 + 管理后台 E2E）、`pnpm test:e2e`（完整全量：local + api，大版本封版 / 上线前跑）
 - 本地预览：`pnpm dev`（5173 端口）
 - 浏览器安装：`pnpm exec playwright install chromium webkit`
 - 设计检测：`pnpm dlx impeccable detect src/`（Node 22.12+）
@@ -55,7 +55,7 @@
 | --- | --- | --- |
 | 负责人（主会话） | 拆任务、契约拍板、协调、验收、提交 | `docs/**`（`DESIGN.md` 除外）、根目录配置、`index.html` |
 | `frontend-engineer` | 页面、组件、样式、动效、PWA 与前端存储适配 | `src/app/**`、`src/components/**`、`src/styles/**`、`public/**`、`design/**`、`docs/DESIGN.md` |
-| `backend-engineer` | 数据层、位置工具、演示模式、独立后端（`V1.2-1` 起，含 `docker-compose.yml` 与 `server/`）与既有站点函数 | `src/data/**`、`src/lib/**`、`src/demo/**`、`server/**`、`sites/**` |
+| `backend-engineer` | 数据层、位置工具、演示模式、独立后端（`V1.2-1` 起，含 `docker-compose.yml` 与 `server/`） | `src/data/**`、`src/lib/**`、`src/demo/**`、`server/**` |
 | `qa-engineer` | 单测、契约测试、E2E、本地性能、测试报告 | `tests/**`、`reports/**`、`playwright.config.ts` |
 | `design-reviewer` | 观感、交互、可访问性、动效审查（不改业务代码） | `reviews/design-*.md` |
 | `code-reviewer` | 隐私、安全、契约、正确性、性能审查（不改业务代码） | `reviews/code-*.md` |
@@ -98,9 +98,9 @@
 - **只有「高」严重度（阻塞）问题才返工**；中/低问题记入 `docs/STATUS.md` 对应阶段的「遗留小项」，攒到合适里程碑顺手修，不为它单开一轮。
 - **返工最多一轮**；复审只核对阻塞项的修复 diff，不重新全量审；一轮后仍不过，停下来问用户。
 - **E2E 三档分层（2026-11-25 用户定）**：
-  - **小里程碑收尾（常态）**：跑全量 `typecheck` / `lint` / `test`（单测）+ 本轮新增与受影响 `pnpm test:e2e:local <spec>` + 核心冒烟 `pnpm test:e2e:smoke`（不跑 `site/` 与无关历史 spec）；
+  - **小里程碑收尾（常态）**：跑全量 `typecheck` / `lint` / `test`（单测）+ 本轮新增与受影响 `pnpm test:e2e:local <spec>` + 核心冒烟 `pnpm test:e2e:smoke`（改后端补 `pnpm test:api && pnpm test:e2e:api`）；
   - **改动全局底座**（`AppShell`、全局路由、`storage.ts` 恢复逻辑、核心依赖升级）：跑全量本机 `pnpm test:e2e:local`；
-  - **大版本阶段封版或改动站点**：大版本收口（如 `V1.1-7` 闭环、`V1.2` 完结、`V1.3-1` 上线前）跑完整全量 `pnpm test:e2e`；仅改动 `sites/` 或 `src/data/site.ts` 真实行为时可单独跑 `pnpm test:e2e:site`（封版仍跑全量）。
+  - **大版本阶段封版或上线前**：跑完整全量 `pnpm test:e2e`（`local` + `api`）。
 - 报告写短：测试报告 ≤ 1 页（总表 + 失败项 + 结论）；审查报告只列问题与改法，不写「分维度审计明细」长表。
 
 ## 红线（全程不可违背）

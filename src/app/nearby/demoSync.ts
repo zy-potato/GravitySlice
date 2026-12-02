@@ -67,7 +67,7 @@ async function hasLiveDemoInteraction(demo: DemoResult, visitorId?: string): Pro
  */
 function resumePartnerIfLocal(visitorId?: string): void {
   const mode = getDataMode()
-  if (mode === 'site' || mode === 'api') return
+  if (mode === 'api') return
   const viewerId = visitorId ?? storage.getVisitorId()
   if (viewerId) resumeLocalDemoPartner(viewerId)
 }
@@ -84,11 +84,10 @@ async function replenishIfAllExpired(
   if (demoKey !== key || lastDemo !== demo) return
   if (await hasLiveDemoInteraction(demo, visitorId)) return
   if (demoKey !== key || lastDemo !== demo) return
-  const isLocal = mode !== 'site'
   const viewerId = visitorId ?? storage.getVisitorId()
   // code C-4：generateDemoSignals 内部的 clearDemoSignals -> prune 会移除演示访客关联的 buddies/wishes，
   // 同原点到期补充前先快照，重建后立刻回填，避免无故丢掉已成演示搭子与意愿
-  const prev = isLocal && viewerId ? exportLocalSession(viewerId) : null
+  const prev = viewerId ? exportLocalSession(viewerId) : null
   lastDemo = generateDemoSignals({ origin })
   if (prev && viewerId && (prev.buddyIds.length > 0 || prev.wishedIds.length > 0)) {
     restoreLocalSession(viewerId, {
@@ -99,7 +98,7 @@ async function replenishIfAllExpired(
       wishedIds: prev.wishedIds,
     })
   }
-  if (isLocal && viewerId) resumeLocalDemoPartner(viewerId)
+  if (viewerId) resumeLocalDemoPartner(viewerId)
 }
 
 export function syncDemo(origin: GridPoint, hidden: boolean, visitorId?: string): Promise<void> {

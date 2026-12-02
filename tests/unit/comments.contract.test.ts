@@ -103,25 +103,7 @@ for (const impl of IMPLS) {
       postId: string,
       rows: Array<{ id: string; visitorId: string; parentId?: string | null; text: string; createdAt: string }>,
     ) {
-      if (ctx.kind === 'memory') {
-        ctx.store.seed({ comments: rows.map((r) => ({ ...r, postId })) })
-        return
-      }
-      const client = ctx.h!.fake.client as { from: (t: string) => { insert: (v: unknown) => Promise<unknown>; update: (v: unknown) => { eq: (c: string, val: unknown) => Promise<unknown> } } }
-      for (const r of rows) {
-        await client.from('post_comments').insert({
-          id: r.id,
-          post_id: postId,
-          author_id: r.visitorId,
-          parent_id: r.parentId ?? null,
-          reply_to_id: null,
-          text: r.text,
-          auto_hidden: false,
-          created_at: r.createdAt,
-        })
-      }
-      const total = ctx.h!.fake.dump('post_comments').filter((r) => r.post_id === postId).length
-      await client.from('posts').update({ comment_count: total }).eq('id', postId)
+      ctx.store.seed({ comments: rows.map((r) => ({ ...r, postId })) })
     }
 
     describe('回复归组', () => {
@@ -320,12 +302,7 @@ for (const impl of IMPLS) {
         expect(await audit(ctx, b!, postId)).toEqual(new Set([keep.id]))
         expect(await errOf(api.deleteComment(d!, r2.id))).toMatchObject({ code: 'not_found' })
         expect(await errOf(api.listReplies(b!, top.id))).toMatchObject({ code: 'not_found', reason: '评论不存在' })
-        // 内存实现专属：别人的回复也不再导出；站点：假库里只剩 keep
-        if (impl.kind === 'memory') {
-          expect(asComments(ctx).exportComments(d!).mine.map((m) => m.id)).toEqual([keep.id])
-        } else {
-          expect(ctx.h!.fake.dump('post_comments').map((r) => r.id)).toEqual([keep.id])
-        }
+        expect(asComments(ctx).exportComments(d!).mine.map((m) => m.id)).toEqual([keep.id])
       })
 
       it('删帖连带删评论与评论举报记录；其他帖子的评论不动', async () => {
@@ -339,15 +316,10 @@ for (const impl of IMPLS) {
         expect(await errOf(api.listComments(b!, postId))).toMatchObject({ code: 'not_found' })
         expect(await errOf(api.deleteComment(b!, top.id))).toMatchObject({ code: 'not_found' })
         expect(await errOf(api.report(c!, { targetType: 'comment', targetId: top.id, reason: 'x' }))).toMatchObject({ code: 'not_found' })
-        if (impl.kind === 'memory') {
-          const out = asComments(ctx).exportComments(b!)
-          expect(out.mine.map((m) => m.id)).toEqual([kept.id])
-          expect(asComments(ctx).exportComments(c!)).toEqual({ mine: [], hidden: [] })
-          expect(asComments(ctx).exportComments(d!).hidden).toEqual([])
-        } else {
-          expect(ctx.h!.fake.dump('post_comments').map((r) => r.id)).toEqual([kept.id])
-          expect(ctx.h!.fake.dump('reports').filter((r) => r.target_type === 'comment')).toEqual([])
-        }
+        const out = asComments(ctx).exportComments(b!)
+        expect(out.mine.map((m) => m.id)).toEqual([kept.id])
+        expect(asComments(ctx).exportComments(c!)).toEqual({ mine: [], hidden: [] })
+        expect(asComments(ctx).exportComments(d!).hidden).toEqual([])
         expect(await audit(ctx, d!, other.id)).toEqual(new Set([kept.id]))
       })
     })
@@ -632,7 +604,7 @@ for (const impl of IMPLS) {
         expect((await api.createComment(b!, { postId, text: '放行' })).text).toBe('放行')
       })
 
-      it.skipIf(impl.kind === 'site')('seed 不受限但计入额度', async () => {
+      it('seed 不受限但计入额度', async () => {
         const { ctx, api, people: [b], postId } = await setup()
         ctx.store.seed({ comments: Array.from({ length: COMMENT_MINUTE_LIMIT + 3 }, (_, i) => ({ postId, visitorId: b!, text: `s${i}`, createdAt: iso(T0 - i * 1000) })) })
         expect(await errOf(api.createComment(b!, { postId, text: 'x' }))).toMatchObject({ code: 'rate_limited' })
@@ -661,52 +633,3 @@ for (const impl of IMPLS) {
     })
   })
 }
-
-describe('站点适配器：站点帖与演示帖评论分流（DATA §30）', () => {
-  const site = IMPLS.find((i) => i.kind === 'site')!
-  const seedDemoPost = (ctx: Ctx) => {
-    ctx.store.seed({ visitors: [{ id: 'demo-author', name: '演示作者', isDemo: true, ageConfirmedAt: iso(T0) }] })
-    ctx.store.seed({ posts: [{ id: 'demo-cp', visitorId: 'demo-author', text: '演示帖', isDemo: true }] })
-  }
-
-  it('站点帖的评论走站点 /posts/:id/comments 与 /comments/:id，不进本机 store', async () => {
-    const ctx = site.create()
-    const a = await ctx.mk()
-    const b = await ctx.mk()
-    const p = await ctx.api.createPost(a, { text: '站点帖' })
-    ctx.calls!.length = 0
-    const c = await ctx.api.createComment(b, { postId: p.id, text: '来自站点访客' })
-    expect(c).toMatchObject({ postId: p.id, parentId: null, isMine: true, isDemo: false })
-    expect((await ctx.api.getPost(a, p.id))?.commentCount).toBe(1)
-    expect(ctx.h!.fake.dump('post_comments').map((r) => r.id)).toEqual([c.id])
-    expect(ctx.store.exportComments(b).mine).toEqual([])
-    expect(ctx.calls!.some((x) => x.method === 'POST' && new RegExp(`/posts/${p.id}/comments$`).test(x.url))).toBe(true)
-    await ctx.api.deleteComment(b, c.id)
-    expect((await ctx.api.getPost(a, p.id))?.commentCount).toBe(0)
-    expect(ctx.h!.fake.dump('post_comments')).toEqual([])
-  })
-
-  it('演示帖的评论、回复、举报与删除照旧走本机，不发任何评论/举报请求到站点', async () => {
-    const ctx = site.create()
-    const me = await ctx.mk()
-    seedDemoPost(ctx)
-    ctx.store.seed({
-      comments: [{ id: 'demo-c-1', postId: 'demo-cp', visitorId: 'demo-author', text: '演示评论', createdAt: iso(T0) }],
-    })
-    ctx.calls!.length = 0
-    const c = await ctx.api.createComment(me, { postId: 'demo-cp', text: '给演示帖的评论' })
-    expect(c).toMatchObject({ postId: 'demo-cp', parentId: null, isMine: true })
-    const r = await ctx.api.createComment(me, { postId: 'demo-cp', text: '演示回复', replyToId: c.id })
-    expect(r.parentId).toBe(c.id)
-    const page = await ctx.api.listComments(me, 'demo-cp')
-    expect(page.total).toBe(3)
-    const replies = await ctx.api.listReplies(me, c.id)
-    expect(replies.replies.map((x) => x.id)).toEqual([r.id])
-    await ctx.api.report(me, { targetType: 'comment', targetId: 'demo-c-1', reason: '广告' })
-    await ctx.api.deleteComment(me, c.id)
-    expect((await ctx.api.listComments(me, 'demo-cp')).total).toBe(0)
-    expect(ctx.calls!.filter((x) => /comment|report/i.test(x.url))).toEqual([])
-    expect(ctx.h!.fake.dump('post_comments')).toEqual([])
-    expect(ctx.h!.fake.dump('reports')).toEqual([])
-  })
-})

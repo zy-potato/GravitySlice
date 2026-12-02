@@ -1998,3 +1998,29 @@ export function normalizeSourcePostId(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw.length > SOURCE_POST_ID_MAX) throw new DataError(POST_INVALID, 'invalid_input')
   return raw === '' ? null : raw
 }
+
+/** V1.3-2：大模型（DeepSeek / 本地规则降级）辅助帖子转信号建议，严禁含任何坐标字段 */
+export interface PostSignalSuggestion {
+  slice: SliceKey
+  note: string
+  need: number
+  ttlMinutes: TtlMinutes
+  source: 'deepseek' | 'fallback'
+}
+
+/** V1.3-2 P7：广场官方精选专题/合集摘要视图（零坐标） */
+export interface PlazaCollectionView {
+  id: string
+  slug: string
+  title: string
+  subtitle: string
+  coverUrl: string | null
+  sortOrder: number
+  postCount: number
+  createdAt: string
+}
+
+/** V1.3-2 P7：广场官方精选专题详情视图（零坐标） */
+export interface PlazaCollectionDetailView extends PlazaCollectionView {
+  items: PostView[]
+}

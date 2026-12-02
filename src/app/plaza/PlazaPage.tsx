@@ -3,7 +3,15 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { clsx as cx } from 'clsx'
 import { CloudOff, ImagePlus, Images, RefreshCw, Search, Users } from 'lucide-react'
 import { toast } from 'sonner'
-import { DataError, MAX_ACTIVE_SIGNALS, data, type PostView, type SliceKey } from '@/data'
+import {
+  DataError,
+  MAX_ACTIVE_SIGNALS,
+  data,
+  fetchPlazaCollections,
+  type PlazaCollectionView,
+  type PostView,
+  type SliceKey,
+} from '@/data'
 import { snapToGrid } from '@/lib/grid'
 import { findCity } from '@/lib/places'
 import { storage } from '@/app/storage'
@@ -90,6 +98,17 @@ export function PlazaPage() {
   }, [filters, cityTouched])
 
   const isApi = useDataMode() === 'api'
+  const [collections, setCollections] = useState<PlazaCollectionView[]>([])
+  useEffect(() => {
+    if (!isApi) return
+    let alive = true
+    void fetchPlazaCollections('api').then((items) => {
+      if (alive) setCollections(items)
+    })
+    return () => {
+      alive = false
+    }
+  }, [isApi])
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
   const effectiveDemoHidden = isApi ? false : demoHidden
   const [reloadTick, setReloadTick] = useState(0)
@@ -366,6 +385,28 @@ export function PlazaPage() {
         </p>
 
         <PlazaFilters value={filters} panelId="plaza-feed-panel" onChange={updateFilters} />
+
+        {collections.length > 0 ? (
+          <nav
+            aria-label="官方精选专题"
+            data-testid="plaza-collections-strip"
+            className="mt-2.5 flex items-center gap-2 overflow-x-auto pb-0.5"
+          >
+            {collections.map((col) => (
+              <Link
+                key={col.id}
+                to={`/plaza/collections/${col.slug}`}
+                data-testid={`plaza-collection-chip-${col.slug}`}
+                className="focus-ring inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-medium text-text hover:bg-subtle"
+              >
+                <span>{col.title}</span>
+                {col.postCount > 0 ? (
+                  <span className="text-[11px] text-text-secondary tnum">{col.postCount}</span>
+                ) : null}
+              </Link>
+            ))}
+          </nav>
+        ) : null}
 
         {pullOffset > 12 || feed.refreshing ? (
           <p

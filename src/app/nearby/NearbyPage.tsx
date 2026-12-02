@@ -93,7 +93,7 @@ export function NearbyPage() {
   const { visitorId, location, radius, setRadius, slice, setSlice, openPlacePicker } = useShell()
   const { origin, locating, notice, locate } = location
   const mode = useDataMode()
-  const isFallback = mode === 'fallback'
+  const isFallback = false
   const isApi = mode === 'api'
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
   const effectiveDemoHidden = isApi ? false : demoHidden

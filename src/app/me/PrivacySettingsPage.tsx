@@ -96,8 +96,8 @@ export function PrivacySettingsPage() {
   } = useShell()
   const navigate = useNavigate()
   const mode = useDataMode()
-  const isSite = mode === 'site'
-  const isLocalMode = mode === 'local' || mode === 'fallback'
+  const isSite = false
+  const isLocalMode = mode === 'local'
   const originPoint = location.origin?.point ?? null
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
 

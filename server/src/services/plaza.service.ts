@@ -33,9 +33,11 @@ import { containsSensitive } from '@/lib/sensitive'
 import { extractPostTags, normalizeTagFilter } from '@/lib/tags'
 
 import type { ServerConfig } from '../config'
-import { withTransaction } from '../db/pool'
+import { onCommit, withTransaction } from '../db/pool'
+import type { ModerationService } from '../moderation'
 import type { RedisClient } from '../redis/client'
 import type { S3Storage } from '../storage/s3'
+import type { FunnelService } from './funnel.service'
 import { emitReactionNotification } from './notification.shared'
 import { markRecommendProfileDirty } from './recommend.shared'
 import type { RecommendService } from './recommend.service'
@@ -81,10 +83,12 @@ export interface PlazaServiceDeps {
   config: ServerConfig
   now: () => number
   recommendService: RecommendService
+  moderationService?: ModerationService
+  funnelService?: FunnelService
 }
 
 export function createPlazaService(deps: PlazaServiceDeps) {
-  const { pool, redis, s3, config, now, recommendService } = deps
+  const { pool, redis, s3, config, now, recommendService, moderationService, funnelService } = deps
   const iso = () => new Date(now()).toISOString()
 
   /**
@@ -231,6 +235,14 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
 
+      // V1.3-2：云端/规则图文机审（block 同步拦截；review 置 auto_hidden=true 并进复审队列）
+      const combinedPostText = [payload.title ?? '', payload.text, ...payload.tags].filter(Boolean).join('\n')
+      const modVerdict = moderationService ? await moderationService.moderateText('post', combinedPostText) : null
+      if (modVerdict?.decision === 'block') {
+        throw new DataError('内容包含违规信息，请修改后重试', 'invalid_input', 'text')
+      }
+      const reviewHidden = modVerdict?.decision === 'review'
+
       await consumeRateBucket(
         redis,
         `gs:rl:post:${visitorId}`,
@@ -291,9 +303,9 @@ export function createPlazaService(deps: PlazaServiceDeps) {
           `INSERT INTO posts (
              id, author_id, title, text, aspect, slice,
              city_id, place_id, searched_place_name, searched_place_city, place_label,
-             created_at
+             auto_hidden, created_at
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)`,
           [
             postId,
             visitorId,
@@ -306,9 +318,21 @@ export function createPlazaService(deps: PlazaServiceDeps) {
             payload.searchedPlaceName,
             payload.searchedPlaceCity,
             payload.placeLabel,
+            reviewHidden,
             nowIso,
           ],
         )
+
+        if (reviewHidden && moderationService && modVerdict) {
+          await moderationService.enqueueTask(client, {
+            targetType: 'post',
+            targetId: postId,
+            ownerId: visitorId,
+            scene: 'post',
+            verdict: modVerdict,
+            snippet: combinedPostText,
+          })
+        }
 
         if (payload.video) {
           await client.query(
@@ -495,6 +519,11 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         const hasMore = res.rows.length > limit
         const pageRows = hasMore ? res.rows.slice(0, limit) : res.rows
         const items = await hydratePostViews(viewerId, pageRows, null)
+        if (funnelService && items.length > 0) {
+          void funnelService.recordBatchExposures(
+            items.map((item) => ({ slice: item.slice, recallSource: 'global', personalizeEnabled: false })),
+          )
+        }
         const last = pageRows[pageRows.length - 1]
         const nextCursor =
           hasMore && last
@@ -759,16 +788,16 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       return updated
     },
 
-    async recordPostView(viewerId: string, postId: string): Promise<void> {
+    async recordPostView(viewerId: string, postId: string, source?: 'discover' | 'other'): Promise<void> {
       await requireActiveUser(pool, viewerId)
       if (!isUuid(postId)) return
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
       const cutoffIso = new Date(nowMs - VIEW_DEDUPE_MS).toISOString()
 
-      await withTransaction(pool, async (client) => {
+      const recordedSlice = await withTransaction(pool, async (client) => {
         const post = await canViewerSeePost(client, postId, viewerId)
-        if (!post || post.author_id === viewerId) return
+        if (!post || post.author_id === viewerId) return null
 
         // 单条原子 UPSERT 判断 24h 去重：仅首次插入或距离上次浏览超过 24h 时才计入 view_count
         const res = await client.query<{ viewed_at: Date }>(
@@ -782,12 +811,19 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         )
         if (res.rows.length > 0) {
           await client.query(`UPDATE posts SET view_count = view_count + 1 WHERE id = $1`, [postId])
-          return true
+          return { slice: post.slice }
         }
-        return false
-      }).then((recorded) => {
-        if (recorded) void markRecommendProfileDirty(redis, viewerId)
+        return null
       })
+      if (recordedSlice) {
+        void markRecommendProfileDirty(redis, viewerId)
+        if (funnelService) {
+          void funnelService.recordEvent('clicks', {
+            slice: recordedSlice.slice,
+            recallSource: source === 'discover' ? 'global' : 'direct',
+          })
+        }
+      }
     },
 
     async setPostMark(
@@ -837,6 +873,11 @@ export function createPlazaService(deps: PlazaServiceDeps) {
              RETURNING post_id`,
             [postId, visitorId, kind, nowIso],
           )
+          if (ins.rows.length > 0 && funnelService) {
+            onCommit(client, () => {
+              void funnelService.recordEvent('interacts', { slice: visible.slice })
+            })
+          }
           if (ins.rows.length > 0) {
             await emitReactionNotification(
               client,

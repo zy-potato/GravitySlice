@@ -13,7 +13,10 @@ import {
 import { AdminLayout, type AdminModuleKey } from './components/AdminLayout'
 import { AnnouncementPage } from './pages/AnnouncementPage'
 import { AppealPage } from './pages/AppealPage'
+import { CollectionAdminPage } from './pages/CollectionAdminPage'
 import { InvitePage } from './pages/InvitePage'
+import { ModerationQueuePage } from './pages/ModerationQueuePage'
+import { OpsFunnelPage } from './pages/OpsFunnelPage'
 import { ReportQueuePage } from './pages/ReportQueuePage'
 import { SliceIdPage } from './pages/SliceIdPage'
 import { UserPage } from './pages/UserPage'
@@ -265,6 +268,9 @@ export function AdminApp() {
         {activeModule === 'slice-id' ? <SliceIdPage client={client} onToast={showToast} /> : null}
         {activeModule === 'announcements' ? <AnnouncementPage client={client} onToast={showToast} /> : null}
         {activeModule === 'invites' ? <InvitePage client={client} onToast={showToast} /> : null}
+        {activeModule === 'moderation' ? <ModerationQueuePage client={client} onToast={showToast} /> : null}
+        {activeModule === 'collections' ? <CollectionAdminPage client={client} onToast={showToast} /> : null}
+        {activeModule === 'ops' ? <OpsFunnelPage client={client} onToast={showToast} /> : null}
       </AdminLayout>
 
       {toastMessage ? (

@@ -353,13 +353,14 @@ test.describe('V1.2-7b 独立管理后台 /admin/ 全流程 E2E（Docker 8787）
 
     // 5. 无会话公开申诉 POST /api/appeals（恒 202）→ 申诉处理模块通过自动解封
     const appealReason = `E2E 自动化申诉复核理由_${Date.now()}`
+    const appealIp = `203.0.113.${(Math.floor(Date.now() / 1000) % 200) + 20}`
     const appealRes = await fetch(`${API_BASE}/api/appeals`, {
       method: 'POST',
       headers: {
         origin: ORIGIN,
         'x-gs-requested-with': 'fetch',
         'content-type': 'application/json',
-        'x-forwarded-for': '203.0.113.88',
+        'x-forwarded-for': appealIp,
       },
       body: JSON.stringify({ sliceId: userA.sliceId, reason: appealReason }),
     })
@@ -426,6 +427,16 @@ test.describe('V1.2-7b 独立管理后台 /admin/ 全流程 E2E（Docker 8787）
     await page.getByTestId('user-profile-reset-submit').click()
     await page.getByTestId('admin-confirm-submit').click()
     await expect(page.getByTestId('admin-toast')).toContainText('已重置资料')
+
+    // 6.8 V1.3-2 机审复审队列 / 官方专题管理 / 运维健康与 R4 推荐漏斗标签页验收
+    await page.getByTestId('admin-nav-moderation').click()
+    await expect(page.getByRole('heading', { level: 1, name: '机审复审队列' })).toBeVisible()
+
+    await page.getByTestId('admin-nav-collections').click()
+    await expect(page.getByRole('heading', { level: 1, name: '广场官方精选专题（P7）' })).toBeVisible()
+
+    await page.getByTestId('admin-nav-ops').click()
+    await expect(page.getByRole('heading', { level: 1, name: '运维健康与 R4 脱敏推荐漏斗' })).toBeVisible()
 
     // 7. 锁定退出：回到解锁门并清空 sessionStorage 口令
     await page.getByTestId('admin-lock-btn').click()

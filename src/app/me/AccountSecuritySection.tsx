@@ -30,7 +30,7 @@ export function AccountSecuritySection({
   passwordRow,
 }: AccountSecuritySectionProps) {
   const mode = useDataMode()
-  const isLocalMode = mode === 'local' || mode === 'fallback'
+  const isLocalMode = mode === 'local'
   const isRegistered = Boolean(account?.isRegistered)
   const [phoneAllowed, setPhoneAllowed] = useState(true)
 

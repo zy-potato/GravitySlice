@@ -17,9 +17,9 @@ export function resetPublicConfigCache(): void {
   cachedConfig = null
 }
 
-/** 读取服务端公开运行配置（仅 api 模式请求网络，其余模式返回全开缺省） */
+/** 读取服务端公开运行配置（仅 api 模式请求网络，local 模式返回全开缺省） */
 export async function fetchPublicConfig(
-  mode: 'local' | 'site' | 'api',
+  mode: 'local' | 'api',
   baseUrl = '/api',
 ): Promise<PublicRuntimeConfig> {
   if (mode !== 'api') return DEFAULT_PUBLIC_CONFIG
@@ -49,9 +49,9 @@ export async function fetchPublicConfig(
   }
 }
 
-/** 读取当前生效的顶部公告（仅 api 模式请求网络，其余模式返回 null） */
+/** 读取当前生效的顶部公告（仅 api 模式请求网络，local 模式返回 null） */
 export async function fetchActiveAnnouncement(
-  mode: 'local' | 'site' | 'api',
+  mode: 'local' | 'api',
   baseUrl = '/api',
 ): Promise<PublicAnnouncementView | null> {
   if (mode !== 'api') return null
@@ -95,7 +95,7 @@ export async function fetchActiveAnnouncement(
 /** 无会话提交封禁申诉（POST /api/appeals，恒 202 防枚举） */
 export async function submitUnauthAppeal(
   input: { sliceId: string; reason: string },
-  mode: 'local' | 'site' | 'api',
+  mode: 'local' | 'api',
   baseUrl = '/api',
 ): Promise<{ ok: true }> {
   if (mode !== 'api') {

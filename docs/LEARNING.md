@@ -286,3 +286,25 @@
      - 框架：高并发万级 QPS 秒杀适合 Redis Lua 原子预扣 + 异步落库；但像内测邀请码注册这种低中频强一致事务（需要与创建用户、绑定凭证、核销明细同生共死），直接在同一个 PG ACID 事务里执行单条条件更新 `UPDATE invite_codes SET used_count = used_count + 1 WHERE code = $1 AND used_count < max_uses RETURNING code` + `CHECK (used_count <= max_uses)` 最稳——行锁天然串行化同码争抢、注册任一步失败自动回滚归还名额，零 Redis/DB 双写不一致风险。
    - **Q3：在 2C2G 小内存云主机上跑多容器全栈服务（PG + Redis + Node + C++ + 对象存储），如何系统性地防止 OOM 和磁盘打满？**
      - 框架：四层防线：① **硬限额与堆控制**——每个容器设 `mem_limit`、PG 限制 `shared_buffers=128MB` / `max_connections=50`、Redis 设 `maxmemory 96mb`、Node 设 `--max-old-space-size=256` 留原生堆给 Sharp/Argon2id、C++ 视频转码单并发 + `cpus: 1.0`；② **应用层削峰**——Argon2id 并发信号量锁 2（38MiB 峰值）；③ **系统兜底**——宿主机配 2Gi Swap（`vm.swappiness=10`）吸收瞬时毛刺；④ **磁盘防爆**——全容器统一 `json-file` 日志轮转（`10m×3` 压缩）与备份 14 日/8 周自动清理。
+
+### `V1.3-2` 研读卡（云存储 OSS/COS Virtual-Hosted Style SigV4、云端机审容错、零死锁漏斗与轻量化可观测性，2026-12-02）
+
+1. **核心代码文件（带中文设计注释）**：
+   - [server/src/storage/s3.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/storage/s3.ts#L147-L265) & [server/video-worker/src/sigv4.cpp](file:///Users/zy/Personal/引力切片GravitySlice/server/video-worker/src/sigv4.cpp#L46-L105)：Node 与 C++20 双端 Path-Style / Virtual-Hosted Style S3 适配、`WHEN_REQUIRED` 校验和兼容、`:80`/`:443` 默认端口规范化与 URI 编码一致性、公域 `posts/*`/`videos/*` 白名单 CDN 302 卸载防私域越权；
+   - [server/src/moderation/index.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/moderation/index.ts#L1-L260)：零 SDK 原生阿里云 Green 2.0（ACS3-HMAC-SHA256）与腾讯云天御 TMS/IMS（TC3-HMAC-SHA256）签名适配、HTTP-200 业务错误防 Fail-Open、`moderation_tasks` 部分唯一索引去重与同目标/关联媒体 `approve` 一致性守卫；
+   - [server/src/services/funnel.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/funnel.service.ts#L95-L248)：`R4` 零 PII 日聚合漏斗（`UNNEST ... ORDER BY` 确定性锁序消除 AB-BA 死锁 + `day::text` 消除 `UTC+8` 时区前移）；
+   - [server/src/observability/sentry.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/observability/sentry.ts#L1-L215) & [server/src/services/suggestSignal.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/suggestSignal.service.ts#L1-L198)：零依赖 Sentry Envelope（深度递归截断 + 复合键/Cookie/Query 脱敏 + 服务端/客户端双独立 20/min 令牌桶）、DeepSeek 零 PII 提示词与确定性 `fallback` 降级。
+2. **核心原理与设计取舍**：
+   - **为什么 Node `@aws-sdk/client-s3` 和 C++20 `libcurl` 切到阿里云 OSS / 腾讯云 COS 最容易报 `403 SignatureDoesNotMatch`**：三个典型坑——① OSS/COS 要求 Virtual-Hosted Style（`<bucket>.oss-cn-hongkong.aliyuncs.com`）而非 Path-Style；② AWS SDK v3 新版默认开启 `WHEN_SUPPORTED` CRC32 校验和，会把 `x-amz-checksum-crc32` 塞进预签名查询参数导致国内云 S3 网关拒收，必须显式设 `requestChecksumCalculation: 'WHEN_REQUIRED'`；③ C++20 手写 SigV4 时若 `S3_ENDPOINT` 带了 `:443`/`:80`，`libcurl` 在传输层会自动剥离默认端口，签名阶段必须同步规范化 `Host` 并对 `url` 与 `CanonicalURI` 使用完全一致的百分号编码。
+   - **PostgreSQL 批量 `INSERT ... SELECT FROM UNNEST(...) ON CONFLICT DO UPDATE` 为什么会产生 AB-BA 死锁（`40P01`）及怎么防**：多个广场推荐流请求并发上报曝光时，若事务 A 按 `('coffee', 'fresh-air')` 顺序锁主键行，事务 B 按 `('fresh-air', 'coffee')` 顺序锁主键行，就会触发经典的循环等待死锁；只需在 `SELECT ... FROM UNNEST(...) ORDER BY u.slice, u.source, u.pers` 强制按主键字典序排序，所有并发事务即以统一全序获取行锁，从数学上消除死锁。
+   - **为什么 `SELECT day FROM rec_funnel_daily` 在 `UTC+8` 节点上会出现「日期全部早一天」的幽灵 Bug**：Node `pg` 驱动默认把 PostgreSQL `DATE` 列解析为容器本地时区午夜的 JS `Date` 对象（例如上海/香港 `2026-12-02 00:00:00+08`），再调 `.toISOString().slice(0, 10)` 转成 UTC 就变成 `2026-12-01`；直接在 SQL 层写 `SELECT day::text AS day` 跳过 `Date` 反序列化即可彻底根治。
+3. **动手验证命令**：
+   - 运行 C++20 `sigv4_test`（含 Virtual-Hosted Style、`:443`/`:80` 端口剥离、path-prefix 与特殊字符编码）：`docker compose up -d --build --wait video-worker`
+   - 运行 V1.3-2 脱敏器/CDN 白名单单测与真实容器 API 集成测试：`pnpm exec vitest run tests/unit/v13-2-ops-curation.test.ts && pnpm exec vitest run --config vitest.api.config.ts tests/api/v13-2-ops-curation.api.test.ts`
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：高并发批量写入/累加统计表时（如漏斗曝光计数），PostgreSQL `ON CONFLICT DO UPDATE` 会遇到什么并发问题？怎么彻底避免死锁？**
+     - 框架：并发事务更新多行相同主键集合时，行锁按 SQL 执行顺序逐行加锁；只要两个事务的更新行顺序相反就会出现 AB-BA 死锁（PG 返回 `40P01`）。工程解法：① 应用层或 SQL `UNNEST` 子查询显式 `ORDER BY <主键列>` 固定全局锁序；② 若写 QPS 进一步升高，可先在 Redis `HINCRBY` 按分钟聚合，再由单消费者定时批量刷入 PG。
+   - **Q2：接入第三方云内容审核（或外部大模型 API）时，如何设计超时、故障降级与防绕过机制？**
+     - 框架：第一，严防 **Fail-Open 静默放行**——不仅要拦 HTTP 4xx/5xx 和超时（强制 `AbortSignal.timeout`），还要严格校验业务码与必填响应字段（如阿里云 HTTP 200 返回 `Code!=200` 或缺失 `Data`、腾讯云缺失 `Suggestion` 均视为故障）；第二，故障策略按业务风险可配置（默认 `review` 先隐藏入人工复审队列而非直接 500 雪崩，高敏期可切 `block`）；第三，复审 `approve` 恢复内容前必须 `NOT EXISTS` 核验同一帖子及其关联图/视频不存在其他未决或已驳回任务，防止单项放行把违规附图一并放出来。
+   - **Q3：为什么在 2C2G 小内存服务和 `<150KB` 首包前端里，宁可手写轻量 Sentry Envelope 也不用官方 `@sentry/node` / `@sentry/browser`？**
+     - 框架：官方 SDK 体积重（前端 `+30KB gzip` 直接击穿 `150KB` 预算；后端 monkey-patch 各类模块增加常驻内存与延迟），且国内网络直连 `sentry.io` 常受阻。通过同域 `POST /api/telemetry/client-error`（前端 `<0.2KB`）+ 后端零依赖标准 Sentry Envelope HTTP 上报，把**隐私脱敏（递归深度截断、复合敏感键、坐标/邮箱/手机号/Cookie/Query 抹除）**与**服务端/前端隔离令牌桶（防客户端风暴饿死服务端 500 告警）**全部收口在服务端，兼顾体积、可控性与隐私红线。

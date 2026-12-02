@@ -1,7 +1,6 @@
 import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { DataError, REPORT_REASON_MAX, data, type PostFeedbackReason } from '@/data'
-import { useDataMode } from '@/app/dataMode'
 import { persistComments, persistDirectMessages, persistLocalSession, persistPostMarks } from '@/app/plaza/localPosts'
 import { persistLocalFollows } from '@/app/shell/identity'
 import { useShell } from '@/app/shell/ShellContext'
@@ -66,7 +65,7 @@ export function SafetyDrawer({
   returnFallback,
 }: SafetyDrawerProps) {
   const { visitorId, notifyBlocked } = useShell()
-  const canUnblock = useDataMode() !== 'site'
+  const canUnblock = true
 
   // 打开时收起还挂着的轻提示：手机上它浮在底部，会盖住抽屉里的选项（同「发起」抽屉）
   useEffect(() => {

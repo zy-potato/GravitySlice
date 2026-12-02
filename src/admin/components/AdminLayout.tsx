@@ -1,9 +1,18 @@
 import type { ReactNode } from 'react'
 import { clsx as cx } from 'clsx'
-import { FileCheck2, Flag, Hash, LogOut, Megaphone, Ticket, Users } from 'lucide-react'
+import { Activity, FileCheck2, Flag, Hash, Layers, LogOut, Megaphone, ShieldAlert, Ticket, Users } from 'lucide-react'
 import type { AdminStatsView } from '../client'
 
-export type AdminModuleKey = 'reports' | 'users' | 'appeals' | 'slice-id' | 'announcements' | 'invites'
+export type AdminModuleKey =
+  | 'reports'
+  | 'moderation'
+  | 'users'
+  | 'appeals'
+  | 'collections'
+  | 'ops'
+  | 'slice-id'
+  | 'announcements'
+  | 'invites'
 
 const NAV_ITEMS: ReadonlyArray<{
   key: AdminModuleKey
@@ -11,8 +20,11 @@ const NAV_ITEMS: ReadonlyArray<{
   icon: typeof Flag
 }> = [
   { key: 'reports', label: '举报队列', icon: Flag },
+  { key: 'moderation', label: '机审队列', icon: ShieldAlert },
   { key: 'users', label: '用户管理', icon: Users },
   { key: 'appeals', label: '申诉处理', icon: FileCheck2 },
+  { key: 'collections', label: '精选专题', icon: Layers },
+  { key: 'ops', label: '运维与漏斗', icon: Activity },
   { key: 'slice-id', label: '靓号指派', icon: Hash },
   { key: 'announcements', label: '公告横幅', icon: Megaphone },
   { key: 'invites', label: '内测邀请码', icon: Ticket },

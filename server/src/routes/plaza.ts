@@ -13,8 +13,10 @@ import { DataError } from '@/data/errors'
 
 import type { ServerConfig } from '../config'
 import type { RedisClient } from '../redis/client'
+import type { CollectionsService } from '../services/collections.service'
 import type { CommentService } from '../services/comment.service'
 import type { PlazaService } from '../services/plaza.service'
+import type { SuggestSignalService } from '../services/suggestSignal.service'
 import { parseBody, requireReadSession, requireWriteSession } from './helpers'
 
 const createPostSchema = z.object({
@@ -56,6 +58,7 @@ const commentSchema = z.object({
 
 const actorOnlySchema = z.object({
   visitorId: z.string().optional(),
+  source: z.enum(['discover', 'other']).optional(),
 })
 
 const privacyPatchSchema = z.object({
@@ -70,11 +73,13 @@ export function registerPlazaRoutes(
   deps: {
     plazaService: PlazaService
     commentService: CommentService
+    collectionsService: CollectionsService
+    suggestSignalService: SuggestSignalService
     redis: RedisClient
     config: ServerConfig
   },
 ): void {
-  const { plazaService, commentService, redis, config } = deps
+  const { plazaService, commentService, collectionsService, suggestSignalService, redis, config } = deps
   const authDeps = { redis, config }
 
   app.post('/api/posts', async (req, reply) => {
@@ -147,8 +152,38 @@ export function registerPlazaRoutes(
     const { id } = req.params as { id: string }
     const body = parseBody(actorOnlySchema, req.body ?? {})
     const session = await requireWriteSession(req, reply, authDeps, body.visitorId)
-    await plazaService.recordPostView(session.userId, id)
+    await plazaService.recordPostView(session.userId, id, body.source)
     return reply.status(204).send()
+  })
+
+  // V1.3-2 P7：广场官方精选专题公开接口
+  app.get('/api/plaza/collections', async (_req, reply) => {
+    const items = await collectionsService.listActiveCollections()
+    reply.header('Cache-Control', 'public, max-age=30')
+    return reply.status(200).send({ items })
+  })
+
+  app.get('/api/plaza/collections/:slug', async (req, reply) => {
+    const { slug } = req.params as { slug: string }
+    const query = req.query as { visitorId?: string }
+    let viewerId: string | null
+    try {
+      const session = await requireReadSession(req, reply, authDeps, query.visitorId)
+      viewerId = session.userId
+    } catch {
+      viewerId = null
+    }
+    const detail = await collectionsService.getPublicCollectionBySlug(slug, viewerId)
+    return reply.status(200).send(detail)
+  })
+
+  // V1.3-2：DeepSeek 辅助帖子转信号（未配置 Key 或超时自动降级本地规则）
+  app.post('/api/plaza/posts/:id/suggest-signal', async (req, reply) => {
+    const { id } = req.params as { id: string }
+    const body = parseBody(actorOnlySchema, req.body ?? {})
+    const session = await requireWriteSession(req, reply, authDeps, body.visitorId)
+    const suggestion = await suggestSignalService.suggestForPost(session.userId, id)
+    return reply.status(200).send(suggestion)
   })
 
   app.put('/api/posts/:id/like', async (req, reply) => {

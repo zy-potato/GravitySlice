@@ -235,6 +235,93 @@ export interface AdminProfileResetResult {
   resetFields: string[]
 }
 
+export interface AdminModerationTaskView {
+  id: string
+  targetType: string
+  targetId: string
+  ownerId: string | null
+  scene: string
+  provider: string
+  riskLevel: number
+  labels: string[]
+  snippet: string
+  providerRef: string | null
+  status: 'pending' | 'approved' | 'rejected'
+  reviewer: string | null
+  decisionNote: string | null
+  createdAt: string
+  decidedAt: string | null
+}
+
+export interface AdminOpsHealthSnapshot {
+  ok: boolean
+  checkedAt: string
+  db: 'ok' | 'error'
+  redis: 'ok' | 'error'
+  s3Mode: 'path-style' | 'virtual-hosted'
+  cdnEnabled: boolean
+  moderationProvider: 'local' | 'aliyun' | 'tencent'
+  sentryEnabled: boolean
+  llmEnabled: boolean
+  videoQueue: {
+    jobsLen: number
+    resultsLen: number
+    pendingCount: number
+    workerAlive: boolean
+  }
+  realtime: {
+    activeConnections: number | null
+  }
+  queues: {
+    pendingReports: number
+    pendingAppeals: number
+    pendingModeration: number
+  }
+}
+
+export interface AdminFunnelTotals {
+  exposures: number
+  clicks: number
+  interacts: number
+  converts: number
+  meetups: number
+  ctr: number
+  interactRate: number
+  convertRate: number
+  meetupRate: number
+}
+
+export interface AdminFunnelSummaryView {
+  days: number
+  totals: AdminFunnelTotals
+  byPersonalize: {
+    enabled: AdminFunnelTotals
+    disabled: AdminFunnelTotals
+  }
+  daily: Array<{
+    day: string
+    exposures: number
+    clicks: number
+    interacts: number
+    converts: number
+    meetups: number
+  }>
+}
+
+export interface AdminCollectionView {
+  id: string
+  slug: string
+  title: string
+  subtitle: string
+  coverUrl: string | null
+  sortOrder: number
+  active: boolean
+  postCount: number
+  postIds: string[]
+  createdAt: string
+  updatedAt: string
+}
+
 export interface AdminClient {
   getStats(): Promise<AdminStatsView>
   listReports(params?: {
@@ -304,13 +391,37 @@ export interface AdminClient {
   ): Promise<{ appeal: AdminAppealView; penalty: AdminPenaltyView }>
   checkSliceId(sliceId: string): Promise<AdminSliceIdCheckView>
   assignSliceId(input: { targetVisitorId: string; sliceId: string }): Promise<AdminAssignedAccountView>
+  listModerationTasks(params?: {
+    status?: 'pending' | 'approved' | 'rejected' | 'all'
+    limit?: number
+  }): Promise<{ items: AdminModerationTaskView[]; pendingCount: number }>
+  decideModerationTask(
+    taskId: string,
+    input: { decision: 'approve' | 'reject'; note?: string },
+  ): Promise<AdminModerationTaskView>
+  getOpsHealth(): Promise<AdminOpsHealthSnapshot>
+  getFunnelSummary(days?: 7 | 14 | 30): Promise<AdminFunnelSummaryView>
+  listCollections(): Promise<{ items: AdminCollectionView[] }>
+  createCollection(input: {
+    slug: string
+    title: string
+    subtitle?: string
+    sortOrder?: number
+    active?: boolean
+  }): Promise<AdminCollectionView>
+  updateCollection(
+    id: string,
+    input: { title?: string; subtitle?: string; sortOrder?: number; active?: boolean },
+  ): Promise<AdminCollectionView>
+  setCollectionPosts(id: string, postIds: string[]): Promise<{ postIds: string[] }>
+  deleteCollection(id: string): Promise<void>
   fetchMediaBlob(mediaUrl: string, signal?: AbortSignal): Promise<Blob>
 }
 
 export function createAdminClient(getToken: () => string, onUnauthorized?: () => void): AdminClient {
   async function requestJson<T>(
     path: string,
-    options: { method?: 'GET' | 'POST' | 'PATCH'; body?: unknown; includeAdminToken?: boolean } = {},
+    options: { method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'; body?: unknown; includeAdminToken?: boolean } = {},
   ): Promise<T> {
     const method = options.method ?? 'GET'
     const token = getToken().trim()
@@ -477,6 +588,48 @@ export function createAdminClient(getToken: () => string, onUnauthorized?: () =>
           sliceId: normalizeSliceId(input.sliceId),
         },
       })
+    },
+    listModerationTasks(params = {}) {
+      const sp = new URLSearchParams()
+      if (params.status) sp.set('status', params.status)
+      if (params.limit) sp.set('limit', String(params.limit))
+      const qs = sp.toString()
+      return requestJson<{ items: AdminModerationTaskView[]; pendingCount: number }>(
+        `/admin/moderation/tasks${qs ? `?${qs}` : ''}`,
+      )
+    },
+    decideModerationTask(taskId, input) {
+      return requestJson<AdminModerationTaskView>(`/admin/moderation/tasks/${encodeURIComponent(taskId)}/decide`, {
+        method: 'POST',
+        body: input,
+      })
+    },
+    getOpsHealth() {
+      return requestJson<AdminOpsHealthSnapshot>('/admin/ops/health')
+    },
+    getFunnelSummary(days = 7) {
+      return requestJson<AdminFunnelSummaryView>(`/admin/funnel?days=${days}`)
+    },
+    listCollections() {
+      return requestJson<{ items: AdminCollectionView[] }>('/admin/collections')
+    },
+    createCollection(input) {
+      return requestJson<AdminCollectionView>('/admin/collections', { method: 'POST', body: input })
+    },
+    updateCollection(id, input) {
+      return requestJson<AdminCollectionView>(`/admin/collections/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: input,
+      })
+    },
+    setCollectionPosts(id, postIds) {
+      return requestJson<{ postIds: string[] }>(`/admin/collections/${encodeURIComponent(id)}/posts`, {
+        method: 'PUT',
+        body: { postIds },
+      })
+    },
+    async deleteCollection(id) {
+      await requestJson<unknown>(`/admin/collections/${encodeURIComponent(id)}`, { method: 'DELETE' })
     },
     async fetchMediaBlob(mediaUrl, signal) {
       const token = getToken().trim()

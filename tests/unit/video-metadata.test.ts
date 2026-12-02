@@ -8,7 +8,6 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import * as lib from '@/lib/videoMetadata'
-import * as site from '../../sites/functions/media.mjs'
 import {
   AUDIO, GPS_BYTES, ID, ISO6709, LOCATION, VIDEO, XMP_USERTYPE,
   ascii, attachmentsEl, box, box0, box64, cat, cluster, ebmlHeader, el, elU, fill, full, metaIso6709, minimalMp4, mp4WithGps,
@@ -22,7 +21,6 @@ interface Impl {
 }
 const impls: Impl[] = [
   { name: 'src/lib', scan: lib.scanVideoMetadata, strip: lib.stripVideoLocation },
-  { name: 'media.mjs', scan: site.scanVideoMetadata, strip: site.stripVideoLocation },
 ]
 
 const has = (hay: Uint8Array, needle: string): boolean => Buffer.from(hay).includes(Buffer.from(needle, 'latin1'))
@@ -358,16 +356,6 @@ describe.each(impls)('$name：D-2 大量顶层 mdat', (impl) => {
   })
 })
 
-describe('D-2：两份实现输出一致', () => {
-  it('大量 mdat 样本逐字节相同', () => {
-    const { bytes } = manyMdats(99_000, 199_000)
-    const a = lib.stripVideoLocation(bytes)
-    const b = site.stripVideoLocation(bytes)
-    expect(b.removed).toEqual(a.removed)
-    expect(eq(b.bytes, a.bytes)).toBe(true)
-  })
-})
-
 // ---------------------------------------------------------------- WebM
 
 const webm = (segment: Uint8Array[], unknownSegment = true): Uint8Array =>
@@ -457,69 +445,13 @@ const demos = fs.readdirSync(DEMO_DIR).filter((f) => f.endsWith('.mp4')).sort()
 
 describe('public/demo/plaza/*.mp4', () => {
   it('有 4 个演示视频', () => expect(demos).toHaveLength(4))
-  it.each(demos)('%s：处理后字节不变、findings 为空（两份实现）', (name) => {
+  it.each(demos)('%s：处理后字节不变、findings 为空', (name) => {
     const bytes = new Uint8Array(fs.readFileSync(path.join(DEMO_DIR, name)))
     for (const impl of impls) {
       expect(impl.scan(bytes).findings).toEqual([])
       const out = impl.strip(bytes)
       expect(out.removed).toEqual([])
       expect(eq(out.bytes, bytes)).toBe(true)
-    }
-  })
-})
-
-describe('src/lib 与 media.mjs 对全部样本逐字节一致', () => {
-  const samples: Record<string, Uint8Array> = {
-    everywhere: everywhere(),
-    gps: mp4WithGps().bytes,
-    gpsStz2_4: mp4WithGps({ gpsStbl: 'stz2-4' }).bytes,
-    gpsCo64: mp4WithGps({ gpsStbl: 'co64', mdat: 'box64' }).bytes,
-    gpsSize0: mp4WithGps({ mdatSize0: true }).bytes,
-    gpsOverlap: mp4WithGps({ overlap: true }).bytes,
-    gpsMoof: mp4WithGps({ moof: true }).bytes,
-    gpsNoMinf: mp4WithGps({ gpsNoMinf: true }).bytes,
-    gpsNoHdlr: mp4WithGps({ gpsNoHdlr: true }).bytes,
-    clean: minimalMp4(),
-    other: cat(FTYP(), box('moov', box('mvhd', full(), fill(96)), box('clip', ascii(LOCATION)), withTrakExtra(box('XYZW', ascii(LOCATION)))), box('mdat', VIDEO), box('pnot', ascii(LOCATION))),
-    placeholders: cat(FTYP(), box('wide', ascii(LOCATION)), box('moov', box('mvhd', full(), fill(96)), box('skip', ascii(LOCATION))), box('mdat', VIDEO), box('free', ascii(LOCATION))),
-    gpsBox: cat(FTYP(), box('moov', box('mvhd', full(), fill(96)), box('gps ', ascii(LOCATION))), box('mdat', VIDEO)),
-    cmov: cat(FTYP(), box('moov', box('mvhd', full(), fill(96)), box('cmov', ascii(LOCATION))), box('mdat', VIDEO)),
-    chunks200k: manyChunks(200_000, 1),
-    chunks200k1: manyChunks(200_001, 1),
-    chunksBudget: manyChunks(1, 1_999_999),
-    chunksOver: manyChunks(1, 2_000_000),
-    webmChapters: webm([...segmentBody(), cluster(true), el('1043a770', el('45b9', Uint8Array.of(1))), cluster(true)]),
-    nested: cat(FTYP(), box('moov', box('mvhd', full(), fill(96)), udtaXyz()), box('mdat', fill(8)), box0('udta', fill(4))),
-    webmUnknown: webm([...segmentBody(), cluster(true), tagsEl(), cluster(true), attachmentsEl()]),
-    webmKnown: webm([...segmentBody(), cluster(false), tagsEl()], false),
-    webmBadCluster: webm([...segmentBody(), cluster(true, el('4dbb', Uint8Array.of(1)))]),
-    truncated: everywhere().subarray(0, 100),
-    empty: new Uint8Array(0),
-    riff: cat(ascii('RIFF'), u32(4), ascii('AVI '), fill(16)),
-    bigsize: cat(u32(9999), ascii('moov')),
-    ...Object.fromEntries(demos.map((d) => [d, new Uint8Array(fs.readFileSync(path.join(DEMO_DIR, d)))])),
-  }
-  const run = <T>(fn: () => T): { ok: true; value: T } | { ok: false; code: string } => {
-    try {
-      return { ok: true, value: fn() }
-    } catch (e) {
-      return { ok: false, code: (e as { code: string }).code }
-    }
-  }
-  it.each(Object.keys(samples))('%s', (name) => {
-    const bytes = samples[name]!
-    const [a, b] = impls as [Impl, Impl]
-    const sa = run(() => a.scan(bytes))
-    const sb = run(() => b.scan(bytes))
-    expect(sb).toEqual(sa)
-    const ta = run(() => a.strip(bytes))
-    const tb = run(() => b.strip(bytes))
-    expect(ta.ok).toBe(tb.ok)
-    if (ta.ok && tb.ok) {
-      expect(tb.value.removed).toEqual(ta.value.removed)
-      expect(eq(tb.value.bytes, ta.value.bytes)).toBe(true)
-    } else if (!ta.ok && !tb.ok) {
-      expect(tb.code).toBe(ta.code)
     }
   })
 })

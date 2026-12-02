@@ -10,21 +10,21 @@ type Projects = NonNullable<PlaywrightTestConfig['projects']>
 type WebServers = Extract<NonNullable<PlaywrightTestConfig['webServer']>, unknown[]>
 
 const localProjects: Projects = [
-  // local 项目：VITE_DATA_MODE 缺省（本机内存实现），跑 tests/e2e 下除 site/ 与 api 专属用例以外的用例
+  // local 项目：VITE_DATA_MODE 缺省（本机内存实现），跑 tests/e2e 下除 api 专属用例以外的用例
   {
     name: 'mobile',
-    testIgnore: ['**/site/**', '**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/admin.spec.ts'],
+    testIgnore: ['**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/admin.spec.ts'],
     use: { ...devices['iPhone 13'], viewport: { width: 375, height: 812 } },
   },
   {
     name: 'desktop',
-    testIgnore: ['**/site/**', '**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/admin.spec.ts'],
+    testIgnore: ['**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/admin.spec.ts'],
     use: { viewport: { width: 1280, height: 800 } },
   },
 ]
 
 const apiProjects: Projects = [
-  // api 项目（V1.2-4b / V1.2-6 / V1.2-7b）：真浏览器连接本机 Docker 8787（VITE_DATA_MODE=api）
+  // api 项目（V1.2-4b / V1.2-6 / V1.2-7b / V1.3-2）：真浏览器连接本机 Docker 8787（VITE_DATA_MODE=api）
   {
     name: 'api-mobile',
     testMatch: ['**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts'],
@@ -34,20 +34,6 @@ const apiProjects: Projects = [
     name: 'api-desktop',
     testMatch: ['**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/admin.spec.ts'],
     use: { viewport: { width: 1280, height: 800 }, baseURL: 'http://localhost:5199' },
-  },
-]
-
-const siteProjects: Projects = [
-  // site 项目（M2-4）：站点前端 5198（VITE_DATA_MODE=site，/api 代理到本地假后端 5197），只跑 tests/e2e/site/
-  {
-    name: 'site-mobile',
-    testMatch: '**/site/**/*.spec.ts',
-    use: { ...devices['iPhone 13'], viewport: { width: 375, height: 812 }, baseURL: 'http://localhost:5198' },
-  },
-  {
-    name: 'site-desktop',
-    testMatch: '**/site/**/*.spec.ts',
-    use: { viewport: { width: 1280, height: 800 }, baseURL: 'http://localhost:5198' },
   },
 ]
 
@@ -71,23 +57,6 @@ const apiWebServers: WebServers = [
   },
 ]
 
-const siteWebServers: WebServers = [
-  {
-    // 本地假后端（routes.mjs + 假数据库，DATA §13.5），只监听 127.0.0.1
-    command: 'node tests/support/fake-site-server.mjs 5197',
-    port: 5197,
-    reuseExistingServer: false,
-    timeout: 60_000,
-  },
-  {
-    command: 'pnpm dev --port 5198 --strictPort',
-    url: 'http://localhost:5198',
-    reuseExistingServer: false,
-    timeout: 120_000,
-    env: { VITE_DATA_MODE: 'site', GS_API_PROXY: 'http://127.0.0.1:5197' },
-  },
-]
-
 export default defineConfig({
   testDir: './tests/e2e',
   outputDir: `test-results/run-${runId}`,
@@ -99,20 +68,6 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  projects:
-    scope === 'local'
-      ? localProjects
-      : scope === 'api'
-        ? apiProjects
-        : scope === 'site'
-          ? siteProjects
-          : [...localProjects, ...siteProjects],
-  webServer:
-    scope === 'local'
-      ? localWebServers
-      : scope === 'api'
-        ? apiWebServers
-        : scope === 'site'
-          ? siteWebServers
-          : [...localWebServers, ...siteWebServers],
+  projects: scope === 'api' ? apiProjects : localProjects,
+  webServer: scope === 'api' ? apiWebServers : localWebServers,
 })

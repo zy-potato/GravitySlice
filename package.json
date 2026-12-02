@@ -24,7 +24,6 @@
     "test:e2e": "playwright test",
     "test:e2e:local": "GS_E2E_SCOPE=local playwright test",
     "test:e2e:api": "GS_E2E_SCOPE=api playwright test",
-    "test:e2e:site": "GS_E2E_SCOPE=site playwright test",
     "test:e2e:smoke": "GS_E2E_SCOPE=local playwright test tests/e2e/nav-shell.spec.ts tests/e2e/visitor-identity.spec.ts tests/e2e/account.spec.ts"
   },
   "devEngines": {

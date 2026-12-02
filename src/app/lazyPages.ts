@@ -5,6 +5,9 @@ import { lazyWithPreload } from '@/components/lazyLoad'
  * 外壳导航在悬停 / 按下 / 聚焦时调 `preload()`，点进去时分块多半已到。
  */
 export const PlazaPage = lazyWithPreload(() => import('@/app/plaza/PlazaPage').then((m) => m.PlazaPage))
+export const CollectionDetailPage = lazyWithPreload(() =>
+  import('@/app/plaza/CollectionDetailPage').then((m) => m.CollectionDetailPage),
+)
 export const PostDetailPage = lazyWithPreload(() => import('@/app/plaza/PostDetailPage').then((m) => m.PostDetailPage))
 export const SearchPage = lazyWithPreload(() => import('@/app/search/SearchPage').then((m) => m.SearchPage))
 export const MessagesPage = lazyWithPreload(() => import('@/app/messages/MessagesPage').then((m) => m.MessagesPage))

@@ -26,8 +26,6 @@ services:
         condition: service_healthy
       realtime:
         condition: service_healthy
-      rustfs:
-        condition: service_healthy
     ports:
       - '80:80'
       - '443:443'
@@ -90,7 +88,9 @@ services:
       retries: 20
 
   rustfs:
-    image: rustfs/rustfs:latest
+    # V1.3-2：按 profile 挂载（默认 COMPOSE_PROFILES=local-s3 兼容方案 A）；切云对象存储后清空 COMPOSE_PROFILES 即可释放 256m 内存
+    profiles: ['local-s3']
+    image: ${GS_RUSTFS_IMAGE:-rustfs/rustfs:latest}
     restart: unless-stopped
     logging: *default-logging
     environment:
@@ -114,8 +114,6 @@ services:
       postgres:
         condition: service_healthy
       redis:
-        condition: service_healthy
-      rustfs:
         condition: service_healthy
     environment:
       NODE_ENV: production
@@ -148,13 +146,35 @@ services:
       SMTP_PASS: ${SMTP_PASS:?SMTP_PASS is required}
       SMTP_FROM: ${SMTP_FROM:-引力切片 <no-reply@gravityslice.cn>}
       SMTP_TIMEOUT_MS: ${SMTP_TIMEOUT_MS:-10000}
-      # RustFS 方案 A：内网读写走 rustfs:9000，预签名直传走同域 Caddy HTTPS（V1.3-2 切云存储只改此段变量）
+      # 对象存储：方案 A 走 rustfs:9000 + path-style；切 OSS/COS 改 S3_FORCE_PATH_STYLE=false、S3_SKIP_BUCKET_INIT=true 与可选 S3_CDN_BASE_URL
       S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-https://gravityslice.cn}
       S3_BUCKET: ${S3_BUCKET:-gs-media}
       S3_REGION: ${S3_REGION:-us-east-1}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      S3_SKIP_BUCKET_INIT: ${S3_SKIP_BUCKET_INIT:-false}
+      S3_CDN_BASE_URL: ${S3_CDN_BASE_URL:-}
       GS_S3_ACCESS_KEY: ${GS_S3_ACCESS_KEY:?GS_S3_ACCESS_KEY is required}
       GS_S3_SECRET_KEY: ${GS_S3_SECRET_KEY:?GS_S3_SECRET_KEY is required}
+      # V1.3-2 云端图文机审（默认 local 兜底；支持 aliyun / tencent）
+      GS_MODERATION_PROVIDER: ${GS_MODERATION_PROVIDER:-local}
+      GS_MODERATION_FAIL_MODE: ${GS_MODERATION_FAIL_MODE:-review}
+      GS_MODERATION_TIMEOUT_MS: ${GS_MODERATION_TIMEOUT_MS:-2500}
+      GS_MODERATION_ACCESS_KEY: ${GS_MODERATION_ACCESS_KEY:-}
+      GS_MODERATION_SECRET_KEY: ${GS_MODERATION_SECRET_KEY:-}
+      GS_MODERATION_ENDPOINT: ${GS_MODERATION_ENDPOINT:-}
+      GS_MODERATION_REGION: ${GS_MODERATION_REGION:-}
+      # V1.3-2 可观测性（原生轻量 Sentry Envelope + 慢请求阈值 + 内网网关指标）
+      GS_SENTRY_DSN: ${GS_SENTRY_DSN:-}
+      GS_SENTRY_ENV: ${GS_SENTRY_ENV:-production}
+      GS_SENTRY_RELEASE: ${GS_SENTRY_RELEASE:-1.1.0}
+      GS_SLOW_REQUEST_MS: ${GS_SLOW_REQUEST_MS:-500}
+      GS_RT_INTERNAL_METRICS_URL: ${GS_RT_INTERNAL_METRICS_URL:-http://realtime:8788/metrics}
+      # V1.3-2 DeepSeek 辅助帖子转信号（留空自动回退本地规则推断）
+      GS_LLM_API_KEY: ${GS_LLM_API_KEY:-}
+      GS_LLM_BASE_URL: ${GS_LLM_BASE_URL:-https://api.deepseek.com}
+      GS_LLM_MODEL: ${GS_LLM_MODEL:-deepseek-chat}
+      GS_LLM_TIMEOUT_MS: ${GS_LLM_TIMEOUT_MS:-6000}
       AMAP_KEY: ${AMAP_KEY:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       GS_REALTIME_PUBLIC_URL: ${GS_REALTIME_PUBLIC_URL:-wss://gravityslice.cn/rt}
@@ -196,8 +216,6 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-      rustfs:
-        condition: service_healthy
     environment:
       GS_VID_REDIS_URL: redis://redis:6379/0
       GS_VID_STREAM_PREFIX: ${GS_VID_STREAM_PREFIX:-gs:vid}
@@ -205,6 +223,7 @@ services:
       GS_VID_S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
       GS_VID_S3_BUCKET: ${S3_BUCKET:-gs-media}
       GS_VID_S3_REGION: ${S3_REGION:-us-east-1}
+      GS_VID_S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
       GS_VID_S3_ACCESS_KEY: ${GS_S3_ACCESS_KEY:?GS_S3_ACCESS_KEY is required}
       GS_VID_S3_SECRET_KEY: ${GS_S3_SECRET_KEY:?GS_S3_SECRET_KEY is required}
       GS_VID_FFMPEG_THREADS: 1

@@ -4,6 +4,7 @@ import { NearbyPage } from '@/app/nearby/NearbyPage'
 import {
   AboutPage,
   AppealPage,
+  CollectionDetailPage,
   DmRoomRoute,
   DraftsPage,
   FollowListPage,
@@ -88,6 +89,7 @@ export function App() {
           <Route element={<AppRoot />}>
             <Route index element={<NearbyPage />} />
             <Route path="plaza" element={<PlazaPage />} />
+            <Route path="plaza/collections/:slug" element={<CollectionDetailPage />} />
             <Route path="plaza/:postId" element={<PostDetailPage />} />
             <Route path="search" element={<SearchPage />} />
             <Route path="messages" element={<MessagesPage />} />

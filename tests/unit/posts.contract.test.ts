@@ -12,15 +12,13 @@ import {
   type PostVideo,
 } from '@/data/store'
 import { PLACES } from '@/lib/places'
-import { errOf, memoryImpl, siteImpl as sharedSiteImpl } from '../support/posts-impl'
+import { errOf, memoryImpl } from '../support/posts-impl'
 
 const T0 = Date.UTC(2026, 10, 14, 4, 0, 0)
 const IMG: PostImage = { ref: '/demo/plaza/coffee-1.webp', width: 960, height: 1280 }
 const VID: PostVideo = { ref: 'idb:vid1', posterRef: 'idb:poster1', width: 1080, height: 1920, durationMs: 12_000, focalX: 0.5, focalY: 0.5 }
 const SH_PLACE = PLACES.find((p) => p.cityId === 'sh')!
 const BJ_PLACE = PLACES.find((p) => p.cityId === 'bj')!
-
-const siteImpl = sharedSiteImpl
 
 const reasonOf = async (p: Promise<unknown>): Promise<{ reason: string; code: string | undefined }> => {
   const err = await p.then(() => null, (e: unknown) => e)
@@ -39,10 +37,9 @@ function keysDeep(value: unknown, out = new Set<string>()): Set<string> {
 }
 const COORD_KEYS = ['lat', 'lng', 'latitude', 'longitude', 'lon', 'coords', 'location', 'position', 'geo', 'x', 'y', 'cellLat', 'cellLng']
 
-for (const impl of [memoryImpl(), siteImpl()]) {
-  const isSite = impl.kind === 'site'
-  /** 站点拒收 idb: 引用（别的访客看不到，DATA §29.3），用同样合法的演示图引用代替；内存实现保持 idb: */
-  const localRef = (key: string) => (isSite ? `/demo/plaza/${key}.webp` : `idb:${key}`)
+for (const impl of [memoryImpl()]) {
+  const isSite = false
+  const localRef = (key: string) => `idb:${key}`
   describe(`${impl.name}：帖子契约（DATA §20.1）`, () => {
     describe('createPost 校验', () => {
       it('纯文字、纯图、图文都能发；文字去首尾空白；返回视图字段齐全', async () => {
@@ -742,101 +739,37 @@ for (const impl of [memoryImpl(), siteImpl()]) {
   })
 }
 
-describe('站点适配器：帖子走站点（DATA §29.2）', () => {
-  it('站点帖只存在于假数据库，不进本机 store；删帖后两边都没有', async () => {
-    const ctx = siteImpl().create()
+describe('负反馈与个性化开关（V1.2-3 P2）', () => {
+  it('local 支持 submitPostFeedback 并在 listPosts 中立即屏蔽该帖，同时保留撤回/再次隐藏幂等性', async () => {
+    const ctx = memoryImpl().create()
+    const author = await ctx.mk('发帖人')
+    const viewer = await ctx.mk('浏览者')
+    const p1 = await ctx.api.createPost(author, { text: '不想看的第一条', slice: 'coffee', cityId: 'sh' })
+    const p2 = await ctx.api.createPost(author, { text: '保留的第二条', slice: 'coffee', cityId: 'sh' })
+
+    const before = await ctx.api.listPosts(viewer, { tab: 'discover' })
+    expect(before.items.map((p) => p.id)).toContain(p1.id)
+
+    await expect(ctx.api.submitPostFeedback(viewer, p1.id, 'not_interested')).resolves.toBeUndefined()
+    await expect(ctx.api.submitPostFeedback(viewer, p1.id, 'less_like_this')).resolves.toBeUndefined()
+
+    const after = await ctx.api.listPosts(viewer, { tab: 'discover' })
+    expect(after.items.map((p) => p.id)).not.toContain(p1.id)
+    expect(after.items.map((p) => p.id)).toContain(p2.id)
+
+    // 自己的帖子也遵守该屏蔽或作者不屏蔽他人视角（他人仍可见）
+    const authorFeed = await ctx.api.listPosts(author, { tab: 'discover' })
+    expect(authorFeed.items.map((p) => p.id)).toContain(p1.id)
+  })
+
+  it('setPrivacySettings 支持 personalizeEnabled 持久化', async () => {
+    const ctx = memoryImpl().create()
     const me = await ctx.mk()
-    const p = await ctx.api.createPost(me, { text: '站点帖', images: [IMG], slice: 'coffee', placeId: SH_PLACE.id })
-    expect(ctx.h!.fake.dump('posts').map((r) => r.id)).toEqual([p.id])
-    expect(ctx.store.listPosts(me).items.map((x) => x.id)).not.toContain(p.id)
-    expect((await ctx.api.listPosts(me)).items.map((x) => x.id)).toEqual([p.id])
-    expect((await ctx.api.getPost(me, p.id))?.id).toBe(p.id)
-    await ctx.api.deletePost(me, p.id)
-    expect(await ctx.api.getPost(me, p.id)).toBeNull()
-    expect(ctx.h!.fake.dump('posts')).toHaveLength(0)
-  })
-
-  it('发帖请求带帖子内容发往站点 /posts（不再是零网络）', async () => {
-    const ctx = siteImpl().create()
-    const me = await ctx.mk()
-    ctx.calls!.length = 0
-    await ctx.api.createPost(me, { text: 'hello-site' })
-    const call = ctx.calls!.find((c) => c.method === 'POST' && /\/posts$/.test(c.url))
-    expect(call).toBeDefined()
-    expect(String(call!.body)).toContain('hello-site')
-  })
-
-  it('两位站点访客互相看得到对方的帖子（经站点）', async () => {
-    const ctx = siteImpl().create()
-    const a = await ctx.mk()
-    const b = await ctx.mk()
-    await ctx.api.createPost(a, { text: 'a' })
-    expect((await ctx.api.listPosts(b)).items).toHaveLength(1)
-  })
-
-  it('每位访客每天最多 5 帖：第 6 帖 rate_limited「今天发得够多了，明天再来」；删帖不退；次日恢复；别人不受影响', async () => {
-    const ctx = siteImpl().create()
-    const a = await ctx.mk()
-    const b = await ctx.mk()
-    const ids: string[] = []
-    for (let i = 0; i < 5; i++) ids.push((await ctx.api.createPost(a, { text: `p${i}` })).id)
-    expect(await reasonOf(ctx.api.createPost(a, { text: 'p6' }))).toEqual({ reason: '今天发得够多了，明天再来', code: 'rate_limited' })
-    await ctx.api.deletePost(a, ids[0]!)
-    expect((await reasonOf(ctx.api.createPost(a, { text: 'p7' }))).code).toBe('rate_limited')
-    expect((await ctx.api.createPost(b, { text: 'b' })).isMine).toBe(true)
-    ctx.advance(12 * 60 * 60 * 1000) // 起点北京 12:00，+12h 即次日 0 点
-    expect((await ctx.api.createPost(a, { text: 'next day' })).isMine).toBe(true)
-  })
-
-  it('站点拒收 idb: 图片引用（别的访客看不到）', async () => {
-    const ctx = siteImpl().create()
-    const me = await ctx.mk()
-    expect(await reasonOf(ctx.api.createPost(me, { text: 'x', images: [{ ref: 'idb:abc', width: 10, height: 10 }] }))).toEqual({
-      reason: '内容有误，换一个再试',
-      code: 'invalid_input',
-    })
-  })
-
-  describe('负反馈与个性化开关（V1.2-3 P2）', () => {
-    it('local 支持 submitPostFeedback 并在 listPosts 中立即屏蔽该帖，同时保留撤回/再次隐藏幂等性', async () => {
-      const ctx = memoryImpl().create()
-      const author = await ctx.mk('发帖人')
-      const viewer = await ctx.mk('浏览者')
-      const p1 = await ctx.api.createPost(author, { text: '不想看的第一条', slice: 'coffee', cityId: 'sh' })
-      const p2 = await ctx.api.createPost(author, { text: '保留的第二条', slice: 'coffee', cityId: 'sh' })
-
-      const before = await ctx.api.listPosts(viewer, { tab: 'discover' })
-      expect(before.items.map((p) => p.id)).toContain(p1.id)
-
-      await expect(ctx.api.submitPostFeedback(viewer, p1.id, 'not_interested')).resolves.toBeUndefined()
-      await expect(ctx.api.submitPostFeedback(viewer, p1.id, 'less_like_this')).resolves.toBeUndefined()
-
-      const after = await ctx.api.listPosts(viewer, { tab: 'discover' })
-      expect(after.items.map((p) => p.id)).not.toContain(p1.id)
-      expect(after.items.map((p) => p.id)).toContain(p2.id)
-
-      // 自己的帖子也遵守该屏蔽或作者不屏蔽他人视角（他人仍可见）
-      const authorFeed = await ctx.api.listPosts(author, { tab: 'discover' })
-      expect(authorFeed.items.map((p) => p.id)).toContain(p1.id)
-    })
-
-    it('setPrivacySettings 支持 personalizeEnabled 持久化', async () => {
-      const ctx = memoryImpl().create()
-      const me = await ctx.mk()
-      expect((await ctx.api.getPrivacySettings(me)).personalizeEnabled).toBeUndefined()
-      const updated = await ctx.api.setPrivacySettings(me, { personalizeEnabled: false })
-      expect(updated.personalizeEnabled).toBe(false)
-      expect((await ctx.api.getPrivacySettings(me)).personalizeEnabled).toBe(false)
-      const reEnabled = await ctx.api.setPrivacySettings(me, { personalizeEnabled: true })
-      expect(reEnabled.personalizeEnabled).toBe(true)
-    })
-
-    it('site 模式下 submitPostFeedback 明确报 not_implemented', async () => {
-      const ctx = siteImpl().create()
-      const me = await ctx.mk()
-      expect(await reasonOf(ctx.api.submitPostFeedback(me, 'p-any', 'not_interested'))).toMatchObject({
-        code: 'not_implemented',
-      })
-    })
+    expect((await ctx.api.getPrivacySettings(me)).personalizeEnabled).toBeUndefined()
+    const updated = await ctx.api.setPrivacySettings(me, { personalizeEnabled: false })
+    expect(updated.personalizeEnabled).toBe(false)
+    expect((await ctx.api.getPrivacySettings(me)).personalizeEnabled).toBe(false)
+    const reEnabled = await ctx.api.setPrivacySettings(me, { personalizeEnabled: true })
+    expect(reEnabled.personalizeEnabled).toBe(true)
   })
 })

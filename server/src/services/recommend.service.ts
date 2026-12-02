@@ -20,6 +20,7 @@ import { DataError } from '@/data/errors'
 
 import type { ServerConfig } from '../config'
 import type { RedisClient } from '../redis/client'
+import type { FunnelRecallSource, FunnelService } from './funnel.service'
 import { loadPostTagsMap, signCursor, verifyCursor, visiblePostWhereSql, type PostViewRow } from './plaza.shared'
 import {
   buildInterestProfileFromEvents,
@@ -61,6 +62,7 @@ export interface RecommendServiceDeps {
   redis: RedisClient
   config: ServerConfig
   now: () => number
+  funnelService?: FunnelService
 }
 
 function selectPostColumnsSql(viewerParam: string): string {
@@ -724,6 +726,21 @@ export function createRecommendService(deps: RecommendServiceDeps) {
         pageItems.map((c) => c.id),
         nowMs,
       )
+
+      if (deps.funnelService && pageItems.length > 0) {
+        void deps.funnelService.recordBatchExposures(
+          pageItems.map((c) => {
+            const recallSource: FunnelRecallSource = c.isExploreCandidate
+              ? 'explore_new'
+              : c.relationTier !== 'none'
+                ? 'social_2hop'
+                : c.slice && topSlices.includes(c.slice)
+                  ? 'pref_slice'
+                  : 'city_hot'
+            return { slice: c.slice, recallSource, personalizeEnabled: true }
+          }),
+        )
+      }
 
       let nextCursor: string | null = null
       if (reranked.length > limit) {

@@ -1,11 +1,11 @@
 import { useMemo, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { DataError, MAX_ACTIVE_SIGNALS, data, type SliceKey } from '@/data'
+import { DataError, MAX_ACTIVE_SIGNALS, data, suggestSignalFromPost, type SliceKey } from '@/data'
 import { requestLocation } from '@/lib/geolocation'
 import { snapToGrid } from '@/lib/grid'
 import { nearestCity } from '@/lib/places'
-import { useDataMode } from '@/app/dataMode'
+import { readCsrfCookie, useDataMode } from '@/app/dataMode'
 import { persistLocalSession, persistPostConversions } from '@/app/plaza/localPosts'
 import { emitPlaceOf, planSignalFromPost, type PostSource } from '@/app/shell/postSignal'
 import { PINNED_TITLE_ID, useShell } from '@/app/shell/ShellContext'
@@ -48,12 +48,12 @@ export function ComposeDrawer({
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const mode = useDataMode()
-  const localOnly = mode === 'fallback'
+  const localOnly = false
   const originCityName = location.origin?.city?.name
-  // 「从哪里发出」也能搜索更多地点（DATA §19.3、v1.2-3）：site 与 api 模式，传入粗粒度城市名作排序偏置（不传坐标）
+  // 「从哪里发出」也能搜索更多地点（v1.2-3）：api 模式传入粗粒度城市名作排序偏置（不传坐标）
   const searchMore = useMemo(
     () =>
-      mode === 'site' || mode === 'api'
+      mode === 'api'
         ? (query: string) => data.searchPlaces(visitorId, query, originCityName ? { city: originCityName } : undefined)
         : undefined,
     [mode, visitorId, originCityName],
@@ -152,6 +152,15 @@ export function ComposeDrawer({
       }}
       localOnly={localOnly}
       searchMore={searchMore}
+      onSuggestAi={
+        mode === 'api' && fromPost
+          ? () =>
+              suggestSignalFromPost(fromPost.id, 'api', {
+                visitorId,
+                csrfToken: readCsrfCookie(),
+              })
+          : undefined
+      }
       onManageSignals={() => {
         onOpenChange(false)
         navigate('/me')

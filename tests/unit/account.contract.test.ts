@@ -18,9 +18,7 @@ import {
   NICKNAME_CHANGE_LIMIT,
   NICKNAME_CHANGE_WINDOW_MS,
   REBIND_TICKET_TTL_MS,
-  createLocalApi,
   createMemoryStore,
-  createSiteApi,
   exportLocalAccounts,
   restoreLocalAccounts,
   store as globalStore,
@@ -34,8 +32,6 @@ import {
 import { SLICE_ID_PATTERN, isReservedSliceId } from '@/lib/sliceId'
 import { newId, newVisitorKey } from '@/lib/id'
 import { CITIES } from '@/lib/places'
-import { application } from '../../sites/functions/routes.mjs'
-import { createSiteHarness, handlerFetch, type SiteApplication } from '../support/site-impl'
 
 const T0 = Date.UTC(2026, 10, 24, 6, 0, 0)
 const ORIGIN = { lat: 31.2304, lng: 121.4737 }
@@ -86,16 +82,6 @@ function catchDataError(fn: () => unknown): DataError {
     return err as DataError
   }
   throw new Error('预期抛出 DataError')
-}
-
-async function catchAsyncDataError(p: Promise<unknown>): Promise<DataError> {
-  try {
-    await p
-  } catch (err) {
-    expect(err).toBeInstanceOf(DataError)
-    return err as DataError
-  }
-  throw new Error('预期 reject DataError')
 }
 
 describe('1. 验证码风控、过期、输错与一次性消费', () => {
@@ -971,70 +957,6 @@ describe('6. 管理员预留靓号入口与 site 适配器降级兼容', () => {
       store.adminAssignSliceId({ targetVisitorId: acc2.id, sliceId: 'ZZ12345678' }),
     )
     expect([badFormat.code, badFormat.field]).toEqual(['invalid_input', 'sliceId'])
-  })
-
-  it('site 适配器：getAccount 降级 guest、checkSliceIdAvailability 本地校验、adminAssignSliceId 抛 forbidden、其余写方法抛 not_implemented', async () => {
-    const h = createSiteHarness({ application: application as SiteApplication })
-    const identity = h.newIdentity()
-    h.identities.set(identity.id, identity)
-    const siteApi = createSiteApi({
-      getKey: () => identity.key,
-      getVisitorId: () => identity.id,
-      demo: createLocalApi(createMemoryStore({ now: h.now })),
-      fetch: handlerFetch(h.handler),
-    })
-
-    const v = await siteApi.ensureVisitor({ id: identity.id, ageConfirmedAt: new Date(h.now()).toISOString() })
-    const acc = await siteApi.getAccount(v.id)
-    expect(acc).toMatchObject({
-      id: v.id,
-      isRegistered: false,
-      status: 'guest',
-      sliceId: null,
-      identities: [],
-    })
-
-    const checkRes = await siteApi.checkSliceIdAvailability('GS88888888')
-    expect(checkRes).toMatchObject({
-      valid: true,
-      normalized: 'GS88888888',
-      reserved: true,
-      reservedLabel: '连同豹子预留号',
-      available: true,
-    })
-
-    // site 适配器 updateProfile：仅改代号降级走 updateVisitorName 成功；空 patch 返回当前视图；改简介/头像抛 not_implemented；改 sliceId 抛 forbidden
-    const renamedSite = await siteApi.updateProfile(v.id, { name: '站点改代号' })
-    expect(renamedSite.name).toBe('站点改代号')
-    expect(renamedSite.isRegistered).toBe(false)
-    const noopSite = await siteApi.updateProfile(v.id, {})
-    expect(noopSite.name).toBe('站点改代号')
-    const bioErr = await catchAsyncDataError(siteApi.updateProfile(v.id, { bio: 'hello' }))
-    expect(bioErr.code).toBe('not_implemented')
-    const sliceErr = await catchAsyncDataError(
-      siteApi.updateProfile(v.id, { sliceId: 'GS88888888' } as unknown as { name?: string }),
-    )
-    expect([sliceErr.code, sliceErr.field]).toEqual(['forbidden', 'sliceId'])
-
-    const adminErr = await catchAsyncDataError(
-      siteApi.adminAssignSliceId({ targetVisitorId: v.id, sliceId: 'GS88888888' }),
-    )
-    expect([adminErr.code, adminErr.reason]).toEqual(['forbidden', '无管理员权限'])
-
-    for (const call of [
-      () => siteApi.sendAuthCode({ provider: 'phone', identifier: '13800138000', purpose: 'login_or_register' }),
-      () => siteApi.authenticateWithCode({ provider: 'phone', identifier: '13800138000', code: '123456', ageConfirmed: true }),
-      () => siteApi.upgradeGuestAccount(v.id, { provider: 'phone', identifier: '13800138000', code: '123456' }),
-      () => siteApi.bindIdentity(v.id, { provider: 'email', identifier: 'a@b.com', code: '123456' }),
-      () => siteApi.verifyOldIdentityForRebind(v.id, { identityId: 'i1', code: '123456' }),
-      () => siteApi.rebindIdentity(v.id, { identityId: 'i1', rebindTicket: 't1', newIdentifier: 'a@b.com', code: '123456' }),
-      () => siteApi.unbindIdentity(v.id, { identityId: 'i1', code: '123456' }),
-      () => siteApi.requestAccountDeletion(v.id, { identityId: 'i1', code: '123456' }),
-      () => siteApi.cancelAccountDeletion(v.id),
-    ]) {
-      const err = await catchAsyncDataError(call())
-      expect(err.code).toBe('not_implemented')
-    }
   })
 })
 

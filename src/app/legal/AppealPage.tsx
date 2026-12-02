@@ -41,7 +41,7 @@ export function AppealPage() {
     setSubmitting(true)
     setError(null)
     try {
-      await submitUnauthAppeal({ sliceId: normalized, reason: cleanReason }, mode === 'fallback' ? 'local' : mode)
+      await submitUnauthAppeal({ sliceId: normalized, reason: cleanReason }, mode)
       setSubmitted(true)
     } catch (err) {
       setError(err instanceof DataError ? err.reason : '提交失败，请稍后重试')

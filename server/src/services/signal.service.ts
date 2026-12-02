@@ -36,8 +36,10 @@ import { containsSensitive } from '@/lib/sensitive'
 
 import type { ServerConfig } from '../config'
 import { onCommit, withTransaction } from '../db/pool'
+import type { ModerationService } from '../moderation'
 import { publishRealtime } from '../realtime/publisher'
 import type { RedisClient } from '../redis/client'
+import type { FunnelService } from './funnel.service'
 import { hmacSha256Hex } from '../security/crypto'
 import { markRecommendProfileDirty } from './recommend.shared'
 import { emitConversionNotification } from './notification.shared'
@@ -146,6 +148,8 @@ export interface SignalServiceDeps {
   redis: RedisClient
   config: ServerConfig
   now: () => number
+  moderationService?: ModerationService
+  funnelService?: FunnelService
 }
 
 /** V1.2-5：信号当前回应者（pending / accepted），用于结束、续时后的实时通知 */
@@ -158,7 +162,7 @@ async function listLiveResponderIds(client: PoolClient, signalId: string): Promi
 }
 
 export function createSignalService(deps: SignalServiceDeps) {
-  const { pool, redis, config, now } = deps
+  const { pool, redis, config, now, moderationService, funnelService } = deps
   const iso = () => new Date(now()).toISOString()
 
   async function loadSignalView(
@@ -460,6 +464,14 @@ export function createSignalService(deps: SignalServiceDeps) {
       const note = typeof input?.note === 'string' ? input.note.trim() : ''
       checkTextField(note, SIGNAL_NOTE_MAX, '一句话', 'note')
 
+      // V1.3-2：信号一句话与模糊地标云端机审
+      const sigModText = [note, placeLabel].filter(Boolean).join('\n')
+      const sigModVerdict =
+        moderationService && sigModText ? await moderationService.moderateText('signal', sigModText) : null
+      if (sigModVerdict?.decision === 'block') {
+        throw new DataError('一句话包含违规信息，请修改后重试', 'invalid_input', 'note')
+      }
+
       const slice = validateSlice(input?.slice, 'slice')
       const { lat, lng } = validateLatLng(input?.lat, input?.lng, true)
 
@@ -571,6 +583,16 @@ export function createSignalService(deps: SignalServiceDeps) {
               createdAtIso,
             ],
           )
+          if (sigModVerdict?.decision === 'review' && moderationService) {
+            await moderationService.enqueueTask(client, {
+              targetType: 'signal',
+              targetId: signalId,
+              ownerId: visitorId,
+              scene: 'signal',
+              verdict: sigModVerdict,
+              snippet: sigModText,
+            })
+          }
           if (verifiedSourcePostId) {
             await client.query(
               `INSERT INTO post_conversions (signal_id, post_id, visitor_id, created_at)
@@ -581,6 +603,11 @@ export function createSignalService(deps: SignalServiceDeps) {
             await client.query(`UPDATE posts SET signal_count = signal_count + 1 WHERE id = $1`, [
               verifiedSourcePostId,
             ])
+            if (funnelService) {
+              onCommit(client, () => {
+                void funnelService.recordEvent('converts', { slice })
+              })
+            }
             if (verifiedSourcePostAuthorId) {
               await emitConversionNotification(
                 client,

@@ -95,4 +95,52 @@ test.describe('V1.2-4b 真 API 浏览器烟雾（Docker 8787）', () => {
     await expect(page.getByTestId('privacy-personalize')).toHaveAttribute('aria-checked', 'true')
     await assertApiPrivacyClean(page)
   })
+
+  test('3. 服务端校验 400 field 精准回退步骤与断网友好降级（迁自原 site-mode）', async ({ page, context, consoleErrors }) => {
+    test.setTimeout(60_000)
+    await context.grantPermissions([])
+    await page.goto('/')
+    await confirmAndEnter(page)
+    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+
+    // 模拟 POST /api/signals 返回 400 field=note，确认发起抽屉停在第 2 步并透出服务端原因
+    await page.route('**/api/signals', (route) =>
+      route.request().method() === 'POST'
+        ? route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { code: 'invalid_input', reason: '一句话包含违规内容，请修改后重试', field: 'note' } }),
+          })
+        : route.continue(),
+    )
+    await page.getByRole('button', { name: '发起', exact: true }).click()
+    const d = page.getByRole('dialog')
+    await expect(d).toBeVisible()
+    await d.getByRole('list', { name: '话题' }).getByRole('button', { name: /^篮球/ }).click()
+    await d.getByRole('textbox', { name: /^说一句/ }).fill('测试服务端校验')
+    await d.getByRole('textbox', { name: /^约在哪/ }).fill('楼下球场')
+    await d.getByRole('button', { name: '下一步' }).click()
+    await d.getByRole('button', { name: '发出信号' }).click()
+    await expect(d.getByText('一句话包含违规内容，请修改后重试')).toBeVisible()
+    await expect(d.getByRole('textbox', { name: /^说一句/ })).toBeVisible()
+
+    // 模拟网络中断：页面给出友好错误提示而不崩溃白屏
+    await page.unroute('**/api/signals')
+    await page.route('**/api/signals', (route) =>
+      route.request().method() === 'POST' ? route.abort('failed') : route.continue(),
+    )
+    await d.getByRole('button', { name: '下一步' }).click()
+    await d.getByRole('button', { name: '发出信号' }).click()
+    await expect(d.getByRole('alert').first()).toBeVisible({ timeout: 5_000 })
+
+    // 仅清理本用例刻意制造的 400 与断网控制台日志，仍严格守卫零 pageerror 或其他未预期错误
+    for (let i = consoleErrors.length - 1; i >= 0; i -= 1) {
+      if (
+        consoleErrors[i]?.includes('status of 400') ||
+        consoleErrors[i]?.includes('net::ERR_FAILED')
+      ) {
+        consoleErrors.splice(i, 1)
+      }
+    }
+  })
 })

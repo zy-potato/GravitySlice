@@ -14,7 +14,6 @@ import {
   PASSWORD_LOGIN_TICKET_TTL_MS,
   createLocalApi,
   createMemoryStore,
-  createSiteApi,
   type AccountView,
   type DataStore,
   type MemoryStoreAccounts,
@@ -23,8 +22,6 @@ import {
   type StoredAccountRecord,
 } from '@/data'
 import { CITIES } from '@/lib/places'
-import { application } from '../../sites/functions/routes.mjs'
-import { createSiteHarness, handlerFetch, type SiteApplication } from '../support/site-impl'
 
 const T0 = Date.UTC(2026, 10, 26, 6, 0, 0)
 const CITY_ID = CITIES[0]!.id
@@ -88,16 +85,6 @@ function catchDataError(fn: () => unknown): DataError {
     return err as DataError
   }
   throw new Error('预期抛出 DataError')
-}
-
-async function catchAsyncDataError(p: Promise<unknown>): Promise<DataError> {
-  try {
-    await p
-  } catch (err) {
-    expect(err).toBeInstanceOf(DataError)
-    return err as DataError
-  }
-  throw new Error('预期 reject DataError')
 }
 
 describe('1. setPassword', () => {
@@ -564,27 +551,5 @@ describe('6. 红线：零明文、零哈希外泄；site 降级', () => {
     const s3 = await api.sendAuthCode({ provider: 'email', identityId: acc.identities[0]!.id, purpose: 'password_login', loginTicket: start.loginTicket })
     const done = await api.completePasswordLogin({ loginTicket: start.loginTicket, identityId: acc.identities[0]!.id, code: s3.demoCode! })
     expect(done.isNewAccount).toBe(false)
-  })
-
-  it('site 适配器：三个方法 not_implemented，getAccount 恒 hasPassword=false / null', async () => {
-    const h = createSiteHarness({ application: application as SiteApplication })
-    const identity = h.newIdentity()
-    h.identities.set(identity.id, identity)
-    const siteApi = createSiteApi({
-      getKey: () => identity.key,
-      getVisitorId: () => identity.id,
-      demo: createLocalApi(createMemoryStore({ now: h.now })),
-      fetch: handlerFetch(h.handler),
-    })
-    const v = await siteApi.ensureVisitor({ id: identity.id, ageConfirmedAt: new Date(h.now()).toISOString() })
-    const acc = await siteApi.getAccount(v.id)
-    expect(acc).toMatchObject({ hasPassword: false, passwordUpdatedAt: null })
-    for (const call of [
-      () => siteApi.setPassword(v.id, { identityId: 'i1', code: '123456', password: PW }),
-      () => siteApi.startPasswordLogin({ sliceId: 'GS12345678', password: PW }),
-      () => siteApi.completePasswordLogin({ loginTicket: 't', identityId: 'i1', code: '123456' }),
-    ]) {
-      expect((await catchAsyncDataError(call())).code).toBe('not_implemented')
-    }
   })
 })

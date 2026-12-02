@@ -32,6 +32,12 @@ export interface ServerConfig {
   s3Region: string
   s3AccessKey: string
   s3SecretKey: string
+  /** V1.3-2：本机 RustFS/R2 为 true；阿里云 OSS / 腾讯云 COS 强制 Virtual-Hosted Style 设 false */
+  s3ForcePathStyle: boolean
+  /** V1.3-2：云端最小权限 RAM/CAM 子账号设 true，跳过冷启动 HeadBucket/CreateBucket/PutBucketCors */
+  s3SkipBucketInit: boolean
+  /** V1.3-2：可选公域 CDN 基址（如 https://cdn.gravityslice.cn），仅用于公域已挂载帖子媒体 302 卸载 */
+  s3CdnBaseUrl: string
   amapKey: string
   logLevel: string
   cookieSecureOverride?: boolean
@@ -53,6 +59,29 @@ export interface ServerConfig {
   argon2QueueTimeoutMs: number
   /** V1.2-7：后台操作人标识（写入 admin_penalties.operator 与审计日志 meta） */
   adminOperator: string
+  /** V1.3-2：云端图文机审 Provider（默认 local 兜底；支持 aliyun / tencent） */
+  moderationProvider: 'local' | 'aliyun' | 'tencent'
+  /** V1.3-2：云端机审超时/故障时的容错策略：review（进人工复审队列）| block（直接拦截） */
+  moderationFailMode: 'review' | 'block'
+  /** V1.3-2：云端机审单次 HTTP 超时毫秒 */
+  moderationTimeoutMs: number
+  moderationAccessKey: string
+  moderationSecretKey: string
+  moderationEndpoint: string
+  moderationRegion: string
+  /** V1.3-2：Sentry DSN（留空关闭，配置后启用原生轻量 Envelope 脱敏上报） */
+  sentryDsn: string
+  sentryEnv: string
+  sentryRelease: string
+  /** V1.3-2：慢请求日志告警阈值毫秒 */
+  slowRequestMs: number
+  /** V1.3-2：可选内网 C++ 实时网关 /metrics 地址（仅后台运维健康检查拉取在线连接数） */
+  realtimeInternalMetricsUrl: string
+  /** V1.3-2：大模型辅助帖子转信号配置（默认 DeepSeek OpenAI-compatible，留空自动降级本地规则） */
+  llmApiKey: string
+  llmBaseUrl: string
+  llmModel: string
+  llmTimeoutMs: number
 }
 
 const DEV_AUTH_PEPPER = 'dev-local-auth-pepper-change-in-production-32bytes'
@@ -187,6 +216,15 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     s3Region: overrides.s3Region ?? process.env.S3_REGION?.trim() ?? 'us-east-1',
     s3AccessKey: overrides.s3AccessKey ?? readSecret('GS_S3_ACCESS_KEY', 'gravityslice', nodeEnv),
     s3SecretKey: overrides.s3SecretKey ?? readSecret('GS_S3_SECRET_KEY', 'gravityslice123', nodeEnv),
+    s3ForcePathStyle:
+      overrides.s3ForcePathStyle !== undefined
+        ? overrides.s3ForcePathStyle
+        : parseBoolEnv(process.env.S3_FORCE_PATH_STYLE, true),
+    s3SkipBucketInit:
+      overrides.s3SkipBucketInit !== undefined
+        ? overrides.s3SkipBucketInit
+        : parseBoolEnv(process.env.S3_SKIP_BUCKET_INIT, false),
+    s3CdnBaseUrl: (overrides.s3CdnBaseUrl ?? process.env.S3_CDN_BASE_URL?.trim() ?? '').replace(/\/+$/, ''),
     amapKey: overrides.amapKey ?? process.env.AMAP_KEY?.trim() ?? '',
     logLevel: overrides.logLevel ?? process.env.LOG_LEVEL ?? 'info',
     cookieSecureOverride,
@@ -207,5 +245,32 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     argon2QueueTimeoutMs:
       overrides.argon2QueueTimeoutMs ?? parseIntEnv(process.env.GS_ARGON2_QUEUE_TIMEOUT_MS, 3000, 50),
     adminOperator: overrides.adminOperator ?? (process.env.GS_ADMIN_OPERATOR?.trim() || 'admin'),
+    moderationProvider: (() => {
+      const raw = (overrides.moderationProvider ?? process.env.GS_MODERATION_PROVIDER?.trim() ?? 'local').toLowerCase()
+      return raw === 'aliyun' || raw === 'tencent' ? raw : 'local'
+    })(),
+    moderationFailMode: (() => {
+      const raw = (overrides.moderationFailMode ?? process.env.GS_MODERATION_FAIL_MODE?.trim() ?? 'review').toLowerCase()
+      return raw === 'block' ? 'block' : 'review'
+    })(),
+    moderationTimeoutMs:
+      overrides.moderationTimeoutMs ?? parseIntEnv(process.env.GS_MODERATION_TIMEOUT_MS, 2500, 500),
+    moderationAccessKey: overrides.moderationAccessKey ?? process.env.GS_MODERATION_ACCESS_KEY?.trim() ?? '',
+    moderationSecretKey: overrides.moderationSecretKey ?? process.env.GS_MODERATION_SECRET_KEY?.trim() ?? '',
+    moderationEndpoint: (overrides.moderationEndpoint ?? process.env.GS_MODERATION_ENDPOINT?.trim() ?? '').replace(/\/+$/, ''),
+    moderationRegion: overrides.moderationRegion ?? process.env.GS_MODERATION_REGION?.trim() ?? '',
+    sentryDsn: overrides.sentryDsn ?? process.env.GS_SENTRY_DSN?.trim() ?? '',
+    sentryEnv: overrides.sentryEnv ?? (process.env.GS_SENTRY_ENV?.trim() || nodeEnv),
+    sentryRelease: overrides.sentryRelease ?? (process.env.GS_SENTRY_RELEASE?.trim() || '1.1.0'),
+    slowRequestMs: overrides.slowRequestMs ?? parseIntEnv(process.env.GS_SLOW_REQUEST_MS, 500, 50),
+    realtimeInternalMetricsUrl:
+      overrides.realtimeInternalMetricsUrl ?? process.env.GS_RT_INTERNAL_METRICS_URL?.trim() ?? '',
+    llmApiKey: overrides.llmApiKey ?? process.env.GS_LLM_API_KEY?.trim() ?? '',
+    llmBaseUrl: (overrides.llmBaseUrl ?? (process.env.GS_LLM_BASE_URL?.trim() || 'https://api.deepseek.com')).replace(
+      /\/+$/,
+      '',
+    ),
+    llmModel: overrides.llmModel ?? (process.env.GS_LLM_MODEL?.trim() || 'deepseek-chat'),
+    llmTimeoutMs: overrides.llmTimeoutMs ?? parseIntEnv(process.env.GS_LLM_TIMEOUT_MS, 6000, 1000),
   }
 }

@@ -18,6 +18,7 @@ import { containsSensitive } from '@/lib/sensitive'
 import { onCommit, withTransaction } from '../db/pool'
 import { publishRealtime } from '../realtime/publisher'
 import type { RedisClient } from '../redis/client'
+import type { FunnelService } from './funnel.service'
 import {
   claimChatAttachment,
   extractChatMediaFields,
@@ -90,10 +91,11 @@ export interface MeetServiceDeps {
   pool: Pool
   redis: RedisClient
   now: () => number
+  funnelService?: FunnelService
 }
 
 export function createMeetService(deps: MeetServiceDeps) {
-  const { pool, redis, now } = deps
+  const { pool, redis, now, funnelService } = deps
   const iso = () => new Date(now()).toISOString()
 
   async function loadMembers(queryable: Queryable, roomId: string): Promise<MemberWithUser[]> {
@@ -663,6 +665,11 @@ export function createMeetService(deps: MeetServiceDeps) {
                  RETURNING room_id`,
                 [roomId, signal.source_post_id, nowIso],
               )
+              if (meetupIns.rows.length > 0 && funnelService) {
+                onCommit(client, () => {
+                  void funnelService.recordEvent('meetups', { slice: signal.slice })
+                })
+              }
               if (meetupIns.rows.length > 0) {
                 await client.query(`UPDATE posts SET meet_count = meet_count + 1 WHERE id = $1`, [
                   signal.source_post_id,

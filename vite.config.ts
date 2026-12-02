@@ -75,10 +75,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    // 站点/api 模式本地联调与 E2E：指向本地后端或假后端（DATA §13.5 / §41.4）；不改 Host/Origin
-    proxy: API_PROXY_TARGET
-      ? { '/api': { target: API_PROXY_TARGET }, '/functions/v1/app': { target: API_PROXY_TARGET } }
-      : undefined,
+    // api 模式本地联调与 E2E：指向本地独立后端（DATA §41.4）；不改 Host/Origin
+    proxy: API_PROXY_TARGET ? { '/api': { target: API_PROXY_TARGET } } : undefined,
   },
   build: {
     rolldownOptions: {

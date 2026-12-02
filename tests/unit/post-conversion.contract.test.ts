@@ -5,9 +5,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { application } from '../../sites/functions/routes.mjs'
 import { createLocalApi, type DataApi } from '@/data/api'
-import { createSiteApi } from '@/data/site'
 import {
   POST_AUTO_HIDE_REPORTS,
   SIGNAL_NOTE_MAX,
@@ -29,7 +27,6 @@ import {
 import { demoPostSourceFor, generateDemoSignals } from '@/demo'
 import { SLICE_PHRASES } from '@/demo/phrases'
 import { BASE } from '../support/contract-suite'
-import { createSiteHarness, handlerFetch, type SiteApplication, type SiteHarness } from '../support/site-impl'
 
 type Store = DataStore & MemoryStorePrune & MemoryStorePostMarks & MemoryStorePostConversions
 
@@ -44,9 +41,7 @@ interface Ctx {
   block: (by: string, target: string) => Promise<void>
   advance: (ms: number) => void
   now: () => number
-  /** 站点适配器才有：发往站点的请求（URL、方法、体）与测试线束 */
   calls: Array<{ url: string; method: string; body: string }> | null
-  h?: SiteHarness
 }
 
 interface Impl {
@@ -73,40 +68,7 @@ const memoryImpl: Impl = {
   },
 }
 
-const siteImpl: Impl = {
-  name: '站点适配器（createSiteApi + routes.mjs + 假数据库，帖子与转换走站点）',
-  site: true,
-  create() {
-    const h = createSiteHarness({ application: application as SiteApplication, startMs: T0 })
-    const store = createMemoryStore({ now: h.now })
-    const calls: NonNullable<Ctx['calls']> = []
-    const viaHandler = handlerFetch(h.handler)
-    let current: string | null = null
-    const api = createSiteApi({
-      getKey: (id) => h.identities.get(id)?.key ?? null,
-      getVisitorId: () => current,
-      demo: createLocalApi(store),
-      fetch: ((input: unknown, init?: RequestInit) => {
-        calls.push({ url: String(input), method: init?.method ?? 'GET', body: typeof init?.body === 'string' ? init.body : '' })
-        return viaHandler(input as RequestInfo, init)
-      }) as typeof fetch,
-    })
-    return {
-      api, store, calls, h,
-      block: async (by, target) => { await api.block(by, target) },
-      now: h.now,
-      advance: h.advance,
-      mk: async () => {
-        const identity = h.newIdentity()
-        h.identities.set(identity.id, identity)
-        current = identity.id
-        return (await api.ensureVisitor({ id: identity.id, ageConfirmedAt: new Date(h.now()).toISOString() })).id
-      },
-    }
-  },
-}
-
-const IMPLS = [memoryImpl, siteImpl]
+const IMPLS = [memoryImpl]
 
 const signalInput = (slice: EmitSignalInput['slice'], sourcePostId?: string | null, extra: Partial<EmitSignalInput> = {}): EmitSignalInput => ({
   slice, lat: BASE.lat, lng: BASE.lng, placeLabel: '楼下', note: '一起坐坐', need: 1, ttlMinutes: 30, sourcePostId, ...extra,
@@ -300,66 +262,6 @@ for (const impl of IMPLS) {
     })
   })
 }
-
-describe('站点适配器：站点帖与演示帖转信号分流、零额外查库（DATA §30、3c L-4）', () => {
-  it('站点帖转成信号：带 sourcePostId 发往站点并计入 post_conversions；演示帖 id 不进任何站点请求', async () => {
-    const { api, mk, calls, h } = siteImpl.create()
-    const author = await mk()
-    const me = await mk()
-    const post = await api.createPost(author, { text: '一篇帖子', slice: 'coffee' })
-    calls!.length = 0
-    const sig = await api.emitSignal(me, signalInput('coffee', post.id))
-    expect(sig.sourcePostId).toBe(post.id)
-    expect((await api.getPost(author, post.id))?.signalCount).toBe(1)
-    expect(h!.fake.dump('post_conversions')).toHaveLength(1)
-    const emit = calls!.find((c) => c.method === 'POST' && /\/signals$/.test(c.url))
-    expect(emit).toBeDefined()
-    expect(JSON.parse(emit!.body)).toMatchObject({ sourcePostId: post.id })
-
-    // 演示帖转成信号：demo-* 不进任何站点请求，站点信号 sourcePostId 为 null
-    calls!.length = 0
-    const demoSig = await api.emitSignal(me, signalInput('fresh-air', 'demo-p-sh-0'))
-    expect(demoSig.sourcePostId).toBeNull()
-    const emitDemo = calls!.find((c) => c.method === 'POST' && /\/signals$/.test(c.url))
-    expect(emitDemo).toBeDefined()
-    expect(JSON.parse(emitDemo!.body)).not.toHaveProperty('sourcePostId')
-    for (const c of calls!) {
-      expect(c.url, c.url).not.toContain('demo-p-sh-0')
-      expect(c.body, c.url).not.toContain('demo-p-sh-0')
-    }
-  })
-
-  it('无引用信号读取（nearby、getSignal、listMySignals）：对 posts 表零查询（3c L-4）', async () => {
-    const { api, mk, h } = siteImpl.create()
-    const owner = await mk()
-    const viewer = await mk()
-    const sig = await api.emitSignal(owner, signalInput('coffee'))
-    const client = h!.fake.client as { from: (t: string) => unknown }
-    const origFrom = client.from.bind(client)
-    const touched: string[] = []
-    client.from = (table: string) => {
-      touched.push(table)
-      return origFrom(table)
-    }
-    try {
-      await nearby(api, viewer)
-      await api.getSignal(viewer, sig.id)
-      await api.listMySignals(owner)
-    } finally {
-      client.from = origFrom
-    }
-    expect(touched.filter((t) => t === 'posts')).toEqual([])
-  })
-
-  it('坏引用在站点适配器里同样 invalid_input，且不发出任何信号请求', async () => {
-    const { api, mk, calls } = siteImpl.create()
-    const me = await mk()
-    calls!.length = 0
-    const err = await errOf(api.emitSignal(me, signalInput('coffee', 'x'.repeat(SOURCE_POST_ID_MAX + 1))))
-    expect(err).toMatchObject({ code: 'invalid_input', message: BAD_REF })
-    expect(calls!.filter((c) => /\/signals$/.test(c.url) && c.method === 'POST')).toHaveLength(0)
-  })
-})
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 内存实现专属：seed 造转换、prune、导出

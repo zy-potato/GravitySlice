@@ -142,7 +142,7 @@ const press = 'transition-[transform,background-color,color] duration-press ease
 export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) {
   const { pathname } = useLocation()
   const dataMode = useDataMode()
-  const localOnly = dataMode === 'fallback'
+  const localOnly = false
   const isApiMode = dataMode === 'api'
   const prevPath = useRef<string | null>(null)
   // 接头房间与文字私信对话：手机上收起底部标签栏与「发起」，输入区贴底（DESIGN §8.1、DATA §35.5）；页面自己留安全区

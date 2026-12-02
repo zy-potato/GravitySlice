@@ -202,6 +202,9 @@ export async function createTestServer(
     withOtpObserver?: boolean
     amapKey?: string
     amapFetch?: typeof fetch
+    moderationFetch?: typeof fetch
+    llmFetch?: typeof fetch
+    sentryFetch?: typeof fetch
     configOverrides?: Partial<ServerConfig>
   } = {},
 ): Promise<TestServerContext> {
@@ -243,6 +246,9 @@ export async function createTestServer(
     pool,
     redis,
     amapFetch: options.amapFetch,
+    moderationFetch: options.moderationFetch,
+    llmFetch: options.llmFetch,
+    sentryFetch: options.sentryFetch,
     now,
     config,
     mailer,
@@ -327,7 +333,11 @@ export async function createTestServer(
           admin_appeals,
           invite_codes,
           invite_code_redemptions,
-          admin_announcements
+          admin_announcements,
+          moderation_tasks,
+          rec_funnel_daily,
+          plaza_collections,
+          plaza_collection_posts
          CASCADE`,
       )
       await redis.flushdb()

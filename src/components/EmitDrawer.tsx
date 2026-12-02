@@ -3,7 +3,7 @@ import { Check, ChevronLeft, ChevronRight, Images, MapPin, Minus, Plus } from 'l
 import { useReduceMotion } from '@/components/motionPreference'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
-import { TTL_MINUTES, type PlaceHit, type SliceKey, type TtlMinutes } from '@/data'
+import { TTL_MINUTES, type PlaceHit, type PostSignalSuggestion, type SliceKey, type TtlMinutes } from '@/data'
 import { containsSensitive } from '@/lib/sensitive'
 import { Button } from '@/components/Button'
 import { EMIT_PHRASES, EMIT_PLACE_EXAMPLES, EMIT_PLACE_PHRASES } from '@/components/emit-phrases'
@@ -72,8 +72,10 @@ export interface EmitDrawerProps {
   closeFocusTarget?: () => HTMLElement | null
   /** 本机演示中（站点连不上已退回本机）：第 ③ 步说明发出的信号别人看不到 */
   localOnly?: boolean
-  /** 「从哪里发出」里的搜索更多地点（仅 site 模式传入，DATA §19.3） */
+  /** 「从哪里发出」里的搜索更多地点（仅 api 模式传入） */
   searchMore?: (query: string) => Promise<PlaceHit[]>
+  /** V1.3-2：大模型辅助帖子转信号（仅 api 模式且从帖子转信号时传入） */
+  onSuggestAi?: () => Promise<PostSignalSuggestion>
 }
 
 const NOTE_MAX = 40 // DATA §5
@@ -145,6 +147,7 @@ export function EmitDrawer({
   closeFocusTarget,
   localOnly = false,
   searchMore,
+  onSuggestAi,
 }: EmitDrawerProps) {
   const returnFocus = useReturnFocus(open)
   const reduceMotion = useReduceMotion()
@@ -170,6 +173,8 @@ export function EmitDrawer({
   const [errors, setErrors] = useState<Errors>({})
   const [submitting, setSubmitting] = useState(false)
   const [ending, setEnding] = useState(false)
+  const [suggestingAi, setSuggestingAi] = useState(false)
+  const [aiError, setAiError] = useState<string | null>(null)
   const [locating, setLocating] = useState(false)
   const [locateError, setLocateError] = useState<string | null>(null)
   /**
@@ -657,15 +662,43 @@ export function EmitDrawer({
                               </p>
                             ) : null}
                           </div>
-                          <Button
-                            variant="text"
-                            data-testid="emit-summary-edit"
-                            aria-label="修改一句话和地标"
-                            onClick={() => goTo(1)}
-                          >
-                            修改
-                          </Button>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {onSuggestAi ? (
+                              <Button
+                                variant="text"
+                                data-testid="emit-ai-suggest"
+                                disabled={suggestingAi}
+                                onClick={async () => {
+                                  if (suggestingAi) return
+                                  setSuggestingAi(true)
+                                  setAiError(null)
+                                  try {
+                                    const s = await onSuggestAi()
+                                    if (!activeSlices.includes(s.slice)) setSlice(s.slice)
+                                    setNote(s.note)
+                                    setNeed(s.need)
+                                    setTtl(s.ttlMinutes)
+                                  } catch (err) {
+                                    setAiError(err instanceof Error ? err.message : '暂时没能生成建议')
+                                  } finally {
+                                    setSuggestingAi(false)
+                                  }
+                                }}
+                              >
+                                {suggestingAi ? '生成中…' : 'AI 帮写'}
+                              </Button>
+                            ) : null}
+                            <Button
+                              variant="text"
+                              data-testid="emit-summary-edit"
+                              aria-label="修改一句话和地标"
+                              onClick={() => goTo(1)}
+                            >
+                              修改
+                            </Button>
+                          </div>
                         </div>
+                        {aiError ? <p className="mt-1.5 px-1 text-xs text-danger">{aiError}</p> : null}
                       </div>
                     ) : null}
                     <div>

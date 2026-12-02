@@ -17,9 +17,7 @@ import {
   USER_SEARCH_PAGE_SIZE,
   USER_SEARCH_QUERY_MAX,
   USER_SEARCH_WINDOW_MS,
-  createLocalApi,
   createMemoryStore,
-  createSiteApi,
   exportLocalDirectMessages,
   exportLocalPrivacySettings,
   restoreLocalDirectMessages,
@@ -45,8 +43,6 @@ import {
   type ViewsContainNoRawCredentials,
 } from '@/data'
 import { newId } from '@/lib/id'
-import { application } from '../../sites/functions/routes.mjs'
-import { createSiteHarness, handlerFetch, type SiteApplication } from '../support/site-impl'
 
 const T0 = Date.UTC(2026, 10, 25, 12, 0, 0)
 const ORIGIN = { lat: 31.2304, lng: 121.4737 }
@@ -152,16 +148,6 @@ function errOf(fn: () => unknown): DataError {
     return err as DataError
   }
   throw new Error('预期抛出 DataError')
-}
-
-async function asyncErrOf(promise: Promise<unknown>): Promise<DataError> {
-  try {
-    await promise
-  } catch (err) {
-    expect(err).toBeInstanceOf(DataError)
-    return err as DataError
-  }
-  throw new Error('预期 reject DataError')
 }
 
 function keysDeep(value: unknown, out = new Set<string>()): Set<string> {
@@ -1368,67 +1354,5 @@ describe('7. 红线守卫与 site.ts 安全降级', () => {
       expect(keys.has(k), `禁止字段 ${k}`).toBe(false)
     }
     expect(JSON.stringify(payloads)).not.toMatch(/-?\d{1,3}\.\d{4,}/)
-  })
-
-  it('createSiteApi 5 个新方法与 getUserProfile.followListsHidden 降级行为及零 localStorage 访问', async () => {
-    const h = createSiteHarness({ application: application as SiteApplication })
-    const alice = await h.newVisitor()
-    const bob = await h.newVisitor()
-
-    let storageCalls = 0
-    const trackedStorage = {
-      getItem: () => {
-        storageCalls += 1
-        throw new Error('site 模式禁止读 localStorage')
-      },
-      setItem: () => {
-        storageCalls += 1
-        throw new Error('site 模式禁止写 localStorage')
-      },
-      removeItem: () => {
-        storageCalls += 1
-        throw new Error('site 模式禁止删 localStorage')
-      },
-    }
-    vi.stubGlobal('localStorage', trackedStorage)
-    vi.stubGlobal('window', { localStorage: trackedStorage })
-
-    let fetchCalls = 0
-    const innerFetch = handlerFetch(h.handler)
-    const siteApi = createSiteApi({
-      getKey: (id) => h.identities.get(id)?.key ?? null,
-      getVisitorId: () => alice.visitor.id,
-      demo: createLocalApi(createMemoryStore({ now: h.now })),
-      fetch: (async (input, init) => {
-        fetchCalls += 1
-        return innerFetch(input, init)
-      }) as typeof fetch,
-    })
-
-    // 1) 读接口安全降级且零网络请求
-    expect(await siteApi.listBlockedUsers(alice.visitor.id)).toEqual({ items: [], nextCursor: null, total: 0 })
-    expect(await siteApi.getPrivacySettings(alice.visitor.id)).toEqual({
-      hideFollowLists: false,
-      hideFromNicknameSearch: false,
-    })
-    expect(await siteApi.searchUsers(alice.visitor.id, '乙')).toEqual({ items: [], nextCursor: null })
-
-    // 2) 写接口抛 not_implemented 且零网络请求
-    const unblockErr = await asyncErrOf(siteApi.unblock(alice.visitor.id, bob.visitor.id))
-    expect(unblockErr.code).toBe('not_implemented')
-    expect(unblockErr.reason).toBe('当前站点模式暂不支持此隐私设置')
-
-    const setErr = await asyncErrOf(siteApi.setPrivacySettings(alice.visitor.id, { hideFollowLists: true }))
-    expect(setErr.code).toBe('not_implemented')
-    expect(setErr.reason).toBe('当前站点模式暂不支持此隐私设置')
-
-    expect(fetchCalls).toBe(0)
-
-    // 3) getUserProfile 返回 followListsHidden: false
-    const bobProfile = await siteApi.getUserProfile(alice.visitor.id, bob.visitor.id)
-    expect(bobProfile?.followListsHidden).toBe(false)
-
-    // 4) 全程零 localStorage 访问
-    expect(storageCalls).toBe(0)
   })
 })

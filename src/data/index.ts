@@ -65,9 +65,14 @@ import {
 
 export * from './store'
 export * from './api'
-export * from './site'
 export * from './http'
 export { configureData, data } from './client'
+export type SitePostImageBody = Blob | ArrayBuffer | Uint8Array
+export type SitePostImageUploader = (
+  visitorId: string,
+  body: SitePostImageBody,
+  contentType: 'image/webp' | 'image/jpeg',
+) => Promise<import('./constants').PostImage>
 export type {
   RealtimeClient,
   RealtimeEvent,
@@ -84,6 +89,7 @@ export async function loadRealtimeClient(): Promise<import('./realtime').Realtim
 }
 
 export { fetchActiveAnnouncement, fetchPublicConfig, submitUnauthAppeal } from './publicConfig'
+export { fetchPlazaCollectionDetail, fetchPlazaCollections, suggestSignalFromPost } from './v13Curation'
 
 /** 默认单例：同步 store 只给 src/demo 与 tests 使用 */
 export const store = createMemoryStore()

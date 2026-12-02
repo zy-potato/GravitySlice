@@ -80,11 +80,7 @@ export type CommitResult = 'saved' | 'unavailable' | 'failed'
  */
 /** api 模式所有业务数据均在独立后端，不触发本机演示/IndexedDB/localStorage 持久化 */
 const isApiMode = () => getDataMode() === 'api'
-/** site 与 api 均为远端模式：帖子与本机会话不存本机 IndexedDB */
-const isRemoteMode = () => {
-  const m = getDataMode()
-  return m === 'site' || m === 'api'
-}
+const isRemoteMode = () => getDataMode() === 'api'
 
 export async function commitLocalPost(
   visitorId: string,
@@ -324,10 +320,9 @@ function restoreNotificationsFor(recipientId: string): void {
  */
 async function restore(visitorId: string): Promise<void> {
   if (isApiMode()) return
-  const isSite = getDataMode() === 'site'
-  const records = isSite ? [] : await readRecords(visitorId)
+  const records = await readRecords(visitorId)
   const otherAccountPosts: { visitorId: string; records: StoredPost[] }[] = []
-  if (!isSite) {
+  {
     bootstrapLocalAccounts()
     const seenIds = new Set<string>([visitorId])
     const otherIds: string[] = []
@@ -349,9 +344,8 @@ async function restore(visitorId: string): Promise<void> {
   const marks = storage.getPostMarks(visitorId)
   const comments = storage.getComments(visitorId)
   const conversions = storage.getPostConversions(visitorId)
-  const session = isSite ? null : storage.getLocalSession(visitorId)
-  const privacy = isSite ? null : storage.getPrivacySettings(visitorId)
-  // 补不上（站点暂时连不上）也往下走：后面的 restoreLocal* 会返回 false，不放行写入
+  const session = storage.getLocalSession(visitorId)
+  const privacy = storage.getPrivacySettings(visitorId)
   if (
     records.length > 0 ||
     marks !== null ||
@@ -362,7 +356,7 @@ async function restore(visitorId: string): Promise<void> {
   ) {
     await ensureLocalViewer(visitorId).catch(() => undefined)
   }
-  if (!isSite && otherAccountPosts.length > 0) {
+  if (otherAccountPosts.length > 0) {
     for (const entry of otherAccountPosts) {
       await ensureLocalViewer(entry.visitorId).catch(() => undefined)
     }
@@ -387,36 +381,30 @@ async function restore(visitorId: string): Promise<void> {
   } else {
     conversionsReady.add(visitorId)
   }
-  // 本机会话只在 local / fallback 模式恢复与写入（DATA §31），恢复成功后补排演示伙伴动作；
+  // 本机会话只在 local 模式恢复与写入（DATA §31），恢复成功后补排演示伙伴动作；
   // 必须严格在 restoreNotificationsFor 之前执行，确保导入通知时能过滤已拉黑发起人（code-v1.1-2 L-2）
-  if (!isSite) {
-    if (session !== null) {
-      if (restoreLocalSession(visitorId, session)) {
-        sessionReady.add(visitorId)
-        resumeLocalDemoPartner(visitorId)
-      }
-    } else {
+  if (session !== null) {
+    if (restoreLocalSession(visitorId, session)) {
       sessionReady.add(visitorId)
+      resumeLocalDemoPartner(visitorId)
     }
-    restorePrivacyFor(visitorId)
-    for (const acc of storage.getAccounts()) {
-      if (acc.id !== visitorId) restorePrivacyFor(acc.id)
-    }
+  } else {
+    sessionReady.add(visitorId)
+  }
+  restorePrivacyFor(visitorId)
+  for (const acc of storage.getAccounts()) {
+    if (acc.id !== visitorId) restorePrivacyFor(acc.id)
   }
   // 组局足迹 → 浏览去重记录（DATA §38.5）：在本机会话之后、互动通知之前；当前访客与本机其他账号各一份
-  if (!isSite) {
-    restoreFootprintFor(visitorId)
-    for (const acc of storage.getAccounts()) restoreFootprintFor(acc.id)
-    restorePostViewsFor(visitorId)
-    for (const acc of storage.getAccounts()) restorePostViewsFor(acc.id)
-  }
+  restoreFootprintFor(visitorId)
+  for (const acc of storage.getAccounts()) restoreFootprintFor(acc.id)
+  restorePostViewsFor(visitorId)
+  for (const acc of storage.getAccounts()) restorePostViewsFor(acc.id)
   // 互动通知最后恢复（DATA §34.6：在 follows / comments / session 之后）：当前访客与本机其他账号各一份，同机切换账号时互相产生的通知不丢
-  if (!isSite) {
-    restoreNotificationsFor(visitorId)
-    for (const acc of storage.getAccounts()) restoreNotificationsFor(acc.id)
-    // 文字私信在 accounts / follows / session 之后恢复（DATA §35.5）
-    restoreDmOnce()
-  }
+  restoreNotificationsFor(visitorId)
+  for (const acc of storage.getAccounts()) restoreNotificationsFor(acc.id)
+  // 文字私信在 accounts / follows / session 之后恢复（DATA §35.5）
+  restoreDmOnce()
   // 清孤儿图片与恢复结果无关，不等它（code 审查 S-3）：IndexedDB 打开卡住时恢复不必多等一次 3 秒超时。
   // 发帖写图片与帖子在同一个读写事务里，和这次清理按事务排队，不会误删新帖的图片
   void pruneOrphanImages().catch(() => undefined)
@@ -466,19 +454,17 @@ export async function persistPostConversions(visitorId: string): Promise<void> {
 export async function persistLocalSession(visitorId: string): Promise<void> {
   if (isApiMode()) return
   emitLocalWrite()
-  if (getDataMode() === 'site') return
   await restoreLocalPostsOnce(visitorId)
   if (!sessionReady.has(visitorId)) return
   storage.setLocalSession(visitorId, exportLocalSession(visitorId))
 }
 
 /**
- * 隐私开关变动后调（DATA §36.4）：仅在 local / fallback 模式持久化（先等恢复完成，避免写空）。
+ * 隐私开关变动后调（DATA §36.4）：仅在 local 模式持久化（先等恢复完成，避免写空）。
  */
 export async function persistPrivacySettings(visitorId: string): Promise<void> {
   if (isApiMode()) return
   emitLocalWrite()
-  if (getDataMode() === 'site') return
   await restoreLocalPostsOnce(visitorId)
   if (!privacyReady.has(visitorId)) {
     restorePrivacyFor(visitorId)
@@ -665,8 +651,7 @@ export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId
     storage.clearVisitorArtifacts(fromVisitorId)
     return
   }
-  const isSite = getDataMode() === 'site'
-  if (!isSite && !privacyReady.has(toVisitorId)) {
+  if (!privacyReady.has(toVisitorId)) {
     const current = exportLocalPrivacySettings(toVisitorId)
     const stored = storage.getPrivacySettings(toVisitorId)
     const combined = {
@@ -678,25 +663,23 @@ export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId
   }
   await restoreLocalPostsOnce(toVisitorId)
 
-  if (!isSite) {
-    const db = await openPlazaDb()
-    if (db) {
-      try {
-        await runTx(db, POSTS, 'readwrite', (tx) => {
-          const store = tx.objectStore(POSTS)
-          const req = store.index(BY_VISITOR).getAll(fromVisitorId)
-          req.onsuccess = () => {
-            for (const raw of (req.result as unknown[]) ?? []) {
-              const record = raw as Partial<PostRecord> | null
-              if (record && typeof record.id === 'string' && record.visitorId === fromVisitorId && record.post) {
-                store.put({ id: record.id, visitorId: toVisitorId, post: record.post } satisfies PostRecord)
-              }
+  const db = await openPlazaDb()
+  if (db) {
+    try {
+      await runTx(db, POSTS, 'readwrite', (tx) => {
+        const store = tx.objectStore(POSTS)
+        const req = store.index(BY_VISITOR).getAll(fromVisitorId)
+        req.onsuccess = () => {
+          for (const raw of (req.result as unknown[]) ?? []) {
+            const record = raw as Partial<PostRecord> | null
+            if (record && typeof record.id === 'string' && record.visitorId === fromVisitorId && record.post) {
+              store.put({ id: record.id, visitorId: toVisitorId, post: record.post } satisfies PostRecord)
             }
           }
-        })
-      } catch {
-        // IndexedDB 改写失败不影响当次内存态使用
-      }
+        }
+      })
+    } catch {
+      // IndexedDB 改写失败不影响当次内存态使用
     }
   }
 
@@ -706,27 +689,25 @@ export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId
   storage.setPostMarks(toVisitorId, exportLocalPostMarks(toVisitorId))
   storage.setComments(toVisitorId, exportLocalComments(toVisitorId))
   storage.setPostConversions(toVisitorId, exportLocalPostConversions(toVisitorId))
-  if (!isSite) {
-    sessionReady.add(toVisitorId)
-    storage.setLocalSession(toVisitorId, exportLocalSession(toVisitorId))
-    privacyReady.add(toVisitorId)
-    storage.setPrivacySettings(toVisitorId, exportLocalPrivacySettings(toVisitorId))
-    // 游客的通知已由数据层迁到账号名下（DATA §34.3）：账号那份整份落盘，游客的键随附表一起清掉
-    notificationsAttempted.add(toVisitorId)
-    notificationsReady.add(toVisitorId)
-    const notifications = exportLocalNotifications(toVisitorId)
-    notificationsWritten.set(toVisitorId, JSON.stringify(notifications))
-    storage.setNotifications(toVisitorId, notifications)
-    // 碰面记录、成就、浏览去重记录已由数据层迁到账号名下（DATA §38.2）：账号那份整份落盘
-    footprintReady.add(toVisitorId)
-    postViewsReady.add(toVisitorId)
-    const footprint = exportLocalFootprint(toVisitorId)
-    footprintWritten.set(toVisitorId, JSON.stringify(footprint))
-    storage.setFootprint(toVisitorId, footprint)
-    const views = exportLocalPostViews(toVisitorId)
-    postViewsWritten.set(toVisitorId, JSON.stringify(views))
-    storage.setPostViews(toVisitorId, views)
-  }
+  sessionReady.add(toVisitorId)
+  storage.setLocalSession(toVisitorId, exportLocalSession(toVisitorId))
+  privacyReady.add(toVisitorId)
+  storage.setPrivacySettings(toVisitorId, exportLocalPrivacySettings(toVisitorId))
+  // 游客的通知已由数据层迁到账号名下（DATA §34.3）：账号那份整份落盘，游客的键随附表一起清掉
+  notificationsAttempted.add(toVisitorId)
+  notificationsReady.add(toVisitorId)
+  const notifications = exportLocalNotifications(toVisitorId)
+  notificationsWritten.set(toVisitorId, JSON.stringify(notifications))
+  storage.setNotifications(toVisitorId, notifications)
+  // 碰面记录、成就、浏览去重记录已由数据层迁到账号名下（DATA §38.2）：账号那份整份落盘
+  footprintReady.add(toVisitorId)
+  postViewsReady.add(toVisitorId)
+  const footprint = exportLocalFootprint(toVisitorId)
+  footprintWritten.set(toVisitorId, JSON.stringify(footprint))
+  storage.setFootprint(toVisitorId, footprint)
+  const views = exportLocalPostViews(toVisitorId)
+  postViewsWritten.set(toVisitorId, JSON.stringify(views))
+  storage.setPostViews(toVisitorId, views)
   // 草稿箱（DATA §38.4）：游客的草稿改挂到账号名下（超过上限只留最新的）
   // 草稿模块（含压缩 / 裁剪）不进首包：用到时才加载（DATA §40.4）
   await (await import('@/app/plaza/drafts')).moveDrafts(fromVisitorId, toVisitorId)
@@ -746,7 +727,7 @@ export async function migrateLocalVisitorData(fromVisitorId: string, toVisitorId
   privacyReady.delete(fromVisitorId)
   restoring.delete(fromVisitorId)
   persistLocalFollows()
-  if (!isSite) void persistDirectMessages(toVisitorId)
+  void persistDirectMessages(toVisitorId)
 }
 
 /**

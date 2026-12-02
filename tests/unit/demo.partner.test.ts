@@ -6,13 +6,10 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { createLocalApi, type DataApi } from '@/data/api'
-import { createSiteApi } from '@/data/site'
 import { createMemoryStore, type DataStore, type EmitSignalInput, type MemoryStorePrune } from '@/data/store'
 import { DEMO_PARTNER_DELAYS, DEMO_PARTNER_MAX_REPLIES, clearDemoSignals, generateDemoSignals, withDemoPartner } from '@/demo'
 import { DEMO_PARTNER_OPENERS, DEMO_PARTNER_REPLIES } from '@/demo/phrases'
 import { containsSensitive } from '@/lib/sensitive'
-import { application } from '../../sites/functions/routes.mjs'
-import { createSiteHarness, handlerFetch, type SiteApplication } from '../support/site-impl'
 
 const BASE = { lat: 31.2304, lng: 121.4737 }
 const T0 = Date.UTC(2026, 10, 12, 4, 0, 0)
@@ -342,66 +339,6 @@ describe('演示伙伴：没有演示访客', () => {
     expect(sched.tasks).toHaveLength(0)
   })
 })
-
-describe('演示伙伴：站点模式装配（DATA §16.3）', () => {
-  function siteSetup() {
-    const h = createSiteHarness({ application: application as SiteApplication })
-    const identity = h.newIdentity()
-    h.identities.set(identity.id, identity)
-    const sched = fakeScheduler()
-    const store: Store = createMemoryStore({ now: h.now })
-    const partner = withDemoPartner(createLocalApi(store), { store, schedule: sched.schedule })
-    const seen: { url: string; body: string }[] = []
-    const inner = handlerFetch(h.handler)
-    const api = createSiteApi({
-      getKey: (id) => (id === identity.id ? identity.key : null),
-      getVisitorId: () => identity.id,
-      demo: partner,
-      fetch: async (input, init) => {
-        seen.push({ url: String(input), body: typeof init?.body === 'string' ? init.body : '' })
-        return inner(input, init)
-      },
-    })
-    return { h, identity, sched, store, api, seen }
-  }
-
-  it('访客在站点发的真实信号：演示伙伴不回应，也不向站点发任何演示数据', async () => {
-    const { api, identity, sched, store, seen } = siteSetup()
-    const demo = generateDemoSignals({ origin: BASE, store })
-    const me = await api.ensureVisitor({ id: identity.id, ageConfirmedAt: new Date(T0).toISOString() })
-    const s = await api.emitSignal(me.id, {
-      slice: 'coffee', lat: BASE.lat, lng: BASE.lng, placeLabel: '楼下', note: '', need: 2, ttlMinutes: 60,
-    })
-    expect(sched.tasks).toHaveLength(0) // 没有为真实信号安排任何回应
-    sched.flush()
-    expect(s.initiator.isDemo).toBe(false)
-    expect(seen.length).toBeGreaterThan(0)
-    for (const r of seen) {
-      expect(r.url).not.toContain('demo-')
-      expect(r.body).not.toContain('demo-')
-      expect(r.body).not.toContain('isDemo')
-    }
-    // 站点库里不应出现演示访客 / 演示信号
-    for (const v of demo.visitorIds) expect(h2(seen, v)).toBe(false)
-  })
-
-  it('回应演示信号仍走本机演示伙伴：同意与房间照常出现', async () => {
-    const { api, identity, sched, store } = siteSetup()
-    const demo = generateDemoSignals({ origin: BASE, store })
-    const me = await api.ensureVisitor({ id: identity.id, ageConfirmedAt: new Date(T0).toISOString() })
-    const before = sched.tasks.length
-    await api.respond(me.id, demo.signalIds[0]!)
-    expect(sched.tasks.length).toBeGreaterThan(before)
-    sched.flush()
-    const rooms = await api.listMyMeetRooms(me.id)
-    expect(rooms).toHaveLength(1)
-    expect(rooms[0]?.isDemo).toBe(true)
-  })
-})
-
-function h2(seen: { url: string; body: string }[], id: string): boolean {
-  return seen.some((r) => r.url.includes(id) || r.body.includes(id))
-}
 
 describe('短语与平台无关', () => {
   it('开场与回复短语：每句 ≤40 字、不含敏感词、不含联系方式', () => {

@@ -33,7 +33,6 @@ import {
   type AccountView,
   type AchievementKey,
   type DataStore,
-  type FootprintView,
   type MemoryStoreAccounts,
   type MemoryStoreFootprint,
   type MemoryStoreNotifications,
@@ -1310,22 +1309,5 @@ describe('10. 本机持久化校验：footprint / postViews / posts 新字段（
     // 恢复后 editsLeft 按已编辑次数算
     expect(globalStore.getPost(vid, ok.id)!.viewCount).toBe(42)
     expect(globalStore.getPost(vid, ok.id)!.editsLeft).toBe(POST_EDIT_MAX - 3)
-  })
-})
-
-describe('11. 站点适配器降级（§38.2 site.ts）', () => {
-  it('editPost → not_implemented；recordPostView 静默；getMyFootprint 全 0 + 6 项未解锁；不读写 localStorage', async () => {
-    const { createSiteApi } = await import('@/data/site')
-    const store = createMemoryStore({ now: () => T0 })
-    const v = store.ensureVisitor({ id: 'cr-site-v1', ageConfirmedAt: new Date(T0).toISOString() })
-    const api = createSiteApi({ getKey: () => 'k', getVisitorId: () => v.id, demo: createLocalApi(store), fetch: (async () => new Response('{}', { status: 500 })) as typeof fetch })
-    await expect(api.editPost(v.id, 'any', { text: '改' })).rejects.toMatchObject({ code: 'not_implemented' })
-    await expect(api.recordPostView(v.id, 'any')).resolves.toBeUndefined()
-    const f: FootprintView = await api.getMyFootprint(v.id)
-    expect(f).toMatchObject({ totalMeets: 0, monthMeets: 0, slices: [], buddyCount: 0, recent: [] })
-    expect(f.achievements).toEqual(ACHIEVEMENT_KEYS.map((key) => ({ key, unlockedAt: null, isDemo: false })))
-    expect(await api.getNotificationUnread(v.id)).toEqual({ total: 0, comments: 0, reactions: 0, follows: 0, conversions: 0, system: 0 })
-    expect(await api.getNotificationSettings(v.id)).toEqual({ comments: false, reactions: false, follows: false, conversions: false, system: false })
-    expect(typeof globalThis.localStorage).toBe('undefined')
   })
 })

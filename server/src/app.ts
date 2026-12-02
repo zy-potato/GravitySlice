@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import cookie from '@fastify/cookie'
 import Fastify, { type FastifyInstance } from 'fastify'
 import type { Pool } from 'pg'
@@ -6,6 +7,8 @@ import { DataError } from '@/data/errors'
 import { loadConfig, type ServerConfig } from './config'
 import { createPool } from './db/pool'
 import { createMailer, type Mailer, type OtpObserver } from './mailer'
+import { createModerationService } from './moderation'
+import { createSentryReporter } from './observability/sentry'
 import { configureRealtimePublisher } from './realtime/publisher'
 import { attachRedisScripts, createRedisClient, type RedisClient } from './redis/client'
 import { registerAdminRoutes } from './routes/admin'
@@ -21,14 +24,18 @@ import { registerSafetyRoutes } from './routes/safety'
 import { registerSearchRoutes } from './routes/search'
 import { registerSignalRoutes } from './routes/signals'
 import { registerSocialRoutes } from './routes/social'
+import { registerTelemetryRoutes } from './routes/telemetry'
 import { initPasswordSecurity } from './security/password'
 import { createAccountService } from './services/account.service'
 import { createAdminService } from './services/admin.service'
+import { createCollectionsService } from './services/collections.service'
 import { createCommentService } from './services/comment.service'
 import { createDmService } from './services/dm.service'
+import { createFunnelService } from './services/funnel.service'
 import { createMeetService } from './services/meet.service'
 import { createMediaService } from './services/media.service'
 import { createNotificationService } from './services/notification.service'
+import { createOpsService } from './services/ops.service'
 import { createPlacesService } from './services/places.service'
 import { createPlazaService } from './services/plaza.service'
 import { createRecommendService } from './services/recommend.service'
@@ -37,6 +44,7 @@ import { createSearchService } from './services/search.service'
 import { createSignalService } from './services/signal.service'
 import { configureActiveUserClock } from './services/signal.shared'
 import { createSocialService } from './services/social.service'
+import { createSuggestSignalService } from './services/suggestSignal.service'
 import { startVideoResultConsumer } from './services/video-consumer'
 import { createS3Storage, type S3Storage } from './storage/s3'
 
@@ -46,6 +54,9 @@ export interface BuildServerDeps {
   redis?: RedisClient
   s3?: S3Storage
   amapFetch?: typeof fetch
+  moderationFetch?: typeof fetch
+  llmFetch?: typeof fetch
+  sentryFetch?: typeof fetch
   now?: () => number
   mailer?: Mailer
   otpObserver?: OtpObserver
@@ -133,6 +144,10 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
                 '*.uploadUrl',
                 '*.s3SecretKey',
                 '*.smtpPass',
+                '*.sentryDsn',
+                '*.moderationAccessKey',
+                '*.moderationSecretKey',
+                '*.llmApiKey',
               ],
               censor: '[REDACTED]',
             },
@@ -141,7 +156,30 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
 
   await app.register(cookie)
 
-  app.setErrorHandler((error, _req, reply) => {
+  const sentry = createSentryReporter({ config, logger: app.log, fetchImpl: deps.sentryFetch, now })
+
+  // V1.3-2 可观测性：统一请求 ID（x-request-id）与脱敏慢请求耗时日志（绝不记录 query 参数/坐标/凭证）
+  app.addHook('onRequest', async (req, reply) => {
+    const incoming = typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'].trim() : ''
+    const reqId = incoming && /^[a-zA-Z0-9._-]{4,64}$/.test(incoming) ? incoming : crypto.randomUUID().slice(0, 16)
+    reply.header('x-request-id', reqId)
+    ;(req as unknown as { _gsStartMs?: number; _gsReqId?: string })._gsStartMs = Date.now()
+    ;(req as unknown as { _gsReqId?: string })._gsReqId = reqId
+  })
+
+  app.addHook('onResponse', async (req, reply) => {
+    const meta = req as unknown as { _gsStartMs?: number; _gsReqId?: string }
+    const durationMs = meta._gsStartMs ? Date.now() - meta._gsStartMs : 0
+    const route = req.routeOptions?.url || req.url.split('?')[0] || '/'
+    if (durationMs >= config.slowRequestMs) {
+      app.log.warn(
+        { reqId: meta._gsReqId, method: req.method, route, statusCode: reply.statusCode, durationMs },
+        'Slow HTTP request',
+      )
+    }
+  })
+
+  app.setErrorHandler((error, req, reply) => {
     if (error instanceof DataError) {
       const code = error.code ?? 'invalid_input'
       const status = CODE_TO_STATUS[code] ?? 400
@@ -161,7 +199,10 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
       })
     }
 
-    app.log.error({ errCode: fastifyErr?.code, statusCode: fastifyErr?.statusCode }, 'Unhandled server error')
+    const reqId = (req as unknown as { _gsReqId?: string })._gsReqId
+    const route = req.routeOptions?.url || req.url.split('?')[0] || '/'
+    app.log.error({ reqId, method: req.method, route, errCode: fastifyErr?.code, statusCode: fastifyErr?.statusCode }, 'Unhandled server error')
+    sentry.captureServerError(error, { reqId, method: req.method, route, statusCode: fastifyErr?.statusCode ?? 500 })
     return reply.status(500).send({
       error: { code: 'internal', reason: '服务开小差了，请稍后重试' },
     })
@@ -177,6 +218,11 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   const unbindClock = configureActiveUserClock(now)
 
   const mailer = deps.mailer ?? (deps.otpObserver ? undefined : createMailer(config, app.log))
+  const moderationService = createModerationService({ pool, config, fetchImpl: deps.moderationFetch, logger: app.log, now })
+  const funnelService = createFunnelService({ pool, now })
+  const collectionsService = createCollectionsService({ pool, config, now })
+  const suggestSignalService = createSuggestSignalService({ pool, redis, config, fetchImpl: deps.llmFetch, logger: app.log, now })
+  const opsService = createOpsService({ pool, redis, config, now })
   const adminService = createAdminService({ pool, redis, config, now, s3 })
   const accountService = createAccountService({
     pool,
@@ -187,12 +233,13 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     s3,
     otpObserver: deps.otpObserver,
     assertNotBanned: adminService.assertNotBanned,
+    moderationService,
   })
-  const signalService = createSignalService({ pool, redis, config, now })
-  const meetService = createMeetService({ pool, redis, now })
+  const signalService = createSignalService({ pool, redis, config, now, moderationService, funnelService })
+  const meetService = createMeetService({ pool, redis, now, funnelService })
   const safetyService = createSafetyService({ pool, redis, s3, now })
   const placesService = createPlacesService({ pool, redis, config, now, fetchImpl: deps.amapFetch, logger: app.log })
-  const mediaService = createMediaService({ pool, redis, s3, config, now })
+  const mediaService = createMediaService({ pool, redis, s3, config, now, moderationService })
   const videoConsumer =
     deps.enableVideoConsumer === false
       ? null
@@ -202,22 +249,33 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
           mediaService,
           logger: app.log,
         })
-  const recommendService = createRecommendService({ pool, redis, config, now })
-  const plazaService = createPlazaService({ pool, redis, s3, config, now, recommendService })
-  const commentService = createCommentService({ pool, redis, config, now })
+  const recommendService = createRecommendService({ pool, redis, config, now, funnelService })
+  const plazaService = createPlazaService({ pool, redis, s3, config, now, recommendService, moderationService, funnelService })
+  const commentService = createCommentService({ pool, redis, config, now, moderationService, funnelService })
   const socialService = createSocialService({ pool, redis, config, now })
   const notificationService = createNotificationService({ pool, config, now })
-  const dmService = createDmService({ pool, redis, config, now })
+  const dmService = createDmService({ pool, redis, config, now, moderationService })
   const searchService = createSearchService({ pool, redis, config, now })
 
   registerHealthRoutes(app, { pool, redis })
+  registerTelemetryRoutes(app, { redis, sentry, config, now })
   registerAuthRoutes(app, { accountService, adminService, redis, config, now })
-  registerAdminRoutes(app, { adminService, accountService, redis, config, now })
+  registerAdminRoutes(app, {
+    adminService,
+    accountService,
+    moderationService,
+    funnelService,
+    collectionsService,
+    opsService,
+    redis,
+    config,
+    now,
+  })
   registerSignalRoutes(app, { signalService, placesService, redis, config })
   registerMeetRoutes(app, { meetService, redis, config })
   registerSafetyRoutes(app, { safetyService, redis, config })
   registerMediaRoutes(app, { mediaService, redis, config })
-  registerPlazaRoutes(app, { plazaService, commentService, redis, config })
+  registerPlazaRoutes(app, { plazaService, commentService, collectionsService, suggestSignalService, redis, config })
   registerSocialRoutes(app, { socialService, redis, config })
   registerNotificationRoutes(app, { notificationService, redis, config })
   registerDmRoutes(app, { dmService, redis, config })

@@ -29,7 +29,7 @@ export async function prepareLocalSocialData(
   const mode = getDataMode()
   if (mode === 'api') return
   await restoreLocalPostsOnce(visitorId)
-  if (mode !== 'site' && originPoint) {
+  if (originPoint) {
     await syncDemo(originPoint, storage.getDemoHidden(), visitorId)
   }
   syncDemoPosts(demoCityId, storage.getDemoHidden())

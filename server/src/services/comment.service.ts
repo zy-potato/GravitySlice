@@ -29,8 +29,10 @@ import { DataError } from '@/data/errors'
 import { containsSensitive } from '@/lib/sensitive'
 
 import type { ServerConfig } from '../config'
-import { withTransaction } from '../db/pool'
+import { onCommit, withTransaction } from '../db/pool'
+import type { ModerationService } from '../moderation'
 import type { RedisClient } from '../redis/client'
+import type { FunnelService } from './funnel.service'
 import { emitCommentNotification } from './notification.shared'
 import { markRecommendProfileDirty } from './recommend.shared'
 import {
@@ -126,10 +128,12 @@ export interface CommentServiceDeps {
   redis: RedisClient
   config: ServerConfig
   now: () => number
+  moderationService?: ModerationService
+  funnelService?: FunnelService
 }
 
 export function createCommentService(deps: CommentServiceDeps) {
-  const { pool, redis, config, now } = deps
+  const { pool, redis, config, now, moderationService, funnelService } = deps
 
   return {
     async createComment(visitorId: string, input: CreateCommentInput): Promise<CommentView> {
@@ -277,11 +281,32 @@ export function createCommentService(deps: CommentServiceDeps) {
           if (!parentLock.rows[0]) throw new DataError('评论不存在', 'not_found')
         }
 
+        const modVerdict = moderationService ? await moderationService.moderateText('comment', text) : null
+        if (modVerdict?.decision === 'block') {
+          throw new DataError('评论包含违规信息，请修改后重试', 'invalid_input', 'comment')
+        }
+        const reviewHidden = modVerdict?.decision === 'review'
+
         await client.query(
-          `INSERT INTO post_comments (id, post_id, author_id, parent_id, reply_to_id, text, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)`,
-          [commentId, input.postId, visitorId, parentId, replyToId, text, nowIso],
+          `INSERT INTO post_comments (id, post_id, author_id, parent_id, reply_to_id, text, auto_hidden, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)`,
+          [commentId, input.postId, visitorId, parentId, replyToId, text, reviewHidden, nowIso],
         )
+        if (reviewHidden && moderationService && modVerdict) {
+          await moderationService.enqueueTask(client, {
+            targetType: 'comment',
+            targetId: commentId,
+            ownerId: visitorId,
+            scene: 'comment',
+            verdict: modVerdict,
+            snippet: text,
+          })
+        }
+        if (funnelService) {
+          onCommit(client, () => {
+            void funnelService.recordEvent('interacts', { slice: post.slice })
+          })
+        }
 
         // P5：仅允许 @ 互关或搭子（防陌生人骚扰），最多 COMMENT_MENTIONS_MAX(5) 人
         if (candidateMentionIds.length > 0) {

@@ -68,7 +68,7 @@ export function ProfileEditSheet({
   const bioInputRef = useRef<HTMLTextAreaElement>(null)
 
   const mode = useDataMode()
-  const siteMode = mode === 'site'
+  const siteMode = false
   const currentName = account?.name ?? me.name
   const currentSeed = account?.avatarSeed ?? me.avatarSeed
   const currentAvatarUrl = account?.avatarUrl ?? me.avatarUrl ?? null

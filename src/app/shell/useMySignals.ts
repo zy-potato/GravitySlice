@@ -28,7 +28,7 @@ async function load(visitorId: string): Promise<Loaded> {
   try {
     // local / fallback 模式先等本机会话恢复完再拉，刷新后「我的信号」与置顶卡片立刻读到已恢复的信号（DATA §31）
     const mode = getDataMode()
-    if (mode === 'local' || mode === 'fallback') await restoreLocalPostsOnce(visitorId)
+    if (mode === 'local') await restoreLocalPostsOnce(visitorId)
     return { ok: true, signals: await data.listMySignals(visitorId) }
   } catch (error) {
     return { ok: false, reason: error instanceof DataError ? error.reason : '没加载出来，请稍后重试' }
@@ -115,7 +115,7 @@ export function useMySignals(visitorId: string | null) {
   const watchEmitted = useCallback(
     (signalId: string) => {
       const mode = getDataMode()
-      if (!visitorId || mode === 'site' || mode === 'api') return
+      if (!visitorId || mode === 'api') return
       stopQuick.current?.()
       stopQuick.current = startQuickPoll({
         intervalMs: QUICK_POLL.emitMs,

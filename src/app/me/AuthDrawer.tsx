@@ -206,7 +206,7 @@ export function AuthDrawer({
     if (!open) return
     toast.dismiss()
     let alive = true
-    void fetchPublicConfig(dataMode === 'fallback' ? 'local' : dataMode).then((cfg) => {
+    void fetchPublicConfig(dataMode).then((cfg) => {
       if (!alive) return
       setPublicConfig(cfg)
       if (!cfg.authProviders.includes('phone')) {

@@ -20,7 +20,6 @@ import {
   onUnauthorized,
   retireIdentity,
   useDataMode,
-  type FallbackReason,
 } from '@/app/dataMode'
 import { RECENT_PLACES_MAX, storage } from '@/app/storage'
 import { migrateLocalVisitorData, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
@@ -76,16 +75,6 @@ function reasonOf(error: unknown, fallback: string): string {
   return error instanceof DataError ? error.reason : fallback
 }
 
-/** 退回本机演示后的一次性轻提示（DATA §13.4）；常驻说明见 LocalOnlyNote */
-const FALLBACK_TOAST: Record<FallbackReason, string> = {
-  busy: '现在人多，先带你看演示',
-  offline: '没能连上，先带你看演示',
-}
-
-function toastFallback(reason: FallbackReason | null) {
-  if (reason) toast(FALLBACK_TOAST[reason], { id: 'data-fallback' })
-}
-
 /** 身份失效换新身份后，进入时的轻提示（DATA §11.2 第 5 步） */
 const IDENTITY_RENEWED_TEXT = '身份已失效，已为你换一个新代号'
 
@@ -116,10 +105,9 @@ export function AppRoot() {
     if (phase.kind !== 'restoring' || !returning) return
     let cancelled = false
     enterWithFallback(() => restoreVisitor(returning)).then(
-      ({ value: restored, fellBack }) => {
+      ({ value: restored }) => {
         if (cancelled) return
         setPhase({ kind: 'entered', me: restored.me, account: restored.account, fromWelcome: false })
-        toastFallback(fellBack)
       },
       (error: unknown) => {
         if (cancelled) return
@@ -524,17 +512,15 @@ export function AppRoot() {
       }
       const entered = result.value.me
       const enteredAccount = result.value.account
-      const renewed = identityRenewed.current && !result.fellBack
+      const renewed = identityRenewed.current
       identityRenewed.current = false
       setPhase({ kind: 'entered', me: entered, account: enteredAccount, fromWelcome: true })
       void location.locate()
       const nameText = renewed ? `${IDENTITY_RENEWED_TEXT}：${entered.name}` : `你的随机代号：${entered.name}`
-      const fellBack = result.fellBack
-      toast(fellBack ? FALLBACK_TOAST[fellBack] : nameText, {
+      toast(nameText, {
         id: 'welcome-identity',
         icon: <VisitorAvatar seed={entered.avatarSeed} avatarUrl={entered.avatarUrl} size={20} />,
-        description: fellBack ? nameText : undefined,
-        style: fellBack || renewed ? { borderRadius: 'var(--radius-card)' } : undefined,
+        style: renewed ? { borderRadius: 'var(--radius-card)' } : undefined,
         classNames: { description: 'text-xs! text-text-secondary!' },
       })
     } catch (error) {
@@ -561,7 +547,7 @@ export function AppRoot() {
 
   const { origin, locating, locate, choosePlace, chooseSearched } = location
   const dataMode = useDataMode()
-  const canSearchPlaces = dataMode === 'site' || dataMode === 'api'
+  const canSearchPlaces = dataMode === 'api'
   const originCityName = origin?.city?.name
   const searchMore = useMemo(
     () =>

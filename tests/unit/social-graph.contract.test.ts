@@ -16,7 +16,6 @@ import {
   STORED_FOLLOWS_MAX,
   createLocalApi,
   createMemoryStore,
-  createSiteApi,
   exportLocalFollows,
   restoreLocalFollows,
   store as globalStore,
@@ -37,8 +36,6 @@ import {
 import { clearDemoPosts, ensureDemoPosts } from '@/demo/posts'
 import { newId } from '@/lib/id'
 import { CITIES } from '@/lib/places'
-import { application } from '../../sites/functions/routes.mjs'
-import { createSiteHarness, handlerFetch, type SiteApplication } from '../support/site-impl'
 
 const T0 = Date.UTC(2026, 10, 24, 8, 0, 0)
 const ORIGIN = { lat: 31.2304, lng: 121.4737 }
@@ -122,16 +119,6 @@ function catchDataError(fn: () => unknown): DataError {
     return err as DataError
   }
   throw new Error('预期抛出 DataError')
-}
-
-async function catchAsyncDataError(p: Promise<unknown>): Promise<DataError> {
-  try {
-    await p
-  } catch (err) {
-    expect(err).toBeInstanceOf(DataError)
-    return err as DataError
-  }
-  throw new Error('预期 reject DataError')
 }
 
 function collectKeysDeep(value: unknown, out = new Set<string>()): Set<string> {
@@ -995,70 +982,5 @@ describe('7. 生命周期（升级/合并/注销/prune）、本机持久化、�
       for (const badCoord of FORBIDDEN_COORD_KEYS) expect(keys.has(badCoord), `发现坐标键 ${badCoord}`).toBe(false)
       for (const badCred of FORBIDDEN_CREDENTIAL_KEYS) expect(keys.has(badCred), `发现凭证键 ${badCred}`).toBe(false)
     }
-  })
-
-  it('site.ts 降级适配器行为验证（只读主页兼容、写操作 not_implemented、广场 following 空页 / discover 传 cityId: null）', async () => {
-    const h = createSiteHarness({ application: application as SiteApplication })
-    const alice = await h.newVisitor()
-    const bob = await h.newVisitor()
-    const seenUrls: Array<{ url: string; body?: string }> = []
-    const innerFetch = handlerFetch(h.handler)
-    const demoStore = createMemoryStore({ now: h.now })
-    const demoApi = createLocalApi(demoStore)
-
-    const siteApi = createSiteApi({
-      getKey: (id) => h.identities.get(id)?.key ?? null,
-      getVisitorId: () => alice.visitor.id,
-      demo: demoApi,
-      fetch: async (input, init) => {
-        seenUrls.push({ url: String(input), body: typeof init?.body === 'string' ? init.body : undefined })
-        return innerFetch(input, init)
-      },
-    })
-
-    // 1) followUser / unfollowUser 抛 not_implemented
-    expect((await catchAsyncDataError(siteApi.followUser(alice.visitor.id, bob.visitor.id))).code).toBe('not_implemented')
-    expect((await catchAsyncDataError(siteApi.unfollowUser(alice.visitor.id, bob.visitor.id))).code).toBe('not_implemented')
-
-    // 2) getUserProfile：正式引力号或不存在返回 null；存在访客返回只读视图（counts 全 0、relation 全 false、postCount 0）
-    expect(await siteApi.getUserProfile(alice.visitor.id, 'XL12345678')).toBeNull()
-    expect(await siteApi.getUserProfile(alice.visitor.id, 'gs88888888')).toBeNull()
-    expect(await siteApi.getUserProfile(alice.visitor.id, crypto.randomUUID())).toBeNull()
-
-    const bobProfile = await siteApi.getUserProfile(alice.visitor.id, bob.visitor.id)
-    expect(bobProfile).not.toBeNull()
-    expect(bobProfile!.visitor.id).toBe(bob.visitor.id)
-    expect(bobProfile!.counts).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0 })
-    expect(bobProfile!.relation).toEqual({ isFollowing: false, isFollower: false, isMutual: false, isBuddy: false })
-    expect(bobProfile!.postCount).toBe(0)
-    expect(bobProfile!.isMe).toBe(false)
-    expect((await siteApi.getUserProfile(alice.visitor.id, alice.visitor.id))?.isMe).toBe(true)
-
-    // 3) 只读列表/计数/关系接口降级返回空/全 0
-    expect(await siteApi.listUserPosts(alice.visitor.id, bob.visitor.id)).toEqual({ items: [], nextCursor: null })
-    expect(await siteApi.listFollows(alice.visitor.id, bob.visitor.id, 'following')).toEqual({
-      items: [],
-      nextCursor: null,
-      total: 0,
-    })
-    expect(await siteApi.getSocialCounts(alice.visitor.id, bob.visitor.id)).toEqual({
-      followingCount: 0,
-      followerCount: 0,
-      mutualCount: 0,
-    })
-    expect(await siteApi.getSocialRelations(alice.visitor.id, [bob.visitor.id])).toEqual({})
-
-    // 4) listPosts：following 直接返回空页不发网络请求；discover 传 cityId: null
-    seenUrls.length = 0
-    expect(await siteApi.listPosts(alice.visitor.id, { tab: 'following', cityId: SH_CITY })).toEqual({
-      items: [],
-      nextCursor: null,
-    })
-    expect(seenUrls).toHaveLength(0)
-
-    await siteApi.listPosts(alice.visitor.id, { tab: 'discover', cityId: SH_CITY })
-    const listCall = seenUrls.find((item) => item.url.endsWith('/posts/list'))
-    expect(listCall).toBeDefined()
-    expect(JSON.parse(listCall!.body!)).toMatchObject({ cityId: null })
   })
 })

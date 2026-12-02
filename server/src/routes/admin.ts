@@ -7,11 +7,15 @@ import { z } from 'zod'
 import { DataError } from '@/data/errors'
 
 import type { ServerConfig } from '../config'
+import type { ModerationService } from '../moderation'
 import type { RedisClient } from '../redis/client'
 import { hmacSha256Hex } from '../security/crypto'
 import { assertWriteOriginAndHeader, requireAdminToken } from '../security/session'
 import type { AccountService } from '../services/account.service'
 import type { AdminService } from '../services/admin.service'
+import type { CollectionsService } from '../services/collections.service'
+import type { FunnelService } from '../services/funnel.service'
+import type { OpsService } from '../services/ops.service'
 import { parseBody } from './helpers'
 
 const ADMIN_FAIL_WINDOW_MS = 60_000
@@ -92,6 +96,10 @@ export function registerAdminRoutes(
   deps: {
     adminService: AdminService
     accountService: AccountService
+    moderationService: ModerationService
+    funnelService: FunnelService
+    collectionsService: CollectionsService
+    opsService: OpsService
     redis: RedisClient
     config: ServerConfig
     now: () => number
@@ -356,5 +364,103 @@ export function registerAdminRoutes(
     const { code } = req.params as { code: string }
     const updated = await adminService.disableInvite(code)
     return reply.status(200).send(updated)
+  })
+
+  // 19. V1.3-2 机审复审队列（GET / POST decide）
+  app.get('/api/admin/moderation/tasks', async (req, reply) => {
+    await requireAdmin(req)
+    const query = req.query as { status?: string; limit?: string }
+    const result = await deps.moderationService.listTasks({
+      status: query.status,
+      limit: query.limit ? Number(query.limit) : undefined,
+    })
+    reply.header('Cache-Control', 'no-store')
+    return reply.status(200).send(result)
+  })
+
+  app.post('/api/admin/moderation/tasks/:id/decide', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    await requireAdmin(req)
+    const { id } = req.params as { id: string }
+    const body = parseBody(decideAppealSchema, req.body)
+    const result = await deps.moderationService.decideTask(id, body)
+    return reply.status(200).send(result)
+  })
+
+  // 20. V1.3-2 运维健康快照 & R4 脱敏推荐漏斗
+  app.get('/api/admin/ops/health', async (req, reply) => {
+    await requireAdmin(req)
+    const snapshot = await deps.opsService.getHealthSnapshot()
+    reply.header('Cache-Control', 'no-store')
+    return reply.status(200).send(snapshot)
+  })
+
+  app.get('/api/admin/funnel', async (req, reply) => {
+    await requireAdmin(req)
+    const query = req.query as { days?: string }
+    const summary = await deps.funnelService.getSummary(query.days ? Number(query.days) : 7)
+    reply.header('Cache-Control', 'no-store')
+    return reply.status(200).send(summary)
+  })
+
+  // 21. V1.3-2 P7 广场官方精选专题管理
+  const createCollectionSchema = z.object({
+    slug: z.string(),
+    title: z.string(),
+    subtitle: z.string().optional(),
+    coverUrl: z.string().nullable().optional(),
+    sortOrder: z.number().int().optional(),
+    active: z.boolean().optional(),
+  })
+  const updateCollectionSchema = z.object({
+    title: z.string().optional(),
+    subtitle: z.string().optional(),
+    coverUrl: z.string().nullable().optional(),
+    sortOrder: z.number().int().optional(),
+    active: z.boolean().optional(),
+  })
+  const setCollectionPostsSchema = z.object({
+    postIds: z.array(z.string()),
+  })
+
+  app.get('/api/admin/collections', async (req, reply) => {
+    await requireAdmin(req)
+    const items = await deps.collectionsService.listAllAdminCollections()
+    reply.header('Cache-Control', 'no-store')
+    return reply.status(200).send({ items })
+  })
+
+  app.post('/api/admin/collections', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    await requireAdmin(req)
+    const body = parseBody(createCollectionSchema, req.body)
+    const created = await deps.collectionsService.createCollection(body)
+    return reply.status(201).send(created)
+  })
+
+  app.patch('/api/admin/collections/:id', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    await requireAdmin(req)
+    const { id } = req.params as { id: string }
+    const body = parseBody(updateCollectionSchema, req.body)
+    const updated = await deps.collectionsService.updateCollection(id, body)
+    return reply.status(200).send(updated)
+  })
+
+  app.put('/api/admin/collections/:id/posts', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    await requireAdmin(req)
+    const { id } = req.params as { id: string }
+    const body = parseBody(setCollectionPostsSchema, req.body)
+    const result = await deps.collectionsService.setCollectionPosts(id, body.postIds)
+    return reply.status(200).send(result)
+  })
+
+  app.delete('/api/admin/collections/:id', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    await requireAdmin(req)
+    const { id } = req.params as { id: string }
+    await deps.collectionsService.deleteCollection(id)
+    return reply.status(204).send()
   })
 }
