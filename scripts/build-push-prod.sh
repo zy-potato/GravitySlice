@@ -55,9 +55,16 @@ case "$ONLY" in
     ;;
 esac
 
-if [ "$ONLY" != "web" ] && [ -z "$REGISTRY" ]; then
-  echo "[build-push] ERROR: please set GS_ACR_REGISTRY (e.g. registry.cn-hongkong.aliyuncs.com/<namespace>)" >&2
-  exit 1
+if [ "$ONLY" != "web" ]; then
+  REGISTRY="${REGISTRY%/}"
+  if [ -z "$REGISTRY" ]; then
+    echo "[build-push] ERROR: please set GS_ACR_REGISTRY (e.g. registry.cn-hongkong.aliyuncs.com/gravityslice)" >&2
+    exit 1
+  fi
+  if printf '%s' "$REGISTRY" | grep -qE '[<>[:space:]]'; then
+    echo "[build-push] ERROR: GS_ACR_REGISTRY contains invalid characters (<, >, or space): $REGISTRY" >&2
+    exit 1
+  fi
 fi
 
 build_web() {
@@ -101,22 +108,22 @@ push_image() {
     tag_args+=(-t "${REGISTRY}/${name}:latest")
   fi
 
-  local target_args=()
+  local build_args=(
+    --platform linux/amd64
+    --provenance=false
+    --sbom=false
+    -f "$dockerfile"
+  )
   if [ -n "$target" ]; then
-    target_args=(--target "$target")
+    build_args+=(--target "$target")
+  fi
+  build_args+=("${tag_args[@]}")
+  if [ $# -gt 0 ]; then
+    build_args+=("$@")
   fi
 
   echo "[build-push] building & pushing ${REGISTRY}/${name}:${TAG} (linux/amd64)..."
-  docker buildx build \
-    --platform linux/amd64 \
-    --provenance=false \
-    --sbom=false \
-    -f "$dockerfile" \
-    "${target_args[@]}" \
-    "${tag_args[@]}" \
-    "$@" \
-    --push \
-    "$context"
+  docker buildx build "${build_args[@]}" --push "$context"
 }
 
 if [ "$ONLY" = "all" ] || [ "$ONLY" = "web" ]; then
