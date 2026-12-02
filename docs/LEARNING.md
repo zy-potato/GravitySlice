@@ -240,3 +240,27 @@
      - 框架：只靠进程内存 `unordered_map` 记重试次数防不住容器崩溃重启（重启即归零）。在 Redis Stream 消费组中，每次 `XREADGROUP` 或 `XAUTOCLAIM` 投递都会在服务端持久化递增 PEL 的 `times_delivered`；Worker 用 `XAUTOCLAIM` 接管超 180s 未 ACK 的悬挂消息时，立即查 `XPENDING stream group id id 1` 读取持久化投递次数，一旦 `> 3` 次不再拉起 `ffmpeg`，直接向结果流写 `status=failed`、删除 S3 `staging` 原片并 `XACK` 摘除毒丸。
    - **Q3：在多线程 C++ 程序（主线程 + 心跳线程 + libcurl）里处理 `SIGTERM` 优雅停机有什么讲究？**
      - 框架：第一，POSIX 规定信号处理函数内只能调 async-signal-safe 函数（不能调 `malloc`、`printf`、`mutex::lock`，甚至 C++20 `std::stop_source::request_stop()` 也因内部自旋锁与同步回调而不安全），标准解法是 **Self-Pipe Trick**（或 Linux `signalfd`）：信号函数只 `write` 1 字节到非阻塞管道，由专门的守护 `jthread` `poll` 管道并在普通线程上下文触发 `stop_source.request_stop()`；第二，`libcurl` 在多线程下必须给每个 `CURL*` 设 `CURLOPT_NOSIGNAL=1L`，防止 DNS/传输超时使用 `SIGALRM` 跨线程打断崩溃。
+
+
+### V1.2-7 · 管理后台安全隔离、Argon2id 有界并发信号量、真恢复备份与双路性能基准（2026-12-02）
+
+1. **必读源码路径（精确到核心片段）**：
+   - [server/migrations/0007_admin.sql](file:///Users/zy/Personal/引力切片GravitySlice/server/migrations/0007_admin.sql#L1-L72) 与 [server/src/services/admin.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/admin.service.ts#L318-L450)：部分索引 `idx_reports_queue`（仅扫 `status='open'`）、部分唯一索引 `idx_admin_penalties_active_user` / `idx_admin_appeals_pending`、惰性过期 `lazyExpirePenalties`、`users FOR UPDATE` 锁序 + `onCommit` 写 `gs:ban:<uid>` 与 `gs:rt:kick` 踢线、单条私信/接头审计与受控媒体防遍历。
+   - [server/src/security/semaphore.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/security/semaphore.ts#L1-L95) 与 [server/src/services/signal.shared.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/signal.shared.ts#L155-L215)：公平 FIFO 有界信号量（直传接力槽位防超发、超时/队满 429 不污染密码错窗、`unref` 防定时器阻滞退出）与 `requireActiveUser` / `requireWritableUser` 读写分离处罚执行面（`ban` 全拦截、`mute` 仅拦业务写路径、放行只读与自删）。
+   - [server/scripts/backup.sh](file:///Users/zy/Personal/引力切片GravitySlice/server/scripts/backup.sh#L1-L155)、[server/src/scripts/perf-core.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/scripts/perf-core.ts#L1-L160) 与 [server/realtime-gateway/tests/rt-load.mjs](file:///Users/zy/Personal/引力切片GravitySlice/server/realtime-gateway/tests/rt-load.mjs#L130-L240)：`pg_dump -Fc` 临时库真恢复核验 + `export PGPASSWORD` / `-e PGPASSWORD` 无 `argv` 凭据透传、10→25→50 VU 阶梯压测，以及 raw TCP `socket.pause()` 触发 Linux 内核 `SO_SNDBUF` 满载 + uWebSockets 64KB 慢消费 `4008` 关闭码解析。
+2. **核心原理与设计取舍**：
+   - **Argon2id 有界并发信号量（`concurrency=2, queue=16, timeout=3s`）vs 放任 libuv 线程池**：Argon2id 单次固定占用 19 MiB 内存并耗时 50–150ms；在 2C2G 容器下若不设应用层有界并发，突发登录会把内存与 CPU 瞬间打满并拖垮同进程读请求与转码任务。将并发压到 2（峰值仅 38 MiB）+ 公平 FIFO 队列超限快速返回 `429 rate_limited`，既保住进程稳态 RSS（50 VU 压测仅 `139.6 MB`），又不污染账号密码错误滑窗。
+   - **`trustProxy` 精细信任网段（`loopback, linklocal, uniquelocal`）+ `127.0.0.1:8787` 绑定 vs `trustProxy: true`**：`trustProxy: true` 会盲信直连客户端伪造的 `X-Forwarded-For` / `X-Forwarded-Proto`，绕过按 IP 限流与 `Secure` Cookie 判断；限定仅信任内网反代网段并禁止宿主机公网直连 `api` 端口，配合 `req.protocol === 'https'` 彻底闭合伪造面。
+   - **数据库真恢复备份（`gravityslice_restore_check`）vs 仅校验 `pg_dump` 退出码**：`pg_dump` 返回 0 只证明流写完，不代表归档文件未损毁或 PostGIS 扩展/约束能无错恢复；唯有在独立临时库执行真实 `pg_restore` 并核对 `schema_migrations` 与核心表行数，通过后再原子 `mv` 转正并 `chmod 600`（且 `PGPASSWORD` 仅用 `docker compose exec -e PGPASSWORD` 环境变量透传，杜绝进宿主机 `ps aux` 命令行），才是生产级可用备份。
+   - **异构混合架构（TS Fastify 主业务 + C++20 实时网关 & 视频 Worker）实测对照**：50 VU 混合业务压测下 Node/TS + PG16 + Redis 达到 **804.25 RPS**、核心读写 P95 **71.88ms**、RSS **139.6 MB**；C++20 实时网关承载 200 活跃 WebSocket 仅占 **7.715 MiB RSS**、500 次推送纯扇出 P95 **0.15ms**、封禁踢线 **11.41ms**、`SIGTERM` 199 条连接 `27.75ms` 排空并全收 `1001`——验证了「高频 CRUD 用 TS 快迭代 + 长连接/重计算节点下沉 C++20」在 2C2G 预算下的高性价比。
+3. **动手验证命令（可在当前 Docker 容器直接执行）**：
+   - 实跑真恢复备份并核查归档清单与权限：`pnpm ops:backup && ls -la backups/ && tail -n 1 backups/manifest.jsonl`
+   - 实跑核心读写 + Argon2id 压测并观察容器实时内存：`caffeinate -i pnpm perf:core && docker stats --no-stream gravityslice-api-1 gravityslice-realtime-1`
+   - 实跑 C++20 网关 200 连接 + `4008`/`4001`/`1001` 验证并查看实时指标：`pnpm test:rt && curl -fsS http://127.0.0.1:8788/metrics`
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：为什么不能直接用 `pg_dump` 写目标文件就当备份成功？在 Linux 宿主机脚本里传数据库密码怎么防止被同机其他进程通过 `ps` 窃取？**
+     - 框架：第一，直接覆写目标文件遇磁盘满/断流会留下半截坏文件，必须写 `.tmp` 并先做 `pg_restore --list` 与独立临时库全量 `pg_restore` 核对迁移版本及表行数，通过后原子 `mv` + `chmod 600`；第二，Linux 下 `/proc/<pid>/cmdline` 对同机多用户可读，绝不能把密码拼成 `-e PGPASSWORD="$PW"` 暴露在宿主机 `argv` 中，而应先 `export PGPASSWORD` 再仅传 `-e PGPASSWORD`（不带 `=值`）由容器运行时从环境变量继承。
+   - **Q2：在 `rt-load.mjs` 里测试 WebSocket 慢消费者断连（4008），为什么服务端写 64KB 不会立刻触发断连，而必须灌入数千条消息？底层发生了什么？**
+     - 框架：Linux TCP 存在两端内核缓冲（对端内核 `SO_RCVBUF` + 服务端内核 `SO_SNDBUF`，回环/网桥下动态调优可达数 MB）；客户端调用 `socket.pause()` 仅停止应用层 `read()`，内核仍继续接收并确认数据包直到接收窗口降为 0（TCP Zero Window），随后服务端内核 `SO_SNDBUF` 被填满，`write()` 返回 `EAGAIN`，uWebSockets 才把后续帧积压到用户态缓冲（`getBufferedAmount()`），超过 `kSlowConsumerBytes`（64KB）时主动摘表并排队写出 `4008` Close 帧保护服务端不 OOM。
+   - **Q3：登录接口引入了内存硬开销的 Argon2id，高并发突发流量下怎么防止 OOM 或把正常读请求一起拖死？**
+     - 框架：识别 CPU/内存密集型计算与普通 I/O 请求的隔离边界——用公平 FIFO 有界信号量将 Argon2id 最大并发限制在 `2`（2C2G 下峰值内存锁定在 `38 MiB`）、队列上限 `16`、超时 `3s`，超限快速失败返回 `429 rate_limited`（不计入用户密码错误次数避免误锁账号），从而保住事件循环响应与主业务读接口 P95（实测 50 VU 混合负载下核心 P95 仅 `71.88ms`、Argon2id P95 `71.26ms`）。

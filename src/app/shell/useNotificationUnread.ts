@@ -29,13 +29,15 @@ export const EMPTY_UNREAD: NotificationUnread = Object.freeze({
  */
 export async function prepareNotificationReads(visitorId: string, originPoint: GridPoint | null): Promise<void> {
   if (getDataMode() === 'api') return
-  const [{ prepareLocalSocialData }, { demoPostCityOf }] = await Promise.all([
-    import('@/app/profile/profileHelpers'),
-    import('@/app/plaza/plazaSession'),
-  ])
-  await prepareLocalSocialData(visitorId, originPoint, originPoint ? demoPostCityOf(originPoint) : null).catch(
-    () => undefined,
-  )
+  try {
+    const [{ prepareLocalSocialData }, { demoPostCityOf }] = await Promise.all([
+      import('@/app/profile/profileHelpers'),
+      import('@/app/plaza/plazaSession'),
+    ])
+    await prepareLocalSocialData(visitorId, originPoint, originPoint ? demoPostCityOf(originPoint) : null)
+  } catch {
+    // 浏览器刷新打断在途懒分块加载时静默跳过，避免 WebKit 抛出未捕获 module import 拒绝
+  }
 }
 
 /** 某个筛选下的未读数：all = total（含转信号）；其余与筛选同名的分组 */

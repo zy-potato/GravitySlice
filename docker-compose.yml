@@ -181,6 +181,31 @@ services:
       timeout: 3s
       retries: 10
 
+  # V1.2-7b：C++20 实时网关压测与断连码核验器（仅按需通过 --profile ops 启动，零额外 npm 依赖）
+  rt-load:
+    image: node:22-alpine
+    profiles: ['ops']
+    depends_on:
+      api:
+        condition: service_healthy
+      realtime:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    working_dir: /workspace
+    environment:
+      GS_RT_API_URL: http://api:8787
+      GS_RT_WS_URL: ws://realtime:8788/rt
+      GS_RT_REDIS_HOST: redis
+      GS_RT_REDIS_PORT: 6379
+      GS_RT_CHANNEL_PREFIX: ${GS_RT_CHANNEL_PREFIX:-gs:rt}
+      GS_RT_ORIGIN: http://127.0.0.1:5173
+      GS_ADMIN_TOKEN: ${GS_ADMIN_TOKEN:-dev-local-admin-token}
+    volumes:
+      - ./server/realtime-gateway/tests:/workspace/tests:ro
+      - ./reports:/workspace/reports
+    entrypoint: ['node', '/workspace/tests/rt-load.mjs']
+
 volumes:
   gs_pg_data:
   gs_redis_data:

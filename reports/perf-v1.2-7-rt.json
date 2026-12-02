@@ -1,0 +1,34 @@
+{
+  "generatedAt": "2026-12-02T01:26:21.538Z",
+  "connectionsEstablished": 200,
+  "connectDurationMs": 354.82,
+  "realtimeMemUsage": "2.523MiB / 64MiB (3.94%)",
+  "pushFollowIterations": 500,
+  "httpToWsMs": {
+    "p50": 3.09,
+    "p95": 3.59,
+    "p99": 4.49
+  },
+  "commitToWsFanoutMs": {
+    "p50": 0.05,
+    "p95": 0.09,
+    "p99": 0.18
+  },
+  "slowConsumer4008": {
+    "closeCode": 4008,
+    "closeReason": "slow consumer",
+    "droppedByGateway": true,
+    "publishedFrames": 10000,
+    "framesParsed": 8978
+  },
+  "banKick4001": {
+    "code": 4001,
+    "latencyMs": 6.25
+  },
+  "gracefulShutdown1001": {
+    "expectedCount": 199,
+    "received1001Count": 199,
+    "drainSpanMs": 12.18,
+    "totalWaitMs": 1391.31
+  }
+}

@@ -49,6 +49,7 @@ import {
   lazyExpireSignals,
   mapViewerResponseStatus,
   requireActiveUser,
+  requireWritableUser,
   sliceNameOf,
   toIso,
   toIsoRequired,
@@ -442,7 +443,7 @@ export function createSignalService(deps: SignalServiceDeps) {
       input: EmitSignalInput,
       clientIp: string,
     ): Promise<SignalView> {
-      const user = await requireActiveUser(pool, visitorId)
+      const user = await requireWritableUser(pool, visitorId)
       if (!user.age_confirmed_at) {
         throw new DataError('请先确认年满 18 岁', 'forbidden')
       }
@@ -503,7 +504,7 @@ export function createSignalService(deps: SignalServiceDeps) {
       let inserted: SignalRow
       try {
         inserted = await withTransaction(pool, async (client) => {
-          const lockedUser = await requireActiveUser(client, visitorId, true)
+          const lockedUser = await requireWritableUser(client, visitorId, true)
           if (!lockedUser.age_confirmed_at) {
             throw new DataError('请先确认年满 18 岁', 'forbidden')
           }
@@ -647,7 +648,7 @@ export function createSignalService(deps: SignalServiceDeps) {
       if (addMinutes !== SIGNAL_EXTEND_MINUTES) {
         throw new DataError('每次续时固定为 30 分钟', 'invalid_input', 'ttl')
       }
-      await requireActiveUser(pool, visitorId)
+      await requireWritableUser(pool, visitorId)
       if (!isUuid(signalId)) {
         throw new DataError('信号不存在', 'not_found')
       }
@@ -762,7 +763,7 @@ export function createSignalService(deps: SignalServiceDeps) {
       visitorId: string,
       signalId: string,
     ): Promise<{ response: Response; created: boolean }> {
-      const user = await requireActiveUser(pool, visitorId)
+      const user = await requireWritableUser(pool, visitorId)
       if (!user.age_confirmed_at) {
         throw new DataError('请先确认年满 18 岁', 'forbidden')
       }
@@ -924,7 +925,7 @@ export function createSignalService(deps: SignalServiceDeps) {
     },
 
     async accept(visitorId: string, responseId: string): Promise<MeetRoom> {
-      await requireActiveUser(pool, visitorId)
+      await requireWritableUser(pool, visitorId)
       if (!isUuid(responseId)) {
         throw new DataError('回应记录不存在', 'not_found')
       }
@@ -1095,7 +1096,7 @@ export function createSignalService(deps: SignalServiceDeps) {
     },
 
     async decline(visitorId: string, responseId: string): Promise<Response> {
-      await requireActiveUser(pool, visitorId)
+      await requireWritableUser(pool, visitorId)
       if (!isUuid(responseId)) {
         throw new DataError('回应记录不存在', 'not_found')
       }

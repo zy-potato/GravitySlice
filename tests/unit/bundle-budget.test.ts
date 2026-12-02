@@ -50,8 +50,11 @@ function staticImports(code: string): string[] {
   return out
 }
 
-function firstLoad(dir: string): { chunks: { name: string; gzip: number; abs: string }[]; total: number; css: number } {
-  const html = readFileSync(path.join(dir, 'index.html'), 'utf8')
+function firstLoad(
+  dir: string,
+  entryHtml = 'index.html',
+): { chunks: { name: string; gzip: number; abs: string }[]; total: number; css: number } {
+  const html = readFileSync(path.join(dir, entryHtml), 'utf8')
   const entries = new Set<string>()
   for (const m of html.matchAll(/<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]+)"/g)) if (m[1]) entries.add(m[1])
   for (const m of html.matchAll(/<link\b[^>]*\brel="modulepreload"[^>]*\bhref="([^"]+)"/g)) if (m[1]) entries.add(m[1])
@@ -179,6 +182,40 @@ describe('首包预算（VITE_DATA_MODE=api，DATA §41.5）', () => {
     expect(firstLoadCode, 'api 首包应包含 HttpApi 适配器').toContain('x-gs-requested-with')
     for (const marker of MEMORY_AND_DEMO_MARKERS) {
       expect(firstLoadCode, `api 首包不应包含内存/演示逻辑标记：${marker}`).not.toContain(marker)
+    }
+
+    // V1.2-7b：主站 index.html 静态链零后台混入（0B 后台增量），且 admin/index.html 独立产物与安全守卫达标
+    expect(
+      chunks.some((c) => path.basename(c.name).startsWith('admin-')),
+      `index.html 静态链不应包含任何 admin-* 分块\n${msg}`,
+    ).toBe(false)
+    expect(firstLoadCode, 'index.html 首包不应出现 x-gs-admin-token').not.toContain('x-gs-admin-token')
+    expect(firstLoadCode, 'index.html 首包不应出现 gs.admin.token').not.toContain('gs.admin.token')
+
+    const mainChunkSet = new Set(chunks.map((c) => c.name))
+    const adminLoad = firstLoad(apiOutDir, path.join('admin', 'index.html'))
+    const adminExclusive = adminLoad.chunks
+      .filter((c) => !mainChunkSet.has(c.name))
+      .reduce((s, c) => s + c.gzip, 0)
+    const adminDetail = adminLoad.chunks
+      .map((c) => `  ${c.name}  ${kb(c.gzip)}${mainChunkSet.has(c.name) ? '  [shared-vendor]' : ''}`)
+      .join('\n')
+    const adminMsg =
+      `admin 独立入口 JS gzip：后台专属 ${kb(adminExclusive)}（软阈值 60KB）｜含共享 React 全口径 ${kb(adminLoad.total)}\n${adminDetail}`
+    expect(adminLoad.chunks.length, '没解析到 admin/index.html 入口脚本').toBeGreaterThan(0)
+    expect(adminExclusive, adminMsg).toBeLessThan(60 * 1024)
+    expect(adminLoad.total, adminMsg).toBeLessThan(100 * 1024)
+
+    // 全产物与源码安全守卫：禁止任何 VITE_ADMIN_* 或默认管理员口令泄露进前端构建产物
+    for (const f of allFiles.filter((p) => /\.(js|html|css)$/.test(p))) {
+      const content = readFileSync(f, 'utf8')
+      expect(content, `构建产物不得泄露 VITE_ADMIN：${f}`).not.toContain('VITE_ADMIN')
+      expect(content, `构建产物不得打包服务端默认管理员口令：${f}`).not.toContain('dev-local-admin-token')
+      expect(content, `构建产物不得泄露 GS_ADMIN_TOKEN：${f}`).not.toContain('GS_ADMIN_TOKEN')
+    }
+    for (const srcFile of walkFiles(path.join(ROOT, 'src')).filter((p) => /\.(ts|tsx)$/.test(p))) {
+      const srcContent = readFileSync(srcFile, 'utf8')
+      expect(srcContent, `src/ 源码严禁读取 VITE_ADMIN：${srcFile}`).not.toContain('VITE_ADMIN')
     }
   }, 60_000)
 })

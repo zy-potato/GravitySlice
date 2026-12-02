@@ -1215,7 +1215,19 @@ export function createAdminService(deps: AdminServiceDeps) {
             await client.query(`UPDATE posts SET auto_hidden = true WHERE id = $1`, [targetId])
             hidden = true
           } else if (targetType === 'comment') {
-            await client.query(`UPDATE post_comments SET auto_hidden = true WHERE id = $1`, [targetId])
+            const cRes = await client.query<{ post_id: string }>(
+              `UPDATE post_comments SET auto_hidden = true WHERE id = $1 RETURNING post_id`,
+              [targetId],
+            )
+            const hiddenPostId = cRes.rows[0]?.post_id
+            if (hiddenPostId) {
+              await client.query(
+                `UPDATE posts
+                 SET comment_count = (SELECT COUNT(*)::int FROM post_comments WHERE post_id = $1 AND auto_hidden = false)
+                 WHERE id = $1`,
+                [hiddenPostId],
+              )
+            }
             hidden = true
           } else if (targetType === 'signal') {
             await client.query(

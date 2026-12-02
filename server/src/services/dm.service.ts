@@ -56,6 +56,7 @@ import {
   isUuid,
   orderedBuddyPair,
   requireActiveUser,
+  requireWritableUser,
   toIsoRequired,
   toVisitorPublic,
   type Queryable,
@@ -589,7 +590,7 @@ export function createDmService(deps: DmServiceDeps) {
       attachment?: ChatMessageAttachmentInput,
     ): Promise<SendDirectMessageResult> {
       const parsedAttachment = validateChatAttachment(attachment)
-      const me = await requireActiveUser(pool, viewerId)
+      const me = await requireWritableUser(pool, viewerId)
       const meReg = await pool.query<{ is_registered: boolean }>(`SELECT is_registered FROM users WHERE id = $1`, [viewerId])
       if (!isFormalActiveUser({ ...me, is_registered: meReg.rows[0]?.is_registered })) {
         throw new DataError('升级正式账号后才能发私信', 'forbidden')

@@ -42,7 +42,7 @@ import {
   verifyCursor,
   visibleCommentWhereSql,
 } from './plaza.shared'
-import { consumeRateBucket, isUuid, requireActiveUser, toIsoRequired, toVisitorPublic } from './signal.shared'
+import { consumeRateBucket, isUuid, requireActiveUser, requireWritableUser, toIsoRequired, toVisitorPublic } from './signal.shared'
 
 const COMMENT_MINUTE_WINDOW_MS = 60_000
 const COMMENT_HOURLY_WINDOW_MS = 60 * 60_000
@@ -133,7 +133,7 @@ export function createCommentService(deps: CommentServiceDeps) {
 
   return {
     async createComment(visitorId: string, input: CreateCommentInput): Promise<CommentView> {
-      const user = await requireActiveUser(pool, visitorId)
+      const user = await requireWritableUser(pool, visitorId)
       if (user.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，撤销注销后才能评论', 'forbidden')
       }
@@ -651,7 +651,7 @@ export function createCommentService(deps: CommentServiceDeps) {
     },
 
     async setCommentLike(visitorId: string, commentId: string, on: boolean): Promise<CommentView> {
-      const user = await requireActiveUser(pool, visitorId)
+      const user = await requireWritableUser(pool, visitorId)
       if (user.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，撤销注销后才能点赞', 'forbidden')
       }

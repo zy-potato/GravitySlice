@@ -152,17 +152,26 @@ export function configureActiveUserClock(nowFn: () => number): () => void {
   }
 }
 
+export interface ActiveUserOptions {
+  /**
+   * 为 true 时按写路径校验：同时拦截 mute（禁言）与 ban（封禁）；
+   * 为 false（默认，只读与删帖/删评/折叠/退房等自清理路径）仅拦截 ban，放行 mute。
+   */
+  write?: boolean
+}
+
 export async function requireActiveUser(
   queryable: Queryable,
   userId: string,
   forUpdate = false,
+  options?: ActiveUserOptions,
 ): Promise<UserRow> {
   if (!isUuid(userId)) {
     throw new DataError('身份校验失败，请重新进入', 'unauthorized')
   }
   const lock = forUpdate ? ' FOR UPDATE' : ''
   // V1.2-7：通过部分唯一索引 idx_admin_penalties_active_user 以 O(1) 标量子查询附带检查生效中处罚，
-  // 不改变 FOR UPDATE 对 users 行的锁定语义，即可在全部业务写路径统一拦截禁言/封禁
+  // 不改变 FOR UPDATE 对 users 行的锁定语义；ban 全链路拦截（兜底会话吊销），mute 仅在 write=true 业务写路径拦截
   const res = await queryable.query<
     UserRow & {
       active_penalty_kind: 'mute' | 'ban' | null
@@ -184,13 +193,22 @@ export async function requireActiveUser(
     const endsIso = toIso(user.active_penalty_ends_at)
     const endsMs = endsIso ? Date.parse(endsIso) : null
     const expired = endsMs !== null && !Number.isNaN(endsMs) && endsMs <= activeUserNowFn()
-    if (!expired) {
+    if (!expired && (user.active_penalty_kind === 'ban' || options?.write === true)) {
       const kindLabel = user.active_penalty_kind === 'ban' ? '封禁' : '禁言'
       const untilText = endsIso ? `至 ${endsIso.slice(0, 16).replace('T', ' ')} UTC` : '（永久）'
       throw new DataError(`账号已被${kindLabel}${untilText}，如有异议请提交申诉`, 'forbidden')
     }
   }
   return user
+}
+
+/** 业务写路径专用身份守卫：同时拦截禁言（mute）与封禁（ban） */
+export function requireWritableUser(
+  queryable: Queryable,
+  userId: string,
+  forUpdate = false,
+): Promise<UserRow> {
+  return requireActiveUser(queryable, userId, forUpdate, { write: true })
 }
 
 export async function lazyExpireSignals(

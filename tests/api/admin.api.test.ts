@@ -598,4 +598,86 @@ describe('V1.2-7a admin API, penalties, appeals, and privacy boundaries', () => 
       await sub.quit()
     }
   })
+
+  it('allows read & self-delete paths while blocking write paths for muted users (code-v1.2-7 H-1) and syncs comment_count on comment hide (M-1)', async () => {
+    const userA = await registerEmailUser(ctx, 'mute-a@example.com')
+    const userB = await registerEmailUser(ctx, 'mute-b@example.com')
+
+    const post = await userA.api.createPost(userA.account.id, {
+      text: '被禁言前发布的测试帖',
+      aspect: '1:1',
+    })
+    const cmt = await userB.api.createComment(userB.account.id, {
+      postId: post.id,
+      text: '待隐藏的测试评论',
+    })
+    expect((await userA.api.getPost(userA.account.id, post.id))?.commentCount).toBe(1)
+
+    // 举报评论并执行 remove -> comment_count 应同步归 0（M-1）
+    await userA.api.report(userA.account.id, {
+      targetType: 'comment',
+      targetId: cmt.id,
+      reason: '测试隐藏评论后计数同步',
+    })
+    const hideCmtRes = await fetch(`${ctx.baseUrl}/api/admin/reports/comment/${cmt.id}/resolve`, {
+      method: 'POST',
+      headers: adminHeaders(TEST_ADMIN_TOKEN, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ decision: 'remove' }),
+    })
+    expect(hideCmtRes.status).toBe(200)
+    expect((await userA.api.getPost(userA.account.id, post.id))?.commentCount).toBe(0)
+
+    // 对 A 执行禁言（mute 1 级 24h）
+    const muteRes = await fetch(`${ctx.baseUrl}/api/admin/penalties`, {
+      method: 'POST',
+      headers: adminHeaders(TEST_ADMIN_TOKEN, { 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        userId: userA.account.id,
+        kind: 'mute',
+        level: 1,
+        reason: '禁言读写边界验证：只拦写路径，放行只读与自删',
+      }),
+    })
+    expect(muteRes.status).toBe(200)
+
+    // 1. 禁言期间所有只读接口正常放行（200）
+    const postsPage = await userA.api.listPosts(userA.account.id, { tab: 'discover' })
+    expect(postsPage.items.some((p) => p.id === post.id)).toBe(true)
+    const nearby = await userA.api.getNearbySignals(userA.account.id, {
+      slice: 'coffee',
+      origin: { lat: 31.2304, lng: 121.4737 },
+      radiusMeters: 2000,
+    })
+    expect(Array.isArray(nearby)).toBe(true)
+    const convs = await userA.api.listDirectConversations(userA.account.id, 'inbox')
+    expect(Array.isArray(convs.items)).toBe(true)
+    const notifs = await userA.api.listNotifications(userA.account.id, 'all')
+    expect(Array.isArray(notifs.items)).toBe(true)
+    const profile = await userA.api.getUserProfile(userA.account.id, userB.account.id)
+    expect(profile?.visitor.id).toBe(userB.account.id)
+
+    // 2. 禁言期间所有业务写路径一律 403 forbidden
+    await expect(userA.api.createPost(userA.account.id, { text: '禁言期发帖应失败', aspect: '1:1' })).rejects.toThrow(
+      /禁言/,
+    )
+    await expect(
+      userA.api.emitSignal(userA.account.id, {
+        slice: 'coffee',
+        lat: 31.2304,
+        lng: 121.4737,
+        placeLabel: '人民广场',
+        note: '禁言期发信号应失败',
+        need: 1,
+        ttlMinutes: 30,
+      }),
+    ).rejects.toThrow(/禁言/)
+    await expect(userA.api.sendDirectMessage(userA.account.id, userB.account.id, '禁言期私信应失败')).rejects.toThrow(
+      /禁言/,
+    )
+    await expect(userA.api.followUser(userA.account.id, userB.account.id)).rejects.toThrow(/禁言/)
+
+    // 3. 禁言期间仍允许主动删除自己的帖子（自清理放行）
+    await userA.api.deletePost(userA.account.id, post.id)
+    expect(await userA.api.getPost(userA.account.id, post.id)).toBeNull()
+  })
 })

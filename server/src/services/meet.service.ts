@@ -35,6 +35,7 @@ import {
   lazyExpireSignals,
   MY_ROOMS_LIMIT,
   requireActiveUser,
+  requireWritableUser,
   ROOM_MESSAGES_LIMIT,
   ROOM_READONLY_MS,
   toIso,
@@ -518,7 +519,7 @@ export function createMeetService(deps: MeetServiceDeps) {
       attachment?: ChatMessageAttachmentInput,
     ): Promise<MeetMessage> {
       const parsedAttachment = validateChatAttachment(attachment)
-      await requireActiveUser(pool, visitorId)
+      await requireWritableUser(pool, visitorId)
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
       await lazyExpireSignals(pool, nowIso)

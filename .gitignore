@@ -19,3 +19,4 @@ sites-validation/
 # 测试缓存与 Qoder 本机站点文件（可能含站点标识，不入库）
 .vitest/
 *.qoder.site
+backups/

@@ -24,6 +24,7 @@ import {
   lazyExpireSignals,
   orderedBuddyPair,
   requireActiveUser,
+  requireWritableUser,
   SIGNAL_AUTO_REMOVE_REPORTS,
   toIsoRequired,
   toVisitorPublic,
@@ -73,7 +74,7 @@ export function createSafetyService(deps: SafetyServiceDeps) {
 
   return {
     async report(visitorId: string, input: ReportInput): Promise<{ report: Report; created: boolean }> {
-      await requireActiveUser(pool, visitorId)
+      await requireWritableUser(pool, visitorId)
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
       await lazyExpireSignals(pool, nowIso)
@@ -531,7 +532,7 @@ export function createSafetyService(deps: SafetyServiceDeps) {
     },
 
     async wishBuddy(visitorId: string, roomId: string, targetVisitorId?: string): Promise<BuddyState> {
-      await requireActiveUser(pool, visitorId)
+      await requireWritableUser(pool, visitorId)
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
       await lazyExpireSignals(pool, nowIso)

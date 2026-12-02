@@ -57,6 +57,7 @@ import {
   isUuid,
   orderedBuddyPair,
   requireActiveUser,
+  requireWritableUser,
   toIsoRequired,
   toVisitorPublic,
 } from './signal.shared'
@@ -249,7 +250,7 @@ export function createSocialService(deps: SocialServiceDeps) {
     },
 
     async followUser(viewerId: string, targetVisitorId: string): Promise<FollowMutationResult> {
-      const user = await requireActiveUser(pool, viewerId)
+      const user = await requireWritableUser(pool, viewerId)
       if (user.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，撤销注销后才能关注他人', 'forbidden')
       }

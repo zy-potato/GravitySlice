@@ -10,21 +10,21 @@ type Projects = NonNullable<PlaywrightTestConfig['projects']>
 type WebServers = Extract<NonNullable<PlaywrightTestConfig['webServer']>, unknown[]>
 
 const localProjects: Projects = [
-  // local 项目：VITE_DATA_MODE 缺省（本机内存实现），跑 tests/e2e 下除 site/ 与 api-smoke 以外的用例
+  // local 项目：VITE_DATA_MODE 缺省（本机内存实现），跑 tests/e2e 下除 site/ 与 api 专属用例以外的用例
   {
     name: 'mobile',
-    testIgnore: ['**/site/**', '**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts'],
+    testIgnore: ['**/site/**', '**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/admin.spec.ts'],
     use: { ...devices['iPhone 13'], viewport: { width: 375, height: 812 } },
   },
   {
     name: 'desktop',
-    testIgnore: ['**/site/**', '**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts'],
+    testIgnore: ['**/site/**', '**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/admin.spec.ts'],
     use: { viewport: { width: 1280, height: 800 } },
   },
 ]
 
 const apiProjects: Projects = [
-  // api 项目（V1.2-4b / V1.2-6）：真浏览器连接本机 Docker 8787（VITE_DATA_MODE=api）
+  // api 项目（V1.2-4b / V1.2-6 / V1.2-7b）：真浏览器连接本机 Docker 8787（VITE_DATA_MODE=api）
   {
     name: 'api-mobile',
     testMatch: ['**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts'],
@@ -32,7 +32,7 @@ const apiProjects: Projects = [
   },
   {
     name: 'api-desktop',
-    testMatch: ['**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts'],
+    testMatch: ['**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/admin.spec.ts'],
     use: { viewport: { width: 1280, height: 800 }, baseURL: 'http://localhost:5199' },
   },
 ]

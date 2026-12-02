@@ -219,14 +219,16 @@ export function AppRoot() {
   // 首屏进入后空闲时顺手预取 GsEmojiText，减少附近 / 右栏首次遇到短码时的闪烁（design-v1.2-5 低 6）
   useEffect(() => {
     if (!visitorId) return
-    const started = import('@/app/shell/shellBackground').then((m) =>
-      m.startShellBackground(
-        visitorId,
-        [refreshDmUnread, refreshNotificationUnread, refreshMeetRooms, refreshMySignals, () => nudgeJoinRef.current()],
-        setRtLive,
-        (key) => navigateRef.current(footprintPath(key)),
-        apiMode,
-      ),
+    const started = import('@/app/shell/shellBackground').then(
+      (m) =>
+        m.startShellBackground(
+          visitorId,
+          [refreshDmUnread, refreshNotificationUnread, refreshMeetRooms, refreshMySignals, () => nudgeJoinRef.current()],
+          setRtLive,
+          (key) => navigateRef.current(footprintPath(key)),
+          apiMode,
+        ),
+      () => () => undefined,
     )
     return () => {
       void started.then((stop) => stop(), () => undefined)

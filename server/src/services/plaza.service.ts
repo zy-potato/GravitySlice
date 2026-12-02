@@ -60,7 +60,7 @@ import {
   type PostRow,
   type PostViewRow,
 } from './plaza.shared'
-import { consumeRateBucket, isUuid, lazyExpireSignals, requireActiveUser } from './signal.shared'
+import { consumeRateBucket, isUuid, lazyExpireSignals, requireActiveUser, requireWritableUser } from './signal.shared'
 
 const MARK_WINDOW_MS = 10 * 60_000
 const MARK_LIMIT = 120
@@ -222,7 +222,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
 
   return {
     async createPost(visitorId: string, input: CreatePostInput): Promise<PostView> {
-      const user = await requireActiveUser(pool, visitorId)
+      const user = await requireWritableUser(pool, visitorId)
       if (user.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，撤销注销后才能发帖', 'forbidden')
       }
@@ -655,7 +655,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
     },
 
     async editPost(viewerId: string, postId: string, patch: EditPostInput): Promise<PostView> {
-      const user = await requireActiveUser(pool, viewerId)
+      const user = await requireWritableUser(pool, viewerId)
       if (!isUuid(postId)) {
         throw new DataError('帖子不存在或已删除', 'not_found')
       }
@@ -796,7 +796,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       kind: PostMarkKind,
       on: boolean,
     ): Promise<PostView> {
-      await requireActiveUser(pool, visitorId)
+      await requireWritableUser(pool, visitorId)
       if (typeof on !== 'boolean' || (kind !== 'liked' && kind !== 'favorited')) {
         throw new DataError(POST_INVALID, 'invalid_input')
       }

@@ -19,7 +19,7 @@ import {
   type S3Storage,
 } from '../storage/s3'
 import { cleanupOrphanImages, type PostImageRow } from './plaza.shared'
-import { consumeRateBucket, isUuid, requireActiveUser } from './signal.shared'
+import { consumeRateBucket, isUuid, requireActiveUser, requireWritableUser } from './signal.shared'
 
 const MEDIA_UPLOAD_HOURLY_LIMIT = 60
 const CHAT_IMAGE_HOURLY_LIMIT = 30
@@ -230,7 +230,7 @@ export function createMediaService(deps: MediaServiceDeps) {
       expiresIn: number
       requiredHeaders: Record<string, string>
     }> {
-      const user = await requireActiveUser(pool, visitorId)
+      const user = await requireWritableUser(pool, visitorId)
       if (user.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，撤销注销后才能上传图片', 'forbidden')
       }
@@ -306,7 +306,7 @@ export function createMediaService(deps: MediaServiceDeps) {
       visitorId: string,
       mediaId: string,
     ): Promise<{ ref: string; thumbRef: string; width: number; height: number }> {
-      await requireActiveUser(pool, visitorId)
+      await requireWritableUser(pool, visitorId)
       if (!isUuid(mediaId)) {
         throw new DataError('图片不存在或已过期', 'not_found', 'images')
       }
@@ -469,7 +469,7 @@ export function createMediaService(deps: MediaServiceDeps) {
       expiresIn: number
       requiredHeaders: Record<string, string>
     }> {
-      const user = await requireActiveUser(pool, visitorId)
+      const user = await requireWritableUser(pool, visitorId)
       if (user.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，撤销注销后才能上传视频', 'forbidden')
       }
@@ -538,7 +538,7 @@ export function createMediaService(deps: MediaServiceDeps) {
       mediaId: string,
       input: { posterMs?: unknown; focalX?: unknown; focalY?: unknown } = {},
     ): Promise<VideoStatusView> {
-      await requireActiveUser(pool, visitorId)
+      await requireWritableUser(pool, visitorId)
       if (!isUuid(mediaId)) {
         throw new DataError('视频不存在或已过期', 'not_found', 'video')
       }

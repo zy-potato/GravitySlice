@@ -28,7 +28,35 @@ const API_BUILD = process.env.VITE_DATA_MODE === 'api'
 const API_PROXY_TARGET = process.env.GS_API_PROXY ?? (API_BUILD ? 'http://127.0.0.1:8787' : undefined)
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: 'gs-admin-slash-redirect',
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          if (req.url === '/admin') {
+            res.statusCode = 302
+            res.setHeader('Location', '/admin/')
+            res.end()
+            return
+          }
+          next()
+        })
+      },
+      configurePreviewServer(server) {
+        server.middlewares.use((req, res, next) => {
+          if (req.url === '/admin') {
+            res.statusCode = 302
+            res.setHeader('Location', '/admin/')
+            res.end()
+            return
+          }
+          next()
+        })
+      },
+    },
+  ],
   define: {
     __APP_VERSION__: JSON.stringify(APP_VERSION),
     __APP_BUILD__: JSON.stringify(buildId()),
@@ -54,6 +82,10 @@ export default defineConfig({
   },
   build: {
     rolldownOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        admin: fileURLToPath(new URL('./admin/index.html', import.meta.url)),
+      },
       output: API_BUILD
         ? undefined
         : {
