@@ -114,7 +114,8 @@ ssh gs-hk "(crontab -l 2>/dev/null | grep -v '/opt/gravityslice/scripts/backup.s
 
 ```bash
 mkdir -p ~/Backups/gravityslice-hk && chmod 700 ~/Backups/gravityslice-hk
-rsync -avz --chmod=F600 gs-hk:/opt/gravityslice/backups/ ~/Backups/gravityslice-hk/
+rsync -avz gs-hk:/opt/gravityslice/backups/ ~/Backups/gravityslice-hk/
+find ~/Backups/gravityslice-hk -type f -exec chmod 600 {} +
 ```
 
 ### 4.3 灾难恢复（从指定 `.dump` 恢复）
