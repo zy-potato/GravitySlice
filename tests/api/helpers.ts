@@ -6,6 +6,7 @@ import { loadConfig, type ServerConfig } from '../../server/src/config'
 import { runMigrations } from '../../server/src/db/migrate'
 import { createPool } from '../../server/src/db/pool'
 import { createMailer, type Mailer, type OtpDispatchPayload, type OtpObserver } from '../../server/src/mailer'
+import type { SmsSender } from '../../server/src/sms'
 import { createRedisClient } from '../../server/src/redis/client'
 
 export const TEST_DATABASE_URL =
@@ -211,6 +212,8 @@ export async function createTestServer(
     enableMetricsRollup?: boolean
     /** V1.3-4：替换真实 Mailpit 投递（如注入慢邮件测发码时序侧信道） */
     mailerOverride?: Mailer
+    /** V1.3-5：注入假短信通道，测试手机号发码 / 登录闭环（不真发阿里云） */
+    smsSender?: SmsSender
   } = {},
 ): Promise<TestServerContext> {
   const config = loadConfig({
@@ -258,6 +261,7 @@ export async function createTestServer(
     config,
     mailer,
     otpObserver,
+    smsSender: options.smsSender,
     logger: false,
     enableMetricsRollup: options.enableMetricsRollup ?? false,
     ...(options.mailerOverride ? { mailer: options.mailerOverride } : {}),

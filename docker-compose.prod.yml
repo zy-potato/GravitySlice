@@ -147,6 +147,16 @@ services:
       SMTP_PASS: ${SMTP_PASS:?SMTP_PASS is required}
       SMTP_FROM: ${SMTP_FROM:-引力切片 <no-reply@gravityslice.cn>}
       SMTP_TIMEOUT_MS: ${SMTP_TIMEOUT_MS:-10000}
+      # V1.3-5 手机号短信验证码（阿里云号码认证）；默认 off，密钥只放 .env 不入库
+      SMS_MODE: ${SMS_MODE:-off}
+      ALIBABA_CLOUD_ACCESS_KEY_ID: ${ALIBABA_CLOUD_ACCESS_KEY_ID:-}
+      ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${ALIBABA_CLOUD_ACCESS_KEY_SECRET:-}
+      ALI_SMS_SIGN_NAME: ${ALI_SMS_SIGN_NAME:-}
+      ALI_SMS_TEMPLATE_CODE: ${ALI_SMS_TEMPLATE_CODE:-}
+      ALI_SMS_CODE_PARAM_NAME: ${ALI_SMS_CODE_PARAM_NAME:-code}
+      ALI_SMS_MIN_PARAM_NAME: ${ALI_SMS_MIN_PARAM_NAME:-}
+      ALI_SMS_SCHEME_NAME: ${ALI_SMS_SCHEME_NAME:-}
+      SMS_TIMEOUT_MS: ${SMS_TIMEOUT_MS:-10000}
       # 对象存储：方案 A 走 rustfs:9000 + path-style；切 OSS/COS 改 S3_FORCE_PATH_STYLE=false、S3_SKIP_BUCKET_INIT=true 与可选 S3_CDN_BASE_URL
       S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-https://gravityslice.cn}

@@ -3,3 +3,4 @@ packages:
 allowBuilds:
   esbuild: true
   '@node-rs/argon2': true
+  '@alicloud/openapi-core': false
