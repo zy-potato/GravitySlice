@@ -356,3 +356,20 @@
      - 框架：击穿 = 单个热点 key 过期瞬间大量回源 → 互斥锁 / 单飞 + 旧值兜底；穿透 = 查不存在的数据绕过缓存 → 缓存空值 / 布隆过滤器；雪崩 = 大量 key 同时过期或缓存宕机 → TTL 加随机抖动、多级缓存、熔断降级。本项目热榜用 `SET NX PX` 单飞 + 1h 旧值副本。
    - **Q3：「找回密码」接口怎么做到不泄露账号是否存在？**
      - 框架：结果面统一回包；时间面不在请求路径上等外部 I/O（邮件后台投递）、命中与否查询次数对齐、限频在查库前；流程面验证码校验先于任何账号相关的业务提示（先比对不消费），失败统一「验证码错误或已过期」。
+
+### `V1.3-4c` 研读卡（零停机外的「短停写」迁移发版、Compose profile 陷阱、前向兼容回滚与自绘 SVG 预算，2026-12-03）
+
+1. **必读源码 / 文档**：`docs/DEPLOY.md` §8（升级发版清单）、`docker-compose.prod.yml` rustfs 段（`profiles: ['local-s3']`）、`server/migrations/0009`–`0011`、`server/src/migrate.ts`（advisory lock + 每文件单事务）、`src/admin/overviewLib.ts`、`tests/unit/bundle-budget.test.ts`（静态 + 动态 import 口径）。
+2. **原理与取舍**：
+   - **短停写迁移**：先 `stop api video-worker` 再 `run --rm --no-deps api node server/dist/migrate.mjs`，迁移成功才 `up`；比「新 api 启动时自动迁移」多一步，但迁移失败时不会让容器陷入重启循环，旧 TAG 可原样拉起。迁移每文件一个事务 + `pg_advisory_lock` 防多实例并发迁移。
+   - **前向兼容 = 回滚只回镜像不回 schema**：新增列一律带默认值或可空、新表不被旧代码引用，旧镜像跑在新 schema 上不报错；DDL 回滚（`DROP COLUMN`）会丢新数据，不做。
+   - **Compose profile 没有默认值**：服务加了 `profiles` 后，`.env` 不写 `COMPOSE_PROFILES` 时该服务不会被创建 / 更新，`--remove-orphans` 还会把旧容器当孤儿删掉（具名卷不受影响）。上线前用 `config --services` 断言服务在编排内，并把镜像锁到 digest，避免 `:latest` 拉到新版读旧数据卷。
+   - **自绘 SVG 而非图表库**：几何（折线断点、`niceMax` 取整、柱宽）放纯函数单测，文字放 HTML 避免 `preserveAspectRatio="none"` 拉伸字形，`vector-effect: non-scaling-stroke` 保线宽；后台独占包含懒块 ≈31KB（ECharts 精简版也要数百 KB）。
+3. **动手验证命令**：
+   - `ssh gs-hk "cd /opt/gravityslice && docker compose -f docker-compose.prod.yml config --services"`（确认含 rustfs）
+   - `docker compose exec -T postgres psql -U gravityslice -d gravityslice -c "SELECT name FROM schema_migrations ORDER BY name"`（表名以 `migrate.ts` 为准）
+   - `pnpm exec vitest run tests/unit/bundle-budget.test.ts tests/unit/admin-overview.test.ts`
+4. **高频面试追问 + 回答框架**：
+   - **Q1：带数据库迁移的发版怎么做到可回滚？** 框架：expand → migrate → contract 三段式；本次只做 expand（加列 / 加表 / 加索引），代码兼容新旧两种 schema，回滚只换镜像；破坏性变更（删列、改类型）拆到后续版本、确认无旧代码引用后再做。
+   - **Q2：发版前要备份什么、怎么确认备份可用？** 框架：逻辑备份 `pg_dump -Fc` + 临时库真恢复核验（`restore_check ok`），对象存储卷做只读 tar 冷备，旧前端产物保留一份；备份拉到异地，不信任「有文件 = 能恢复」。
+   - **Q3：为什么区分「首屏包」和「独占包（含懒块）」两个预算？** 框架：首屏决定首次可交互时间，懒块决定总下载与缓存失效面；只看首屏会把体积藏进懒块，只看总量会惩罚合理拆包，两个口径各设上限才能约束。

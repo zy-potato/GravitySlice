@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **当前最新进度：`V1.3-3`（引力号密码一步直登 + 三步改密 + 忘记密码防枚举、游客只读边界前后端 `403 auth_required` 与登录后原地续接、第 7 切片「其他」、全局双选「发起」）已于 2026-12-03 完成**（Antigravity Step 1–2 → Claude Code Step 3–5 接力）；独立 [code](../reviews/code-v1.3-3.md) + [design](../reviews/design-v1.3-3.md) 双审共 3 项阻塞（退避窗口 30m→120m、续接闭包二次弹登录、广场空状态绕过拦截）一轮关闭；门禁全绿见 [reports/test-v1.3-3.md](../reports/test-v1.3-3.md)。**`V1.3-4a`（契约 + 0011 + 双适配器 + 后端 + M-1/M-2/M-3）已于 2026-12-03 完成**；**`V1.3-4b`（首包腾挪 + 广场四频道/分区 + `/search` 探索页 + 游客设置引导）已于 2026-12-03 完成**；**`V1.3-4c` 进行中（2026-12-03）**；之后 `V1.3-5`（UI 精修 + 香港上线收口，原 `V1.3-6` 提前），Agent 单列为 `V-AgentReviewer`。
+> **当前最新进度：`V1.3-3`（引力号密码一步直登 + 三步改密 + 忘记密码防枚举、游客只读边界前后端 `403 auth_required` 与登录后原地续接、第 7 切片「其他」、全局双选「发起」）已于 2026-12-03 完成**（Antigravity Step 1–2 → Claude Code Step 3–5 接力）；独立 [code](../reviews/code-v1.3-3.md) + [design](../reviews/design-v1.3-3.md) 双审共 3 项阻塞（退避窗口 30m→120m、续接闭包二次弹登录、广场空状态绕过拦截）一轮关闭；门禁全绿见 [reports/test-v1.3-3.md](../reports/test-v1.3-3.md)。**`V1.3-4a`（契约 + 0011 + 双适配器 + 后端 + M-1/M-2/M-3）已于 2026-12-03 完成**；**`V1.3-4b`（首包腾挪 + 广场四频道/分区 + `/search` 探索页 + 游客设置引导）已于 2026-12-03 完成**；**`V1.3-4c` 已于 2026-12-03 完成并整体发版香港（`50aee2a`）**；下一步 `V1.3-5`（UI 精修 + 香港上线收口，原 `V1.3-6` 提前），Agent 单列为 `V-AgentReviewer`。
 
 ---
 
@@ -59,7 +59,7 @@
 | **V1.3-3 账号密码直登、游客只读边界与第 7 切片「其他」** | 详案 [V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) §4–§7、唯一契约 [v1.3-3-auth-guest-slices.md](data/v1.3-3-auth-guest-slices.md)：① 引力号+密码一步直登、已登录三步改密（旧密码+双次确认+`change_password` 验证码）与忘记密码防枚举重置；② 游客全面收紧为「只读 + 分享」（前后端 `403 auth_required` + 统一升级历史 E2E 登录 helper）；③ 新增第 7 个信号切片「其他（`other`）」（`0010` 5 表 DB 约束 + 几何图标与双色令牌）；④ 全局「发起」双选 Action Sheet（发起信号 / 发广场帖子） | 本机 + Docker | code + design | **已完成（2026-12-03）**：code + design 双审 3 项阻塞一轮关闭；`test` 1,158 过、`test:api` 73 过、`test:e2e:local` 0 败、`test:e2e:api` 17/17、`smoke` 62/62（[reports/test-v1.3-3.md](../reports/test-v1.3-3.md)） |
 | **V1.3-4a 广场分区/精选频道、搜索热榜、数据大屏的契约与后端** | 唯一契约 [v1.3-4-plaza-search-metrics.md](data/v1.3-4-plaza-search-metrics.md) §1–§5、§7.1–§7.3：`0011` 迁移（`posts.category`/`featured_at`、`signals.city_id`、`admin_daily_metrics`、推荐画像与漏斗按分区）；双适配器 `category`/`featured`/`getSearchTrending`（`DataApi` 89→90）；`GET /api/search/trending`、`GET /api/admin/metrics/overview`、`PUT /api/admin/posts/:id/featured`；HLL 日活采集与 5 分钟汇总；收口 `code-v1.3-3` M-1/M-2（上线前必修）/M-3 | Docker | code | **已完成（2026-12-03）**：`code-reviewer` 0 High（Medium 2/5 与 M-1 限频前置当轮修复）；`test` 1,176 过、`test:api` 80 过、受影响 `test:e2e:local` 152 过、`test:e2e:api` 17/17、`smoke` 62/62（[reports/test-v1.3-4a.md](../reports/test-v1.3-4a.md)） |
 | **V1.3-4b 首包腾挪、广场四频道与分区、`/search` 探索页（主站界面）** | 同契约 §1.1/§2/§4.5/§7.3/§7.4：先腾挪首包（`code-v1.3-3` M-4 / `code-v1.3-4a` M-6，余量 ≥3KB）；广场四频道 + 6 分区胶囊条、「引力精选」频道顶部复用 P7 专题条、发帖选分区、精选角标、接头「发篇返图」预填 `meetup`；探索页（历史/热榜/同城风向/本机联想，收口 `code-v1.2-4b` M-1）；游客设置页登录引导；顺手 `design-v1.3-3` 中 4、低 1~3 | 本机 + Docker | design（+ code 复核前端数据流） | **已完成（2026-12-03）**：api 首包 149.2→146.5KB；code 0 High、design 3 High 一轮关闭；`test` 1,183 过、全量 `test:e2e:local` 617 过、`test:e2e:api` 17/17、`smoke` 62/62（[reports/test-v1.3-4b.md](../reports/test-v1.3-4b.md)） |
-| **V1.3-4c `/admin/` 数据总览与分享卡精修（界面）** | 同契约 §5.4/§6：`/admin/` 默认首页「数据总览」（指标卡 + `today/7d/30d` + 自绘 SVG + 三个分布 + 健康条）、漏斗「按分区」、帖子加精 / 取消加精（独占包 `<60KB`，`bundle-budget` 补守卫）；分享卡 Canvas 重绘（`ShareCardPayload` 改 `categoryLabel` / `coverUrl` / `avatarUrl`，二维码纠错 Q）；顺手 `code-v1.3-4b` 低 1~5 与 `design-v1.3-4b` 中/低 4 项；DeepSeek 真 Key 接通（本机 `docker-compose.yml` 透传 `GS_LLM_*` + 香港线上配置，用户 2026-12-03 同意） | 本机 + Docker | design（+ code 复核） | **进行中（2026-12-03 Claude Code）** |
+| **V1.3-4c `/admin/` 数据总览与分享卡精修（界面）** | 同契约 §5.4/§6：`/admin/` 默认首页「数据总览」（指标卡 + `today/7d/30d` + 自绘 SVG + 三个分布 + 健康条）、漏斗「按分区」、帖子加精 / 取消加精（独占包 `<60KB`，`bundle-budget` 补守卫）；分享卡 Canvas 重绘（`ShareCardPayload` 改 `categoryLabel` / `coverUrl` / `avatarUrl`，二维码纠错 Q）；顺手 `code-v1.3-4b` 低 1~5 与 `design-v1.3-4b` 中/低 4 项；DeepSeek 真 Key 接通（本机 `docker-compose.yml` 透传 `GS_LLM_*` + 香港线上配置，用户 2026-12-03 同意） | 本机 + Docker | design（+ code 复核） | **已完成（2026-12-03）**：design 4 High、code 2 High 一轮关闭；`test` 1,201、`test:api` 80、`test:e2e` 本机全量（环境抖动 8 例复跑全过）、`test:e2e:api` 17/17、`smoke` 62/62；**香港已整体发版 `a18de08`→`50aee2a`**（迁移 0009–0011，冒烟通过）；线上 DeepSeek Key 待用户填写后冒烟（[reports/test-v1.3-4c.md](../reports/test-v1.3-4c.md)） |
 | **V1.3-5 前端 UI 分批精修与 V1.3 上线收口（原 `V1.3-6` 提前）** | 按 [V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) §9 使用 Opus 按页逐批打磨视觉与交互（不改契约与 `data-testid`，守 `<150KB` 首包）；收尾把本轮界面精修增量发布到香港，并收口 `code-v1.3-4a` M-1 余项（若 4c 上线终审未判为阻塞） | 本机 + 服务器 | design（发版加 code 终审） | 未开始（4c 完成后开工；2026-12-03 用户定提前） |
 
 ### 第三段半 · V-AgentReviewer 独立 Agent 项目（2026-12-03 用户定：从 V1.3 单列，V1.3 收口后启动）
@@ -89,14 +89,14 @@
 | 编号 | 负责 | 目录 | 产出 | 验收命令 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | T0 | 主会话 | `docs/**` | 里程碑重排（`V1.3-6`→`V1.3-5` 提前、Agent 单列 `V-AgentReviewer`）、本表、`DECISIONS.md` | — | 已完成 |
-| T1 | 主会话（§5.1 连贯开发） | `src/admin/**`、`tests/unit/bundle-budget.test.ts` | 「数据总览」默认首页（指标卡 / 区间 / 自绘 SVG / 三分布 / 健康条）；`/admin/` 独占包 < 60KB 单列断言（含懒块） | `pnpm test tests/unit/bundle-budget.test.ts` | 进行中 |
-| T2 | 主会话 | `src/admin/**`、`server/src/services/admin.service.ts`（举报详情帖子补 `featuredAt` / `category` 只读字段） | 漏斗「按分区」；举报详情与精选专题页「加精 / 取消加精」二次确认 | `pnpm typecheck && pnpm test:api` | 进行中 |
-| T3 | 主会话分叉 | `src/lib/shareCard.ts`、`src/components/ShareCardSheet.tsx`、调用方 | 分享卡 Canvas 重绘（契约 §6 + 蓝图 §8） | `pnpm typecheck && pnpm test` | 进行中 |
-| T4 | 主会话分叉 | `src/app/search/**`、`src/app/plaza/**`、`src/app/nearby/**`、`src/app/settings/**` | `code-v1.3-4b` 低 1~5、`design-v1.3-4b` 中/低 4 项 | 同上 | 进行中 |
-| T5 | 主会话 | `docker-compose.yml`、`.env.example`、`docs/DEPLOY.md` §7、`scripts/llm-smoke.*` | DeepSeek 本机透传 + 真 Key 手动冒烟；**香港整体发版**（线上实为 `V1.3-1` `a18de08`：构建推送新镜像 → 停旧 api → 迁移 `0009`–`0011` → 上线 → 用户填 Key → 冒烟） | `scripts/llm-smoke.sh local|prod` 返回 `ok:true`；`DEPLOY.md` §3 冒烟清单 | 本机接线已完成；发版待门禁 + 终审 |
-| T6 | 主会话 | `tests/**`、`reports/**` | `admin.spec.ts` 补数据总览 / 加精 / 按分区；分享卡单测；`reports/test-v1.3-4c.md` | `pnpm test:e2e:api && pnpm test:e2e:smoke` | 未开始 |
-| R1 | design-reviewer（Opus） | `reviews/design-v1.3-4c.md` | 大屏与分享卡观感、无障碍、浅深色、375/1280 | — | 未开始 |
-| R2 | code-reviewer（Opus） | `reviews/code-v1.3-4c.md` | 后台数据流、加精写入、分享卡跨域降级、DeepSeek 配置不泄密 + **上线终审**（`0009`–`0011` 线上迁移顺序与回滚、`code-v1.3-4a` M-1 余项是否阻塞上线） | — | 未开始 |
+| T1 | 主会话（§5.1 连贯开发） | `src/admin/**`、`tests/unit/bundle-budget.test.ts` | 「数据总览」默认首页（指标卡 / 区间 / 自绘 SVG / 三分布 / 健康条）；`/admin/` 独占包 < 60KB 单列断言（含懒块） | `pnpm test tests/unit/bundle-budget.test.ts` | 已完成 |
+| T2 | 主会话 | `src/admin/**`、`server/src/services/admin.service.ts`（举报详情帖子补 `featuredAt` / `category` 只读字段） | 漏斗「按分区」；举报详情与精选专题页「加精 / 取消加精」二次确认 | `pnpm typecheck && pnpm test:api` | 已完成 |
+| T3 | 主会话分叉 | `src/lib/shareCard.ts`、`src/components/ShareCardSheet.tsx`、调用方 | 分享卡 Canvas 重绘（契约 §6 + 蓝图 §8） | `pnpm typecheck && pnpm test` | 已完成 |
+| T4 | 主会话分叉 | `src/app/search/**`、`src/app/plaza/**`、`src/app/nearby/**`、`src/app/settings/**` | `code-v1.3-4b` 低 1~5、`design-v1.3-4b` 中/低 4 项 | 同上 | 已完成 |
+| T5 | 主会话 | `docker-compose.yml`、`.env.example`、`docs/DEPLOY.md` §7、`scripts/llm-smoke.*` | DeepSeek 本机透传 + 真 Key 手动冒烟；**香港整体发版**（线上实为 `V1.3-1` `a18de08`：构建推送新镜像 → 停旧 api → 迁移 `0009`–`0011` → 上线 → 用户填 Key → 冒烟） | `scripts/llm-smoke.sh local|prod` 返回 `ok:true`；`DEPLOY.md` §3 冒烟清单 | 本机 `ok:true`；香港整体发版完成（`50aee2a`），线上 Key 待用户填写 |
+| T6 | 主会话 | `tests/**`、`reports/**` | `admin.spec.ts` 补数据总览 / 加精 / 按分区；分享卡单测；`reports/test-v1.3-4c.md` | `pnpm test:e2e:api && pnpm test:e2e:smoke` | 已完成 |
+| R1 | design-reviewer（Opus） | `reviews/design-v1.3-4c.md` | 大屏与分享卡观感、无障碍、浅深色、375/1280 | — | **复审通过**：H-1~H-4 一轮关闭 |
+| R2 | code-reviewer（Opus） | `reviews/code-v1.3-4c.md` | 后台数据流、加精写入、分享卡跨域降级、DeepSeek 配置不泄密 + **上线终审**（`0009`–`0011` 线上迁移顺序与回滚、`code-v1.3-4a` M-1 余项是否阻塞上线） | — | **通过**：H-1 高德 Key 还原、H-2 `COMPOSE_PROFILES` 纳入发版并执行；M-1 余项不阻塞上线 |
 
 #### V1.3-4b 任务表（档位：**常规偏高**——只改界面但动全局底座 `AppRoot` 与游客边界；`design-reviewer` 必审 + `code-reviewer` 复核前端数据流；收尾跑全量 `test:e2e:local`）
 
