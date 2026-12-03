@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { DataError } from '@/data'
 import { createApiChatImageUploader, createApiVideoUploader } from '@/data/http/upload'
 
-import { createTestServer, type TestHttpClient, type TestServerContext } from './helpers'
+import { createRegisteredClient, createTestServer, type TestHttpClient, type TestServerContext } from './helpers'
 
 interface SharpPipeline {
   png(): SharpPipeline
@@ -150,9 +150,8 @@ describe('V1.2-6 C++20 视频 Worker + 聊天富媒体真实容器集成测试',
   })
 
   it('帖子视频经 C++20 Worker 转码剥离 GPS；未附着前 404，附着后支持 Range 206 与封面读取', async () => {
-    const client = env.createClient()
-    const api = client.api()
-    const me = await api.ensureVisitor({ name: '拍视频', ageConfirmedAt: env.isoNow() })
+    const { client, api, visitorId } = await createRegisteredClient(env, { nickname: '拍视频' })
+    const me = { id: visitorId }
     const uploadVideo = makeVideoUploader(env, client)
 
     const status = await uploadVideo(me.id, gpsMp4, 'video/mp4', {

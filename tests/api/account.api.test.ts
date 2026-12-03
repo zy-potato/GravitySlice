@@ -156,14 +156,9 @@ describe('2. 账号体系完整契约与数据库/Redis 安全集成', () => {
     // 幂等复用
     expect(await api.ensureVisitor({ id: v.id })).toEqual(v)
 
-    // 游客敏感词拒收
-    const badName = await catchDataError(api.updateVisitorName(v.id, '来赌博吗'))
-    expect([badName.code, badName.field]).toEqual(['invalid_input', 'name'])
-
-    // 游客改名多次不占正式账号配额
-    await api.updateVisitorName(v.id, '游客一')
-    await api.updateVisitorName(v.id, '游客二')
-    await api.updateVisitorName(v.id, '游客三')
+    // V1.3-3：游客改名被拒 403 auth_required（敏感词校验在正式账号改名路径上执行）
+    const guestRenameErr = await catchDataError(api.updateVisitorName(v.id, '游客一'))
+    expect(guestRenameErr.code).toBe('auth_required')
 
     await api.sendAuthCode({ visitorId: v.id, provider: 'email', identifier: 'quota@example.com', purpose: 'upgrade' })
     const upgraded = await api.upgradeGuestAccount(v.id, {
@@ -173,6 +168,11 @@ describe('2. 账号体系完整契约与数据库/Redis 安全集成', () => {
       nickname: '正式初始名',
     })
     expect(upgraded.nicknameQuota).toEqual({ limit: 2, remaining: 2, nextAvailableAt: null })
+
+    // 正式账号敏感词拒收（不耗配额）
+    const badName = await catchDataError(api.updateVisitorName(v.id, '来赌博吗'))
+    expect([badName.code, badName.field]).toEqual(['invalid_input', 'name'])
+    expect((await api.getAccount(v.id))?.nicknameQuota.remaining).toBe(2)
 
     // 改 2 次用尽配额
     await api.updateVisitorName(v.id, '第一次改名')
@@ -321,7 +321,9 @@ describe('2. 账号体系完整契约与数据库/Redis 安全集成', () => {
     const g2Client = env.createClient()
     const g2Api = g2Client.api()
     const g2 = await g2Api.ensureVisitor({ ageConfirmedAt: env.isoNow() })
-    await g2Api.updateProfile(g2.id, { bio: '合并过来的简介', avatarUrl: 'idb:avatar-g2' })
+    // V1.3-3：新游客不可调用 updateProfile（403 auth_required）；直插历史游客资料验证 mergeGuestTx 向后兼容迁移
+    expect((await catchDataError(g2Api.updateProfile(g2.id, { bio: '被拦' }))).code).toBe('auth_required')
+    await env.pool.query('UPDATE users SET bio = $2, avatar_url = $3 WHERE id = $1', [g2.id, '合并过来的简介', 'idb:avatar-g2'])
 
     // 单独客户端持 g2 旧 token 验证合并后被吊销
     const g2Token = g2Client.getCookie('gs_session')!
@@ -713,7 +715,8 @@ describe('2. 账号体系完整契约与数据库/Redis 安全集成', () => {
     const guestClient = env.createClient()
     const guestApi = guestClient.api()
     const existingGuest = await guestApi.ensureVisitor({ name: '原生游客', ageConfirmedAt: null })
-    await guestApi.updateProfile(existingGuest.id, { bio: '原生游客简介' })
+    // V1.3-3：直插历史游客简介以保持 H-1 回归断言完整
+    await env.pool.query('UPDATE users SET bio = $2 WHERE id = $1', [existingGuest.id, '原生游客简介'])
     const guestToken = guestClient.getCookie('gs_session')!
     expect(guestToken).toBeTruthy()
 

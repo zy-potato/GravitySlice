@@ -200,7 +200,7 @@ test.describe('V1.1-6b「我的」重组', () => {
     await expect(stats).toBeVisible()
     await expect(page.getByTestId('footprint-month')).toHaveText('1')
     await expect(page.getByTestId('footprint-total')).toHaveText('1')
-    await expect(page.getByTestId('footprint-slices')).toHaveText('1/6')
+    await expect(page.getByTestId('footprint-slices')).toHaveText('1/7')
     await expect(page.getByTestId('footprint-buddies')).toHaveText('1')
     await shot(page, testInfo, 'v1.1-6b-me-footprint-stats')
 
@@ -225,7 +225,7 @@ test.describe('V1.1-6b「我的」重组', () => {
     await page.getByTestId('footprint-slices-link').click()
     await expect(page).toHaveURL(/\/me\/footprint\/slices$/)
     await expect(page.getByTestId('footprint-slices-page')).toBeVisible()
-    await expect(page.getByTestId('footprint-slice-count')).toHaveCount(6)
+    await expect(page.getByTestId('footprint-slice-count')).toHaveCount(7)
     const lit = page.locator('[data-testid="footprint-slice-count"][data-lit="true"]')
     await expect(lit).toHaveCount(1)
     await expect(lit.locator('a')).toHaveCount(1)
@@ -269,29 +269,41 @@ test.describe('V1.1-6b「我的」重组', () => {
   })
 
   test('5. 极端昵称：20 字无空格 / 非中文 / emoji 昵称在名片卡、主页、设置里不撑破，最长简介折行', async ({ page }) => {
-    await openAsNewVisitor(page)
-    await goMe(page)
-    await page.getByTestId('me-open-profile').click()
-    const names = ['长'.repeat(20), 'Wisniewska-Kowalczyk', 'مستخدم_طويل_الاسم_١٢', '🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟']
-    for (const name of names) {
-      await page.getByTestId('profile-edit-btn').click()
-      const sheet = page.getByTestId('profile-edit-sheet')
-      await expect(sheet).toBeVisible()
-      await sheet.getByTestId('profile-name-input').fill(name)
-      await sheet.getByTestId('profile-save-button').click()
-      // 20 字上限内的合法值应保存成功；若被裁成其他提示则报告里是缺陷
-      await expect(sheet).toHaveCount(0)
-      await expect(page.getByTestId('profile-name')).toHaveText(name)
-      await noOverflow(page)
+    // 正式账号每 30 天限改昵称 2 次（V1.3-3 游客不可改资料），分两组新号各测 2 个极端昵称
+    const batches = [
+      ['长'.repeat(20), 'Wisniewska-Kowalczyk'],
+      ['مستخدم_طويل_الاسم_١٢', '🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟'],
+    ]
+    for (let b = 0; b < batches.length; b += 1) {
+      if (b > 0) {
+        await page.evaluate(() => {
+          localStorage.clear()
+          sessionStorage.clear()
+        })
+      }
+      await openAsNewVisitor(page)
       await goMe(page)
-      await expect(page.getByTestId('me-nickname')).toHaveText(name)
-      await noOverflow(page)
-      const box = await page.getByRole('region', { name: '我的代号' }).boundingBox()
-      const vw = page.viewportSize()!.width
-      expect(box!.x + box!.width, `名片卡越出视口：${name}`).toBeLessThanOrEqual(vw + 1)
-      if (wide(page)) await expect(page.getByTestId('me-settings-gear')).toBeVisible()
-      else await expect(page.getByTestId('me-settings-gear')).toBeInViewport()
       await page.getByTestId('me-open-profile').click()
+      for (const name of batches[b]!) {
+        await page.getByTestId('profile-edit-btn').click()
+        const sheet = page.getByTestId('profile-edit-sheet')
+        await expect(sheet).toBeVisible()
+        await sheet.getByTestId('profile-name-input').fill(name)
+        await sheet.getByTestId('profile-save-button').click()
+        // 20 字上限内的合法值应保存成功；若被裁成其他提示则报告里是缺陷
+        await expect(sheet).toHaveCount(0)
+        await expect(page.getByTestId('profile-name')).toHaveText(name)
+        await noOverflow(page)
+        await goMe(page)
+        await expect(page.getByTestId('me-nickname')).toHaveText(name)
+        await noOverflow(page)
+        const box = await page.getByRole('region', { name: '我的代号' }).boundingBox()
+        const vw = page.viewportSize()!.width
+        expect(box!.x + box!.width, `名片卡越出视口：${name}`).toBeLessThanOrEqual(vw + 1)
+        if (wide(page)) await expect(page.getByTestId('me-settings-gear')).toBeVisible()
+        else await expect(page.getByTestId('me-settings-gear')).toBeInViewport()
+        await page.getByTestId('me-open-profile').click()
+      }
     }
     await assertPrivacy(page)
   })

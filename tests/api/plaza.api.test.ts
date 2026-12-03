@@ -93,7 +93,7 @@ describe('V1.2-3 独立后端真实容器集成测试（RustFS + Sharp + PG + Re
   let env: TestServerContext
 
   beforeAll(async () => {
-    env = await createTestServer({ withOtpObserver: false })
+    env = await createTestServer({ withOtpObserver: true })
   })
 
   beforeEach(async () => {
@@ -470,6 +470,7 @@ describe('V1.2-3 独立后端真实容器集成测试（RustFS + Sharp + PG + Re
     const seenUrls: string[] = []
     let mode: 'poi' | 'geoFallback' | 'fail' = 'poi'
     const proxyEnv = await createTestServer({
+      withOtpObserver: true,
       amapKey: 'secret-amap-key-v123',
       amapFetch: async (input) => {
         const url = String(input)

@@ -439,12 +439,16 @@ function PostBody({
       ? followOverride.relation
       : socialRelations.get(post.author.id)
 
-  async function toggleFollowAuthor() {
-    if (followBusy || post.isMine) return
+  function toggleFollowAuthor() {
     if (!isRegistered) {
-      requireRegistered(() => void toggleFollowAuthor(), '登录后就能关注作者。')
+      requireRegistered(() => void toggleFollowAuthorNow(), '登录后就能关注作者。')
       return
     }
+    void toggleFollowAuthorNow()
+  }
+
+  async function toggleFollowAuthorNow() {
+    if (followBusy || post.isMine) return
     setFollowBusy(true)
     try {
       const currentFollowing = authorRelation?.isFollowing ?? false
@@ -515,16 +519,11 @@ function PostBody({
    * 打开输入区并聚焦。手机上 iOS 只在用户点按的同一调用栈里 focus() 才弹键盘：
    * 所以先 flushSync 把输入区换上来，再同步聚焦。reveal：键盘弹起（可视视口变小）后把它滚进可见区。
    */
-  function openComposer(
+  function openComposerNow(
     reply: CommentView | null | undefined,
     opener: HTMLElement | 'entry' | 'bar' | null,
     reveal: { el: HTMLElement; block: ScrollLogicalPosition } | null,
   ) {
-    // 游客（V1.3-3 §2）：评论与回复都要正式账号，先拉起登录抽屉，原地升级后续接打开输入区
-    if (!isRegistered) {
-      requireRegistered(() => openComposer(reply, null, null), '登录后就能评论和回复。')
-      return
-    }
     openerRef.current = opener
     cancelClose()
     if (inRail) {
@@ -538,6 +537,20 @@ function PostBody({
     })
     textareaRef.current?.focus({ preventScroll: true })
     if (reveal) revealAboveKeyboard(reveal.el, reveal.block)
+  }
+
+  // 游客（V1.3-3 §2）：评论与回复都要正式账号。续接只调 openComposerNow（不再判 isRegistered）：
+  // 回调闭包里的 isRegistered 还是升级前的 false，再判一次会二次弹登录（design-v1.3-3 H-1）
+  function openComposer(
+    reply: CommentView | null | undefined,
+    opener: HTMLElement | 'entry' | 'bar' | null,
+    reveal: { el: HTMLElement; block: ScrollLogicalPosition } | null,
+  ) {
+    if (!isRegistered) {
+      requireRegistered(() => openComposerNow(reply, opener, reveal), '登录后就能评论和回复。')
+      return
+    }
+    openComposerNow(reply, opener, reveal)
   }
 
   function onCommentButton() {
@@ -610,12 +623,16 @@ function PostBody({
     requestAnimationFrame(attempt)
   }
 
-  async function submitComment() {
-    if (sendingRef.current) return
+  function submitComment() {
     if (!isRegistered) {
-      requireRegistered(() => void submitComment(), '登录后就能发出评论。')
+      requireRegistered(() => void submitCommentNow(), '登录后就能发出评论。')
       return
     }
+    void submitCommentNow()
+  }
+
+  async function submitCommentNow() {
+    if (sendingRef.current) return
     sendingRef.current = true
     setSending(true)
     setInputError(null)

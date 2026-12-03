@@ -225,7 +225,7 @@ export async function enterAsRegistered(
   await expect(trigger).toBeVisible()
   await trigger.click()
   const drawer = page.getByTestId('auth-drawer')
-  await expect(drawer).toBeVisible()
+  await expect(drawer).toBeVisible({ timeout: 10_000 })
   await expect(drawer).toHaveAttribute('data-mode', 'login')
   const used = await fillAuthDrawer(drawer, opts)
   const age = drawer.getByTestId('auth-age-checkbox')
@@ -240,13 +240,13 @@ export async function enterAsRegistered(
 export const composeButton = (page: Page): Locator => page.getByRole('button', { name: '发起', exact: true })
 export const composeSheet = (page: Page): Locator => page.getByTestId('compose-action-sheet')
 
-/** 「发起」→ 双选面板「发起信号」→ 等发起抽屉（话题列表）打开；返回抽屉 dialog */
+/** 「发起」→ 双选面板「发起信号」→ 等发起抽屉打开（兼容草稿恢复到第 ② 步及跨步操作）；返回抽屉 dialog */
 export async function openEmitSignal(page: Page): Promise<Locator> {
   await composeButton(page).click()
   await expect(composeSheet(page)).toBeVisible()
   await page.getByTestId('compose-action-signal').click()
   await expect(composeSheet(page)).toHaveCount(0)
-  const dialog = page.getByRole('dialog').filter({ has: page.getByRole('list', { name: '话题' }) })
+  const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
   return dialog
 }

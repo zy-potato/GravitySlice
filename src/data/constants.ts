@@ -681,10 +681,10 @@ export const REBIND_TICKET_TTL_MS = 10 * 60 * 1000
 export const ACCOUNT_DELETION_COOLING_MS = 7 * 24 * 60 * 60 * 1000
 export const STORED_ACCOUNTS_MAX = 20
 
-/** V1.3-3 引力号密码一步直登 / 三步改密 / 忘记密码失败锁（指数退避窗口 30 分钟） */
+/** V1.3-3 引力号密码一步直登 / 三步改密 / 忘记密码失败锁（指数退避统计窗口 120 分钟 / 2 小时，完整覆盖 5→10 次累计锁定 75m） */
 export const PASSWORD_LOGIN_MAX_FAILURES = 5
 export const PASSWORD_LOGIN_LOCK_MS = 15 * 60 * 1000
-export const PASSWORD_LOGIN_BACKOFF_WINDOW_MS = 30 * 60 * 1000
+export const PASSWORD_LOGIN_BACKOFF_WINDOW_MS = 120 * 60 * 1000
 
 export type AccountStatus = 'guest' | 'active' | 'pending_deletion'
 export type AuthCodePurpose =

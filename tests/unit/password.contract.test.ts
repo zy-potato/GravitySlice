@@ -1,6 +1,6 @@
 /**
  * V1.3-3 账号密码契约单测（docs/data/v1.3-3-auth-guest-slices.md §1，替代 V1.1-6b 的二次验证码密码登录）：
- * ① 引力号 + 密码一步直登 loginWithPassword：30 分钟窗口指数退避锁（5/8/10 次 → 5/15/30 分钟）、
+ * ① 引力号 + 密码一步直登 loginWithPassword：120 分钟窗口指数退避锁（5/8/10 次 → 5/15/30 分钟）、
  *    不存在 / 未设密码 / 错密码同一 reason（防枚举）、成功后零 PII 安全通知、游客合并与冷静期恢复；
  * ② 已登录 setPassword：首次设置走 set_password；已设过走三步改密（旧密码 → 新密码 → change_password 验证码），
  *    旧密码错误精准 field=oldPassword 且不消耗验证码、新旧相同被拒、旧密码 15 分钟 5 次锁；
@@ -100,10 +100,11 @@ function catchDataError(fn: () => unknown): DataError {
 }
 
 describe('0. 契约常量', () => {
-  it('失败上限 5、改密旧密码锁 15 分钟、直登退避统计窗口 30 分钟', () => {
+  it('失败上限 5、改密旧密码锁 15 分钟、直登退避统计窗口 120 分钟', () => {
     expect(PASSWORD_LOGIN_MAX_FAILURES).toBe(5)
     expect(PASSWORD_LOGIN_LOCK_MS).toBe(15 * MIN)
-    expect(PASSWORD_LOGIN_BACKOFF_WINDOW_MS).toBe(30 * MIN)
+    // 窗口须 > 第 5→10 次累计锁定 45m + 第 10 次锁定 30m，30 分钟档才串行可达（code-v1.3-3 High）
+    expect(PASSWORD_LOGIN_BACKOFF_WINDOW_MS).toBe(120 * MIN)
   })
 })
 
@@ -147,7 +148,7 @@ describe('1. loginWithPassword 一步直登', () => {
     expect(store.loginWithPassword({ sliceId: a.sliceId, password: PW }).account.id).toBe(a.acc.id)
   })
 
-  it('指数退避（自最近一次失败起算）：第 5–7 次失败各锁 5 分钟、第 8 次起锁 15 分钟；锁定期内正确密码也拒；滑出 30 分钟窗口后解锁', () => {
+  it('指数退避（自最近一次失败起算）：第 5–7 次锁 5 分钟、第 8–9 次锁 15 分钟、第 10 次起锁 30 分钟；锁定期内正确密码也拒；滑出 120 分钟窗口后解锁', () => {
     const { store, registerWithPassword, advance } = makeEnv()
     const a = registerWithPassword('13800139005')
     const wrong = () => catchDataError(() => store.loginWithPassword({ sliceId: a.sliceId, password: 'Wrong1234' }))
@@ -170,7 +171,17 @@ describe('1. loginWithPassword 一步直登', () => {
     advance(14 * MIN)
     lockedWith(1) // 剩余不足 1 分钟按 1 分钟提示
     advance(1 * MIN)
-    // t=30：前 5 次已滑出 30 分钟窗口，只剩 3 次 → 未锁，正确密码登录成功并清零
+    // t=30：旧 30 分钟窗口下前 5 次会滑出而降档；120 分钟窗口内仍累计 8 次 → 第 9 次照样锁 15 分钟
+    expect(wrong().code).toBe('unauthorized') // 第 9 次
+    lockedWith(15)
+    advance(15 * MIN)
+    expect(wrong().code).toBe('unauthorized') // t=45：第 10 次 → 30 分钟
+    lockedWith(30)
+    advance(30 * MIN)
+    expect(wrong().code).toBe('unauthorized') // t=75：第 11 次仍 30 分钟
+    lockedWith(30)
+    // 最近一次失败起 120 分钟后全部滑出窗口 → 解锁，正确密码登录成功并清零
+    advance(PASSWORD_LOGIN_BACKOFF_WINDOW_MS)
     expect(store.loginWithPassword({ sliceId: a.sliceId, password: PW }).account.id).toBe(a.acc.id)
     for (let i = 0; i < 4; i += 1) expect(wrong().code).toBe('unauthorized')
     expect(store.loginWithPassword({ sliceId: a.sliceId, password: PW }).account.id).toBe(a.acc.id)

@@ -104,9 +104,9 @@ test('「发起」→「发广场帖子」跳到广场并打开发帖抽屉', as
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   const composer = await openComposePost(page)
   await expect(page).toHaveURL(/\/plaza$/)
-  await expect(page.getByRole('heading', { level: 1, name: '广场' })).toBeVisible()
   await composer.getByTestId('composer-close').click()
   await expect(composer).toHaveCount(0)
+  await expect(page.getByRole('heading', { level: 1, name: '广场' })).toBeVisible()
 })
 
 test('在「广场」点发起也打开发起抽屉；发出后回到附近页显示置顶卡片', async ({ page }) => {

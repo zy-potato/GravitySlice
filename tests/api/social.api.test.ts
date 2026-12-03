@@ -278,12 +278,25 @@ describe('V1.2-4 独立后端社交/通知/私信/隐私/搜索/P5-P6 真实容�
     await sender.api.sendDirectMessage(sender.id, existing.id, '还没互关时发出的请求')
     expect(await sender.api.getDirectPeerState(sender.id, existing.id)).toMatchObject({ mode: 'pending_sent' })
 
-    // 游客与 sender 互关，并开启隐私与免打扰设置
+    // V1.3-3：游客直接调用 followUser 返回 403 auth_required；直插历史游客数据以验证 mergeGuestTx 向后兼容迁移
     const guest = await makeGuest(env, '临时游客')
-    await guest.api.followUser(guest.id, sender.id)
-    await sender.api.followUser(sender.id, guest.id)
-    await guest.api.setPrivacySettings(guest.id, { hideFromNicknameSearch: true })
-    await guest.api.setNotificationSettings(guest.id, { follows: true })
+    expect((await catchDataError(guest.api.followUser(guest.id, sender.id))).code).toBe('auth_required')
+    await env.pool.query(
+      `INSERT INTO follows (follower_id, followee_id, created_at) VALUES ($1, $2, $3), ($2, $1, $3)`,
+      [guest.id, sender.id, env.isoNow()],
+    )
+    await env.pool.query(
+      `INSERT INTO user_privacy_settings (user_id, hide_from_nickname_search, updated_at)
+       VALUES ($1, true, $2)
+       ON CONFLICT (user_id) DO UPDATE SET hide_from_nickname_search = true, updated_at = $2`,
+      [guest.id, env.isoNow()],
+    )
+    await env.pool.query(
+      `INSERT INTO user_notification_settings (user_id, mute_follows, updated_at)
+       VALUES ($1, true, $2)
+       ON CONFLICT (user_id) DO UPDATE SET mute_follows = true, updated_at = $2`,
+      [guest.id, env.isoNow()],
+    )
 
     // 游客登录合并进 existing：迁移 follows/privacy/notifications，并把 sender<->existing 的 request 升档为 normal
     env.advance(61_000)

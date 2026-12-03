@@ -45,6 +45,8 @@ const ERROR_FIELDS: readonly string[] = [
   'sliceId',
   'name',
   'password',
+  'oldPassword',
+  'inviteCode',
 ] satisfies DataErrorField[]
 
 interface ErrorBody {

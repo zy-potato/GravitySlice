@@ -140,7 +140,7 @@ function SliceStrip({ lit }: { lit: FootprintView['slices'] }) {
           {lit.length} / {SLICES.length}
         </span>
       </h2>
-      <ul className="grid grid-cols-6 rounded-card bg-surface px-1 py-3" data-testid="footprint-slice-strip">
+      <ul className="grid grid-cols-4 gap-y-3 rounded-card bg-surface px-1 py-3 sm:grid-cols-7" data-testid="footprint-slice-strip">
         {SLICES.map((slice) => {
           const active = on.has(slice.key)
           return (

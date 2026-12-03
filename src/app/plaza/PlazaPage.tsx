@@ -70,7 +70,6 @@ export function PlazaPage() {
     visitorId,
     location,
     mySignals,
-    refreshMySignals,
     addMySignal,
     setSlice,
     composeFromPost,
@@ -164,10 +163,10 @@ export function PlazaPage() {
     setRecapToLoad(null)
     navigate({ pathname: routePath, search: routeSearch }, { replace: true, state: null })
   }, [navigate, routePath, routeSearch])
-  // 「发广场帖子」触发器用过即清：刷新或返回不会再打开一次
+  // 「发广场帖子」触发器用过即清：刷新或返回不会再打开一次（保留当前查询串）
   useEffect(() => {
     if (routeOpenComposer === null) return
-    navigate({ pathname: routePath, search: routeSearch }, { replace: true, state: null })
+    navigate({ pathname: routePath, search: routeSearch || window.location.search }, { replace: true, state: null })
   }, [routeOpenComposer, navigate, routePath, routeSearch])
   // P1 顶部下拉换新手势（仅 scrollY === 0 下拉 >= 56px 触发 refresh()）
   const pullStartY = useRef<number | null>(null)
@@ -222,15 +221,6 @@ export function PlazaPage() {
   function changeDemoShown(shown: boolean) {
     setDemoHidden(!shown)
     storage.setDemoHidden(!shown)
-  }
-
-  function openComposer() {
-    // 手机上轻提示浮在底部，会盖住抽屉按钮
-    toast.dismiss()
-    setComposeOpenedAt(Date.now())
-    setComposeOpen(true)
-    // 「同时发起信号」的置灰以数据层此刻为准（到期的已落为 expired）
-    void refreshMySignals()
   }
 
   const rememberOpened = useCallback((postId: string) => {
@@ -535,7 +525,7 @@ export function PlazaPage() {
                       <Button
                         variant={effectiveDemoHidden || scopeName ? 'text' : 'secondary'}
                         className="px-6"
-                        onClick={openComposer}
+                        onClick={openPostComposer}
                       >
                         发一篇
                       </Button>

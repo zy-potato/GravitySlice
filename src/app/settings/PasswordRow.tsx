@@ -233,7 +233,7 @@ function PasswordSheet({
           </header>
 
           <form onSubmit={(event) => void handleSubmit(event)} className="flex min-h-0 flex-1 flex-col" noValidate>
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-1">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-2 scroll-pt-9 scroll-pb-4">
               {/* 让密码管理器把新密码记在引力号名下。不用 hidden：部分密码管理器会跳过 display:none 的字段（design-v1.1-6b L-7） */}
               <input
                 type="text"

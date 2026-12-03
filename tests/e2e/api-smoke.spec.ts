@@ -5,7 +5,7 @@
  */
 import type { Page } from '@playwright/test'
 
-import { confirmAndEnter, expect, openEmitSignal, readLocalStorage, test } from './helpers'
+import { confirmAndEnter, enterAsRegistered, expect, openEmitSignal, readLocalStorage, test } from './helpers'
 import { cards, composer, openComposer } from './plaza-helpers'
 
 async function assertApiPrivacyClean(page: Page): Promise<void> {
@@ -25,9 +25,7 @@ test.describe('V1.2-4b 真 API 浏览器烟雾（Docker 8787）', () => {
   test('1. 首页引导、广场发帖含 #标签 -> 详情跳转精准标签过滤 -> 删帖清理', async ({ page, context }) => {
     test.setTimeout(90_000)
     await context.grantPermissions([])
-    await page.goto('/')
-    await expect(page.getByRole('button', { name: '进入' })).toBeVisible()
-    await confirmAndEnter(page)
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await assertApiPrivacyClean(page)
 
@@ -99,8 +97,7 @@ test.describe('V1.2-4b 真 API 浏览器烟雾（Docker 8787）', () => {
   test('3. 服务端校验 400 field 精准回退步骤与断网友好降级（迁自原 site-mode）', async ({ page, context, consoleErrors }) => {
     test.setTimeout(60_000)
     await context.grantPermissions([])
-    await page.goto('/')
-    await confirmAndEnter(page)
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
     // 模拟 POST /api/signals 返回 400 field=note，确认发起抽屉停在第 2 步并透出服务端原因

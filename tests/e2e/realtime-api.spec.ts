@@ -9,7 +9,7 @@
  */
 import type { Browser, BrowserContext, Locator, Page, TestInfo } from '@playwright/test'
 
-import { enter, expect, grantGeolocation, openEmitSignal, test } from './helpers'
+import { enter, enterAsRegistered, expect, grantGeolocation, openEmitSignal, test } from './helpers'
 
 const PUSH_MS = 3_000
 const POLL_FALLBACK_MS = 12_000
@@ -63,6 +63,11 @@ async function timedVisible(testInfo: TestInfo, label: string, locator: Locator,
 
 async function enterNearby(page: Page): Promise<void> {
   await enter(page)
+  await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+}
+
+async function enterRegisteredNearby(page: Page): Promise<void> {
+  await enterAsRegistered(page)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 }
 
@@ -178,8 +183,8 @@ test.describe('V1.2-5 实时网关（真浏览器连 Docker）', () => {
     await grantGeolocation(page.context())
     const peer = await openPeer(browser, testInfo)
     try {
-      await enterNearby(page)
-      await enterNearby(peer.page)
+      await enterRegisteredNearby(page)
+      await enterRegisteredNearby(peer.page)
       await waitRealtimeOpen(page)
       await waitRealtimeOpen(peer.page)
 
@@ -209,8 +214,8 @@ test.describe('V1.2-5 实时网关（真浏览器连 Docker）', () => {
     await grantGeolocation(page.context())
     const peer = await openPeer(browser, testInfo, { blockTicket: true })
     try {
-      await enterNearby(page)
-      await enterNearby(peer.page)
+      await enterRegisteredNearby(page)
+      await enterRegisteredNearby(peer.page)
       await waitRealtimeOpen(page)
       // B 拿不到票据：状态绝不会是 open
       await expect.poll(() => rtStatus(peer.page), { timeout: 5_000 }).not.toBe('open')

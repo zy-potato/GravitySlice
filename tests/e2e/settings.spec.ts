@@ -53,20 +53,6 @@ async function sendAndFillAuthCode(drawer: Locator): Promise<void> {
   await drawer.getByTestId('auth-fill-demo-code').click()
 }
 
-async function upgradeWithPhone(page: Page, phone: string): Promise<string> {
-  await page.getByTestId('me-upgrade-trigger').click()
-  const drawer = page.getByTestId('auth-drawer')
-  await expect(drawer).toBeVisible()
-  await drawer.getByTestId('auth-identifier-input').fill(phone)
-  await sendAndFillAuthCode(drawer)
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0)
-  const text = (await page.getByTestId('me-slice-id').innerText()).trim()
-  const match = text.match(/((?:XL|GS)\d{8})$/)
-  expect(match, `未展示合法引力号：${text}`).not.toBeNull()
-  return match![1]!
-}
-
 test.describe('V1.1-6b 设置', () => {
   test('1. 入口与分组：齿轮与设置行都进 /me/settings；游客 7 组、正式账号 8 组；游客可从设置升级', async ({ page, context }, testInfo) => {
     await context.grantPermissions([])

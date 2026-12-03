@@ -329,9 +329,10 @@ export function AppRoot() {
   )
   const openPostComposerNow = useCallback(() => {
     toast.dismiss()
-    // 「同时发起信号」的置灰以数据层此刻为准；已在广场时替换当前历史项，不多压一条
+    // 「同时发起信号」的置灰以数据层此刻为准；已在广场时替换当前历史项并保留当前查询串，不多压一条
     void refreshMySignals()
-    navigate('/plaza', { state: { openComposer: Date.now() }, replace: pathname === '/plaza' })
+    const target = pathname === '/plaza' ? { pathname: '/plaza', search: window.location.search } : '/plaza'
+    navigate(target, { state: { openComposer: Date.now() }, replace: pathname === '/plaza' })
   }, [navigate, refreshMySignals, pathname])
   const openPostComposer = useCallback(
     () => gate({ kind: 'postComposer' }, '登录后就能在广场发帖。', openPostComposerNow),

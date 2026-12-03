@@ -308,3 +308,26 @@
      - 框架：第一，严防 **Fail-Open 静默放行**——不仅要拦 HTTP 4xx/5xx 和超时（强制 `AbortSignal.timeout`），还要严格校验业务码与必填响应字段（如阿里云 HTTP 200 返回 `Code!=200` 或缺失 `Data`、腾讯云缺失 `Suggestion` 均视为故障）；第二，故障策略按业务风险可配置（默认 `review` 先隐藏入人工复审队列而非直接 500 雪崩，高敏期可切 `block`）；第三，复审 `approve` 恢复内容前必须 `NOT EXISTS` 核验同一帖子及其关联图/视频不存在其他未决或已驳回任务，防止单项放行把违规附图一并放出来。
    - **Q3：为什么在 2C2G 小内存服务和 `<150KB` 首包前端里，宁可手写轻量 Sentry Envelope 也不用官方 `@sentry/node` / `@sentry/browser`？**
      - 框架：官方 SDK 体积重（前端 `+30KB gzip` 直接击穿 `150KB` 预算；后端 monkey-patch 各类模块增加常驻内存与延迟），且国内网络直连 `sentry.io` 常受阻。通过同域 `POST /api/telemetry/client-error`（前端 `<0.2KB`）+ 后端零依赖标准 Sentry Envelope HTTP 上报，把**隐私脱敏（递归深度截断、复合敏感键、坐标/邮箱/手机号/Cookie/Query 抹除）**与**服务端/前端隔离令牌桶（防客户端风暴饿死服务端 500 告警）**全部收口在服务端，兼顾体积、可控性与隐私红线。
+
+### `V1.3-3` 研读卡（PG CHECK 约束幂等迁移、Redis ZSet 指数退避锁、Argon2id 防枚举与全会话踢线，2026-12-03）
+
+1. **必读源码路径**：
+   - [server/migrations/0010_v13_3_slice_other.sql](file:///Users/zy/Personal/引力切片GravitySlice/server/migrations/0010_v13_3_slice_other.sql#L1-L95)：`DO $$` 块按 `pg_constraint` 动态查出 5 张表（`signals`/`meet_rooms`/`posts`/`user_meetups`/`rec_funnel_daily`）的 `slice` CHECK 后 `DROP` + `ADD`，可重复执行。
+   - [server/src/services/account.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/account.service.ts#L573-L620)：`assertPasswordBackoffAllowed` / `recordPasswordBackoffFailure`——引力号维度 ZSet 滑动窗口（120m）+ IP 维度 Lua 喷洒锁（30 次/15m）；同文件 `setPassword`（L1952）、`loginWithPassword`（L2052）、`resetPassword`（L2107，`gs:rt:kick` 全会话踢线）。
+   - [server/src/services/signal.shared.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/signal.shared.ts#L168-L228)：`requireActiveUser({ write, registered })` 把游客写拦截收敛到一处，`requireRegisteredUser` 允许被禁言的正式用户自清理（删帖/撤回）但拒游客。
+2. **核心原理与设计取舍**：
+   - **为什么改 CHECK 约束要动态查名字再重建**：`CHECK (slice IN (...))` 不能 `ALTER` 修改，只能删了重建；约束名在不同环境可能是自动生成的（`signals_slice_check` 或历史迁移手写名），硬编码 `DROP CONSTRAINT xxx` 在某台库上会失败。查 `pg_constraint`（`contype='c'` 且定义含 `slice`）拿真实名字再重建，迁移就幂等且跨环境稳定。`ADD CONSTRAINT` 会全表扫描校验旧行，表大时可先 `NOT VALID` 再 `VALIDATE CONSTRAINT`（后者只拿 `SHARE UPDATE EXCLUSIVE` 锁，不阻塞读写）。
+   - **指数退避的窗口必须覆盖整条锁定阶梯**：本轮审查 High——5/5/5/15 分钟锁串行走完已是 t=30m，30m 窗口会把前 5 次失败滑出去，计数从 8 掉回 3，30 分钟档永远到不了，等于每半小时白送 2 次无锁尝试。窗口取 120m（> 累计 45m + 第 10 次锁 30m），并用单测按时间轴逐步推进验证第 9、10、11 次与窗口期满解锁。ZSet 以失败时间为 score、`时间:随机串` 为 member（同毫秒不去重），`ZREMRANGEBYSCORE` 清过期 + `PEXPIRE` 兜底回收键。
+   - **防账号枚举的三个面**：① 结果面——不存在 / 未设密码 / 密码错一律 `401 引力号或密码错误`，不存在的引力号同样计次上锁；② 时间面——不存在时也跑一次假 Argon2id，响应耗时一致（遗留 M-2：找回密码发码时「存在才 await SMTP」仍有时序差，需改为不阻塞投递）；③ 找回面——发码对任何输入都回中立 `已绑定邮箱或手机号`。
+   - **已知取舍**：「先 check 再 record」不是原子操作，锁定临界点上的并发请求可能多放过几次；由 Argon2id 并发信号量（每次 ~19MiB、并发上限 2）天然限速，代价可接受。要严格原子可改成一段 Lua：清过期 → 计数 → 判锁 → 写入。
+3. **动手验证命令**：
+   - 内存实现时间轴单测：`pnpm exec vitest run tests/unit/password.contract.test.ts`
+   - 真 PG + Redis：`pnpm exec vitest run --config vitest.api.config.ts tests/api/password.api.test.ts tests/api/guest-readonly.api.test.ts`
+   - 看 ZSet 实况：`docker compose exec redis redis-cli --scan --pattern 'gs:rl:pw_slice:*'` 后 `ZRANGE <key> 0 -1 WITHSCORES`
+4. **高频面试追问 + 回答框架**：
+   - **Q1：登录失败锁怎么设计才不被撞库、又不被拿来恶意锁别人账号？**
+     - 框架：双维度——账号维度指数退避（只延迟不永久封，正确登录即清零，并给验证码登录 / 找回密码兜底，避免被恶意锁死）+ IP 维度跨账号喷洒锁（挡一个 IP 撞很多账号）；窗口要覆盖整条阶梯；失败计数对不存在账号同样生效，防止靠「锁不锁」判断账号是否存在。
+   - **Q2：线上给大表加/改 CHECK 约束怎么做才不锁表？**
+     - 框架：`ADD CONSTRAINT ... NOT VALID`（只对新写入生效，瞬时拿锁）→ 业务低峰 `VALIDATE CONSTRAINT`（`SHARE UPDATE EXCLUSIVE`，不阻塞 DML）；迁移写成按目录表动态查名的幂等脚本，失败可重跑。
+   - **Q3：改密 / 重置密码后，怎么保证其他设备立刻掉线，包括已经建立的 WebSocket？**
+     - 框架：会话存在 Redis（不透明 token 的哈希），改密时逐条吊销其他会话、重置时全部吊销；长连接网关不查库，靠 Redis Pub/Sub `gs:rt:kick` 广播踢线 + 网关 60s 踢线墓碑，挡住「踢线和重连同时发生」的竞态。

@@ -220,12 +220,17 @@ export function UserProfilePage() {
     }
   }
 
-  async function handleFollowToggle() {
-    if (state.status !== 'ready' || followBusy) return
+  // 游客先登录；续接只调 followToggleNow，避免闭包里升级前的 isRegistered 二次弹登录（design-v1.3-3 H-1）
+  function handleFollowToggle() {
     if (!isRegistered) {
-      requireRegistered(() => void handleFollowToggle(), '登录后就能关注 TA。')
+      requireRegistered(() => void followToggleNow(), '登录后就能关注 TA。')
       return
     }
+    void followToggleNow()
+  }
+
+  async function followToggleNow() {
+    if (state.status !== 'ready' || followBusy) return
     const target = state.profile
     setFollowBusy(true)
     try {

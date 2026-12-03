@@ -15,7 +15,7 @@ import { DataError } from '@/data'
 import { createHttpRequester } from '@/data/http/client'
 import { requestRealtimeTicket } from '@/data/realtime'
 
-import { createTestServer, TEST_ADMIN_TOKEN, TEST_ALLOWED_ORIGIN, TEST_REDIS_URL, type TestHttpClient, type TestServerContext } from './helpers'
+import { createRegisteredClient, createTestServer, TEST_ADMIN_TOKEN, TEST_ALLOWED_ORIGIN, TEST_REDIS_URL, type TestHttpClient, type TestServerContext } from './helpers'
 
 interface CapturedEvent {
   channel: string
@@ -242,10 +242,10 @@ describe('V1.2-5 实时票据与事件发布（真实 PG + Redis）', () => {
   })
 
   it('5. 信号与接头：回应/撤回推发起人，同意推双方 meet+signal，婉拒只推被拒者，房间消息推成员，结束推当前回应者；零坐标', async () => {
-    const owner = await makeGuest(env, '局主')
-    const p1 = await makeGuest(env, '球友一')
-    const p2 = await makeGuest(env, '球友二')
-    const sig = await owner.api.emitSignal(owner.id, {
+    const owner = await createRegisteredClient(env, { nickname: '局主' })
+    const p1 = await createRegisteredClient(env, { nickname: '球友一' })
+    const p2 = await createRegisteredClient(env, { nickname: '球友二' })
+    const sig = await owner.api.emitSignal(owner.visitorId, {
       slice: 'badminton',
       lat: ORIGIN.lat,
       lng: ORIGIN.lng,
@@ -256,56 +256,56 @@ describe('V1.2-5 实时票据与事件发布（真实 PG + Redis）', () => {
     })
     await clearEvents()
 
-    const r1 = await p1.api.respond(p1.id, sig.id)
+    const r1 = await p1.api.respond(p1.visitorId, sig.id)
     const respondEvt = await waitFor((e) => e.parsed.type === 'signal')
-    expect(respondEvt.parsed.to).toEqual([owner.id])
+    expect(respondEvt.parsed.to).toEqual([owner.visitorId])
     expect(respondEvt.parsed.ref).toEqual({ signalId: sig.id })
     // 幂等重复回应不再推送
     await clearEvents()
-    await p1.api.respond(p1.id, sig.id)
+    await p1.api.respond(p1.visitorId, sig.id)
     await settle()
     expect(evts('signal')).toHaveLength(0)
 
-    const r2 = await p2.api.respond(p2.id, sig.id)
+    const r2 = await p2.api.respond(p2.visitorId, sig.id)
     await waitFor((e) => e.parsed.type === 'signal')
     await clearEvents()
-    await p2.api.withdrawResponse(p2.id, sig.id)
-    expect((await waitFor((e) => e.parsed.type === 'signal')).parsed.to).toEqual([owner.id])
-    await p2.api.respond(p2.id, sig.id)
+    await p2.api.withdrawResponse(p2.visitorId, sig.id)
+    expect((await waitFor((e) => e.parsed.type === 'signal')).parsed.to).toEqual([owner.visitorId])
+    await p2.api.respond(p2.visitorId, sig.id)
     await clearEvents()
 
-    await owner.api.decline(owner.id, r2.id)
+    await owner.api.decline(owner.visitorId, r2.id)
     const declineEvt = await waitFor((e) => e.parsed.type === 'signal')
-    expect(declineEvt.parsed.to).toEqual([p2.id])
+    expect(declineEvt.parsed.to).toEqual([p2.visitorId])
     await clearEvents()
 
-    const room = await owner.api.accept(owner.id, r1.id)
+    const room = await owner.api.accept(owner.visitorId, r1.id)
     const meetEvt = await waitFor((e) => e.parsed.type === 'meet')
-    sameSet(meetEvt.parsed.to, [owner.id, p1.id])
+    sameSet(meetEvt.parsed.to, [owner.visitorId, p1.visitorId])
     expect(meetEvt.parsed.ref).toEqual({ roomId: room.id })
     const acceptSignalEvt = await waitFor((e) => e.parsed.type === 'signal')
-    sameSet(acceptSignalEvt.parsed.to, [owner.id, p1.id])
+    sameSet(acceptSignalEvt.parsed.to, [owner.visitorId, p1.visitorId])
     expect(acceptSignalEvt.parsed.ref).toEqual({ signalId: sig.id })
 
     await clearEvents()
-    await p1.api.sendMeetMessage(p1.id, room.id, '马上到机密房间消息')
+    await p1.api.sendMeetMessage(p1.visitorId, room.id, '马上到机密房间消息')
     const roomEvt = await waitFor((e) => e.parsed.type === 'meet')
-    sameSet(roomEvt.parsed.to, [owner.id, p1.id])
+    sameSet(roomEvt.parsed.to, [owner.visitorId, p1.visitorId])
     expect(roomEvt.parsed.ref).toEqual({ roomId: room.id })
 
     await clearEvents()
-    await owner.api.collapseSignal(owner.id, sig.id)
+    await owner.api.collapseSignal(owner.visitorId, sig.id)
     const collapseEvt = await waitFor((e) => e.parsed.type === 'signal')
-    expect(collapseEvt.parsed.to).toEqual([p1.id]) // 只剩 accepted 的 p1；p2 已被婉拒
+    expect(collapseEvt.parsed.to).toEqual([p1.visitorId]) // 只剩 accepted 的 p1；p2 已被婉拒
     expect(collapseEvt.parsed.ref).toEqual({ signalId: sig.id })
 
     assertThinPayloads(['机密备注', '机密房间消息', '局主', '球友', '静安体育中心', '31.23', '121.47', 'lat', 'lng'])
   })
 
   it('6. 失败的写操作不发事件（事务回滚丢弃提交后钩子）', async () => {
-    const owner = await makeGuest(env, '局主二')
-    const p1 = await makeGuest(env, '路人')
-    const sig = await owner.api.emitSignal(owner.id, {
+    const owner = await createRegisteredClient(env, { nickname: '局主二' })
+    const p1 = await createRegisteredClient(env, { nickname: '路人' })
+    const sig = await owner.api.emitSignal(owner.visitorId, {
       slice: 'coffee',
       lat: ORIGIN.lat,
       lng: ORIGIN.lng,
@@ -314,10 +314,10 @@ describe('V1.2-5 实时票据与事件发布（真实 PG + Redis）', () => {
       need: 1,
       ttlMinutes: 30,
     })
-    await owner.api.collapseSignal(owner.id, sig.id)
+    await owner.api.collapseSignal(owner.visitorId, sig.id)
     await clearEvents()
-    await catchDataError(p1.api.respond(p1.id, sig.id)) // 已结束 → conflict
-    await catchDataError(owner.api.collapseSignal(owner.id, sig.id))
+    await catchDataError(p1.api.respond(p1.visitorId, sig.id)) // 已结束 → conflict
+    await catchDataError(owner.api.collapseSignal(owner.visitorId, sig.id))
     await settle()
     expect(events).toHaveLength(0)
   })

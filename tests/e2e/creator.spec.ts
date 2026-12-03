@@ -225,7 +225,7 @@ test.describe('V1.1-6 组局足迹与成就', () => {
     await expect(page.getByTestId('footprint-stats')).toBeVisible()
     await expect(page.getByTestId('footprint-total')).toContainText('1')
     await expect(page.getByTestId('footprint-month')).toContainText('1')
-    await expect(page.getByTestId('footprint-slice')).toHaveCount(6)
+    await expect(page.getByTestId('footprint-slice')).toHaveCount(7)
     await expect(page.locator('[data-testid="footprint-slice"][data-lit="true"]')).toHaveCount(1)
     await expect(page.getByTestId('meet-record').first()).toContainText('演示')
     await noOverflow(page)

@@ -590,7 +590,7 @@ describe('V1.2-2 独立后端真实容器契约测试（PG + PostGIS + Redis）'
     expect(await rawRes.json()).toBeNull()
     expect(rawRes.headers.get('x-gs-csrf-token')).toBeTruthy()
 
-    // M-3：设置密码后发起密码登录，并发重放同一个 loginTicket，仅 1 次成功、另 1 次 401
+    // M-3（V1.3-3 更新）：一步直登生效 + 找回密码 OTP 并发重放原子消费（仅 1 次成功、另 1 次 401）
     await api.sendAuthCode({
       visitorId: acc.id,
       provider: 'email',
@@ -606,27 +606,17 @@ describe('V1.2-2 独立后端真实容器契约测试（PG + PostGIS + Redis）'
 
     const client2: TestHttpClient = env.createClient()
     const api2 = client2.api()
-    const start = await api2.startPasswordLogin({ sliceId: acc.sliceId!, password: 'StrongPassword9!' })
-    await api2.sendAuthCode({
-      provider: 'email',
-      identityId: start.identities[0]!.id,
-      purpose: 'password_login',
-      loginTicket: start.loginTicket,
-    })
-    const pwOtp = env.lastOtpFor('m2m3@example.com', 'password_login').code
+    const loggedIn = await api2.loginWithPassword({ sliceId: acc.sliceId!, password: 'StrongPassword9!' })
+    expect(loggedIn.account.id).toBe(acc.id)
 
-    // 一次登录消费掉票据后，并发第二次直接拒绝；再测试同票据先通过验证码后仅消费一次
+    env.advance(61_000)
+    await api2.sendAuthCode({ account: acc.sliceId!, purpose: 'reset_password' })
+    const resetOtp = env.lastOtpFor('m2m3@example.com', 'reset_password').code
+
+    // 并发重放同一重置验证码：仅 1 次成功、另 1 次被原子消费拒绝（401）
     const [p1, p2] = await Promise.allSettled([
-      api2.completePasswordLogin({
-        loginTicket: start.loginTicket,
-        identityId: start.identities[0]!.id,
-        code: pwOtp,
-      }),
-      api2.completePasswordLogin({
-        loginTicket: start.loginTicket,
-        identityId: start.identities[0]!.id,
-        code: pwOtp,
-      }),
+      api2.resetPassword({ account: acc.sliceId!, code: resetOtp, password: 'ResetPassword8!' }),
+      api2.resetPassword({ account: acc.sliceId!, code: resetOtp, password: 'ResetPassword8!' }),
     ])
     const okCount = [p1, p2].filter((r) => r.status === 'fulfilled').length
     const failCount = [p1, p2].filter((r) => r.status === 'rejected').length

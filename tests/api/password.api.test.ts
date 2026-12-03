@@ -1,8 +1,18 @@
+/**
+ * V1.3-3 账号密码安全与会话/CSRF 防线真实容器契约测试（PG + Redis）：
+ * 1. setPassword：首次设置（set_password）Argon2id 落库 + 安全通知；已设密码走三步改密（旧密码 + 15m/5 次锁 + 错旧密不耗 OTP + 禁同旧密 + change_password OTP + 踢其他设备会话 + 安全通知）；
+ * 2. 历史 pbkdf2-sha256$ 兼容经 loginWithPassword 一步直登后自动重哈希升级为 $argon2id$；
+ * 3. loginWithPassword 一步直登：防枚举统一 401、30m 窗口指数退避（5/6/7 次锁 5m、8 次锁 15m，含不存在引力号）、成功清零 + 零 PII 安全通知、按 IP 30 次/15m 喷洒锁与注销冷静期自动恢复；
+ * 4. 忘记密码 sendAuthCode(reset_password) + resetPassword：引力号/邮箱/手机入口、严格防枚举中立回包、OTP 失败统一 401 field=code、踢出全部会话 + gs:rt:kick 广播 + 安全通知；
+ * 5. 会话与 CSRF 防线：写头/Origin/CSRF 校验、Bearer 免 CSRF 通道与 logout 吊销会话；
+ * 6. H-1 回归：loginWithPassword 传入 guestVisitorId 强制校验会话归属与 CSRF。
+ */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import {
   AUTH_CODE_COOLDOWN_SECONDS,
   DataError,
+  PASSWORD_LOGIN_BACKOFF_WINDOW_MS,
   PASSWORD_LOGIN_LOCK_MS,
   PASSWORD_LOGIN_MAX_FAILURES,
 } from '@/data'
@@ -18,6 +28,8 @@ import {
 
 const PW1 = 'Gravity2026!'
 const PW2 = 'SecondPass99!'
+const PW3 = 'ThirdReset88!'
+const MIN = 60_000
 
 async function catchDataError(p: Promise<unknown>): Promise<DataError> {
   try {
@@ -55,7 +67,7 @@ async function setupAccountWithPassword(
   return { client, api, account, identityId }
 }
 
-describe('密码安全与会话/CSRF 防线（真实 PG + Redis）', () => {
+describe('V1.3-3 密码安全与会话/CSRF 防线（真实 PG + Redis）', () => {
   let env: TestServerContext
 
   beforeAll(async () => {
@@ -70,10 +82,10 @@ describe('密码安全与会话/CSRF 防线（真实 PG + Redis）', () => {
     await env.close()
   })
 
-  it('setPassword：Argon2id 落库、踢掉其他客户端旧会话、作废未用 password_login OTP 与旧票据', async () => {
+  it('1. setPassword：首次设密 Argon2id 落库 + 三步改密（错旧密不耗 OTP / 5 次锁 / 禁同旧密 / 踢其他会话 / 安全通知）', async () => {
     const { client: c1, api: api1, account, identityId } = await setupAccountWithPassword(env, 'pw-kick@example.com', PW1)
 
-    // 验证 Argon2id 参数与零明文
+    // 首次设密：Argon2id 参数与零明文 + 安全通知
     const row = (await env.pool.query<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = $1', [account.id]))
       .rows[0]!
     expect(row.password_hash).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/)
@@ -83,111 +95,104 @@ describe('密码安全与会话/CSRF 防线（真实 PG + Redis）', () => {
     expect(JSON.stringify(account)).not.toContain(PW1)
     expect(JSON.stringify(account)).not.toContain('argon2id')
 
-    // 第二个客户端登录同一账号（形成第 2 个 Redis 会话）
+    const notesAfterSet = await api1.listNotifications(account.id, 'system')
+    expect(JSON.stringify(notesAfterSet.items)).toContain('你已设置登录密码，后续可使用引力号和密码登录')
+
+    // 第二个客户端通过一步直登登录同一账号（形成第 2 个 Redis 会话）
     const c2 = env.createClient()
     const api2 = c2.api()
-    env.advance(AUTH_CODE_COOLDOWN_SECONDS * 1000)
-    await api2.sendAuthCode({ provider: 'email', identifier: 'pw-kick@example.com', purpose: 'login_or_register' })
-    await api2.authenticateWithCode({
-      provider: 'email',
-      identifier: 'pw-kick@example.com',
-      code: env.lastOtpFor('pw-kick@example.com', 'login_or_register').code,
-    })
+    const loginRes = await api2.loginWithPassword({ sliceId: account.sliceId!, password: PW1 })
+    expect(loginRes.account.id).toBe(account.id)
     const c2Token = c2.getCookie('gs_session')!
     expect(await env.redis.get(`gs:sess:${sha256HexNode(c2Token)}`)).not.toBeNull()
-    expect((await api2.getAccount(account.id))?.id).toBe(account.id)
 
-    // 先起一张旧的 password_login 票据并发出 password_login OTP
-    const c3 = env.createClient()
-    const api3 = c3.api()
-    const started = await api3.startPasswordLogin({ sliceId: account.sliceId!, password: PW1 })
+    // 三步改密：先发 change_password 验证码
     env.advance(AUTH_CODE_COOLDOWN_SECONDS * 1000)
-    await api3.sendAuthCode({
-      provider: 'email',
-      identityId,
-      purpose: 'password_login',
-      loginTicket: started.loginTicket,
-    })
-    const oldLoginOtp = env.lastOtpFor('pw-kick@example.com', 'password_login').code
-    expect(await env.redis.get(`gs:pw_ticket:${sha256HexNode(started.loginTicket)}`)).not.toBeNull()
+    await api1.sendAuthCode({ visitorId: account.id, provider: 'email', identityId, purpose: 'change_password' })
+    const changeOtp = env.lastOtpFor('pw-kick@example.com', 'change_password').code
 
-    // c1 改密：应保留 c1 自己会话，踢掉 c2，并作废 started.loginTicket 与 oldLoginOtp
-    env.advance(AUTH_CODE_COOLDOWN_SECONDS * 1000)
-    await api1.sendAuthCode({ visitorId: account.id, provider: 'email', identityId, purpose: 'set_password' })
+    // 1a. 缺少旧密码 → 400 field=oldPassword
+    const missingOld = await catchDataError(api1.setPassword(account.id, { identityId, code: changeOtp, password: PW2 }))
+    expect([missingOld.code, missingOld.field]).toEqual(['invalid_input', 'oldPassword'])
+
+    // 1b. 旧密码错误 → 401 field=oldPassword 且不消耗 change_password OTP
+    const wrongOld = await catchDataError(
+      api1.setPassword(account.id, { identityId, code: changeOtp, password: PW2, oldPassword: 'WrongOld99!' }),
+    )
+    expect([wrongOld.code, wrongOld.field, wrongOld.reason]).toEqual(['unauthorized', 'oldPassword', '当前密码错误'])
+
+    // 1c. 新密码与旧密码相同 → 400 field=password（仍不消耗 OTP）
+    const samePw = await catchDataError(
+      api1.setPassword(account.id, { identityId, code: changeOtp, password: PW1, oldPassword: PW1 }),
+    )
+    expect([samePw.code, samePw.field]).toEqual(['invalid_input', 'password'])
+
+    // 1d. 用刚才同一枚未被消耗的 changeOtp + 正确旧密码 → 改密成功，保留 c1 踢掉 c2
     const updated = await api1.setPassword(account.id, {
       identityId,
-      code: env.lastOtpFor('pw-kick@example.com', 'set_password').code,
+      code: changeOtp,
       password: PW2,
+      oldPassword: PW1,
     })
     expect(updated.hasPassword).toBe(true)
 
-    // c1 依然有效
+    // c1 依然有效，c2 已被 Redis 吊销
     expect(await env.redis.get(`gs:sess:${sha256HexNode(c1.getCookie('gs_session')!)}`)).not.toBeNull()
     expect((await api1.updateProfile(account.id, { bio: 'c1 still alive' })).bio).toBe('c1 still alive')
-
-    // c2 会话已被 Redis 吊销
     expect(await env.redis.get(`gs:sess:${sha256HexNode(c2Token)}`)).toBeNull()
     const c2Err = await catchDataError(api2.updateProfile(account.id, { bio: 'should fail' }))
     expect(c2Err.code).toBe('unauthorized')
 
-    // 旧票据与未用 password_login OTP 均已清理作废
-    expect(await env.redis.get(`gs:pw_ticket:${sha256HexNode(started.loginTicket)}`)).toBeNull()
-    const ticketErr = await catchDataError(
-      api3.completePasswordLogin({ loginTicket: started.loginTicket, identityId, code: oldLoginOtp }),
-    )
-    expect(ticketErr.code).toBe('unauthorized')
+    // 站内安全通知已写入
+    const notesAfterChange = await api1.listNotifications(account.id, 'system')
+    expect(JSON.stringify(notesAfterChange.items)).toContain('你的登录密码已修改，其他设备已退出登录')
 
-    const resendTicketErr = await catchDataError(
-      api3.sendAuthCode({ provider: 'email', identityId, purpose: 'password_login', loginTicket: started.loginTicket }),
+    // 1e. 旧密码 5 次失败触发 15 分钟独立锁（field=oldPassword）
+    env.advance(AUTH_CODE_COOLDOWN_SECONDS * 1000)
+    await api1.sendAuthCode({ visitorId: account.id, provider: 'email', identityId, purpose: 'change_password' })
+    const lockOtp = env.lastOtpFor('pw-kick@example.com', 'change_password').code
+    for (let i = 0; i < PASSWORD_LOGIN_MAX_FAILURES; i += 1) {
+      const err = await catchDataError(
+        api1.setPassword(account.id, { identityId, code: lockOtp, password: PW3, oldPassword: 'BadOldPassword1!' }),
+      )
+      expect([err.code, err.field]).toEqual(['unauthorized', 'oldPassword'])
+    }
+    const oldLocked = await catchDataError(
+      api1.setPassword(account.id, { identityId, code: lockOtp, password: PW3, oldPassword: PW2 }),
     )
-    expect(resendTicketErr.code).toBe('unauthorized')
+    expect([oldLocked.code, oldLocked.field]).toEqual(['rate_limited', 'oldPassword'])
   })
 
-  it('历史 pbkdf2-sha256$ 兼容登录后自动重哈希升级为 $argon2id$', async () => {
-    const { api, account, identityId } = await setupAccountWithPassword(env, 'legacy-kdf@example.com', PW1)
+  it('2. 历史 pbkdf2-sha256$ 兼容经 loginWithPassword 一步直登后自动重哈希升级为 $argon2id$', async () => {
+    const { api, account } = await setupAccountWithPassword(env, 'legacy-kdf@example.com', PW1)
 
     const legacyHash = hashPassword('LegacyPass123')
     expect(legacyHash.startsWith('pbkdf2-sha256$10000$')).toBe(true)
     await env.pool.query('UPDATE users SET password_hash = $2 WHERE id = $1', [account.id, legacyHash])
 
-    // 1. 历史密码能通过 startPasswordLogin，且 DB 自动升级为 argon2id
     const loginClient = env.createClient()
     const loginApi = loginClient.api()
-    const step1 = await loginApi.startPasswordLogin({ sliceId: account.sliceId!, password: 'LegacyPass123' })
-    expect(step1.loginTicket).toBeTruthy()
+    const loggedIn = await loginApi.loginWithPassword({ sliceId: account.sliceId!, password: 'LegacyPass123' })
+    expect(loggedIn.account.id).toBe(account.id)
+    expect(loggedIn.isNewAccount).toBe(false)
 
     const upgradedRow = (
       await env.pool.query<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = $1', [account.id])
     ).rows[0]!
     expect(upgradedRow.password_hash).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/)
-
-    // 2. 完成第二步验证码登录，且再次用同密码登录仍可通过升级后的 Argon2id 哈希
-    env.advance(AUTH_CODE_COOLDOWN_SECONDS * 1000)
-    await loginApi.sendAuthCode({
-      provider: 'email',
-      identityId,
-      purpose: 'password_login',
-      loginTicket: step1.loginTicket,
-    })
-    const completed = await loginApi.completePasswordLogin({
-      loginTicket: step1.loginTicket,
-      identityId,
-      code: env.lastOtpFor('legacy-kdf@example.com', 'password_login').code,
-    })
-    expect(completed.account.id).toBe(account.id)
     expect((await api.getAccount(account.id))?.hasPassword).toBe(true)
 
-    const step1Again = await env.createClient().api().startPasswordLogin({
+    // 再次用同一密码直登仍可通过升级后的 Argon2id 哈希
+    const again = await env.createClient().api().loginWithPassword({
       sliceId: account.sliceId!,
       password: 'LegacyPass123',
     })
-    expect(step1Again.loginTicket).toBeTruthy()
+    expect(again.account.id).toBe(account.id)
   })
 
-  it('startPasswordLogin 防枚举、单号 5 次/15m 锁（含不存在的号）、成功清零、按 IP 20 次/15m 喷洒锁与冷静期恢复', async () => {
-    // 准备 1 个已设密码账号 + 1 个未设密码账号
+  it('3. loginWithPassword 防枚举、指数退避锁（5/6/7→5m, 8→15m）、零 PII 安全通知、IP 30 次/15m 喷洒锁与冷静期恢复', async () => {
     const { api: ownerApi, account: withPw, identityId } = await setupAccountWithPassword(env, 'lock-target@example.com', PW1)
-    const guestNoPw = await env.createClient().api()
+    const guestNoPw = env.createClient().api()
     const g = await guestNoPw.ensureVisitor({ ageConfirmedAt: env.isoNow() })
     await guestNoPw.sendAuthCode({ visitorId: g.id, provider: 'email', identifier: 'no-pw@example.com', purpose: 'upgrade' })
     const noPwAcc = await guestNoPw.upgradeGuestAccount(g.id, {
@@ -200,88 +205,215 @@ describe('密码安全与会话/CSRF 防线（真实 PG + Redis）', () => {
     const api = client.api()
 
     // 1. 防枚举统一错误（不存在的号 / 未设密码 / 密码错）
-    const eMissing = await catchDataError(api.startPasswordLogin({ sliceId: 'GS99887766', password: PW1 }))
-    const eNoPw = await catchDataError(api.startPasswordLogin({ sliceId: noPwAcc.sliceId!, password: PW1 }))
-    const eWrong = await catchDataError(api.startPasswordLogin({ sliceId: withPw.sliceId!, password: 'WrongPass1' }))
+    const eMissing = await catchDataError(api.loginWithPassword({ sliceId: 'GS99887766', password: PW1 }))
+    const eNoPw = await catchDataError(api.loginWithPassword({ sliceId: noPwAcc.sliceId!, password: PW1 }))
+    const eWrong = await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: 'WrongPass1' }))
     expect([eMissing.code, eMissing.field, eMissing.reason]).toEqual(['unauthorized', 'password', '引力号或密码错误'])
     expect([eNoPw.code, eNoPw.field, eNoPw.reason]).toEqual(['unauthorized', 'password', '引力号或密码错误'])
     expect([eWrong.code, eWrong.field, eWrong.reason]).toEqual(['unauthorized', 'password', '引力号或密码错误'])
 
-    // 2. 单号成功清零失败计数：先再错 3 次（累计 4 次），第 5 次输对 -> 成功并清零；再错 4 次仍不锁
+    // 2. 单号成功清零失败计数 + 写入零 PII 安全通知
     for (let i = 0; i < 3; i += 1) {
-      await catchDataError(api.startPasswordLogin({ sliceId: withPw.sliceId!, password: 'WrongPass1' }))
+      await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: 'WrongPass1' }))
     }
-    const okBeforeLock = await api.startPasswordLogin({ sliceId: withPw.sliceId!, password: PW1 })
-    expect(okBeforeLock.loginTicket).toBeTruthy()
-    for (let i = 0; i < 4; i += 1) {
-      await catchDataError(api.startPasswordLogin({ sliceId: withPw.sliceId!, password: 'WrongPass1' }))
-    }
+    const okBeforeLock = await api.loginWithPassword({ sliceId: withPw.sliceId!, password: PW1 })
+    expect(okBeforeLock.account.id).toBe(withPw.id)
+    const loginNotes = await api.listNotifications(withPw.id, 'system')
+    const notesJson = JSON.stringify(loginNotes.items)
+    expect(notesJson).toContain('账号已通过引力号和密码登录，如非本人操作请及时修改密码')
+    expect(notesJson).not.toContain('203.0.113.1')
+    expect(notesJson).not.toContain('lock-target@example.com')
 
-    // 第 5 次再错 -> 触发单引力号 15 分钟锁（即使第 6 次输对密码也拦截）
-    await catchDataError(api.startPasswordLogin({ sliceId: withPw.sliceId!, password: 'WrongPass1' }))
-    const lockedErr = await catchDataError(api.startPasswordLogin({ sliceId: withPw.sliceId!, password: PW1 }))
-    expect([lockedErr.code, lockedErr.field]).toEqual(['rate_limited', 'password'])
-
-    // 不存在的引力号同样触发 5 次/15m 锁
-    for (let i = 0; i < PASSWORD_LOGIN_MAX_FAILURES - 1; i += 1) {
-      await catchDataError(api.startPasswordLogin({ sliceId: 'GS99887766', password: PW1 }))
+    // 3. 120 分钟窗口指数退避：5/6/7 次锁 5 分钟、8/9 次锁 15 分钟、≥10 次锁 30 分钟
+    for (let i = 0; i < 5; i += 1) {
+      expect((await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: 'WrongPass1' }))).code).toBe(
+        'unauthorized',
+      )
     }
-    const ghostLockedErr = await catchDataError(api.startPasswordLogin({ sliceId: 'GS99887766', password: PW1 }))
+    const lock5a = await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: PW1 }))
+    expect([lock5a.code, lock5a.field]).toEqual(['rate_limited', 'password'])
+    expect(lock5a.reason).toContain('5 分钟后再试')
+
+    env.advance(5 * MIN)
+    expect((await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: 'WrongPass1' }))).code).toBe(
+      'unauthorized',
+    ) // 第 6 次
+    expect((await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: PW1 }))).reason).toContain(
+      '5 分钟后再试',
+    )
+
+    env.advance(5 * MIN)
+    expect((await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: 'WrongPass1' }))).code).toBe(
+      'unauthorized',
+    ) // 第 7 次
+    expect((await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: PW1 }))).reason).toContain(
+      '5 分钟后再试',
+    )
+
+    env.advance(5 * MIN)
+    expect((await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: 'WrongPass1' }))).code).toBe(
+      'unauthorized',
+    ) // 第 8 次 → 15 分钟锁
+    const lock15 = await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: PW1 }))
+    expect([lock15.code, lock15.field]).toEqual(['rate_limited', 'password'])
+    expect(lock15.reason).toContain('15 分钟后再试')
+
+    // t=30：旧 30 分钟窗口会让前 5 次滑出而降档；120 分钟窗口内第 9 次仍锁 15 分钟、第 10 次锁 30 分钟
+    env.advance(15 * MIN)
+    expect((await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: 'WrongPass1' }))).code).toBe(
+      'unauthorized',
+    ) // 第 9 次
+    expect((await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: PW1 }))).reason).toContain(
+      '15 分钟后再试',
+    )
+    env.advance(15 * MIN)
+    expect((await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: 'WrongPass1' }))).code).toBe(
+      'unauthorized',
+    ) // 第 10 次 → 30 分钟锁
+    const lock30 = await catchDataError(api.loginWithPassword({ sliceId: withPw.sliceId!, password: PW1 }))
+    expect([lock30.code, lock30.field]).toEqual(['rate_limited', 'password'])
+    expect(lock30.reason).toContain('30 分钟后再试')
+
+    // 不存在的引力号同样触发 5 次锁（防存在性枚举）
+    const ghostClient = env.createClient({ extraHeaders: { 'x-forwarded-for': '203.0.113.2' } }).api()
+    for (let i = 0; i < PASSWORD_LOGIN_MAX_FAILURES; i += 1) {
+      await catchDataError(ghostClient.loginWithPassword({ sliceId: 'GS99887766', password: PW1 }))
+    }
+    const ghostLockedErr = await catchDataError(ghostClient.loginWithPassword({ sliceId: 'GS99887766', password: PW1 }))
     expect([ghostLockedErr.code, ghostLockedErr.field]).toEqual(['rate_limited', 'password'])
 
-    // 推进 15 分钟解锁
-    env.advance(PASSWORD_LOGIN_LOCK_MS)
-    expect((await api.startPasswordLogin({ sliceId: withPw.sliceId!, password: PW1 })).loginTicket).toBeTruthy()
+    // 推进整个 120 分钟窗口：全部失败滑出后解锁
+    env.advance(PASSWORD_LOGIN_BACKOFF_WINDOW_MS)
+    expect((await api.loginWithPassword({ sliceId: withPw.sliceId!, password: PW1 })).account.id).toBe(withPw.id)
 
-    // 3. 按 IP 跨不同引力号 20 次/15m 喷洒锁（code-v1.1-6b M-1）
-    const sprayIpClient = env.createClient({ extraHeaders: { 'x-forwarded-for': '203.0.113.55' } })
-    const sprayApi = sprayIpClient.api()
-    const sprayTargets = ['GS10001001', 'GS10001002', 'GS10001003', 'GS10001004', 'GS10001005']
+    // 4. 按 IP 跨不同引力号 30 次/15m 喷洒锁
+    const sprayApi = env.createClient({ extraHeaders: { 'x-forwarded-for': '203.0.113.55' } }).api()
+    const sprayTargets = [
+      'GS10001001',
+      'GS10001002',
+      'GS10001003',
+      'GS10001004',
+      'GS10001005',
+      'GS10001006',
+      'GS10001007',
+      'GS10001008',
+    ]
+    let sprayCount = 0
     for (const sid of sprayTargets) {
-      for (let attempt = 0; attempt < 4; attempt += 1) {
-        const err = await catchDataError(sprayApi.startPasswordLogin({ sliceId: sid, password: 'WrongPass1' }))
+      for (let attempt = 0; attempt < 4 && sprayCount < 30; attempt += 1) {
+        const err = await catchDataError(sprayApi.loginWithPassword({ sliceId: sid, password: 'WrongPass1' }))
         expect(err.code).toBe('unauthorized')
+        sprayCount += 1
       }
     }
-    // 同 IP 对从未输错的合法账号（正确密码）发起第 21 次请求 -> 被 IP 喷洒锁拦截
-    const ipLockedErr = await catchDataError(sprayApi.startPasswordLogin({ sliceId: withPw.sliceId!, password: PW1 }))
+    // 第 31 次（即使正确密码）被 IP 喷洒锁拦截
+    const ipLockedErr = await catchDataError(sprayApi.loginWithPassword({ sliceId: withPw.sliceId!, password: PW1 }))
     expect([ipLockedErr.code, ipLockedErr.field]).toEqual(['rate_limited', 'password'])
 
-    // 其他 IP 不受影响，用正确密码可正常通过
+    // 其他 IP 不受影响
     const cleanIpApi = env.createClient({ extraHeaders: { 'x-forwarded-for': '198.51.100.88' } }).api()
-    const cleanStep1 = await cleanIpApi.startPasswordLogin({ sliceId: withPw.sliceId!, password: PW1 })
-    expect(cleanStep1.loginTicket).toBeTruthy()
+    expect((await cleanIpApi.loginWithPassword({ sliceId: withPw.sliceId!, password: PW1 })).account.id).toBe(withPw.id)
 
-    // 推进 15 分钟后原 IP 喷洒锁释放
+    // 推进 15 分钟后 IP 喷洒锁释放
     env.advance(PASSWORD_LOGIN_LOCK_MS)
-    expect((await sprayApi.startPasswordLogin({ sliceId: withPw.sliceId!, password: PW1 })).loginTicket).toBeTruthy()
+    expect((await sprayApi.loginWithPassword({ sliceId: withPw.sliceId!, password: PW1 })).account.id).toBe(withPw.id)
 
-    // 4. 注销冷静期账号通过密码登录自动恢复
+    // 5. 注销冷静期账号一步直登自动恢复
     env.advance(AUTH_CODE_COOLDOWN_SECONDS * 1000)
     await ownerApi.sendAuthCode({ visitorId: withPw.id, provider: 'email', identityId, purpose: 'delete_account' })
     await ownerApi.requestAccountDeletion(withPw.id, {
       identityId,
       code: env.lastOtpFor('lock-target@example.com', 'delete_account').code,
     })
-    const coolingStep1 = await cleanIpApi.startPasswordLogin({ sliceId: withPw.sliceId!, password: PW1 })
-    env.advance(AUTH_CODE_COOLDOWN_SECONDS * 1000)
-    await cleanIpApi.sendAuthCode({
-      provider: 'email',
-      identityId,
-      purpose: 'password_login',
-      loginTicket: coolingStep1.loginTicket,
-    })
-    const restored = await cleanIpApi.completePasswordLogin({
-      loginTicket: coolingStep1.loginTicket,
-      identityId,
-      code: env.lastOtpFor('lock-target@example.com', 'password_login').code,
-    })
+    const restored = await cleanIpApi.loginWithPassword({ sliceId: withPw.sliceId!, password: PW1 })
     expect(restored.restoredFromDeletion).toBe(true)
     expect(restored.account.status).toBe('active')
     expect(restored.account.deletionScheduledAt).toBeNull()
   })
 
-  it('会话与 CSRF 防线：写头/Origin/CSRF 校验、Bearer 免 CSRF 通道与 logout 吊销会话', async () => {
+  it('4. 忘记密码 sendAuthCode(reset_password) + resetPassword：防枚举中立回包、踢全端会话 + gs:rt:kick 与安全通知', async () => {
+    const { client: c1, api: api1, account } = await setupAccountWithPassword(env, 'reset-owner@example.com', PW1)
+    const c1Token = c1.getCookie('gs_session')!
+
+    // 第二个客户端直登形成第 2 个活跃会话
+    const c2 = env.createClient()
+    const api2 = c2.api()
+    await api2.loginWithPassword({ sliceId: account.sliceId!, password: PW1 })
+    const c2Token = c2.getCookie('gs_session')!
+
+    const anonApi = env.createClient().api()
+
+    // 1. 严格防枚举：不存在引力号 / 不存在邮箱 / 真实邮箱 均返回完全相同的中立结构（绝不暴露真实脱敏邮箱）
+    const rMissingSlice = await anonApi.sendAuthCode({ account: 'GS88776655', purpose: 'reset_password' })
+    const rMissingEmail = await anonApi.sendAuthCode({ account: 'nobody-here@example.com', purpose: 'reset_password' })
+    env.advance(AUTH_CODE_COOLDOWN_SECONDS * 1000)
+    const rReal = await anonApi.sendAuthCode({ account: account.sliceId!, purpose: 'reset_password' })
+    for (const r of [rMissingSlice, rMissingEmail, rReal]) {
+      expect(r.cooldownSeconds).toBe(60)
+      expect(r.maskedTarget).toBe('已绑定邮箱或手机号')
+      expect(typeof r.expiresAt).toBe('string')
+      expect(Object.keys(r).sort()).toEqual(['cooldownSeconds', 'expiresAt', 'maskedTarget'])
+    }
+
+    // 2. 不存在的账号 & 错误验证码统一 401 field=code
+    const errMissing = await catchDataError(
+      anonApi.resetPassword({ account: 'GS88776655', code: '123456', password: PW2 }),
+    )
+    const errWrongOtp = await catchDataError(
+      anonApi.resetPassword({ account: account.sliceId!, code: '000000', password: PW2 }),
+    )
+    expect([errMissing.code, errMissing.field, errMissing.reason]).toEqual(['unauthorized', 'code', '验证码错误或已过期'])
+    expect([errWrongOtp.code, errWrongOtp.field, errWrongOtp.reason]).toEqual(['unauthorized', 'code', '验证码错误或已过期'])
+
+    // 3. 监听 gs:rt:kick 频道，校验 resetPassword 踢出全部会话
+    const sub = env.redis.duplicate()
+    const kicked: string[] = []
+    sub.on('message', (_ch, msg) => kicked.push(msg))
+    await sub.subscribe(`${env.config.rtChannelPrefix}:kick`)
+
+    try {
+      const resetCode = env.lastOtpFor('reset-owner@example.com', 'reset_password').code
+      await anonApi.resetPassword({ account: account.sliceId!, code: resetCode, password: PW2 })
+
+      // 两个既有会话均被吊销
+      expect(await env.redis.get(`gs:sess:${sha256HexNode(c1Token)}`)).toBeNull()
+      expect(await env.redis.get(`gs:sess:${sha256HexNode(c2Token)}`)).toBeNull()
+      expect(await env.redis.smembers(`gs:user_sess:${account.id}`)).toEqual([])
+      expect((await catchDataError(api1.updateProfile(account.id, { bio: 'dead1' }))).code).toBe('unauthorized')
+      expect((await catchDataError(api2.updateProfile(account.id, { bio: 'dead2' }))).code).toBe('unauthorized')
+
+      // 等一小会儿确认 gs:rt:kick 收到踢线广播且不含明文令牌
+      await new Promise((r) => setTimeout(r, 80))
+      expect(kicked.length).toBeGreaterThanOrEqual(1)
+      expect(kicked.join('\n')).not.toContain(c1Token)
+      expect(kicked.join('\n')).not.toContain(c2Token)
+
+      // 旧密码失效，新密码直登成功并可见重置安全通知
+      expect((await catchDataError(anonApi.loginWithPassword({ sliceId: account.sliceId!, password: PW1 }))).code).toBe(
+        'unauthorized',
+      )
+      const freshClient = env.createClient()
+      const freshApi = freshClient.api()
+      const relogin = await freshApi.loginWithPassword({ sliceId: account.sliceId!, password: PW2 })
+      expect(relogin.account.id).toBe(account.id)
+      const notes = await freshApi.listNotifications(account.id, 'system')
+      expect(JSON.stringify(notes.items)).toContain('你的登录密码已通过找回密码重置，全部设备已退出，请重新登录')
+
+      // 支持通过邮箱入口重置密码
+      env.advance(AUTH_CODE_COOLDOWN_SECONDS * 1000)
+      await anonApi.sendAuthCode({ account: 'reset-owner@example.com', purpose: 'reset_password' })
+      const emailResetCode = env.lastOtpFor('reset-owner@example.com', 'reset_password').code
+      await anonApi.resetPassword({ account: 'reset-owner@example.com', code: emailResetCode, password: PW3 })
+      expect((await env.createClient().api().loginWithPassword({ sliceId: account.sliceId!, password: PW3 })).account.id).toBe(
+        account.id,
+      )
+    } finally {
+      await sub.unsubscribe()
+      sub.disconnect()
+    }
+  })
+
+  it('5. 会话与 CSRF 防线：写头/Origin/CSRF 校验、Bearer 免 CSRF 通道与 logout 吊销会话', async () => {
     const { client, api, account } = await setupAccountWithPassword(env, 'csrf-sec@example.com', PW1)
     const cookieHeader = client.cookieHeader()
     const csrfToken = client.getCookie('gs_csrf')!
@@ -398,7 +530,6 @@ describe('密码安全与会话/CSRF 防线（真实 PG + Redis）', () => {
     expect(await env.redis.get(`gs:sess:${sha256HexNode(sessionToken)}`)).toBeNull()
     expect(await env.redis.smembers(`gs:user_sess:${account.id}`)).toEqual([])
 
-    // 旧 Cookie 与旧 Bearer 均被拒绝
     const postLogoutCookieRes = await client.raw('/api/account/profile', {
       method: 'PATCH',
       headers: {
@@ -421,38 +552,27 @@ describe('密码安全与会话/CSRF 防线（真实 PG + Redis）', () => {
     expect(postLogoutMeRes.status).toBe(401)
   })
 
-  it('H-1 回归：completePasswordLogin 传入 guestVisitorId 强制校验会话归属与 CSRF', async () => {
-    const { account: targetAcc, identityId } = await setupAccountWithPassword(env, 'pw-h1@example.com', PW1)
+  it('6. H-1 回归：loginWithPassword 传入 guestVisitorId 强制校验会话归属与 CSRF', async () => {
+    const { account: targetAcc } = await setupAccountWithPassword(env, 'pw-h1@example.com', PW1)
 
     const guestClient = env.createClient()
     const guestApi = guestClient.api()
     const existingGuest = await guestApi.ensureVisitor({ name: '密码合并游客', ageConfirmedAt: env.isoNow() })
-    await guestApi.updateProfile(existingGuest.id, { bio: '密码合并游客简介' })
+    await env.pool.query('UPDATE users SET bio = $2 WHERE id = $1', [existingGuest.id, '密码合并游客简介'])
     const guestToken = guestClient.getCookie('gs_session')!
 
     const otherClient = env.createClient()
     const otherApi = otherClient.api()
     await otherApi.ensureVisitor({ name: '其他访客' })
 
-    const anonClient = env.createClient()
-    const anonApi = anonClient.api()
-    const step1 = await anonApi.startPasswordLogin({ sliceId: targetAcc.sliceId!, password: PW1 })
-    env.advance(AUTH_CODE_COOLDOWN_SECONDS * 1000)
-    await anonApi.sendAuthCode({
-      provider: 'email',
-      identityId,
-      purpose: 'password_login',
-      loginTicket: step1.loginTicket,
-    })
-    const otpCode = env.lastOtpFor('pw-h1@example.com', 'password_login').code
+    const anonApi = env.createClient().api()
 
     // 1. 未登录（mergeGuestData true/false）-> 401 unauthorized
     for (const mergeGuestData of [true, false] as const) {
       const anonErr = await catchDataError(
-        anonApi.completePasswordLogin({
-          loginTicket: step1.loginTicket,
-          identityId,
-          code: otpCode,
+        anonApi.loginWithPassword({
+          sliceId: targetAcc.sliceId!,
+          password: PW1,
           guestVisitorId: existingGuest.id,
           mergeGuestData,
         }),
@@ -462,10 +582,9 @@ describe('密码安全与会话/CSRF 防线（真实 PG + Redis）', () => {
 
     // 2. 持有他人会话 -> 401 unauthorized
     const otherErr = await catchDataError(
-      otherApi.completePasswordLogin({
-        loginTicket: step1.loginTicket,
-        identityId,
-        code: otpCode,
+      otherApi.loginWithPassword({
+        sliceId: targetAcc.sliceId!,
+        password: PW1,
         guestVisitorId: existingGuest.id,
         mergeGuestData: true,
       }),
@@ -473,7 +592,7 @@ describe('密码安全与会话/CSRF 防线（真实 PG + Redis）', () => {
     expect(otherErr.code).toBe('unauthorized')
 
     // 3. 持有该游客 Cookie 但缺少 X-GS-CSRF-Token -> 403 forbidden
-    const missingCsrfRes = await guestClient.raw('/api/auth/password/complete', {
+    const missingCsrfRes = await guestClient.raw('/api/auth/password/login', {
       method: 'POST',
       headers: {
         origin: TEST_ALLOWED_ORIGIN,
@@ -482,9 +601,8 @@ describe('密码安全与会话/CSRF 防线（真实 PG + Redis）', () => {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        loginTicket: step1.loginTicket,
-        identityId,
-        code: otpCode,
+        sliceId: targetAcc.sliceId!,
+        password: PW1,
         guestVisitorId: existingGuest.id,
         mergeGuestData: true,
       }),
@@ -504,10 +622,9 @@ describe('密码安全与会话/CSRF 防线（真实 PG + Redis）', () => {
     expect(await env.redis.get(`gs:sess:${sha256HexNode(guestToken)}`)).not.toBeNull()
 
     // 4. 正向对照：游客本人持有 Cookie + CSRF 正常完成合并
-    const okMerged = await guestApi.completePasswordLogin({
-      loginTicket: step1.loginTicket,
-      identityId,
-      code: otpCode,
+    const okMerged = await guestApi.loginWithPassword({
+      sliceId: targetAcc.sliceId!,
+      password: PW1,
       guestVisitorId: existingGuest.id,
       mergeGuestData: true,
     })

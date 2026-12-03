@@ -73,7 +73,7 @@ export function SliceBar({ value, onChange, panelId, className }: SliceBarProps)
       aria-label="话题"
       onKeyDown={handleKeyDown}
       className={cx(
-        'relative flex gap-1 overflow-x-auto bg-glass px-2 pt-1 pb-2 backdrop-blur-xl lg:gap-0 xl:gap-1',
+        'relative flex gap-1 overflow-x-auto bg-glass px-2 pt-1 pb-2 backdrop-blur-xl lg:gap-0 lg:px-1 xl:gap-0.5 xl:px-1.5',
         '[-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
         className,
       )}
@@ -95,7 +95,7 @@ export function SliceBar({ value, onChange, panelId, className }: SliceBarProps)
             tabIndex={active ? 0 : -1}
             onClick={() => select(slice.key)}
             className={cx(
-              'relative flex h-11 min-w-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] px-3 lg:gap-1 lg:px-1.5 xl:gap-1.5 xl:px-3',
+              'relative flex h-11 min-w-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] px-3 lg:min-w-0 lg:gap-0.5 lg:px-1 lg:text-xs xl:min-w-11 xl:gap-1 xl:px-2 xl:text-sm',
               'text-sm whitespace-nowrap transition-colors duration-micro',
               'focus-ring',
               active ? 'font-medium text-text' : 'text-text-secondary',

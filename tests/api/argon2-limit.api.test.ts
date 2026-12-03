@@ -29,7 +29,7 @@ describe('V1.2-7 Argon2id concurrency semaphore (code-v1.2-1 L-3)', () => {
     // maxConcurrent=1 + maxQueue=2 => 5 并发请求中 3 个执行验密（401），恰 2 个因队列满立即 429
     const responses = await Promise.all(
       Array.from({ length: 5 }, (_, idx) =>
-        fetch(`${ctx.baseUrl}/api/auth/password/start`, {
+        fetch(`${ctx.baseUrl}/api/auth/password/login`, {
           method: 'POST',
           headers: {
             'content-type': 'application/json',

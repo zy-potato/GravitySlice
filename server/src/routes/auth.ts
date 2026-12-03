@@ -37,6 +37,7 @@ const ZOD_ERROR_FIELDS = new Set<string>([
   'sliceId',
   'name',
   'password',
+  'oldPassword',
   'inviteCode',
 ])
 

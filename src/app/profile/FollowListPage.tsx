@@ -219,13 +219,18 @@ export function FollowListPage({ selfMode = false }: { selfMode?: boolean }) {
     navigate('/plaza')
   }
 
-  async function handleToggleFollow(item: FollowItemView) {
-    const targetId = item.user.id
-    if (busyIds.has(targetId) || state.status !== 'ready') return
+  // 游客先登录；续接只调 toggleFollowItemNow，避免闭包里升级前的 isRegistered 二次弹登录（design-v1.3-3 H-1）
+  function handleToggleFollow(item: FollowItemView) {
     if (!isRegistered) {
-      requireRegistered(() => void handleToggleFollow(item), '登录后就能关注。')
+      requireRegistered(() => void toggleFollowItemNow(item), '登录后就能关注。')
       return
     }
+    void toggleFollowItemNow(item)
+  }
+
+  async function toggleFollowItemNow(item: FollowItemView) {
+    const targetId = item.user.id
+    if (busyIds.has(targetId) || state.status !== 'ready') return
     setBusyIds((prev) => new Set(prev).add(targetId))
     try {
       const result = item.relation.isFollowing

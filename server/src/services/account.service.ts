@@ -572,7 +572,8 @@ export function createAccountService(deps: AccountServiceDeps) {
 
   /**
    * V1.3-3：Redis ZSet 指数退避锁（LEARNING §2）：
-   * 30 分钟窗口内累计 5–7 次失败锁 5 分钟、8–9 次锁 15 分钟、≥10 次锁 30 分钟；
+   * 120 分钟（2 小时）窗口内累计 5–7 次失败锁 5 分钟、8–9 次锁 15 分钟、≥10 次锁 30 分钟；
+   * 窗口大于第 5→10 次累计锁定（45m）+ 第 10 次锁定（30m），确保 30 分钟档串行可达；
    * 每次仅清理过期元素后按最新失败时间计算剩余锁定期，无需额外状态键。
    */
   async function assertPasswordBackoffAllowed(sliceId: string, clientIp: string, nowMs: number): Promise<void> {

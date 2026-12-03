@@ -1191,7 +1191,7 @@ export function createMemoryStore(
     accounts.delete(visitorId)
   }
 
-  /** V1.3-3：30 分钟窗口内连续输错密码指数退避锁（5–7 次 5 分钟 / 8–9 次 15 分钟 / >=10 次 30 分钟） */
+  /** V1.3-3：120 分钟（2 小时）窗口内连续输错密码指数退避锁（5–7 次 5 分钟 / 8–9 次 15 分钟 / >=10 次 30 分钟） */
   function recentPasswordFailures(sliceId: string, nowMs: number): number[] {
     if (passwordLoginFailures.size > 1000 && (nowMs - lastFailurePruneMs >= 60_000 || nowMs < lastFailurePruneMs)) {
       lastFailurePruneMs = nowMs

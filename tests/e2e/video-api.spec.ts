@@ -76,14 +76,15 @@ async function upgradeByEmail(page: Page, email: string, nickname: string): Prom
 }
 
 test.describe('V1.2-6 api 模式视频转码与私域聊天媒体（真浏览器连 Docker）', () => {
-  test('1. 广场发视频走 C++20 Worker 转码并能在详情播放', async ({ page }) => {
+  test('1. 广场发视频走 C++20 Worker 转码并能在详情播放', async ({ page }, testInfo) => {
     test.setTimeout(90_000)
+    const tag = `${Date.now().toString(36)}${testInfo.workerIndex}`
     await grantGeolocation(page.context())
     await enter(page)
+    await upgradeByEmail(page, `v6-post-${tag}@example.com`, `视频主${tag.slice(-3)}`)
     await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '广场', exact: true }).first().click()
     await expect(page.getByRole('heading', { level: 1, name: '广场' })).toBeVisible()
 
-    const tag = Date.now().toString(36)
     await page.getByTestId('plaza-compose').click()
     const composer = page.getByTestId('post-composer')
     await expect(composer).toBeVisible()
