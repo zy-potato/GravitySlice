@@ -108,7 +108,7 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
           return data.listPosts(visitorId, {
             tab: filters.tab,
             cityId: filters.tab === 'local' ? filters.cityId : undefined,
-            slice: filters.slice,
+            category: filters.category,
             sort: filters.tab === 'local' ? filters.sort : undefined,
           })
         })
@@ -139,7 +139,7 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
       if (ticket.current === mine) ticket.current += 1
       loadingMoreRef.current = false
     }
-  }, [visitorId, demoCityId, demoHidden, filters.tab, filters.cityId, filters.slice, filters.sort, key, epoch, refreshTick])
+  }, [visitorId, demoCityId, demoHidden, filters.tab, filters.cityId, filters.category, filters.sort, key, epoch, refreshTick])
 
   const latest = useRef(state)
   useLayoutEffect(() => {
@@ -166,7 +166,7 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
       .listPosts(visitorId, {
         tab: filters.tab,
         cityId: filters.tab === 'local' ? filters.cityId : undefined,
-        slice: filters.slice,
+        category: filters.category,
         sort: filters.tab === 'local' ? filters.sort : undefined,
         cursor,
       })
@@ -192,7 +192,7 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
           setLoadingMore(false)
         }
       })
-  }, [visitorId, filters.tab, filters.cityId, filters.slice, filters.sort, key])
+  }, [visitorId, filters.tab, filters.cityId, filters.category, filters.sort, key])
 
   const refresh = useCallback(() => {
     setRefreshing(latest.current.status === 'ready')

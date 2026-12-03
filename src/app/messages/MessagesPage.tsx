@@ -45,7 +45,7 @@ function boxOf(value: string | null): DmBox {
  * 标题行右侧「免打扰」只在互动通知下出现，无开启项用 Bell、有开启项用 BellOff（design L-1）。
  */
 export function MessagesPage() {
-  const { visitorId, meetRooms, dmUnread, dmUnreadReady, refreshMeetRooms, refreshNotificationUnread } = useShell()
+  const { visitorId, meetRooms, dmUnread, dmUnreadReady, refreshMeetRooms, refreshNotificationUnread, requireRegistered } = useShell()
   const now = useNow()
   const [params, setParams] = useSearchParams()
   const paramTab = tabOf(params.get('tab'))
@@ -116,7 +116,8 @@ export function MessagesPage() {
             className="-mr-2 gap-1.5 px-3"
             data-testid="notification-settings-open"
             aria-haspopup="dialog"
-            onClick={() => setSettingsOpen(true)}
+            // 游客没有通知可设（契约 v1.3-4 §7.3）：直接拉起登录引导，不先打开抽屉再被 403 拒绝
+            onClick={() => requireRegistered(() => setSettingsOpen(true), '登录后就能设置免打扰。')}
           >
             {muted > 0 ? <BellOff size={18} strokeWidth={1.5} aria-hidden /> : <Bell size={18} strokeWidth={1.5} aria-hidden />}
             {muted > 0 ? (

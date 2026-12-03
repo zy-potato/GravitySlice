@@ -3,7 +3,9 @@ import {
   POST_ASPECTS,
   POST_IMAGES_MAX,
   SLICES,
+  isPostCategory,
   type PostAspect,
+  type PostCategory,
   type SliceKey,
 } from '@/data'
 import { isVisitorId } from '@/lib/id'
@@ -49,6 +51,8 @@ export interface DraftRecord {
   title: string
   text: string
   slice: SliceKey | null
+  /** 手动选的内容分区（V1.3-4）；null = 发布时按缺省推导。旧草稿没有这一项，读出来按 null */
+  category: PostCategory | null
   /** 内置城市 / 地点 id；null = 不附地点 / 只写城市 */
   cityId: string | null
   placeId: string | null
@@ -183,6 +187,8 @@ export function parseDraftRecord(value: unknown, visitorId: string): DraftRecord
   if (typeof v.title !== 'string' || [...v.title].length > DRAFT_TITLE_HARD_MAX) return null
   if (typeof v.text !== 'string' || [...v.text].length > DRAFT_TEXT_HARD_MAX) return null
   if (v.slice !== null && (typeof v.slice !== 'string' || !SLICE_KEYS.has(v.slice))) return null
+  // 分区是 V1.3-4 新增的可选项：缺失或不认识的值按 null（发布时缺省推导），不因此丢整篇草稿
+  const category = isPostCategory(v.category) ? v.category : null
   if (v.cityId !== null && (typeof v.cityId !== 'string' || !findCity(v.cityId))) return null
   if (v.placeId !== null) {
     if (typeof v.placeId !== 'string' || typeof v.cityId !== 'string') return null
@@ -220,6 +226,7 @@ export function parseDraftRecord(value: unknown, visitorId: string): DraftRecord
     title: v.title,
     text: v.text,
     slice: v.slice as SliceKey | null,
+    category,
     cityId: v.cityId as string | null,
     placeId: v.placeId as string | null,
     aspect: v.aspect as PostAspect | null,

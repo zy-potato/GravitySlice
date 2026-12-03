@@ -1,16 +1,19 @@
 import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronDown, MapPin } from 'lucide-react'
 import { clsx as cx } from 'clsx'
-import type { PlazaFeedTab, SliceKey } from '@/data'
+import { POST_CATEGORIES, type PlazaFeedTab, type PostCategory, type SliceKey } from '@/data'
 import { CITIES, findCity } from '@/lib/places'
 import type { PlazaFilters as Filters, PostSort } from '@/app/plaza/plazaSession'
+import { categoryLabel } from '@/app/plaza/categories'
 import { SliceIcon } from '@/components/SliceIcon'
 import { SLICES } from '@/components/slices'
 
+/** 四列一级频道（契约 v1.3-4 §2.1）：发现 / 关注 / 同城 / 引力精选；同城 Key 沿用 local */
 const FEED_TABS: readonly SegmentOption<PlazaFeedTab>[] = [
   { value: 'discover', label: '发现', testId: 'plaza-tab-discover' },
-  { value: 'local', label: '同城', testId: 'plaza-tab-local' },
   { value: 'following', label: '关注', testId: 'plaza-tab-following' },
+  { value: 'local', label: '同城', testId: 'plaza-tab-local' },
+  { value: 'featured', label: '引力精选', testId: 'plaza-tab-featured' },
 ]
 
 const SORTS: readonly SegmentOption<PostSort>[] = [
@@ -19,8 +22,8 @@ const SORTS: readonly SegmentOption<PostSort>[] = [
 ]
 
 /**
- * 广场筛选（DATA §20.5、§33.3）：顶部三流切换（发现 / 同城 / 关注）+「同城」下城市与最新/最热 + 话题胶囊。
- * 全部中性色，不占强调色；换任何一项都由调用方重新取列表。
+ * 广场筛选（DATA §20.5、§33.3；契约 v1.3-4 §1–§2）：顶部四频道 +「同城」下城市与最新/最热 + 内容分区胶囊。
+ * 分区胶囊替代原来的六个信号切片筛选（广场与信号解耦）。全部中性色，不占强调色；换任何一项都由调用方重新取列表。
  */
 export function PlazaFilters({
   value,
@@ -40,12 +43,12 @@ export function PlazaFilters({
           <SortSwitch value={value.sort} onChange={(sort) => onChange({ sort })} />
         </div>
       ) : null}
-      <SliceChips value={value.slice} onChange={(slice) => onChange({ slice })} />
+      <CategoryChips value={value.category} onChange={(category) => onChange({ category })} wrap />
     </div>
   )
 }
 
-/** 广场视图切换：发现 / 同城 / 关注，WAI-ARIA tablist + 中性滑块胶囊 */
+/** 广场视图切换：发现 / 关注 / 同城 / 引力精选，WAI-ARIA tablist + 中性滑块胶囊 */
 function FeedTabBar({
   value,
   panelId,
@@ -273,9 +276,8 @@ export function SegmentedRadio<T extends string>({
 const SLICE_OPTIONS: readonly (SliceKey | null)[] = [null, ...SLICES.map((slice) => slice.key)]
 
 /**
- * 话题胶囊（radiogroup，←/→ 切换并自动选中，Home/End 跳首尾）：「全部」+ 六个切片。
- * 选中 = surface 底 + `--line-strong` 描边 + 500 字重（同发起抽屉的短语胶囊），不用强调色。
- * 手机一行横向滚动并贴到屏幕边缘；放得下的宽度不滚。
+ * 话题胶囊（radiogroup）：「全部」+ 信号切片。发帖抽屉的「信号切片」与旧调用方仍在用；
+ * 广场筛选已改用 CategoryChips。键盘与外观见 ChipRadioGroup。
  */
 export function SliceChips({
   value,
@@ -296,11 +298,91 @@ export function SliceChips({
   wrap?: boolean
   testId?: string
 }) {
+  return (
+    <ChipRadioGroup
+      options={SLICE_OPTIONS}
+      value={value}
+      onChange={onChange}
+      label={label}
+      testId={testId}
+      wrap={wrap}
+      dataAttr="data-slice"
+      render={(option) => (
+        <>
+          {withIcons && option ? <SliceIcon slice={option} size={16} /> : null}
+          {option ? (SLICES.find((slice) => slice.key === option)?.name ?? option) : allLabel}
+        </>
+      )}
+    />
+  )
+}
+
+const CATEGORY_OPTIONS: readonly (PostCategory | null)[] = [null, ...POST_CATEGORIES.map((item) => item.key)]
+const CATEGORY_ONLY: readonly PostCategory[] = POST_CATEGORIES.map((item) => item.key)
+
+/**
+ * 内容分区胶囊（契约 v1.3-4 §1.1）：广场筛选为「全部」+ 6 个分区；发帖 / 编辑抽屉 `withAll={false}` 只列 6 个分区。
+ * 每个按钮带 data-category（「全部」为 all），供 E2E 定位。
+ */
+export function CategoryChips({
+  value,
+  onChange,
+  withAll = true,
+  label = '内容分区',
+  wrap = false,
+  testId = 'plaza-categories',
+}: {
+  value: PostCategory | null
+  onChange: (category: PostCategory | null) => void
+  withAll?: boolean
+  label?: string
+  wrap?: boolean
+  testId?: string
+}) {
+  return (
+    <ChipRadioGroup
+      options={withAll ? CATEGORY_OPTIONS : CATEGORY_ONLY}
+      value={value}
+      onChange={onChange}
+      label={label}
+      testId={testId}
+      wrap={wrap}
+      dataAttr="data-category"
+      render={(option) => (option ? categoryLabel(option) : '全部')}
+    />
+  )
+}
+
+/**
+ * 胶囊单选组（radiogroup，←/→ 循环切换并自动选中，Home/End 跳首尾）。
+ * 选中 = surface 底 + `--line-strong` 描边 + 500 字重（同发起抽屉的短语胶囊），不用强调色。
+ * 手机一行横向滚动并贴到屏幕边缘；放得下的宽度不滚。没有任何一项选中时（如发帖抽屉还没选分区）第一项可聚焦。
+ */
+function ChipRadioGroup<T extends string>({
+  options,
+  value,
+  onChange,
+  label,
+  testId,
+  wrap,
+  dataAttr,
+  render,
+}: {
+  options: readonly (T | null)[]
+  value: T | null
+  onChange: (value: T | null) => void
+  label: string
+  testId: string
+  wrap: boolean
+  dataAttr: 'data-slice' | 'data-category'
+  render: (option: T | null) => ReactNode
+}) {
   const refs = useRef(new Map<string, HTMLButtonElement>())
-  const index = Math.max(0, SLICE_OPTIONS.indexOf(value))
+  const selected = options.indexOf(value)
+  const index = Math.max(0, selected)
 
   function select(next: number) {
-    const target = SLICE_OPTIONS[next]
+    const target = options[next]
     if (target === undefined) return
     onChange(target)
     const node = refs.current.get(target ?? 'all')
@@ -309,7 +391,7 @@ export function SliceChips({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const last = SLICE_OPTIONS.length - 1
+    const last = options.length - 1
     const map: Record<string, number> = {
       ArrowRight: index === last ? 0 : index + 1,
       ArrowDown: index === last ? 0 : index + 1,
@@ -335,22 +417,21 @@ export function SliceChips({
         wrap && 'md:mx-0 md:flex-wrap md:overflow-visible md:px-0',
       )}
     >
-      {SLICE_OPTIONS.map((option) => {
-        const active = option === value
-        const meta = option ? SLICES.find((slice) => slice.key === option) : null
+      {options.map((option, i) => {
+        const key = option ?? 'all'
         return (
           <Chip
-            key={option ?? 'all'}
+            key={key}
             buttonRef={(node) => {
-              if (node) refs.current.set(option ?? 'all', node)
-              else refs.current.delete(option ?? 'all')
+              if (node) refs.current.set(key, node)
+              else refs.current.delete(key)
             }}
-            active={active}
+            active={i === selected}
+            focusable={i === index}
             onClick={() => onChange(option)}
-            dataSlice={option ?? 'all'}
+            data={{ [dataAttr]: key }}
           >
-            {withIcons && option ? <SliceIcon slice={option} size={16} /> : null}
-            {meta ? meta.name : allLabel}
+            {render(option)}
           </Chip>
         )
       })}
@@ -360,15 +441,17 @@ export function SliceChips({
 
 function Chip({
   active,
+  focusable,
   onClick,
   buttonRef,
-  dataSlice,
+  data,
   children,
 }: {
   active: boolean
+  focusable: boolean
   onClick: () => void
   buttonRef: (node: HTMLButtonElement | null) => void
-  dataSlice: string
+  data: Record<string, string>
   children: ReactNode
 }) {
   return (
@@ -377,8 +460,8 @@ function Chip({
       type="button"
       role="radio"
       aria-checked={active}
-      tabIndex={active ? 0 : -1}
-      data-slice={dataSlice}
+      tabIndex={focusable ? 0 : -1}
+      {...data}
       onClick={onClick}
       className={cx(
         'focus-ring inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-4 text-sm whitespace-nowrap',

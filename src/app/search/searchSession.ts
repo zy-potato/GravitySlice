@@ -1,4 +1,4 @@
-import type { PostSearchSort, PostView, SliceKey, UserSearchHit } from '@/data'
+import type { PostCategory, PostSearchSort, PostView, UserSearchHit } from '@/data'
 
 /** 搜索页三栏（DATA §37.4）：地址里的 `tab`，缺省 `all` */
 export type SearchTab = 'all' | 'posts' | 'users'
@@ -19,14 +19,14 @@ export interface PagedResult<T> {
 export type UsersResult = PagedResult<UserSearchHit>
 export type PostsResult = PagedResult<PostView>
 
-/** 帖子结果按「切片 + 排序 + 精确标签」分开缓存；综合栏用的是 (null, relevance, tag) 这一份，切到帖子栏直接复用，不再扣频控 */
-export function postsKey(slice: SliceKey | null, sort: PostSearchSort, tag: string | null = null): string {
-  return `${slice ?? '*'}|${sort}|${tag?.toLowerCase() ?? ''}`
+/** 帖子结果按「内容分区 + 排序 + 精确标签」分开缓存；综合栏用的是 (null, relevance, tag) 这一份，切到帖子栏直接复用，不再扣频控 */
+export function postsKey(category: PostCategory | null, sort: PostSearchSort, tag: string | null = null): string {
+  return `${category ?? '*'}|${sort}|${tag?.toLowerCase() ?? ''}`
 }
 
 /**
  * 搜索页的会话内记忆（只在内存，刷新即清；不落盘、不进历史）：
- * 从帖子详情或用户主页返回时，结果、切片 / 排序与滚动位置立刻还原，不重新请求（不多扣一次频控）。
+ * 从帖子详情或用户主页返回时，结果、分区 / 排序与滚动位置立刻还原，不重新请求（不多扣一次频控）。
  * 换访客或换搜索词即作废。
  */
 export const searchSession: {
@@ -35,7 +35,8 @@ export const searchSession: {
   query: string | null
   users: UsersResult | null
   posts: Map<string, PostsResult>
-  slice: SliceKey | null
+  /** 帖子栏的内容分区筛选（V1.3-4 起替代切片） */
+  category: PostCategory | null
   sort: PostSearchSort
   tag: string | null
   /** 点进详情 / 主页时的滚动位置；回来用掉即清 */
@@ -50,20 +51,20 @@ export const searchSession: {
   query: null,
   users: null,
   posts: new Map(),
-  slice: null,
+  category: null,
   sort: 'relevance',
   tag: null,
   returnScrollY: null,
   stale: false,
 }
 
-/** 换了搜索词（或换了访客）：清掉旧结果，切片、排序与标签回到缺省 */
+/** 换了搜索词（或换了访客）：清掉旧结果，分区、排序与标签回到缺省 */
 export function resetSearchSession(visitorId: string, query: string | null): void {
   searchSession.visitorId = visitorId
   searchSession.query = query
   searchSession.users = null
   searchSession.posts = new Map()
-  searchSession.slice = null
+  searchSession.category = null
   searchSession.sort = 'relevance'
   searchSession.tag = null
   searchSession.returnScrollY = null
@@ -72,7 +73,7 @@ export function resetSearchSession(visitorId: string, query: string | null): voi
 
 /**
  * 拉黑或关注关系变化后作废缓存的结果（AppRoot.notifyBlocked / notifySocialChanged 调用）：
- * 被拉黑作者的帖子与用户行不能再从缓存里还原，互关 / 搭子徽标也不能过期。搜索词、切片与排序保留
+ * 被拉黑作者的帖子与用户行不能再从缓存里还原，互关 / 搭子徽标也不能过期。搜索词、分区与排序保留
  */
 export function invalidateSearchResults(): void {
   if (searchSession.query === null) return

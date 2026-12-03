@@ -32,6 +32,11 @@ export interface CommentComposerProps {
   mentionTrigger?: ReactNode
   /** 仅已选 `@` 或展开候选面板时渲染的上方托盘 */
   mentionTray?: ReactNode
+  /**
+   * 游客（V1.3-3 §2）：给了就只读——点输入框或在里面按键即拉起登录引导，不让人打了半天字到「发送」才被拦
+   * （design-v1.3-3 中 4，≥1024 右栏常驻输入框；手机底部输入区本来就要先点「说点什么」）
+   */
+  guestGate?: () => void
   ref?: Ref<HTMLDivElement>
 }
 
@@ -54,6 +59,7 @@ export function CommentComposer({
   variant,
   mentionTrigger,
   mentionTray,
+  guestGate,
   ref,
 }: CommentComposerProps) {
   const inputId = useId()
@@ -86,6 +92,14 @@ export function CommentComposer({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    // 游客只读：Tab 照常移走焦点，其余输入键（含回车）拉起登录引导
+    if (guestGate && event.key !== 'Tab' && event.key !== 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (event.key.length === 1 || event.key === 'Enter' || event.key === 'Backspace') {
+        event.preventDefault()
+        guestGate()
+      }
+      return
+    }
     if (event.key === 'Escape') {
       event.preventDefault()
       onEscape()
@@ -110,10 +124,12 @@ export function CommentComposer({
       value={value}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
+      readOnly={guestGate ? true : undefined}
+      onClick={guestGate}
       aria-label={replyName ? `回复${replyName}` : '写评论'}
       aria-describedby={describedBy}
       aria-invalid={Boolean(error) || over || undefined}
-      placeholder={replyName ? '写下你的回复' : '说点什么'}
+      placeholder={guestGate ? '登录后参与评论' : replyName ? '写下你的回复' : '说点什么'}
       enterKeyHint="send"
       autoComplete="off"
       data-testid="comment-input"

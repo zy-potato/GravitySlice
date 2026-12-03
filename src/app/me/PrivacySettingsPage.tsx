@@ -203,7 +203,8 @@ export function PrivacySettingsPage() {
   const currentPolicy: DmRequestPolicy = settingsState.status === 'ready' ? settingsState.policy : 'everyone'
   const currentPrivacy: PrivacySettings = settingsState.status === 'ready' ? settingsState.privacy : DEFAULT_PRIVACY
   const policyDisabled = isSite || !isActiveFormal || settingsState.status !== 'ready' || policySaving
-  const privacyDisabled = isSite || isCooling || settingsState.status !== 'ready'
+  // 游客不能改隐私开关（契约 v1.3-4 §7.3 统一 auth_required）：开关置灰并给登录引导，不再先乐观切换再被拒
+  const privacyDisabled = isSite || isCooling || !isRegistered || settingsState.status !== 'ready'
   /** 私信请求单选组下方是否有说明块（游客 / 冷静期 / 站点模式）：有时末项不是卡片的最后一行 */
   const hasPolicyFooter = isSite || !isRegistered || isCooling
 
@@ -253,7 +254,7 @@ export function PrivacySettingsPage() {
   }
 
   async function togglePrivacy(key: keyof PrivacySettings, nextVal: boolean) {
-    if (isSite || isCooling || settingsState.status !== 'ready' || privacySavingRef.current[key]) return
+    if (isSite || isCooling || !isRegistered || settingsState.status !== 'ready' || privacySavingRef.current[key]) return
     const prevVal = privacyRef.current[key]
     const optimistic = { ...privacyRef.current, [key]: nextVal }
     privacyRef.current = optimistic
@@ -523,6 +524,22 @@ export function PrivacySettingsPage() {
                 <p data-testid="privacy-visibility-disabled-note" className="mt-2 px-4 text-xs text-text-secondary text-pretty">
                   当前站点模式暂不支持修改主页与搜索隐私。
                 </p>
+              ) : !isRegistered ? (
+                <div data-testid="privacy-visibility-disabled-note" className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4">
+                  <p className="min-w-0 text-xs text-text-secondary text-pretty">游客的主页不对外展示，登录正式账号后再调整这些开关。</p>
+                  <Button
+                    type="button"
+                    variant="text"
+                    className="-mr-3 px-3 text-xs"
+                    data-testid="privacy-visibility-login"
+                    onClick={() => {
+                      toast.dismiss()
+                      setAuthOpen(true)
+                    }}
+                  >
+                    登录
+                  </Button>
+                </div>
               ) : isCooling ? (
                 <p data-testid="privacy-visibility-disabled-note" className="mt-2 px-4 text-xs text-text-secondary text-pretty">
                   账号处于注销冷静期，撤销注销后才能修改隐私开关。

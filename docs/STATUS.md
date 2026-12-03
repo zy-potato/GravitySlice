@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **当前最新进度：`V1.3-3`（引力号密码一步直登 + 三步改密 + 忘记密码防枚举、游客只读边界前后端 `403 auth_required` 与登录后原地续接、第 7 切片「其他」、全局双选「发起」）已于 2026-12-03 完成**（Antigravity Step 1–2 → Claude Code Step 3–5 接力）；独立 [code](../reviews/code-v1.3-3.md) + [design](../reviews/design-v1.3-3.md) 双审共 3 项阻塞（退避窗口 30m→120m、续接闭包二次弹登录、广场空状态绕过拦截）一轮关闭；门禁全绿见 [reports/test-v1.3-3.md](../reports/test-v1.3-3.md)。**`V1.3-4a`（契约 + 0011 + 双适配器 + 后端 + M-1/M-2/M-3）已于 2026-12-03 完成**；**下一步：`V1.3-4b`**（界面四块 + 首包腾挪 + design 审查 + E2E）。
+> **当前最新进度：`V1.3-3`（引力号密码一步直登 + 三步改密 + 忘记密码防枚举、游客只读边界前后端 `403 auth_required` 与登录后原地续接、第 7 切片「其他」、全局双选「发起」）已于 2026-12-03 完成**（Antigravity Step 1–2 → Claude Code Step 3–5 接力）；独立 [code](../reviews/code-v1.3-3.md) + [design](../reviews/design-v1.3-3.md) 双审共 3 项阻塞（退避窗口 30m→120m、续接闭包二次弹登录、广场空状态绕过拦截）一轮关闭；门禁全绿见 [reports/test-v1.3-3.md](../reports/test-v1.3-3.md)。**`V1.3-4a`（契约 + 0011 + 双适配器 + 后端 + M-1/M-2/M-3）已于 2026-12-03 完成**；**`V1.3-4b`（首包腾挪 + 广场四频道/分区 + `/search` 探索页 + 游客设置引导）已于 2026-12-03 完成**；**下一步：`V1.3-4c`**（`/admin/` 数据总览 + 分享卡重绘）。
 
 ---
 
@@ -58,7 +58,8 @@
 | **V1.3-2 云存储、机审与可观测性** | Node + C++20 `video-worker` OSS/COS Virtual-Hosted Style + CDN 公域白名单 302 卸载（私域聊天严禁外泄）+ `local-s3` profile 与 `migrate-s3.sh`；零 SDK 阿里云 Green 2.0 / 腾讯云 TMS·IMS / 本地兜底云审与人工复审队列；零依赖深度脱敏 Sentry Envelope + `x-request-id` + 慢请求 + 同源前端报错上报 + `/api/admin/ops/health`；`R4` 脱敏推荐漏斗、`P7` 官方精选专题、DeepSeek 零 PII 辅助转信号（自动降级）；`S4` 延后；比赛版 `site` 模式退役（断言迁至 `api-smoke.spec.ts`） | 服务器 / Docker | code（对抗审修复复验通过） | **已完成**（2026-12-02，契约 [v1.3-2-ops-curation.md](data/v1.3-2-ops-curation.md)，报告 [test-v1.3-2.md](../reports/test-v1.3-2.md)，审查 [code-v1.3-2.md](../reviews/code-v1.3-2.md)） |
 | **V1.3-3 账号密码直登、游客只读边界与第 7 切片「其他」** | 详案 [V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) §4–§7、唯一契约 [v1.3-3-auth-guest-slices.md](data/v1.3-3-auth-guest-slices.md)：① 引力号+密码一步直登、已登录三步改密（旧密码+双次确认+`change_password` 验证码）与忘记密码防枚举重置；② 游客全面收紧为「只读 + 分享」（前后端 `403 auth_required` + 统一升级历史 E2E 登录 helper）；③ 新增第 7 个信号切片「其他（`other`）」（`0010` 5 表 DB 约束 + 几何图标与双色令牌）；④ 全局「发起」双选 Action Sheet（发起信号 / 发广场帖子） | 本机 + Docker | code + design | **已完成（2026-12-03）**：code + design 双审 3 项阻塞一轮关闭；`test` 1,158 过、`test:api` 73 过、`test:e2e:local` 0 败、`test:e2e:api` 17/17、`smoke` 62/62（[reports/test-v1.3-3.md](../reports/test-v1.3-3.md)） |
 | **V1.3-4a 广场分区/精选频道、搜索热榜、数据大屏的契约与后端** | 唯一契约 [v1.3-4-plaza-search-metrics.md](data/v1.3-4-plaza-search-metrics.md) §1–§5、§7.1–§7.3：`0011` 迁移（`posts.category`/`featured_at`、`signals.city_id`、`admin_daily_metrics`、推荐画像与漏斗按分区）；双适配器 `category`/`featured`/`getSearchTrending`（`DataApi` 89→90）；`GET /api/search/trending`、`GET /api/admin/metrics/overview`、`PUT /api/admin/posts/:id/featured`；HLL 日活采集与 5 分钟汇总；收口 `code-v1.3-3` M-1/M-2（上线前必修）/M-3 | Docker | code | **已完成（2026-12-03）**：`code-reviewer` 0 High（Medium 2/5 与 M-1 限频前置当轮修复）；`test` 1,176 过、`test:api` 80 过、受影响 `test:e2e:local` 152 过、`test:e2e:api` 17/17、`smoke` 62/62（[reports/test-v1.3-4a.md](../reports/test-v1.3-4a.md)） |
-| **V1.3-4b 广场四频道与分区、`/search` 探索页、后台数据总览与分享卡精修（界面）** | 同契约 §1.1/§2/§4.5/§5.4/§6/§7.4：分区胶囊条与「引力精选」频道、发帖选分区、探索页（历史/热榜/同城风向/联想，收口 `code-v1.2-4b` M-1）、`/admin/` 数据总览 SVG 图表与加精入口（独占包 `<60KB`）、分享卡 Canvas 重绘；先腾挪首包（`code-v1.3-3` M-4）；顺手 `design-v1.3-3` 中 4、低 1~3 | 本机 + Docker | design（+ code 复核前端数据流） | 未开始（依赖 4a） |
+| **V1.3-4b 首包腾挪、广场四频道与分区、`/search` 探索页（主站界面）** | 同契约 §1.1/§2/§4.5/§7.3/§7.4：先腾挪首包（`code-v1.3-3` M-4 / `code-v1.3-4a` M-6，余量 ≥3KB）；广场四频道 + 6 分区胶囊条、「引力精选」频道顶部复用 P7 专题条、发帖选分区、精选角标、接头「发篇返图」预填 `meetup`；探索页（历史/热榜/同城风向/本机联想，收口 `code-v1.2-4b` M-1）；游客设置页登录引导；顺手 `design-v1.3-3` 中 4、低 1~3 | 本机 + Docker | design（+ code 复核前端数据流） | **已完成（2026-12-03）**：api 首包 149.2→146.5KB；code 0 High、design 3 High 一轮关闭；`test` 1,183 过、全量 `test:e2e:local` 617 过、`test:e2e:api` 17/17、`smoke` 62/62（[reports/test-v1.3-4b.md](../reports/test-v1.3-4b.md)） |
+| **V1.3-4c `/admin/` 数据总览与分享卡精修（界面）** | 同契约 §5.4/§6：`/admin/` 默认首页「数据总览」（指标卡 + `today/7d/30d` + 自绘 SVG + 三个分布 + 健康条）、漏斗「按分区」、帖子加精 / 取消加精（独占包 `<60KB`，`bundle-budget` 补守卫）；分享卡 Canvas 重绘（`ShareCardPayload` 改 `categoryLabel` / `coverUrl` / `avatarUrl`，二维码纠错 Q） | 本机 + Docker | design（+ code 复核） | 未开始（4b 已完成，可开工） |
 | **V1.3-5 后台运维与内容审计 Agent（秋招核心 Agent 项目）** | 独立生产级 Agent 里程碑（由原 §1.2 升级）：自研轻量 ReAct/Plan-and-Execute Tool-Calling Runtime（适配 DeepSeek 等 OpenAI-compatible）、只读脱敏工具集（漏斗/大屏/热榜/机审异常/运维健康/公开帖聚合）、UGC 间接 Prompt Injection 防御与零 PII 沙箱、`/admin/` SSE 实时推理流、Human-in-the-Loop 结构化审批提案（专题/公告/异常工单，绝不直接改业务库）、`agent_sessions`/`agent_runs`/`agent_steps` 持久化审计回放、Vitest 自动化 Eval 评测集（工具准确率/无幻觉引用/防注入/降级） | 本机 + Docker | code | 未开始（独立项目） |
 | **V1.3-6 前端 UI 分批精修（可选）** | 按 [V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) §9 使用 Opus 按页逐批打磨视觉与交互（不改契约与 `data-testid`，守 `<150KB` 首包） | 本机 | design | 按需穿插 |
 
@@ -77,6 +78,19 @@
 | --- | --- | --- | --- | --- |
 | **VX 国内企业主体备案迁移、国内短信与微信公众号登录** | 企业主体资质、ICP 备案与公安联网备案；同一套 Docker 镜像迁回国内云节点；接入国内短信验证码适配器（阿里云/腾讯云短信）；微信公众号/开放平台扫码登录（企业认证后）；实名与未成年人合规 | 企业资质 + 备案 + 服务器 | code + design | 待资质就绪后启动 |
 
+
+#### V1.3-4b 任务表（档位：**常规偏高**——只改界面但动全局底座 `AppRoot` 与游客边界；`design-reviewer` 必审 + `code-reviewer` 复核前端数据流；收尾跑全量 `test:e2e:local`）
+
+| 编号 | 负责 | 目录 | 产出 | 验收命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T0 | 主会话 | `docs/**` | 拆 4b/4c、本表、`DECISIONS.md` | — | 已完成 |
+| T1 | 主会话（§5.1 连贯开发） | `src/app/shell/**`、`tests/unit/bundle-budget.test.ts` | 首包腾挪：`gate` / `resume` 等非首屏逻辑下沉懒块，api 首包余量 ≥ 3KB | `pnpm test tests/unit/bundle-budget.test.ts` | 已完成 |
+| T2 | 主会话 | `src/app/plaza/**`、`src/app/meet/**`、`src/components/**` | 四频道 + 分区胶囊条、精选频道专题条、发帖 / 编辑选分区、精选角标、「发篇返图」预填 `meetup` | `pnpm typecheck && pnpm lint && pnpm test` | 已完成 |
+| T3 | 主会话 | `src/app/search/**` | 探索页（历史 / 热榜 / 同城风向 / 联想）+ `code-v1.2-4b` M-1 | 同上 | 已完成 |
+| T4 | 主会话 | `src/app/settings/**`、`src/app/plaza/**`、`src/app/shell/**` | 游客设置页登录引导；`design-v1.3-3` 中 4、低 1~3 | 同上 | 已完成 |
+| T5 | 主会话 | `tests/**`、`reports/**` | 受影响 E2E 口径更新 + 新增分区 / 探索页 E2E；`reports/test-v1.3-4b.md` | `pnpm test:e2e:local && pnpm test:e2e:api && pnpm test:e2e:smoke` | 已完成 |
+| R1 | design-reviewer（Opus） | `reviews/design-v1.3-4b.md` | 分区条 / 四频道 / 探索页观感、无障碍、375/1280、浅深色 | — | **复审通过（可合并）**：H-1 分区条 ≥768 截断、H-2 热榜强调色越界与对比度、H-3 专题胶囊 36px 一轮关闭 |
+| R2 | code-reviewer（Opus） | `reviews/code-v1.3-4b.md` | 首包腾挪正确性（续接 / 拦截不丢）、游标与分区缓存、探索页零输入外发、M-1 | — | **通过（可合并）**：0 High；中 1（置顶卡懒块局部错误边界）当轮修复 |
 
 #### V1.3-4a 任务表（档位：**高风险**——涉及凭证（M-1/M-2）、位置派生字段 `signals.city_id` 与并发汇总锁；`code-reviewer` 必审，本棒无界面改动不派 design）
 
@@ -282,15 +296,17 @@
 | `reviews/code-v1.3-3.md` M-1 | `resetPassword` 先消耗 OTP 后校验「不能与引力号相同」，邮箱找回撞引力号时误毁验证码（与 `store.ts` 口径不一致） | **已收口（V1.3-4a，Lua peek 三段式）** |
 | `reviews/code-v1.3-3.md` M-2 | `sendAuthCode(reset_password)` 账号存在时 `await` SMTP，耗时差构成防枚举侧信道 → 改为不阻塞投递 | **已收口（V1.3-4a，后台投递 + IP 限频前置；毫秒级余项见 `code-v1.3-4a` M-1）** |
 | `reviews/code-v1.3-3.md` M-3 | 游客边界微差：`store.ts` `sendDirectMessage` 仍抛 `forbidden`；`setNotificationSettings`/`setPrivacySettings`/`setDmRequestPolicy` 未统一 `auth_required`（需先定是否允许游客改设置） | **已收口（V1.3-4a，统一 `auth_required`）** |
-| `reviews/code-v1.3-3.md` M-4 | api 首包余量 < 1KB（149.05KB），`AppRoot`/`ShellContext` 的 `gate`/`resume` 可下沉懒块 | `V1.3-4b` 开工先腾挪（契约 §7.4） |
+| `reviews/code-v1.3-3.md` M-4 | api 首包余量 < 1KB（149.05KB），`AppRoot`/`ShellContext` 的 `gate`/`resume` 可下沉懒块 | **已收口（V1.3-4b，api 首包 146.50KB，见契约 §9.1）** |
 | `reviews/code-v1.3-3.md` L-1~L-3 | `unconsumedKey` 键名不对称；`change_password` 未设密前校验双端不一致；`PasswordLogin` 未用 `open` 属性、`resume` effect 取消时清 `pending`、通配脱敏 `*.oldPassword` | 后续顺手 |
-| `reviews/design-v1.3-3.md` 中 4、低 1~3 | ≥1024 详情右栏评论框对游客可输入至发送才拦；`ComposeActionSheet` 240ms 防连点与减弱动效；`ForgotPassword` 改账号后旧提示残留；`PasswordLogin` 透传 `emailOnly` 与 `formError` 滚入视野 | `V1.3-4b` 顺手修 |
+| `reviews/design-v1.3-3.md` 中 4、低 1~3 | ≥1024 详情右栏评论框对游客可输入至发送才拦；`ComposeActionSheet` 240ms 防连点与减弱动效；`ForgotPassword` 改账号后旧提示残留；`PasswordLogin` 透传 `emailOnly` 与 `formError` 滚入视野 | **已收口（V1.3-4b）** |
 | `reviews/code-v1.3-4a.md` M-1 余项 | 找回密码命中账号时多 2 次查库（毫秒级时序差）：用户 + 身份合并为一条 JOIN；`resetPassword` 账号不存在时也对 `gs:otp_noop:<hash>` 跑一次 Lua（IP 限频前置已于 4a 修） | `V1.3-5` 上线前 |
 | `reviews/code-v1.3-4a.md` M-3 | `registered_total` 每日汇总全表扫 `users`：历史日改「前日快照 + 当日新增」或改走身份表时间索引 | `V1.3-5`（Agent 取数前） |
 | `reviews/code-v1.3-4a.md` M-4 | 热榜冷启动抢锁失败且无旧值时并发回源；`heatCte` 帖子与话题各算一遍 → 抢锁失败轮询 3×100ms 后返回空榜、话题从候选聚合 | 后续后端打磨 |
-| `reviews/code-v1.3-4a.md` M-6 | api 首包 149.2KB / 150KB，余量 < 1KB（续 `code-v1.3-3` M-4） | `V1.3-4b` 开工第一步（契约 §7.4） |
+| `reviews/code-v1.3-4a.md` M-6 | api 首包 149.2KB / 150KB，余量 < 1KB（续 `code-v1.3-3` M-4） | **已收口（V1.3-4b）** |
 | `reviews/code-v1.3-4a.md` L-1~L-9 | `idx_signals_city_active` 未命中；锁释放非原子（应 Lua 比对删）；热度未按互动人去重（作者自评可刷榜）；无 mailer 静默不发需告警；`category=''` 双端口径；冷静期 `setDmRequestPolicy` 文案双端不一；§8 测试文件名补记；`recordResponse` Redis 非 ready 时跳过；热榜旧值复核补作者封禁 / 冷静期条件 | 后续顺手 |
-| `V1.3-4a` 负责人备忘 | 游客在隐私 / 通知 / 私信请求设置页点开关会先乐观切换再被 403 拒绝 → 4b 设置页对游客改为登录引导；部署 0011 前先停旧 api 容器再迁移（`code-v1.3-4a` M-5，回填条件与注释已于 4a 修正） | `V1.3-4b` / `V1.3-5` 部署 |
+| `V1.3-4a` 负责人备忘 | 游客在隐私 / 通知 / 私信请求设置页点开关会先乐观切换再被 403 拒绝 → 4b 设置页对游客改为登录引导；部署 0011 前先停旧 api 容器再迁移（`code-v1.3-4a` M-5，回填条件与注释已于 4a 修正） | 游客设置页登录引导 **已收口（V1.3-4b）**；部署 0011 先停旧 api 容器 → `V1.3-5` 部署 |
+| `reviews/code-v1.3-4b.md` 低 1~5 | 带 `?q=` 进入也请求热榜（可按 `showHistory` 才取）；热榜过期重取失败覆盖旧值（应保留旧值）；带 `?q=` 恢复时联想短暂闪现（加 `draft !== urlQuery`）；P7 专题仍在进入广场即请求（首次切精选再取）；置顶卡片 Suspense 占位 `h-36` 与真实高度不一致 | `V1.3-4c` 顺手修 |
+| `reviews/design-v1.3-4b.md` 中/低 4 项 | 隐私页游客「登录」按钮孤立换行且点置灰开关无反馈；热榜「新」标记区分度低；编辑抽屉分区下缺提示行；联想列表缺读屏语义（listbox/combobox） | `V1.3-4c` 顺手修 |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

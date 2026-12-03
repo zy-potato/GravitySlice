@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { DRAFTS_MAX, type PostAspect, type SliceKey } from '@/data'
+import { DRAFTS_MAX, type PostAspect, type PostCategory, type SliceKey } from '@/data'
 import { newId } from '@/lib/id'
 import type { Crop } from '@/app/plaza/crop'
 import {
@@ -31,6 +31,7 @@ export interface DraftInput {
   title: string
   text: string
   slice: SliceKey | null
+  category: PostCategory | null
   cityId: string | null
   placeId: string | null
   aspect: PostAspect | null
@@ -170,6 +171,7 @@ export async function saveDraft(visitorId: string, input: DraftInput): Promise<D
     title: input.title,
     text: input.text,
     slice: input.slice,
+    category: input.category,
     cityId: input.cityId,
     placeId: input.cityId ? input.placeId : null,
     aspect: input.aspect,

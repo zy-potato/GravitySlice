@@ -25,9 +25,11 @@ import {
   POST_TITLE_MAX,
   closestPostAspect,
   data,
+  defaultPostCategory,
   normalizePostText,
   type PlaceHit,
   type PostAspect,
+  type PostCategory,
   type PostImage,
   type PostView,
   type SliceKey,
@@ -70,7 +72,7 @@ import {
 } from '@/app/plaza/video'
 import { PosterSlider, VideoFrameEditor } from '@/app/plaza/VideoEditor'
 import { MediaBadge } from '@/app/plaza/PostCard'
-import { SliceChips } from '@/app/plaza/PlazaFilters'
+import { CategoryChips, SliceChips } from '@/app/plaza/PlazaFilters'
 import { Button } from '@/components/Button'
 import { PlacePickerBody } from '@/components/PlacePickerDrawer'
 import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
@@ -222,7 +224,7 @@ export function PostComposer({
   const mode = useDataMode()
   const remoteMode = mode === 'api'
   const videoDisabled = false
-  const ids = { images: useId(), imageFile: useId(), videoFile: useId(), mediaNote: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), place: useId(), placeNote: useId() }
+  const ids = { images: useId(), imageFile: useId(), videoFile: useId(), mediaNote: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), category: useId(), error: useId(), place: useId(), placeNote: useId() }
   const titleRef = useRef<HTMLHeadingElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
   /** 输入法组字中：不截断，组字结束后再裁到上限（DATA §22.3） */
@@ -238,6 +240,8 @@ export function PostComposer({
   const [postTitle, setPostTitle] = useState('')
   const [text, setText] = useState('')
   const [slice, setSlice] = useState<SliceKey | null>(null)
+  /** 手动选的内容分区（契约 v1.3-4 §1.1）；null = 按「有视频 → 精选视频，否则按切片映射」缺省推导 */
+  const [category, setCategory] = useState<PostCategory | null>(null)
   /** 「同时发起信号」开关（缺省关）；没选切片或该切片发不了时置灰并按关算 */
   const [withSignal, setWithSignal] = useState(false)
   /** null = 还没动过地点，跟着缺省城市走 */
@@ -247,6 +251,9 @@ export function PostComposer({
   /** 「搜索更多地点」视图开着 */
   const [placeSearch, setPlaceSearch] = useState(false)
   const placeEntryRef = useRef<HTMLButtonElement>(null)
+  const categoryRef = useRef<HTMLDivElement>(null)
+  /** 胶囊上显示的分区：没手动选时显示缺省推导结果（加了视频自动变精选视频） */
+  const effectiveCategory = category ?? defaultPostCategory({ video: video ? 'video' : null, slice })
   const [upload, setUpload] = useState<Upload>({ phase: 'idle' })
   /** 已传成功的图（按签名），记下传成功的时刻：约 50 分钟后过期重传（服务端 1 小时清掉没认领的图） */
   const uploadedRef = useRef(new Map<string, UploadedEntry>())
@@ -254,7 +261,7 @@ export function PostComposer({
   const [pickNote, setPickNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   /** 数据层按字段拒绝（敏感词，DATA §25.1；地点敏感词 §29.1）：写在对应输入框下方 */
-  const [fieldError, setFieldError] = useState<{ field: 'title' | 'text' | 'place'; reason: string } | null>(null)
+  const [fieldError, setFieldError] = useState<{ field: 'title' | 'text' | 'place' | 'category'; reason: string } | null>(null)
   const titleInputRef = useRef<HTMLInputElement>(null)
   const [submitting, setSubmitting] = useState(false)
   const [renderProgress, setRenderProgress] = useState<string | null>(null)
@@ -618,7 +625,7 @@ export function PostComposer({
     const ready = imagesRef.current.filter((image): image is ReadyImage => image.status === 'ready').map((image) => image.key)
     const current = videoRef.current
     const clip = current?.status === 'ready' ? [current.key, current.focal.x, current.focal.y, current.posterMs] : null
-    return draftSignature([postTitle, text, slice, cityId, placeId, aspectChoice, crops, ready, clip])
+    return draftSignature([postTitle, text, slice, category, cityId, placeId, aspectChoice, crops, ready, clip])
   }
 
   /** 此刻能存进草稿的内容：只收处理好的图与视频；搜到的地点（站点模式）不进草稿，只留内置城市 / 地点 id */
@@ -629,6 +636,7 @@ export function PostComposer({
       title: postTitle,
       text,
       slice,
+      category,
       cityId: searched ? null : cityId,
       placeId: searched ? null : placeId,
       aspect: aspectChoice,
@@ -760,6 +768,7 @@ export function PostComposer({
     setPostTitle(record.title)
     setText(record.text)
     setSlice(record.slice)
+    setCategory(record.category)
     setWithSignal(false)
     setPlaceChoice({ cityId: record.cityId, placeId: record.placeId })
     setSearched(null)
@@ -780,6 +789,7 @@ export function PostComposer({
         record.title,
         record.text,
         record.slice,
+        record.category,
         record.cityId,
         record.placeId,
         record.aspect,
@@ -832,9 +842,11 @@ export function PostComposer({
     if (!open || !recapFromMeet) return
     const timer = setTimeout(() => {
       setSlice(recapFromMeet.slice)
+      // 接头房间「发篇返图」预填约局返图分区（契约 v1.3-4 §1.3；资格由数据层按近 30 天碰面校验）
+      setCategory('meetup')
       setPlaceChoice({ cityId: recapFromMeet.cityId, placeId: null })
       setSearched(null)
-      setPickNote('已为你预填本次切片与城市，发帖不含坐标或同行人信息')
+      setPickNote('已为你预填约局返图、本次切片与城市，发帖不含坐标或同行人信息')
       onRecapApplied?.()
     }, 0)
     return () => clearTimeout(timer)
@@ -877,6 +889,7 @@ export function PostComposer({
     setPostTitle('')
     setText('')
     setSlice(null)
+    setCategory(null)
     setWithSignal(false)
     setPlaceChoice(null)
     setSearched(null)
@@ -930,6 +943,13 @@ export function PostComposer({
     if (bodyLength > POST_TEXT_MAX) {
       setError(`最多 ${POST_TEXT_MAX} 字`)
       textRef.current?.focus()
+      return
+    }
+    // 内容分区（契约 v1.3-4 §1.2）：手动选了精选视频却没附视频，就地拦下，不走上传
+    const postCategory = category ?? defaultPostCategory({ video: video ? 'video' : null, slice })
+    if (postCategory === 'video' && !video) {
+      setFieldError({ field: 'category', reason: '精选视频分区需要附一段视频' })
+      categoryRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus()
       return
     }
     setError(null)
@@ -1000,6 +1020,7 @@ export function PostComposer({
             },
             aspect,
             slice,
+            category: postCategory,
             ...placeInput,
           })
           resetDraft()
@@ -1043,6 +1064,7 @@ export function PostComposer({
           images: uploaded.map(({ ref, width, height }) => ({ ref, width, height })),
           aspect: ready.length > 0 ? aspect : POST_ASPECT_DEFAULT,
           slice,
+          category: postCategory,
           ...placeInput,
         })
         resetDraft()
@@ -1069,6 +1091,7 @@ export function PostComposer({
           },
           aspect,
           slice,
+          category: postCategory,
           cityId,
           placeId,
         })
@@ -1105,6 +1128,7 @@ export function PostComposer({
         images: rendered.map(({ key, width, height }) => ({ ref: idbRef(key), width, height })),
         aspect: ready.length > 0 ? aspect : POST_ASPECT_DEFAULT,
         slice,
+        category: postCategory,
         cityId,
         placeId,
       })
@@ -1127,6 +1151,10 @@ export function PostComposer({
         // 图片在服务端过期或被清掉了（code 审查 C-2）：记下的都不算数，下次发布整篇重传；原因写在按钮上方，草稿留着
         uploadedRef.current.clear()
         setError(failure.reason)
+      } else if (failure instanceof DataError && failure.field === 'category') {
+        // 分区校验（约局返图无近 30 天碰面、精选视频缺视频）：写在分区下方，焦点回到分区胶囊
+        setFieldError({ field: 'category', reason: failure.reason })
+        requestAnimationFrame(() => categoryRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus())
       } else if (failure instanceof DataError && failure.field === 'place') {
         // 地点敏感词（DATA §29.1）：写在地点下方，焦点给地点入口去换一个
         setFieldError({ field: 'place', reason: failure.reason })
@@ -1882,14 +1910,46 @@ export function PostComposer({
                   {emoji.panel}
                 </div>
 
+                <FieldLabel id={ids.category} className="mt-6">
+                  内容分区
+                </FieldLabel>
+                <div ref={categoryRef}>
+                  <CategoryChips
+                    value={effectiveCategory}
+                    onChange={(next) => {
+                      setCategory(next)
+                      if (fieldError?.field === 'category') setFieldError(null)
+                    }}
+                    withAll={false}
+                    label="内容分区"
+                    wrap
+                    testId="composer-categories"
+                  />
+                </div>
+                {fieldError?.field === 'category' ? (
+                  <FieldError id={`${ids.category}-error`} testId="composer-category-error">
+                    {fieldError.reason}
+                  </FieldError>
+                ) : (
+                  <p className="mt-1 text-xs text-text-secondary text-pretty" data-testid="composer-category-hint">
+                    {category === null
+                      ? '按内容自动归类，可以改。'
+                      : effectiveCategory === 'meetup'
+                        ? '约局返图需要你近 30 天有过一次线下碰面。'
+                        : effectiveCategory === 'video'
+                          ? '精选视频需要附一段视频。'
+                          : '换分区不影响谁能看到这篇。'}
+                  </p>
+                )}
+
                 <FieldLabel id={ids.slice} className="mt-6">
-                  话题（选填）
+                  信号切片（选填）
                 </FieldLabel>
                 <SliceChips
                   value={slice}
                   onChange={setSlice}
                   allLabel="不选"
-                  label="话题（选填）"
+                  label="信号切片（选填）"
                   withIcons
                   wrap
                   testId="composer-slices"

@@ -85,18 +85,18 @@ test.describe('V1.1-5 搜索', () => {
     await expect(page).toHaveURL(/q=%E6%98%9F%E5%B0%98%E6%8B%BC%E6%A1%8C|q=星尘拼桌/)
     await shot(page, testInfo, 'v1.1-5-search-all')
 
-    // 帖子栏：命中帖在；切片胶囊过滤
+    // 帖子栏：命中帖在；内容分区胶囊过滤（咖啡切片的帖子缺省归「城市探索」，V1.3-4 §1.4）
     await page.getByTestId('search-see-all-posts').or(page.getByTestId('search-tab-posts')).first().click()
     await page.getByTestId('search-tab-posts').click()
     await expect.poll(() => selectedTab(page)).toBe('posts')
     await expect(mineCards(page)).toHaveCount(1)
-    const chips = page.getByTestId('search-post-slices')
-    await chips.locator('[data-slice="basketball"]').click()
+    const chips = page.getByTestId('search-post-categories')
+    await chips.locator('[data-category="sports"]').click()
     await expect(page.getByTestId('search-posts-empty')).toBeVisible()
     await expect(cards(page)).toHaveCount(0)
-    await chips.locator('[data-slice="coffee"]').click()
+    await chips.locator('[data-category="city-guide"]').click()
     await expect(mineCards(page)).toHaveCount(1)
-    await chips.locator('[data-slice="all"]').click()
+    await chips.locator('[data-category="all"]').click()
     await expect(mineCards(page)).toHaveCount(1)
 
     // 排序：「咖啡」同时命中演示帖标题与我的帖正文——相关把标题命中的排前，最新把刚发的排前

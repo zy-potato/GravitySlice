@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { clsx as cx } from 'clsx'
-import { CloudOff, ImagePlus, Images, RefreshCw, Search, Users } from 'lucide-react'
+import { CloudOff, ImagePlus, Images, RefreshCw, Search, Sparkles, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   DataError,
@@ -17,6 +17,7 @@ import { findCity } from '@/lib/places'
 import { storage } from '@/app/storage'
 import { useDataMode } from '@/app/dataMode'
 import { persistLocalSession, persistPostConversions } from '@/app/plaza/localPosts'
+import { categoryLabel } from '@/app/plaza/categories'
 import { PlazaFilters } from '@/app/plaza/PlazaFilters'
 import { PostFeedSkeleton } from '@/app/plaza/PostCard'
 import { PlazaFeedList } from '@/app/plaza/VirtualPostFeed'
@@ -36,7 +37,6 @@ import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
 import { PageHeader } from '@/components/PageHeader'
 import { SwitchRow } from '@/components/SwitchRow'
-import { sliceMeta } from '@/components/slices'
 import { ACTION_TOAST_STYLE } from '@/components/toast-styles'
 import { PostComposer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
@@ -62,7 +62,7 @@ function cardOf(postId: string): HTMLElement | null {
 
 /**
  * 广场（`/plaza`，DATA §20.5）：图文帖子列表。手机双列瀑布流、≥768 卡片网格（PostFeed）；
- * 城市 / 话题 / 最新最热筛选；「发帖」在标题行右侧（中性按钮，和外壳的「发起」信号分开，见 DESIGN §8.1）。
+ * 四频道（发现 / 关注 / 同城 / 引力精选）+ 城市 / 最新最热 + 内容分区筛选（契约 v1.3-4 §1–§2）；「发帖」在标题行右侧（中性按钮，和外壳的「发起」信号分开，见 DESIGN §8.1）。
  * local 模式帖子与图片只在本机；site 模式帖子在站点上，演示帖仍只在本机生成（DATA §29.2）。
  */
 export function PlazaPage() {
@@ -83,7 +83,7 @@ export function PlazaPage() {
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
 
   const [filters, setFilters] = useState<Filters>(
-    () => plazaSession.filters ?? { tab: 'local', cityId: originCityId, slice: null, sort: 'latest' },
+    () => plazaSession.filters ?? { tab: 'local', cityId: originCityId, category: null, sort: 'latest' },
   )
   const [cityTouched, setCityTouched] = useState(plazaSession.cityTouched)
   // 城市默认跟着原点走（原点晚到、或在别处换了位置）；用户自己选过城市就不再跟
@@ -289,16 +289,16 @@ export function PlazaPage() {
     post: PostView,
     { savedLocally, withSignal }: { savedLocally: boolean; withSignal: boolean },
   ) {
-    // 自己的帖子要马上看得到：关注流自动切回同城（自己不在自己的关注列表里），筛选挡住它就放宽，排序回到最新，回到顶部
+    // 自己的帖子要马上看得到：关注流 / 引力精选自动切回同城（自己不在自己的关注列表里、新帖还没被加精），筛选挡住它就放宽，排序回到最新，回到顶部
     const next: Filters = { ...filters, sort: 'latest' }
-    if (next.tab === 'following') {
+    if (next.tab === 'following' || next.tab === 'featured') {
       next.tab = 'local'
     }
     if (next.cityId !== null && post.cityId !== next.cityId) {
       next.cityId = post.cityId
       setCityTouched(true)
     }
-    if (next.slice !== null && post.slice !== next.slice) next.slice = null
+    if (next.category !== null && post.category !== next.category) next.category = null
     setFilters(next)
     setFreshId(post.id)
     setReloadTick((tick) => tick + 1)
@@ -314,7 +314,7 @@ export function PlazaPage() {
 
   const scopeName = [
     filters.tab === 'local' && filters.cityId ? findCity(filters.cityId)?.name : null,
-    filters.slice ? `「${sliceMeta(filters.slice).name}」` : null,
+    filters.category ? `「${categoryLabel(filters.category)}」` : null,
   ]
     .filter(Boolean)
     .join('的')
@@ -390,7 +390,8 @@ export function PlazaPage() {
 
         <PlazaFilters value={filters} panelId="plaza-feed-panel" onChange={updateFilters} />
 
-        {collections.length > 0 ? (
+        {/* 引力精选频道顶部复用 P7 专题条（契约 v1.3-4 §2.2） */}
+        {filters.tab === 'featured' && collections.length > 0 ? (
           <nav
             aria-label="官方精选专题"
             data-testid="plaza-collections-strip"
@@ -401,7 +402,7 @@ export function PlazaPage() {
                 key={col.id}
                 to={`/plaza/collections/${col.slug}`}
                 data-testid={`plaza-collection-chip-${col.slug}`}
-                className="focus-ring inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-medium text-text hover:bg-subtle"
+                className="focus-ring inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium text-text hover:bg-subtle"
               >
                 <span>{col.title}</span>
                 {col.postCount > 0 ? (
@@ -458,31 +459,56 @@ export function PlazaPage() {
                   icon={Users}
                   titleClassName="break-keep"
                   title={
-                    filters.slice
-                      ? `关注的人在「${sliceMeta(filters.slice).name}」还没有帖子`
+                    filters.category
+                      ? `关注的人在「${categoryLabel(filters.category)}」还没有帖子`
                       : '关注流还是空的'
                   }
                   description={
-                    filters.slice
-                      ? '试试看关注的人的全部话题，或去「发现」看看大家在分享什么。'
+                    filters.category
+                      ? '试试看关注的人的全部分区，或去「发现」看看大家在分享什么。'
                       : '去「发现」或「同城」逛逛，关注感兴趣的人，对方的新帖子会出现在这里。'
                   }
                   action={
                     <div className="flex flex-col items-center gap-2">
-                      {filters.slice ? (
+                      {filters.category ? (
                         <Button
                           variant="secondary"
                           className="px-6"
-                          onClick={() => updateFilters({ slice: null })}
+                          onClick={() => updateFilters({ category: null })}
                         >
-                          看全部话题
+                          看全部分区
                         </Button>
                       ) : null}
                       <Button
-                        variant={filters.slice ? 'text' : 'secondary'}
+                        variant={filters.category ? 'text' : 'secondary'}
                         className="px-6"
                         data-testid="plaza-go-discover"
-                        onClick={() => updateFilters({ tab: 'discover', slice: null })}
+                        onClick={() => updateFilters({ tab: 'discover', category: null })}
+                      >
+                        去发现看看
+                      </Button>
+                    </div>
+                  }
+                />
+              </div>
+            ) : filters.tab === 'featured' && !effectiveDemoHidden ? (
+              <div className="rounded-card bg-surface" data-testid="plaza-featured-empty">
+                <EmptyState
+                  icon={Sparkles}
+                  titleClassName="break-keep"
+                  title={filters.category ? `「${categoryLabel(filters.category)}」还没有精选` : '精选还在路上'}
+                  description="引力精选由运营从广场里挑出来，挑到好内容就会出现在这里。先去「发现」逛逛。"
+                  action={
+                    <div className="flex flex-col items-center gap-2">
+                      {filters.category ? (
+                        <Button variant="secondary" className="px-6" onClick={() => updateFilters({ category: null })}>
+                          看全部分区
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant={filters.category ? 'text' : 'secondary'}
+                        className="px-6"
+                        onClick={() => updateFilters({ tab: 'discover', category: null })}
                       >
                         去发现看看
                       </Button>
@@ -501,8 +527,8 @@ export function PlazaPage() {
                       ? '演示帖子已隐藏。打开它看看广场长什么样，或者自己发第一篇。'
                       : scopeName
                         ? filters.tab === 'local'
-                          ? '换个城市或话题看看，或者自己发第一篇。'
-                          : '换个话题看看，或者自己发第一篇。'
+                          ? '换个城市或分区看看，或者自己发第一篇。'
+                          : '换个分区看看，或者自己发第一篇。'
                         : '发第一篇，说说现在在做什么。'
                   }
                   action={
@@ -516,10 +542,10 @@ export function PlazaPage() {
                           variant="secondary"
                           className="px-6"
                           onClick={() =>
-                            updateFilters(filters.tab === 'local' ? { cityId: null, slice: null } : { slice: null })
+                            updateFilters(filters.tab === 'local' ? { cityId: null, category: null } : { category: null })
                           }
                         >
-                          {filters.tab === 'local' ? '看全部城市和话题' : '看全部话题'}
+                          {filters.tab === 'local' ? '看全部城市和分区' : '看全部分区'}
                         </Button>
                       ) : null}
                       <Button

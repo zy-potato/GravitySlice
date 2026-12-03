@@ -1,5 +1,5 @@
 import type { VirtualItem } from '@tanstack/react-virtual'
-import type { PlazaFeedTab, PostView, SliceKey } from '@/data'
+import type { PlazaFeedTab, PostCategory, PostView } from '@/data'
 import { clearDemoPosts, ensureDemoPosts } from '@/demo'
 import { snapToGrid } from '@/lib/grid'
 import { nearestCity } from '@/lib/places'
@@ -15,8 +15,8 @@ export interface PlazaFilters {
   tab: PlazaFeedTab
   /** null = 全部城市 */
   cityId: string | null
-  /** null = 全部话题 */
-  slice: SliceKey | null
+  /** 内容分区（契约 v1.3-4 §1.1）；null = 全部分区。V1.3-4 起替代原切片筛选 */
+  category: PostCategory | null
   sort: PostSort
 }
 
@@ -46,7 +46,7 @@ export const plazaSession: {
 export function listKey(filters: PlazaFilters, demoHidden: boolean, visitorId: string): string {
   const cityKey = filters.tab === 'local' ? (filters.cityId ?? '*') : '-'
   const sortKey = filters.tab === 'local' ? filters.sort : 'auto'
-  return `${visitorId}|${filters.tab}|${cityKey}|${filters.slice ?? '*'}|${sortKey}|${demoHidden ? 'nodemo' : 'demo'}`
+  return `${visitorId}|${filters.tab}|${cityKey}|${filters.category ?? '*'}|${sortKey}|${demoHidden ? 'nodemo' : 'demo'}`
 }
 
 /** 退出登录、切换账号、注销完成、身份失效或拉黑时清理广场会话缓存（CODE P1-1） */

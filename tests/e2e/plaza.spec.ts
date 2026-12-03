@@ -166,29 +166,29 @@ test('4a. 城市与话题筛选：各城市条数相加 = 20；切片筛选只�
     total += counts[code]!
   }
   expect(total).toBe(20)
-  // 话题：咖啡在全部城市里至少 2 条，且都是咖啡话题
+  // 内容分区（V1.3-4 §1.1，替代原切片筛选）：城市探索在全部城市里至少 2 条
   await citySelect.selectOption('')
-  const slices = page.getByTestId('plaza-slices')
-  await slices.getByRole('radio', { name: '咖啡' }).click()
-  await expect(slices.getByRole('radio', { name: '咖啡' })).toHaveAttribute('aria-checked', 'true')
+  const categories = page.getByTestId('plaza-categories')
+  await categories.getByRole('radio', { name: '城市探索' }).click()
+  await expect(categories.getByRole('radio', { name: '城市探索' })).toHaveAttribute('aria-checked', 'true')
   await expect.poll(() => cards(page).count()).toBeGreaterThanOrEqual(2)
   const coffeeIds = await cards(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-post-id')))
-  await slices.getByRole('radio', { name: '全部' }).click()
+  await categories.getByRole('radio', { name: '全部' }).click()
   await expect(cards(page)).toHaveCount(20)
-  // 找一个「城市 × 开黑」为空的组合
-  await slices.getByRole('radio', { name: '开黑' }).click()
+  // 找一个「城市 × 约局返图」为空的组合
+  await categories.getByRole('radio', { name: '约局返图' }).click()
   let emptyCity: string | null = null
   for (const code of codes) {
     await citySelect.selectOption(code)
     await expect(page.getByTestId('post-feed').or(page.getByTestId('plaza-empty'))).toBeVisible()
     if ((await cards(page).count()) === 0) { emptyCity = code; break }
   }
-  expect(emptyCity, '没有找到「开黑」为空的城市').not.toBeNull()
+  expect(emptyCity, '没有找到「约局返图」为空的城市').not.toBeNull()
   const empty = page.getByTestId('plaza-empty')
   await expect(empty).toBeVisible()
   await expect(empty).toContainText('还没有帖子')
   await shot(page, testInfo, 'plaza-empty-filter')
-  await empty.getByRole('button', { name: '看全部城市和话题' }).click()
+  await empty.getByRole('button', { name: '看全部城市和分区' }).click()
   await expect(cards(page)).toHaveCount(20)
   expect(coffeeIds.length).toBeGreaterThanOrEqual(2)
 })

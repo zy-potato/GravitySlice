@@ -1,5 +1,4 @@
 import { DataError, data, type NearbySignal, type RadiusMeters, type SliceKey } from '@/data'
-import { syncDemo } from '@/app/nearby/demoSync'
 import type { GridPoint } from '@/app/nearby/useOrigin'
 
 export type FeedState =
@@ -128,7 +127,11 @@ export function createNearbyFeed(
     }
     try {
       if (simulate === 'error') throw new DataError('网络开小差了，请稍后重试')
-      await syncDemo(origin, current.demoHidden, current.visitorId)
+      // 本机演示同步按需加载；api 构建期常量为 false 时整句剔除，demoSync 不进 api 首包（契约 v1.3-4 §7.4）
+      if (import.meta.env.VITE_DATA_MODE !== 'api') {
+        const { syncDemo } = await import('@/app/nearby/demoSync')
+        await syncDemo(origin, current.demoHidden, current.visitorId)
+      }
       if (prepare) await prepare({ ...current, origin })
       if (ticket !== seq || !active) return
       const signals = await data.getNearbySignals(current.visitorId, {

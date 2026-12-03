@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react'
+import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react'
 import { useReduceMotion } from '@/components/motionPreference'
 import { useExitList } from '@/components/useExitList'
 import { ChevronDown, CloudOff, MapPin, Radar, Search, SearchX, X } from 'lucide-react'
@@ -8,35 +8,42 @@ import { DEFAULT_PLACE } from '@/lib/location'
 import { placeDisplayName } from '@/lib/places'
 import { matchesAllTerms, normalizeSearchQuery, searchTerms } from '@/lib/searchText'
 import { clsx as cx } from 'clsx'
-import { useDataMode } from '@/app/dataMode'
 import { storage } from '@/app/storage'
 import { persistLocalSession, restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { syncDemoPostsForNearby } from '@/app/plaza/plazaSession'
-const postPath = (id: string) => `/plaza/${encodeURIComponent(id)}`
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
 import { createNearbyFeed, type FeedState, type NearbyFeed } from '@/app/nearby/nearbyFeed'
 import { PINNED_TITLE_ID, locationLabelOf, meetPath, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
 import type { SafetyTarget } from '@/app/shell/SafetyDrawer'
-import { SignalResponders } from '@/app/shell/SignalResponders'
-import { responseSummary, responsesFor } from '@/app/shell/useResponses'
 import { Button } from '@/components/Button'
-import { DemoBanner } from '@/components/DemoBanner'
 import { EmptyState } from '@/components/EmptyState'
 import { CITY_RADIUS, formatDistanceBand, formatRadius } from '@/components/format'
 import { LocateNoticeBar } from '@/components/LocateNoticeBar'
-import { MySignalCard } from '@/components/MySignalCard'
 import { PageHeader } from '@/components/PageHeader'
 import { RadiusSwitch } from '@/components/RadiusSwitch'
 import { SignalCard } from '@/components/SignalCard'
 import { SignalListSkeleton } from '@/components/SignalListSkeleton'
 import { SliceBar } from '@/components/SliceBar'
 import { sliceMeta, sliceTabId } from '@/components/slices'
-import { SwitchRow } from '@/components/SwitchRow'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { SafetyDrawer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
-import { useIdlePreload } from '@/components/lazyLoad'
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary'
+import { lazyWithPreload, useIdlePreload } from '@/components/lazyLoad'
+
+const postPath = (id: string) => `/plaza/${encodeURIComponent(id)}`
+
+/**
+ * api 构建期常量（Vite 静态替换）：为 true 时演示开关、演示提示条整段在构建期剔除，不进 api 首包（契约 v1.3-4 §7.4）。
+ * 数据模式在构建时就已固定（dataMode.ts 同口径），这里不再经 useDataMode 订阅。
+ */
+const API_BUILD = import.meta.env.VITE_DATA_MODE === 'api'
+/** 本机演示专用的小组件：api 构建里不可达，按需加载 */
+const DemoBanner = lazyWithPreload(() => import('@/components/DemoBanner').then((m) => m.DemoBanner))
+const SwitchRow = lazyWithPreload(() => import('@/components/SwitchRow').then((m) => m.SwitchRow))
+/** 置顶「我发起的」卡片：只有自己有进行中信号才用到，独立懒块并在空闲时预取（§7.4） */
+const PinnedSignalCard = lazyWithPreload(() => import('@/app/nearby/PinnedSignalCard').then((m) => m.PinnedSignalCard))
 
 const PANEL_ID = 'nearby-panel'
 const PENDING_HINT_DELAY_MS = 800
@@ -90,11 +97,11 @@ function waitAtMost(promise: Promise<void>, ms: number): Promise<boolean> {
  */
 export function NearbyPage() {
   useIdlePreload(SafetyDrawer.preload)
+  useIdlePreload(PinnedSignalCard.preload)
   const { visitorId, location, radius, setRadius, slice, setSlice, openPlacePicker } = useShell()
   const { origin, locating, notice, locate } = location
-  const mode = useDataMode()
   const isFallback = false
-  const isApi = mode === 'api'
+  const isApi = API_BUILD
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
   const effectiveDemoHidden = isApi ? false : demoHidden
   const [bannerClosed, setBannerClosed] = useState(storage.getDemoBannerClosed)
@@ -230,7 +237,9 @@ export function NearbyPage() {
         <div className="flex flex-col gap-3 px-4 pt-4 lg:pt-0">
           {showDemoBanner ? (
             <div className="lg:hidden">
-              <DemoBanner onClose={closeBanner} />
+              <Suspense fallback={null}>
+                <DemoBanner onClose={closeBanner} />
+              </Suspense>
             </div>
           ) : null}
           {locateBar ? <div className="lg:mt-4">{locateBar}</div> : null}
@@ -282,7 +291,9 @@ export function NearbyPage() {
       {isApi ? null : (
         <section className="mt-8 px-4">
           <div className="overflow-hidden rounded-card bg-surface">
-            <SwitchRow label="显示演示信号" checked={!demoHidden} onChange={changeDemoShown} />
+            <Suspense fallback={<div className="min-h-12" />}>
+              <SwitchRow label="显示演示信号" checked={!demoHidden} onChange={changeDemoShown} />
+            </Suspense>
           </div>
           <p className="mt-2 px-4 text-xs text-text-secondary text-pretty lg:hidden">
             演示信号只在这台设备上生成，别人看不到。
@@ -298,7 +309,7 @@ export function NearbyPage() {
  * 置顶在列表之上（不进 #nearby-panel，计数只算别人的）。每切片至多 1 条；倒计时归零即隐藏。
  */
 function MyPinnedSignal({ slice }: { slice: SliceKey }) {
-  const { mySignals, endSignal, extendSignal, responses } = useShell()
+  const { mySignals } = useShell()
   const now = useNow()
   const reduceMotion = useReduceMotion()
   const mine = signalsOf(mySignals).find((signal) => signal.slice === slice && isLive(signal, now))
@@ -326,23 +337,13 @@ function MyPinnedSignal({ slice }: { slice: SliceKey }) {
               我发起的「{sliceMeta(slice).name}」信号
             </h2>
           )}
-          <MySignalCard
-            slice={item.slice}
-            note={item.note}
-            placeLabel={item.placeLabel}
-            remaining={item.remaining}
-            expiresAt={item.expiresAt}
-            responseCount={item.responseCount}
-            statusText={responseSummary(responsesFor(responses, item), item.responseCount)}
-            showSlice={false}
-            signalId={item.id}
-            sourceHref={item.sourcePostId ? postPath(item.sourcePostId) : null}
-            extended={Boolean(item.extended)}
-            onExtend={() => extendSignal(item.id)}
-            onEnd={() => endSignal(item.id)}
-          >
-            <SignalResponders signal={item} />
-          </MySignalCard>
+          {/* 分块未到时先留出卡片高度，避免下方列表跳动 */}
+          {/* 分块失败（发版后旧标签页、离线）只降级这一张卡片，不把整个附近页换成「刷新重试」（code-v1.3-4b 中 1） */}
+          <ChunkErrorBoundary variant="inline" label="我发起的信号">
+            <Suspense fallback={<div className="h-44 rounded-card bg-surface" aria-hidden />}>
+              <PinnedSignalCard item={item} />
+            </Suspense>
+          </ChunkErrorBoundary>
         </section>
       ))}
     </>

@@ -13,9 +13,10 @@ import {
   type EditPostInput,
   type PostImage,
   type PostView,
+  type PostCategory,
   type SliceKey,
 } from '@/data'
-import { SliceChips } from '@/app/plaza/PlazaFilters'
+import { CategoryChips, SliceChips } from '@/app/plaza/PlazaFilters'
 import { FieldError, FieldLabel } from '@/app/plaza/PostComposer'
 import { MediaBadge } from '@/app/plaza/PostCard'
 import { PostPicture } from '@/app/plaza/PostPicture'
@@ -134,7 +135,7 @@ export function PostEditSheet({
   fallbackFocus?: () => HTMLElement | null
 }) {
   const returnFocus = useReturnFocus(open, fallbackFocus)
-  const ids = { title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), error: useId(), media: useId() }
+  const ids = { title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), category: useId(), error: useId(), media: useId() }
   const titleInputRef = useRef<HTMLInputElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
@@ -142,9 +143,12 @@ export function PostEditSheet({
   const [title, setTitle] = useState(post.title ?? '')
   const [text, setText] = useState(post.text)
   const [slice, setSlice] = useState<SliceKey | null>(post.slice)
+  /** 内容分区（契约 v1.3-4 §1.1）：与文字 / 话题同受编辑窗口约束 */
+  const [category, setCategory] = useState<PostCategory>(post.category)
+  const categoryRef = useRef<HTMLDivElement>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [fieldError, setFieldError] = useState<{ field: 'title' | 'text'; reason: string } | null>(null)
+  const [fieldError, setFieldError] = useState<{ field: 'title' | 'text' | 'category'; reason: string } | null>(null)
 
   // 每次打开都从帖子当前内容开始（上次没保存的改动不留）
   const [openedFor, setOpenedFor] = useState<string | null>(null)
@@ -155,6 +159,7 @@ export function PostEditSheet({
       setTitle(post.title ?? '')
       setText(post.text)
       setSlice(post.slice)
+      setCategory(post.category)
       setError(null)
       setFieldError(null)
     }
@@ -206,6 +211,7 @@ export function PostEditSheet({
     if (nextTitle !== post.title) patch.title = nextTitle
     if (normalized.text !== post.text) patch.text = text
     if (slice !== post.slice) patch.slice = slice
+    if (category !== post.category) patch.category = category
     if (Object.keys(patch).length === 0) {
       onOpenChange(false)
       return
@@ -223,6 +229,9 @@ export function PostEditSheet({
         const field = failure.field
         setFieldError({ field, reason: failure.reason })
         requestAnimationFrame(() => (field === 'title' ? titleInputRef.current : textRef.current)?.focus())
+      } else if (failure instanceof DataError && failure.field === 'category') {
+        setFieldError({ field: 'category', reason: failure.reason })
+        requestAnimationFrame(() => categoryRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus())
       } else if (failure instanceof DataError && failure.code === 'conflict') {
         onOpenChange(false)
         onConflict(editConflictText(failure.reason))
@@ -380,8 +389,31 @@ export function PostEditSheet({
               {emoji.panel}
             </div>
 
+            <FieldLabel id={ids.category} className="mt-6">
+              内容分区
+            </FieldLabel>
+            <div ref={categoryRef}>
+              <CategoryChips
+                value={category}
+                onChange={(next) => {
+                  if (saving || next === null) return
+                  setCategory(next)
+                  if (fieldError?.field === 'category') setFieldError(null)
+                }}
+                withAll={false}
+                label="内容分区"
+                wrap
+                testId="post-edit-categories"
+              />
+            </div>
+            {fieldError?.field === 'category' ? (
+              <FieldError id={`${ids.category}-error`} testId="post-edit-category-error">
+                {fieldError.reason}
+              </FieldError>
+            ) : null}
+
             <FieldLabel id={ids.slice} className="mt-6">
-              话题（选填）
+              信号切片（选填）
             </FieldLabel>
             <SliceChips
               value={slice}
@@ -389,7 +421,7 @@ export function PostEditSheet({
                 if (!saving) setSlice(next)
               }}
               allLabel="不选"
-              label="话题（选填）"
+              label="信号切片（选填）"
               withIcons
               wrap
               testId="post-edit-slices"

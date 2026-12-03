@@ -91,6 +91,11 @@ function PasswordSheet({
   const [passwordError, setPasswordError] = useState<string | null>(null)
   const [confirmError, setConfirmError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const formErrorRef = useRef<HTMLParagraphElement>(null)
+  // 长表单底部的整体错误在 375px 上可能落在折叠线下：出现时滚进视野（design-v1.3-3 低 3）
+  useEffect(() => {
+    if (formError) formErrorRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [formError])
   const cooldown = useCodeCooldown(open)
 
   const [wasOpen, setWasOpen] = useState(false)
@@ -327,7 +332,7 @@ function PasswordSheet({
               />
 
               {formError ? (
-                <p role="alert" className="px-1 text-xs text-danger text-pretty">
+                <p ref={formErrorRef} role="alert" className="px-1 text-xs text-danger text-pretty">
                   {formError}
                 </p>
               ) : null}

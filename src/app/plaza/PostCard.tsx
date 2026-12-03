@@ -15,15 +15,16 @@ import {
 import { CardLikeButton } from '@/app/plaza/PostActions'
 import { PostPicture } from '@/app/plaza/PostPicture'
 import { TextCover } from '@/app/plaza/TextCover'
-import { DemoBadge } from '@/components/DemoBadge'
+import { DemoBadge, QuietTag } from '@/components/DemoBadge'
 import { GsEmojiText, gsEmojiToPlain } from '@/components/gsEmojiText'
 import { RelationBadges } from '@/components/RelationBadges'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
 /** 叠在图片上的小标签（演示、张数）：深色半透明实底 + 白字，任何照片上都读得清，不用毛玻璃 */
-export function MediaBadge({ className, children }: { className?: string; children: ReactNode }) {
+export function MediaBadge({ className, children, testId }: { className?: string; children: ReactNode; testId?: string }) {
   return (
     <span
+      data-testid={testId}
       className={cx(
         'inline-flex h-5 items-center rounded-full bg-black/55 px-2 text-xs leading-none text-white',
         className,
@@ -82,6 +83,7 @@ export const PostCard = memo(function PostCard({
   const hasBadges = Boolean(relation && (relation.isBuddy || relation.isMutual))
   const label = [
     post.isDemo ? '演示' : null,
+    post.featured ? '引力精选' : null,
     // 截断处的标点去掉，免得后面接分隔符读成「。，」
     [...gsEmojiToPlain(caption)].slice(0, 40).join('').replace(/[，。！？、；：,.!?;:\s]+$/u, '') || (video ? '视频帖子' : '图片帖子'),
     post.author.name,
@@ -130,7 +132,13 @@ export const PostCard = memo(function PostCard({
               thumb
               objectPosition={video ? focalPosition(video.focalX, video.focalY) : undefined}
             />
-            {post.isDemo ? <MediaBadge className="absolute top-2 left-2">演示</MediaBadge> : null}
+            {post.isDemo || post.featured ? (
+              <span aria-hidden className="absolute top-2 left-2 flex gap-1">
+                {post.isDemo ? <MediaBadge>演示</MediaBadge> : null}
+                {/* 后台加精（契约 v1.3-4 §2.2）：与「演示」同款中性小标，不占强调色 */}
+                {post.featured ? <MediaBadge testId="post-card-featured">精选</MediaBadge> : null}
+              </span>
+            ) : null}
             {video ? (
               <MediaBadge className="absolute top-2 right-2 gap-1 pl-1.5 tnum">
                 <Play size={10} strokeWidth={0} fill="currentColor" aria-hidden />
@@ -146,7 +154,19 @@ export const PostCard = memo(function PostCard({
             ) : null}
           </span>
         ) : (
-          <TextCover post={post} badge={post.isDemo ? <DemoBadge /> : null} />
+          <TextCover
+            post={post}
+            badge={
+              post.isDemo || post.featured ? (
+                <span aria-hidden className="flex gap-1">
+                  {post.isDemo ? <DemoBadge /> : null}
+                  {post.featured ? (
+                    <QuietTag className="border-line-strong" testId="post-card-featured">精选</QuietTag>
+                  ) : null}
+                </span>
+              ) : null
+            }
+          />
         )}
         <span className={cx('flex flex-col px-3 pt-2 pb-3', grid && 'flex-1')}>
           {caption || grid ? (

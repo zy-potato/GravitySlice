@@ -7,10 +7,13 @@ interface ChunkErrorBoundaryProps {
   /**
    * page：页面区（外壳与导航保留），卡片 +「刷新重试」；
    * sheet：按需加载的抽屉，不占位（抽屉本来就盖在页面上），只在页面底部给一条可刷新的提示。
+   * inline：页面里的一块按需内容（如附近页置顶卡片），只把这一块换成一行可刷新的提示。
    */
-  variant?: 'page' | 'sheet'
+  variant?: 'page' | 'sheet' | 'inline'
   /** 换了这个值就清掉错误（换页时传 pathname），其余情况保持错误态，避免反复抛 */
   resetKey?: string
+  /** inline：降级提示里说是哪一块（如「我发起的信号」），缺省「这一块」 */
+  label?: string
   /** sheet：抽屉已经关上时不再显示失败提示（失败后再次打开仍会显示提示，刷新才能恢复） */
   active?: boolean
 }
@@ -48,6 +51,17 @@ export class ChunkErrorBoundary extends Component<ChunkErrorBoundaryProps, Chunk
 
   render() {
     if (!this.state.failed) return this.props.children
+    if (this.props.variant === 'inline') {
+      return (
+        <div role="alert" data-testid="chunk-error-inline" className="flex min-h-14 items-center gap-3 rounded-card bg-surface py-2 pr-2 pl-4">
+          <CloudOff size={18} strokeWidth={1.5} aria-hidden className="shrink-0 text-text-secondary" />
+          <p className="min-w-0 flex-1 text-sm text-pretty">{this.props.label ?? '这一块'}没加载出来</p>
+          <Button variant="secondary" className="px-4" onClick={() => window.location.reload()}>
+            刷新重试
+          </Button>
+        </div>
+      )
+    }
     if (this.props.variant === 'sheet') {
       if (this.props.active === false) return null
       return (

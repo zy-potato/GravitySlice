@@ -8,6 +8,7 @@ import {
   data,
   type PostSearchSort,
   type PostView,
+  type PostCategory,
   type SliceKey,
   type SocialRelation,
   type UserSearchHit,
@@ -15,12 +16,15 @@ import {
 import { normalizeSearchQuery } from '@/lib/searchText'
 import { normalizeTagFilter } from '@/lib/tags'
 import { PostFeed, PostFeedSkeleton } from '@/app/plaza/PostCard'
-import { SegmentedRadio, SegmentedTabs, SliceChips, type SegmentOption } from '@/app/plaza/PlazaFilters'
+import { categoryLabel } from '@/app/plaza/categories'
+import { CategoryChips, SegmentedRadio, SegmentedTabs, type SegmentOption } from '@/app/plaza/PlazaFilters'
 import { demoPostCityOf } from '@/app/plaza/plazaSession'
 import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
 import { canHistoryBack, errorReason, prepareLocalSocialData } from '@/app/profile/profileHelpers'
 import { useSocialRelations } from '@/app/profile/useSocialRelations'
 import { UserHitRow } from '@/app/search/UserHitRow'
+import { SearchSuggestions, TrendingBoard } from '@/app/search/SearchExplore'
+import { suggestionsFor, useSearchTrending } from '@/app/search/trending'
 import {
   parseSearchTab,
   postsKey,
@@ -35,7 +39,6 @@ import { useShell } from '@/app/shell/ShellContext'
 import { storage, type SearchHistoryEntry } from '@/app/storage'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
-import { sliceMeta } from '@/components/slices'
 
 type Section<T> =
   | { status: 'idle' }
@@ -91,7 +94,7 @@ function isCoarsePointer(): boolean {
  * - 输入框为空时展示本机搜索历史（gs.searchHistory.<visitorId>，只记首页成功返回的规范化搜索词）。
  */
 export function SearchPage() {
-  const { visitorId, location, openCompose, blockTick, socialTick } = useShell()
+  const { visitorId, location, openCompose, blockTick, socialTick, setSlice } = useShell()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const tab = parseSearchTab(params.get('tab'))
@@ -99,12 +102,13 @@ export function SearchPage() {
   const urlTag = normalizeTagFilter(params.get('tag')).value
   const originPoint = location.origin?.point ?? null
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
+  const originCityId = location.origin?.city?.id ?? null
 
   // 同一访客、同一搜索词才沿用上次的切片 / 排序 / 标签；换了词（含不带 tag= 进入）一律从默认开始（code-v1.2-4b M-1）
   const sameSession = searchSession.visitorId === visitorId && searchSession.query === urlQuery
   const [draft, setDraft] = useState(urlQuery)
   const [shown, setShown] = useState<string | null>(null)
-  const [slice, setSlice] = useState<SliceKey | null>(() => (sameSession ? searchSession.slice : null))
+  const [category, setCategory] = useState<PostCategory | null>(() => (sameSession ? searchSession.category : null))
   const [sort, setSort] = useState<PostSearchSort>(() => (sameSession ? searchSession.sort : 'relevance'))
   const [tag, setTag] = useState<string | null>(() => urlTag ?? (sameSession ? searchSession.tag : null))
   const [users, setUsers] = useState<Section<UsersResult>>(IDLE)
@@ -122,10 +126,10 @@ export function SearchPage() {
   const noteId = useId()
 
   useEffect(() => {
-    searchSession.slice = slice
+    searchSession.category = category
     searchSession.sort = sort
     searchSession.tag = tag
-  }, [slice, sort, tag])
+  }, [category, sort, tag])
 
   // 换账号：历史按账号隔离，立刻换成新账号自己的
   const [historyOwner, setHistoryOwner] = useState(visitorId)
@@ -145,6 +149,9 @@ export function SearchPage() {
     return prepared.current.promise
   }
 
+  // 探索视图（契约 v1.3-4 §4.5）：热榜 + 同城风向，进入页面就取（会话内 5 分钟复用）
+  const trending = useSearchTrending(visitorId, originCityId, prepare, blockTick)
+
   function writeUrl(query: string, nextTab: SearchTab, nextTag: string | null) {
     if (!alive.current) return
     const next: Record<string, string> = { q: query }
@@ -160,7 +167,7 @@ export function SearchPage() {
   async function run({
     query,
     nextTab,
-    nextSlice,
+    nextCategory,
     nextSort,
     nextTag,
     force = false,
@@ -168,16 +175,16 @@ export function SearchPage() {
   }: {
     query: string
     nextTab: SearchTab
-    nextSlice: SliceKey | null
+    nextCategory: PostCategory | null
     nextSort: PostSearchSort
     nextTag: string | null
     force?: boolean
     record?: boolean
   }) {
     const ticket = ++seq.current
-    const pSlice = nextTab === 'all' ? null : nextSlice
+    const pCategory = nextTab === 'all' ? null : nextCategory
     const pSort = nextTab === 'all' ? 'relevance' : nextSort
-    const pKey = postsKey(pSlice, pSort, nextTag)
+    const pKey = postsKey(pCategory, pSort, nextTag)
     const sameQuery = !force && searchSession.visitorId === visitorId && searchSession.query === query
     const cachedUsers = sameQuery ? searchSession.users : null
     const cachedPosts = sameQuery ? (searchSession.posts.get(pKey) ?? null) : null
@@ -217,7 +224,7 @@ export function SearchPage() {
     await prepare()
     const [u, p] = await Promise.allSettled([
       needUsers ? data.searchUsers(visitorId, query) : Promise.resolve(null),
-      needPosts ? data.searchPosts(visitorId, query, { slice: pSlice, sort: pSort, tag: nextTag }) : Promise.resolve(null),
+      needPosts ? data.searchPosts(visitorId, query, { category: pCategory, sort: pSort, tag: nextTag }) : Promise.resolve(null),
     ])
     clearTimeout(slow)
     if (ticket !== seq.current) return
@@ -239,7 +246,7 @@ export function SearchPage() {
     if (!sameQuery) {
       // 换了词（或提交时强制重搜）：会话里的旧结果作废
       resetSearchSession(visitorId, query)
-      searchSession.slice = nextSlice
+      searchSession.category = nextCategory
       searchSession.sort = nextSort
       searchSession.tag = nextTag
     }
@@ -291,7 +298,7 @@ export function SearchPage() {
       setNote({ kind: 'stale', text: '列表有变动，点「搜索」重新查看结果' })
       return
     }
-    void run({ query: urlQuery, nextTab: tab, nextSlice: slice, nextSort: sort, nextTag: tag, record: !restoring })
+    void run({ query: urlQuery, nextTab: tab, nextCategory: category, nextSort: sort, nextTag: tag, record: !restoring })
     const y = restoring ? searchSession.returnScrollY : null
     searchSession.returnScrollY = null
     if (y !== null) requestAnimationFrame(() => window.scrollTo(0, y))
@@ -330,11 +337,11 @@ export function SearchPage() {
     setTag(nextTag)
     setDraft(nextQuery)
     if (isCoarsePointer()) inputRef.current?.blur()
-    void run({ query: nextQuery, nextTab: tab, nextSlice: slice, nextSort: sort, nextTag, force: true, record: true })
+    void run({ query: nextQuery, nextTab: tab, nextCategory: category, nextSort: sort, nextTag, force: true, record: true })
   }
 
   function retry(nextTab: SearchTab) {
-    if (shown) void run({ query: shown, nextTab, nextSlice: slice, nextSort: sort, nextTag: tag })
+    if (shown) void run({ query: shown, nextTab, nextCategory: category, nextSort: sort, nextTag: tag })
   }
 
   function changeTab(next: SearchTab) {
@@ -342,22 +349,22 @@ export function SearchPage() {
       writeUrl(urlQuery, next, tag)
       return
     }
-    void run({ query: shown, nextTab: next, nextSlice: slice, nextSort: sort, nextTag: tag })
+    void run({ query: shown, nextTab: next, nextCategory: category, nextSort: sort, nextTag: tag })
   }
 
-  function changeSlice(next: SliceKey | null) {
-    setSlice(next)
-    if (shown) void run({ query: shown, nextTab: 'posts', nextSlice: next, nextSort: sort, nextTag: tag })
+  function changeCategory(next: PostCategory | null) {
+    setCategory(next)
+    if (shown) void run({ query: shown, nextTab: 'posts', nextCategory: next, nextSort: sort, nextTag: tag })
   }
 
   function changeSort(next: PostSearchSort) {
     setSort(next)
-    if (shown) void run({ query: shown, nextTab: 'posts', nextSlice: slice, nextSort: next, nextTag: tag })
+    if (shown) void run({ query: shown, nextTab: 'posts', nextCategory: category, nextSort: next, nextTag: tag })
   }
 
   function clearTag() {
     setTag(null)
-    if (shown) void run({ query: shown, nextTab: 'posts', nextSlice: slice, nextSort: sort, nextTag: null })
+    if (shown) void run({ query: shown, nextTab: 'posts', nextCategory: category, nextSort: sort, nextTag: null })
   }
 
   function clearDraft() {
@@ -368,9 +375,26 @@ export function SearchPage() {
     inputRef.current?.focus()
   }
 
+  function pickQuery(q: string) {
+    setDraft(q)
+    submit(undefined, q)
+  }
+
   function pickHistory(entry: SearchHistoryEntry) {
-    setDraft(entry.q)
-    submit(undefined, entry.q)
+    pickQuery(entry.q)
+  }
+
+  /** 热门话题 / 联想里的话题：按 `#话题` 精确筛选帖子（P6），直接看帖子栏 */
+  function pickTopic(topicTag: string) {
+    const raw = `#${topicTag}`
+    setDraft(raw)
+    submit(undefined, raw)
+  }
+
+  /** 同城风向里的切片：去附近页看这个切片的信号（只有城市级汇总，不带任何位置） */
+  function pickCitySlice(next: SliceKey) {
+    setSlice(next)
+    navigate('/')
   }
 
   async function loadMoreUsers() {
@@ -408,11 +432,11 @@ export function SearchPage() {
     if (posts.status !== 'ready' || !posts.data.nextCursor || posts.data.loadingMore || !shown) return
     const cursor = posts.data.nextCursor
     const query = shown
-    const key = postsKey(slice, sort, tag)
+    const key = postsKey(category, sort, tag)
     const ticket = seq.current
     setPosts((curr) => (curr.status === 'ready' ? { ...curr, data: { ...curr.data, loadingMore: true, moreError: null } } : curr))
     try {
-      const page = await data.searchPosts(visitorId, query, { slice, sort, tag, cursor })
+      const page = await data.searchPosts(visitorId, query, { category, sort, tag, cursor })
       if (ticket !== seq.current) return
       setPosts((curr) => {
         if (curr.status !== 'ready') return curr
@@ -459,6 +483,11 @@ export function SearchPage() {
 
   const hasResults = shown !== null || users.status !== 'idle' || posts.status !== 'idle'
   const showHistory = draft.trim() === '' || !hasResults
+  // 输入态联想：只在本机算（历史 + 已拉到的话题），输入框里的词和正在展示的结果不同时才出现
+  const suggestions =
+    normalizeSearchQuery(draft) !== (shown ?? '')
+      ? suggestionsFor(draft, history, trending.status === 'ready' ? trending.value : null)
+      : []
   /**
    * 超过 20 字即时提示（design-v1.1-5 M-1）：不等提交，也不在下面留着上一个词的结果，免得提示与结果标题对不上。
    * 只看规范化后的码点数，与数据层同一口径；提交按钮不变，点了只是聚焦回输入框。
@@ -572,17 +601,31 @@ export function SearchPage() {
           </p>
         ) : null}
 
-        {overLimit ? null : showHistory ? (
-          <SearchHistory
-            entries={history}
-            onPick={pickHistory}
-            onRemove={(entry) => setHistory(storage.removeSearchHistory(visitorId, entry.q))}
-            onClear={() => {
-              storage.clearSearchHistory(visitorId)
-              setHistory([])
-              inputRef.current?.focus()
-            }}
+        {overLimit ? null : (
+          <SearchSuggestions
+            items={suggestions}
+            onPick={(item) => (item.kind === 'topic' ? pickTopic(item.value) : pickQuery(item.value))}
           />
+        )}
+        {overLimit ? null : showHistory ? (
+          <>
+            <SearchHistory
+              entries={history}
+              onPick={pickHistory}
+              onRemove={(entry) => setHistory(storage.removeSearchHistory(visitorId, entry.q))}
+              onClear={() => {
+                storage.clearSearchHistory(visitorId)
+                setHistory([])
+                inputRef.current?.focus()
+              }}
+            />
+            <TrendingBoard
+              state={trending}
+              onPickTopic={pickTopic}
+              onOpenPost={rememberScroll}
+              onPickSlice={pickCitySlice}
+            />
+          </>
         ) : (
           <>
             <SegmentedTabs
@@ -619,11 +662,11 @@ export function SearchPage() {
               ) : tab === 'posts' ? (
                 <PostsPanel
                   posts={posts}
-                  slice={slice}
+                  category={category}
                   sort={sort}
                   tag={tag}
                   relations={relations}
-                  onSlice={changeSlice}
+                  onCategory={changeCategory}
                   onSort={changeSort}
                   onClearTag={clearTag}
                   onOpen={rememberScroll}
@@ -670,15 +713,12 @@ function SearchHistory({
   onClear: () => void
 }) {
   if (entries.length === 0) {
+    // 探索页下方还有热榜：没有历史时只留一行怎么搜的说明，不再占一整张空状态卡
     return (
-      <div className="rounded-card bg-surface" data-testid="search-history-empty">
-        <EmptyState
-          icon={Search}
-          title="搜帖子和用户"
-          titleClassName="break-keep wrap-anywhere"
-          description="帖子标题、正文和用户昵称都搜得到；多个关键词用空格隔开，会同时匹配。"
-        />
-      </div>
+      <p className="flex items-start gap-2 px-4 text-xs text-text-secondary text-pretty" data-testid="search-history-empty">
+        <Search size={14} strokeWidth={1.5} className="mt-px shrink-0" aria-hidden />
+        <span>帖子标题、正文和用户昵称都搜得到；多个关键词用空格隔开，会同时匹配。输入 #话题 可以按话题找帖子。</span>
+      </p>
     )
   }
   return (
@@ -963,11 +1003,11 @@ function AllPanel({
 
 function PostsPanel({
   posts,
-  slice,
+  category,
   sort,
   tag,
   relations,
-  onSlice,
+  onCategory,
   onSort,
   onClearTag,
   onOpen,
@@ -977,10 +1017,10 @@ function PostsPanel({
   onCompose,
 }: FeedHandlers & {
   posts: Section<PostsResult>
-  slice: SliceKey | null
+  category: PostCategory | null
   sort: PostSearchSort
   tag: string | null
-  onSlice: (slice: SliceKey | null) => void
+  onCategory: (category: PostCategory | null) => void
   onSort: (sort: PostSearchSort) => void
   onClearTag: () => void
   onMore: () => void
@@ -990,7 +1030,7 @@ function PostsPanel({
   const count = posts.status === 'ready' ? posts.data.items.length : null
   return (
     <div className="flex flex-col gap-3">
-      <SliceChips value={slice} onChange={onSlice} label="话题" testId="search-post-slices" />
+      <CategoryChips value={category} onChange={onCategory} label="内容分区" testId="search-post-categories" wrap />
       {tag ? (
         <div className="flex items-center gap-2 px-1" data-testid="search-active-tag">
           <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-2.5 py-1 text-xs text-text">
@@ -1023,14 +1063,14 @@ function PostsPanel({
             <EmptyState
               icon={SearchX}
               titleClassName="break-keep wrap-anywhere"
-              title={slice ? `「${sliceMeta(slice).name}」里没有找到相关帖子` : '没有找到相关帖子'}
+              title={category ? `「${categoryLabel(category)}」里没有找到相关帖子` : '没有找到相关帖子'}
               description={
-                slice ? '看看全部话题，或者换个关键词。' : '换个关键词试试，或者把想做的事直接发起一个。'
+                category ? '看看全部分区，或者换个关键词。' : '换个关键词试试，或者把想做的事直接发起一个。'
               }
               action={
-                slice ? (
-                  <Button variant="secondary" className="px-6" onClick={() => onSlice(null)}>
-                    看全部话题
+                category ? (
+                  <Button variant="secondary" className="px-6" onClick={() => onCategory(null)}>
+                    看全部分区
                   </Button>
                 ) : (
                   <Button variant="secondary" className="px-6" onClick={onCompose}>

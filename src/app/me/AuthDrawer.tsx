@@ -589,6 +589,7 @@ export function AuthDrawer({
               onAuthenticated={onAuthenticated}
               onClose={() => onOpenChange(false)}
               onSwitchToCode={() => switchLoginMethod('code')}
+              emailOnly={emailOnly}
             />
           ) : (
             <>

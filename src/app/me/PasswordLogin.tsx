@@ -23,8 +23,11 @@ export function PasswordLogin({
   onAuthenticated,
   onClose,
   onSwitchToCode,
+  emailOnly = false,
 }: {
   open: boolean
+  /** 站点只开了邮箱验证码（AuthDrawer 同口径）：文案不再提手机号（design-v1.3-3 低 3） */
+  emailOnly?: boolean
   context: 'welcome' | 'guest'
   visitorId: string | null
   onAuthenticated?: (result: AuthenticateResult) => Promise<void> | void
@@ -49,6 +52,12 @@ export function PasswordLogin({
   /** 「引力号或密码错误」/ 被锁：错误下面再给一句下一步（design-v1.1-6b M-1） */
   const [errorHint, setErrorHint] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const formErrorRef = useRef<HTMLParagraphElement>(null)
+  const codeLabel = emailOnly ? '邮箱验证码' : '手机号 / 邮箱验证码'
+  // 长表单底部的整体错误在 375px 上可能落在折叠线下：出现时滚进视野（design-v1.3-3 低 3）
+  useEffect(() => {
+    if (formError) formErrorRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [formError])
   /** 找回密码成功后回到登录视图时的一句状态说明 */
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -80,7 +89,7 @@ export function PasswordLogin({
       setPasswordError(err.reason)
       setErrorHint(
         err.code === 'rate_limited'
-          ? '可以先改用下方的手机号 / 邮箱验证码登录，或点「忘记密码？」重置。'
+          ? `可以先改用下方的${codeLabel}登录，或点「忘记密码？」重置。`
           : err.code === 'unauthorized'
             ? '忘了密码？点下方「忘记密码？」用绑定的邮箱或手机号重置。'
             : null,
@@ -254,7 +263,7 @@ export function PasswordLogin({
           ) : null}
 
           {formError ? (
-            <p role="alert" className="px-1 text-xs text-danger text-pretty">
+            <p ref={formErrorRef} role="alert" className="px-1 text-xs text-danger text-pretty">
               {formError}
             </p>
           ) : null}
@@ -287,7 +296,7 @@ export function PasswordLogin({
               onClick={onSwitchToCode}
               className="text-xs"
             >
-              改用手机号 / 邮箱验证码登录
+              改用{codeLabel}登录
             </Button>
           </div>
         </div>

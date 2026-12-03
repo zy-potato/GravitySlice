@@ -754,6 +754,11 @@ function PostBody({
     : null
 
   async function toggleMentionPicker() {
+    if (!isRegistered) {
+      // 游客：@ 候选要读互关 / 搭子，先登录（design-v1.3-3 中 4）
+      requireRegistered(() => textareaRef.current?.focus({ preventScroll: true }), '登录后就能评论和回复。')
+      return
+    }
     const nextOpen = !mentionPickerOpen
     setMentionPickerOpen(nextOpen)
     if (!nextOpen || mentionCandidates !== null || mentionLoading) return
@@ -886,6 +891,11 @@ function PostBody({
       textareaRef={textareaRef}
       mentionTrigger={mentionTrigger}
       mentionTray={mentionTray}
+      guestGate={
+        inRail && !isRegistered
+          ? () => requireRegistered(() => textareaRef.current?.focus({ preventScroll: true }), '登录后就能评论和回复。')
+          : undefined
+      }
     />
   )
 

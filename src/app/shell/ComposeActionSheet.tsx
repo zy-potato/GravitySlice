@@ -1,7 +1,9 @@
+import { useEffect, useRef } from 'react'
 import { ImagePlus, Radio, type LucideIcon } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { clsx as cx } from 'clsx'
 import { Button } from '@/components/Button'
+import { prefersReducedMotion } from '@/components/motionPreference'
 import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { useReturnFocus } from '@/components/useReturnFocus'
 
@@ -25,10 +27,26 @@ export function ComposeActionSheet({
   onPost: () => void
 }) {
   const returnFocus = useReturnFocus(open)
+  /** 防连点：退场等待期间再点不重复排队；卸载时清掉计时器（design-v1.3-3 低 1） */
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current)
+    },
+    [],
+  )
 
   function pick(next: () => void) {
+    if (timerRef.current) return
     onOpenChange(false)
-    setTimeout(next, SHEET_OUT_MS)
+    // 减弱动效下面板瞬间收起，不必再等退场
+    timerRef.current = setTimeout(
+      () => {
+        timerRef.current = null
+        next()
+      },
+      prefersReducedMotion() ? 0 : SHEET_OUT_MS,
+    )
   }
 
   return (
