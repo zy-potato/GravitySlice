@@ -9,11 +9,12 @@
  * 3. 为后台漏斗对比（个性化开 vs 关）及未来 V2.0-4 精排提供北极星（转信号/促成线下局）数据底座。
  */
 import type { Pool } from 'pg'
-import type { SliceKey } from '@/data/constants'
+import type { PostCategory, SliceKey } from '@/data/constants'
 
 export type FunnelRecallSource =
   | 'city_hot'
   | 'pref_slice'
+  | 'pref_category'
   | 'social_2hop'
   | 'explore_new'
   | 'fallback'
@@ -49,6 +50,8 @@ export interface FunnelSummaryView {
     converts: number
     meetups: number
   }>
+  /** V1.3-4 按内容分区分组（'none' = 非帖子来源或 V1.3-4 前的历史行） */
+  byCategory: Array<FunnelTotals & { category: PostCategory | 'none' }>
 }
 
 function dayString(ms: number): string {
@@ -57,6 +60,11 @@ function dayString(ms: number): string {
 
 function normalizeSlice(slice: SliceKey | null | undefined): string {
   return slice ?? 'none'
+}
+
+/** V1.3-4：漏斗主维度改为内容分区；新写入行 slice 统一写 'none'（契约 §3） */
+function normalizeCategory(category: PostCategory | null | undefined): string {
+  return category ?? 'none'
 }
 
 function computeRates(raw: {
@@ -83,6 +91,7 @@ export function createFunnelService(deps: { pool: Pool; now: () => number }) {
     async recordBatchExposures(
       entries: ReadonlyArray<{
         slice: SliceKey | null | undefined
+        category?: PostCategory | null
         recallSource: FunnelRecallSource
         personalizeEnabled: boolean
       }>,
@@ -92,38 +101,41 @@ export function createFunnelService(deps: { pool: Pool; now: () => number }) {
       const day = dayString(nowMs)
       const nowIso = new Date(nowMs).toISOString()
 
-      const buckets = new Map<string, { slice: string; source: FunnelRecallSource; pers: boolean; count: number }>()
+      const buckets = new Map<string, { slice: string; category: string; source: FunnelRecallSource; pers: boolean; count: number }>()
       for (const e of entries) {
-        const slice = normalizeSlice(e.slice)
-        const key = `${slice}|${e.recallSource}|${e.personalizeEnabled ? '1' : '0'}`
+        const slice = normalizeSlice(null)
+        const category = normalizeCategory(e.category)
+        const key = `${category}|${e.recallSource}|${e.personalizeEnabled ? '1' : '0'}`
         const cur = buckets.get(key)
         if (cur) cur.count += 1
-        else buckets.set(key, { slice, source: e.recallSource, pers: e.personalizeEnabled, count: 1 })
+        else buckets.set(key, { slice, category, source: e.recallSource, pers: e.personalizeEnabled, count: 1 })
       }
 
       const slices: string[] = []
+      const categories: string[] = []
       const sources: string[] = []
       const persFlags: boolean[] = []
       const counts: number[] = []
       for (const b of buckets.values()) {
         slices.push(b.slice)
+        categories.push(b.category)
         sources.push(b.source)
         persFlags.push(b.pers)
         counts.push(b.count)
       }
 
-      // 按主键字典序 (slice, source, pers) 排序后批量 UPSERT，保证并发广场请求锁序一致，杜绝 AB-BA 死锁（40P01）
+      // 按主键字典序 (slice, category, source, pers) 排序后批量 UPSERT，保证并发广场请求锁序一致，杜绝 AB-BA 死锁（40P01）
       await pool
         .query(
-          `INSERT INTO rec_funnel_daily (day, slice, recall_source, personalize_enabled, exposures, updated_at)
-           SELECT $1::date, u.slice, u.source, u.pers, u.cnt, $6::timestamptz
-           FROM UNNEST($2::text[], $3::text[], $4::boolean[], $5::bigint[]) AS u(slice, source, pers, cnt)
-           ORDER BY u.slice, u.source, u.pers
-           ON CONFLICT (day, slice, recall_source, personalize_enabled)
+          `INSERT INTO rec_funnel_daily (day, slice, category, recall_source, personalize_enabled, exposures, updated_at)
+           SELECT $1::date, u.slice, u.category, u.source, u.pers, u.cnt, $7::timestamptz
+           FROM UNNEST($2::text[], $3::text[], $4::text[], $5::boolean[], $6::bigint[]) AS u(slice, category, source, pers, cnt)
+           ORDER BY u.slice, u.category, u.source, u.pers
+           ON CONFLICT (day, slice, category, recall_source, personalize_enabled)
            DO UPDATE SET
              exposures = rec_funnel_daily.exposures + EXCLUDED.exposures,
              updated_at = EXCLUDED.updated_at`,
-          [day, slices, sources, persFlags, counts, nowIso],
+          [day, slices, categories, sources, persFlags, counts, nowIso],
         )
         .catch(() => undefined)
     },
@@ -132,6 +144,7 @@ export function createFunnelService(deps: { pool: Pool; now: () => number }) {
       metric: Exclude<FunnelMetricCol, 'exposures'>,
       input: {
         slice: SliceKey | null | undefined
+        category?: PostCategory | null
         recallSource?: FunnelRecallSource
         personalizeEnabled?: boolean
       },
@@ -139,7 +152,9 @@ export function createFunnelService(deps: { pool: Pool; now: () => number }) {
       const nowMs = now()
       const day = dayString(nowMs)
       const nowIso = new Date(nowMs).toISOString()
-      const slice = normalizeSlice(input.slice)
+      // V1.3-4：有分区（帖子来源事件）时按分区记、slice 写 'none'；无分区（信号 / 碰面）保留切片维度
+      const category = normalizeCategory(input.category)
+      const slice = category === 'none' ? normalizeSlice(input.slice) : 'none'
       const source: FunnelRecallSource = input.recallSource ?? 'direct'
       const pers = input.personalizeEnabled ?? true
 
@@ -155,13 +170,13 @@ export function createFunnelService(deps: { pool: Pool; now: () => number }) {
 
       await pool
         .query(
-          `INSERT INTO rec_funnel_daily (day, slice, recall_source, personalize_enabled, ${col}, updated_at)
-           VALUES ($1::date, $2, $3, $4, 1, $5::timestamptz)
-           ON CONFLICT (day, slice, recall_source, personalize_enabled)
+          `INSERT INTO rec_funnel_daily (day, slice, category, recall_source, personalize_enabled, ${col}, updated_at)
+           VALUES ($1::date, $2, $6, $3, $4, 1, $5::timestamptz)
+           ON CONFLICT (day, slice, category, recall_source, personalize_enabled)
            DO UPDATE SET
              ${col} = rec_funnel_daily.${col} + 1,
              updated_at = EXCLUDED.updated_at`,
-          [day, slice, source, pers, nowIso],
+          [day, slice, source, pers, nowIso, category],
         )
         .catch(() => undefined)
     },
@@ -170,7 +185,7 @@ export function createFunnelService(deps: { pool: Pool; now: () => number }) {
       const days = daysInput === 14 || daysInput === 30 ? daysInput : 7
       const startDay = dayString(now() - (days - 1) * 24 * 60 * 60_000)
 
-      const [splitRes, dailyRes] = await Promise.all([
+      const [splitRes, dailyRes, categoryRes] = await Promise.all([
         pool.query<{
           personalize_enabled: boolean
           exposures: string
@@ -211,6 +226,26 @@ export function createFunnelService(deps: { pool: Pool; now: () => number }) {
            ORDER BY day DESC`,
           [startDay],
         ),
+        pool.query<{
+          category: string
+          exposures: string
+          clicks: string
+          interacts: string
+          converts: string
+          meetups: string
+        }>(
+          `SELECT category,
+                  COALESCE(SUM(exposures), 0)::text AS exposures,
+                  COALESCE(SUM(clicks), 0)::text AS clicks,
+                  COALESCE(SUM(interacts), 0)::text AS interacts,
+                  COALESCE(SUM(converts), 0)::text AS converts,
+                  COALESCE(SUM(meetups), 0)::text AS meetups
+           FROM rec_funnel_daily
+           WHERE day >= $1::date
+           GROUP BY category
+           ORDER BY category ASC`,
+          [startDay],
+        ),
       ])
 
       const zero = () => ({ exposures: 0, clicks: 0, interacts: 0, converts: 0, meetups: 0 })
@@ -246,6 +281,16 @@ export function createFunnelService(deps: { pool: Pool; now: () => number }) {
           interacts: Number(r.interacts),
           converts: Number(r.converts),
           meetups: Number(r.meetups),
+        })),
+        byCategory: categoryRes.rows.map((r) => ({
+          category: r.category as PostCategory | 'none',
+          ...computeRates({
+            exposures: Number(r.exposures),
+            clicks: Number(r.clicks),
+            interacts: Number(r.interacts),
+            converts: Number(r.converts),
+            meetups: Number(r.meetups),
+          }),
         })),
       }
     },

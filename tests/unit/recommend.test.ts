@@ -44,6 +44,9 @@ describe('V1.2-4b 轻量推荐纯核心单测（R1 画像与 R2 重排打散）'
     expect(profile.tagWeights['野球']).toBeLessThan(0)
     expect(profile.homeCityId).toBe('sh')
     expect(profile.interactionCount).toBe(5)
+    // V1.3-4：信号/碰面类事件按切片映射折算到分区（咖啡 → 城市探索、篮球 → 运动户外）；帖子事件以显式分区为准
+    expect(profile.categoryWeights['city-guide']).toBeGreaterThan(8)
+    expect(profile.categoryWeights.sports).toBeLessThan(0)
     expect(JSON.stringify(profile)).not.toMatch(/\b(lat|lng|geom|gender|age)\b/i)
   })
 
@@ -62,6 +65,7 @@ describe('V1.2-4b 轻量推荐纯核心单测（R1 画像与 R2 重排打散）'
       id: 'p1',
       authorId: 'a1',
       slice: 'coffee',
+      category: 'city-guide',
       cityId: 'sh',
       tags: ['手冲'],
       likeCount: 2,
@@ -77,6 +81,7 @@ describe('V1.2-4b 轻量推荐纯核心单测（R1 画像与 R2 重排打散）'
       ...preferred,
       id: 'p2',
       slice: 'gaming',
+      category: 'share',
       cityId: 'bj',
       tags: [],
       relationTier: 'none',
@@ -96,23 +101,23 @@ describe('V1.2-4b 轻量推荐纯核心单测（R1 画像与 R2 重排打散）'
     expect(s2).toBeGreaterThan(s3 + 900)
   })
 
-  it('R2 rerankCandidates 严格遵守同作者不连出、同切片最多连 2 条，且每 5 条穿插非主导切片新帖探索', () => {
+  it('R2 rerankCandidates 严格遵守同作者不连出、同分区最多连 2 条（V1.3-4 由切片改为分区），且每 5 条穿插非主导分区新帖探索', () => {
     const candidates: RecommendCandidate[] = [
       // 高分全集中在 author1/author2 的 coffee 帖
-      { id: 'c1', authorId: 'a1', slice: 'coffee', cityId: 'sh', tags: [], likeCount: 30, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 10 * DAY_MS, relationTier: 'none', isExploreCandidate: false, seenAtMs: null },
-      { id: 'c2', authorId: 'a1', slice: 'coffee', cityId: 'sh', tags: [], likeCount: 28, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 10 * DAY_MS, relationTier: 'none', isExploreCandidate: false, seenAtMs: null },
-      { id: 'c3', authorId: 'a2', slice: 'coffee', cityId: 'sh', tags: [], likeCount: 26, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 10 * DAY_MS, relationTier: 'none', isExploreCandidate: false, seenAtMs: null },
-      { id: 'c4', authorId: 'a3', slice: 'coffee', cityId: 'sh', tags: [], likeCount: 24, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 10 * DAY_MS, relationTier: 'none', isExploreCandidate: false, seenAtMs: null },
-      { id: 'c5', authorId: 'a4', slice: 'meal', cityId: 'sh', tags: [], likeCount: 20, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 10 * DAY_MS, relationTier: 'none', isExploreCandidate: false, seenAtMs: null },
-      { id: 'c6', authorId: 'a5', slice: 'coffee', cityId: 'sh', tags: [], likeCount: 18, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 10 * DAY_MS, relationTier: 'none', isExploreCandidate: false, seenAtMs: null },
+      { id: 'c1', authorId: 'a1', slice: 'coffee', category: 'city-guide', cityId: 'sh', tags: [], likeCount: 30, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 10 * DAY_MS, relationTier: 'none', isExploreCandidate: false, seenAtMs: null },
+      { id: 'c2', authorId: 'a1', slice: 'coffee', category: 'city-guide', cityId: 'sh', tags: [], likeCount: 28, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 10 * DAY_MS, relationTier: 'none', isExploreCandidate: false, seenAtMs: null },
+      { id: 'c3', authorId: 'a2', slice: 'coffee', category: 'city-guide', cityId: 'sh', tags: [], likeCount: 26, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 10 * DAY_MS, relationTier: 'none', isExploreCandidate: false, seenAtMs: null },
+      { id: 'c4', authorId: 'a3', slice: 'coffee', category: 'city-guide', cityId: 'sh', tags: [], likeCount: 24, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 10 * DAY_MS, relationTier: 'none', isExploreCandidate: false, seenAtMs: null },
+      { id: 'c5', authorId: 'a4', slice: 'meal', category: 'study', cityId: 'sh', tags: [], likeCount: 20, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 10 * DAY_MS, relationTier: 'none', isExploreCandidate: false, seenAtMs: null },
+      { id: 'c6', authorId: 'a5', slice: 'coffee', category: 'city-guide', cityId: 'sh', tags: [], likeCount: 18, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 10 * DAY_MS, relationTier: 'none', isExploreCandidate: false, seenAtMs: null },
       // 48h 新帖探索池（非主导切片 badminton）
-      { id: 'e1', authorId: 'a6', slice: 'badminton', cityId: 'sh', tags: [], likeCount: 1, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 2 * 60 * 60_000, relationTier: 'none', isExploreCandidate: true, seenAtMs: null },
+      { id: 'e1', authorId: 'a6', slice: 'badminton', category: 'sports', cityId: 'sh', tags: [], likeCount: 1, commentCount: 0, signalCount: 0, meetCount: 0, createdAtMs: NOW - 2 * 60 * 60_000, relationTier: 'none', isExploreCandidate: true, seenAtMs: null },
     ]
     const scored = candidates.map((item, idx) => ({ item, score: 100 - idx * 5 }))
     const reranked = rerankCandidates(scored, {
       limit: 7,
-      hasSliceFilter: false,
-      dominantSlice: 'coffee',
+      hasCategoryFilter: false,
+      dominantCategory: 'city-guide',
     })
 
     expect(reranked).toHaveLength(7)
@@ -120,13 +125,11 @@ describe('V1.2-4b 轻量推荐纯核心单测（R1 画像与 R2 重排打散）'
     for (let i = 1; i < reranked.length; i += 1) {
       expect(reranked[i]!.authorId).not.toBe(reranked[i - 1]!.authorId)
     }
-    // 同切片最多连续 2 条
+    // 同分区最多连续 2 条
     for (let i = 2; i < reranked.length; i += 1) {
-      if (reranked[i]!.slice) {
-        const same3 =
-          reranked[i]!.slice === reranked[i - 1]!.slice && reranked[i]!.slice === reranked[i - 2]!.slice
-        expect(same3).toBe(false)
-      }
+      const same3 =
+        reranked[i]!.category === reranked[i - 1]!.category && reranked[i]!.category === reranked[i - 2]!.category
+      expect(same3).toBe(false)
     }
     // 第 5 个槽位（index = 4）优先穿插 48h 探索帖 e1
     expect(reranked[4]!.id).toBe('e1')

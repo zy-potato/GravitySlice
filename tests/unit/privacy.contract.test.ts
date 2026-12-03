@@ -402,7 +402,7 @@ describe('2. 解除拉黑与黑名单（unblock / listBlockedUsers）', () => {
 })
 
 describe('3. 隐私设置（getPrivacySettings / setPrivacySettings / 持久化 / 生命周期）', () => {
-  it('默认全 false、真实正式账号与非演示游客均可修改、演示访客与冷静期 forbidden、补丁校验与局部更新', () => {
+  it('默认全 false、真实正式账号可修改、游客 auth_required（V1.3-4 收口 M-3）、演示访客与冷静期 forbidden、补丁校验与局部更新', () => {
     const { store, makeGuest, makeFormal, startDeletion } = makeEnv()
     const guest = makeGuest('非演示游客')
     const formal = makeFormal('正式用户')
@@ -420,25 +420,11 @@ describe('3. 隐私设置（getPrivacySettings / setPrivacySettings / 持久化 
     // 演示访客 forbidden
     expect(errOf(() => store.setPrivacySettings('demo-priv-1', { hideFollowLists: true })).code).toBe('forbidden')
 
-    // 非演示游客允许设置且局部更新保留另一字段
-    expect(store.setPrivacySettings(guest.id, { hideFollowLists: true })).toEqual({
-      hideFollowLists: true,
-      hideFromNicknameSearch: false,
-    })
-    expect(store.setPrivacySettings(guest.id, { hideFromNicknameSearch: true })).toEqual({
-      hideFollowLists: true,
-      hideFromNicknameSearch: true,
-    })
-    expect(store.setPrivacySettings(guest.id, {})).toEqual({
-      hideFollowLists: true,
-      hideFromNicknameSearch: true,
-    })
-    expect(store.setPrivacySettings(guest.id, { hideFollowLists: false })).toEqual({
-      hideFollowLists: false,
-      hideFromNicknameSearch: true,
-    })
+    // V1.3-4 收口 code-v1.3-3 M-3：游客改设置统一 auth_required，且不落任何设置
+    expect(errOf(() => store.setPrivacySettings(guest.id, { hideFollowLists: true })).code).toBe('auth_required')
+    expect(store.getPrivacySettings(guest.id)).toEqual({ hideFollowLists: false, hideFromNicknameSearch: false })
 
-    // 真实正式账号允许设置
+    // 真实正式账号允许设置且局部更新保留另一字段
     expect(store.setPrivacySettings(formal.id, { hideFollowLists: true })).toEqual({
       hideFollowLists: true,
       hideFromNicknameSearch: false,
@@ -557,7 +543,8 @@ describe('3. 隐私设置（getPrivacySettings / setPrivacySettings / 持久化 
     store.setPrivacySettings(registered.id, { hideFollowLists: false, hideFromNicknameSearch: true })
 
     const guest = makeGuest('待合并游客')
-    store.setPrivacySettings(guest.id, { hideFollowLists: true, hideFromNicknameSearch: false })
+    // V1.3-4 起游客不能再改设置；V1.3-3 前的老游客可能仍带本机存储的设置，经导入入口复现
+    store.importPrivacySettings(guest.id, { hideFollowLists: true, hideFromNicknameSearch: false })
     for (let i = 0; i < USER_SEARCH_MINUTE_LIMIT; i += 1) {
       store.searchUsers(guest.id, '目标')
     }
@@ -599,7 +586,7 @@ describe('3. 隐私设置（getPrivacySettings / setPrivacySettings / 持久化 
 
     // 3) prune 清理非正式访客的 privacySettings 与 userSearchRateEvents
     const prunedGuest = makeGuest('被清理游客')
-    store.setPrivacySettings(prunedGuest.id, { hideFollowLists: true, hideFromNicknameSearch: true })
+    store.importPrivacySettings(prunedGuest.id, { hideFollowLists: true, hideFromNicknameSearch: true })
     for (let i = 0; i < USER_SEARCH_MINUTE_LIMIT; i += 1) {
       store.searchUsers(prunedGuest.id, '目标')
     }
@@ -656,8 +643,8 @@ describe('3. 隐私设置（getPrivacySettings / setPrivacySettings / 持久化 
       freshData.store.ensureVisitor({ id: gId, name: '合并游客G', ageConfirmedAt: new Date(T0).toISOString() })
       await localPosts.restoreLocalPostsOnce(gId)
 
-      // 游客 G 开启 hideFollowLists 并落盘 gs.privacy.<G>
-      freshData.store.setPrivacySettings(gId, { hideFollowLists: true })
+      // 游客 G 带着 V1.3-4 前留下的 hideFollowLists 并落盘 gs.privacy.<G>（游客已不能再经 setPrivacySettings 修改）
+      freshData.store.importPrivacySettings(gId, { hideFollowLists: true })
       await localPosts.persistPrivacySettings(gId)
       expect(mem.get(`gs.privacy.${gId}`)).toBe(
         JSON.stringify({ hideFollowLists: true, hideFromNicknameSearch: false }),

@@ -15,7 +15,7 @@ import { sha256Hex } from '@/lib/hash'
 import { haversineMeters } from '@/lib/haversine'
 import { newAvatarSeed, newId } from '@/lib/id'
 import { hashPassword, isPasswordHashFormat, validatePassword, verifyPassword } from '@/lib/password'
-import { CITIES, PLACES } from '@/lib/places'
+import { CITIES, PLACES, nearestCity } from '@/lib/places'
 import { containsSensitive } from '@/lib/sensitive'
 import { matchesAllTerms, normalizeSearchQuery, searchTerms, STRIPPED_CHARS } from '@/lib/searchText'
 import { generateRandomSliceId, inspectSliceId, isValidSliceId, normalizeSliceId } from '@/lib/sliceId'
@@ -94,6 +94,16 @@ import {
   POST_REF_MAX,
   POST_SEARCH_LIMIT_MAX,
   POST_SEARCH_MINUTE_LIMIT,
+  MEETUP_CATEGORY_WINDOW_MS,
+  PLAZA_FEED_TABS,
+  TRENDING_CITY_MIN_INITIATORS,
+  TRENDING_CITY_SLICES_MAX,
+  TRENDING_CITY_WINDOW_MS,
+  TRENDING_EXCERPT_MAX,
+  TRENDING_POSTS_MAX,
+  TRENDING_TOPIC_MIN_AUTHORS,
+  TRENDING_TOPICS_MAX,
+  TRENDING_WINDOW_MS,
   POST_SEARCH_PAGE_SIZE,
   POST_SEARCH_QUERY_MAX,
   POST_SEARCH_WINDOW_MS,
@@ -136,6 +146,8 @@ import {
   closestPostAspect,
   compareNearby,
   isPostAspect,
+  isPostCategory,
+  defaultPostCategory,
   normalizeCommentText,
   normalizeDmText,
   normalizePostText,
@@ -201,6 +213,13 @@ import {
   type PlaceHit,
   type PlaceSearchOptions,
   type PlazaFeedTab,
+  type PostCategory,
+  type SearchTrending,
+  type SearchTrendingInput,
+  type TrendingBadge,
+  type TrendingPost,
+  type TrendingTopic,
+  type CitySliceTrend,
   type PostAspect,
   type PostFeedbackReason,
   type PostImage,
@@ -467,6 +486,10 @@ interface Post {
   images: PostImage[]
   video: PostVideo | null
   slice: SliceKey | null
+  /** V1.3-4 内容分区 */
+  category: PostCategory
+  /** V1.3-4 后台加精时刻（local 只由演示种子预置）；null = 未加精 */
+  featuredAt: string | null
   cityId: string | null
   placeId: string | null
   /** 搜到的地点（DATA §29.1）；有它时 placeId 为 null */
@@ -629,6 +652,17 @@ function normalizeSearchedPlace(raw: unknown): SearchedPlace | null {
   return { name, city }
 }
 
+/**
+ * V1.3-4 内容分区校验（契约 §1.2）：缺省按 defaultPostCategory 推导；枚举外 → invalid_input；
+ * video 分区必须真有视频。meetup 资格依赖碰面记录，由 createPost / editPost 在 store 内另判
+ */
+function normalizePostCategory(raw: unknown, video: unknown, slice: SliceKey | null): PostCategory {
+  if (raw === undefined || raw === null) return defaultPostCategory({ video, slice })
+  if (!isPostCategory(raw)) throw new DataError('内容分区无效', 'invalid_input', 'category')
+  if (raw === 'video' && !video) throw new DataError('精选视频分区需要附一段视频', 'invalid_input', 'category')
+  return raw
+}
+
 /** 帖子结构校验（createPost 与 seed 共用，restoreLocalPosts 经 seed 也走这里）；返回规整后的字段 */
 function normalizePost(input: CreatePostInput): {
   title: string | null
@@ -636,6 +670,7 @@ function normalizePost(input: CreatePostInput): {
   images: PostImage[]
   video: PostVideo | null
   slice: SliceKey | null
+  category: PostCategory
   cityId: string | null
   placeId: string | null
   placeName: string | null
@@ -681,6 +716,7 @@ function normalizePost(input: CreatePostInput): {
   if (searched) cityId = cityIdByName(searched.city)
   if (input.aspect !== undefined && !isPostAspect(input.aspect)) throw new DataError(POST_INVALID, 'invalid_input')
   const video = rawVideo === null ? null : normalizeVideo(rawVideo)
+  const category = normalizePostCategory(input.category, video, slice)
   const first = images[0]
   const aspect =
     input.aspect ??
@@ -695,6 +731,7 @@ function normalizePost(input: CreatePostInput): {
     images,
     video,
     slice,
+    category,
     cityId,
     placeId,
     placeName: searched?.name ?? null,
@@ -737,6 +774,11 @@ function textProblem(text: string, max: number, label: string): string | null {
   if (tooLong) return tooLong
   const hit = containsSensitive(text)
   return hit ? `${label}包含敏感词「${hit}」，请修改后重试` : null
+}
+
+/** 切片展示顺序（同热度破平用） */
+function sliceOrder(key: SliceKey): number {
+  return SLICES.find((item) => item.key === key)?.order ?? 99
 }
 
 /** 按码点截断 */
@@ -1036,6 +1078,8 @@ export function createMemoryStore(
   const userSearchRateEvents = new Map<string, number[]>()
   /** 帖子搜索频控（DATA §37.2）：与用户搜索分开的独立桶，只在内存不落盘 */
   const postSearchRateEvents = new Map<string, number[]>()
+  /** V1.3-4 热榜独立频控桶（额度同帖子搜索） */
+  const trendingRateEvents = new Map<string, number[]>()
   const PRIVACY_SETTING_KEYS: readonly (keyof PrivacySettings)[] = [
     'hideFollowLists',
     'hideFromNicknameSearch',
@@ -1118,9 +1162,15 @@ export function createMemoryStore(
    * 查询键摘要：小写化的词序列 + slice + sort 的哈希前 16 位。
    * 游标只带摘要不带原词，翻页时搜索词不会出现在游标里（URL、日志都看不到）
    */
-  const postSearchKeyOf = (terms: string[], slice: SliceKey | null, sort: PostSearchSort, tag: string | null): string =>
+  const postSearchKeyOf = (
+    terms: string[],
+    slice: SliceKey | null,
+    sort: PostSearchSort,
+    tag: string | null,
+    category: PostCategory | null,
+  ): string =>
     sha256Hex(
-      `gs-post-search-v2\u0000${terms.join('\u0001')}\u0000${slice ?? ''}\u0000${tag?.toLowerCase() ?? ''}\u0000${sort}`,
+      `gs-post-search-v3\u0000${terms.join('\u0001')}\u0000${slice ?? ''}\u0000${tag?.toLowerCase() ?? ''}\u0000${sort}\u0000${category ?? ''}`,
     ).slice(0, 16)
 
   const encodePostSearchCursor = (key: string, entry: PostSearchCursor): string =>
@@ -2058,6 +2108,19 @@ export function createMemoryStore(
     return visitor
   }
 
+  /**
+   * V1.3-4 约局返图资格（契约 §1.3）：作者近 MEETUP_CATEGORY_WINDOW_MS 内至少有 1 条碰面记录。
+   * 只判定有 / 无，不把记录 id、房间、同行人带进帖子。local 是纯本机演示环境，与演示伙伴的碰面也计入
+   */
+  function requireMeetupCategory(visitorId: string): void {
+    const since = now() - MEETUP_CATEGORY_WINDOW_MS
+    for (const record of meetups.values()) {
+      if (record.metAtMs < since) continue
+      if (record.initiatorId === visitorId || record.responderId === visitorId) return
+    }
+    throw new DataError('约局返图需要先完成一次线下碰面', 'invalid_input', 'category')
+  }
+
   function isBlocked(a: string, b: string): boolean {
     return blocks.has(`${a}:${b}`) || blocks.has(`${b}:${a}`)
   }
@@ -2763,6 +2826,8 @@ export function createMemoryStore(
       images: post.images.map((image) => ({ ...image })),
       video: post.video ? { ...post.video } : null,
       slice: post.slice,
+      category: post.category,
+      ...(post.featuredAt !== null ? { featured: true as const } : {}),
       cityId: post.cityId,
       placeId: post.placeId,
       placeLabel,
@@ -4401,10 +4466,12 @@ export function createMemoryStore(
         if (post.authorId === visitorId && Date.parse(post.createdAt) > since) recent += 1
       }
       if (recent >= POST_HOURLY_LIMIT) throw new DataError(`一小时内最多发 ${POST_HOURLY_LIMIT} 篇，晚点再发`, 'rate_limited')
+      if (fields.category === 'meetup') requireMeetupCategory(visitorId)
       const post: Post = {
         id: newId(),
         authorId: visitorId,
         ...fields,
+        featuredAt: null,
         likeCount: 0,
         signalCount: 0,
         viewCount: 0,
@@ -4421,8 +4488,11 @@ export function createMemoryStore(
     listPosts(viewerId: string, query: PostQuery = {}): PostPage {
       requirePostVisitor(viewerId)
       const tab: PlazaFeedTab = query.tab ?? 'local'
+      if (!PLAZA_FEED_TABS.includes(tab)) throw new DataError('分页参数不正确', 'invalid_input')
       const cityId = tab === 'local' ? (query.cityId ?? null) : null
       const slice = query.slice ?? null
+      const category = query.category ?? null
+      if (category !== null && !isPostCategory(category)) throw new DataError('内容分区无效', 'invalid_input', 'category')
       const tagFilter = normalizeTagFilter(query.tag)
       if (!tagFilter.valid) throw new DataError('分页参数不正确', 'invalid_input')
       const tagNeedle = tagFilter.value?.toLowerCase() ?? null
@@ -4431,6 +4501,8 @@ export function createMemoryStore(
       for (const post of posts.values()) {
         if (cityId !== null && post.cityId !== cityId) continue
         if (slice !== null && post.slice !== slice) continue
+        if (category !== null && post.category !== category) continue
+        if (tab === 'featured' && post.featuredAt === null) continue
         if (tagNeedle !== null && !extractPostTags(post.text).some((t) => t.toLowerCase() === tagNeedle)) continue
         if (tab === 'following' && !follows.has(`${viewerId}:${post.authorId}`)) continue
         if (feedbackSet?.has(post.id)) continue
@@ -4452,6 +4524,11 @@ export function createMemoryStore(
           items: scored.slice(0, POSTS_PAGE_SIZE).map((entry) => postView(entry.post, viewerId)),
           nextCursor: null,
         }
+      }
+      if (tab === 'featured') {
+        // 引力精选（契约 §2.2）：加精时刻倒序，不做个性化与曝光去重
+        items.sort((a, b) => (b.featuredAt ?? '').localeCompare(a.featuredAt ?? '') || b.id.localeCompare(a.id))
+        return { items: items.slice(0, POSTS_PAGE_SIZE).map((post) => postView(post, viewerId)), nextCursor: null }
       }
       if (query.sort === 'hot') {
         // 「最热」按实时 likeCount（预置值 + 同感人数，DATA §25.1）
@@ -6127,6 +6204,8 @@ export function createMemoryStore(
 
     setNotificationSettings(viewerId: string, patch: Partial<NotificationSettings>): NotificationSettings {
       requirePostVisitor(viewerId)
+      // V1.3-4 收口 code-v1.3-3 M-3：游客改设置统一 auth_required（契约 §7.3）
+      requireRegisteredVisitor(viewerId)
       if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
         throw new DataError(NOTIFICATION_SETTINGS_INVALID, 'invalid_input')
       }
@@ -6305,6 +6384,8 @@ export function createMemoryStore(
     ): SendDirectMessageResult {
       const parsedAtt = validateLocalAttachment(attachment)
       requirePostVisitor(viewerId)
+      // V1.3-4 收口 code-v1.3-3 M-3：与 api 一致，游客发私信抛 auth_required 而非 forbidden
+      requireRegisteredVisitor(viewerId)
       const check = resolveDirectPeerCheck(viewerId, targetVisitorId)
       if (!check.ok) {
         throw new DataError(check.reason, check.code)
@@ -6541,6 +6622,7 @@ export function createMemoryStore(
 
     setDmRequestPolicy(viewerId: string, policy: DmRequestPolicy): DmRequestPolicy {
       requirePostVisitor(viewerId)
+      requireRegisteredVisitor(viewerId)
       const viewer = visitors.get(viewerId)
       const acc = accounts.get(viewerId)
       if (!viewer || viewer.isDemo || !acc?.isRegistered) {
@@ -6601,6 +6683,7 @@ export function createMemoryStore(
 
     setPrivacySettings(viewerId: string, patch: PrivacySettingsPatch): PrivacySettings {
       requirePostVisitor(viewerId)
+      requireRegisteredVisitor(viewerId)
       const viewer = visitors.get(viewerId)
       if (!viewer || viewer.isDemo) {
         throw new DataError('演示账号不能修改隐私设置', 'forbidden')
@@ -6730,6 +6813,11 @@ export function createMemoryStore(
         throw new DataError('无效的搜索条件', 'invalid_input')
       }
       const slice = (rawSlice ?? null) as SliceKey | null
+      const rawCategory: unknown = opts.category
+      if (rawCategory !== undefined && rawCategory !== null && !isPostCategory(rawCategory)) {
+        throw new DataError('无效的搜索条件', 'invalid_input')
+      }
+      const category = (rawCategory ?? null) as PostCategory | null
       const rawSort: unknown = opts.sort
       if (rawSort !== undefined && rawSort !== 'relevance' && rawSort !== 'latest') {
         throw new DataError('无效的搜索条件', 'invalid_input')
@@ -6743,7 +6831,7 @@ export function createMemoryStore(
       const terms = searchTerms(normalized)
       if (terms.length === 0) throw new DataError('请输入关键词', 'invalid_input')
       // ③ 游标绑定查询键：换词、换切片、换标签或换排序后拿旧游标翻页一律拒绝
-      const key = postSearchKeyOf(terms, slice, sort, tagFilter.value)
+      const key = postSearchKeyOf(terms, slice, sort, tagFilter.value, category)
       const cursor = decodePostSearchCursor(opts.cursor, key)
       const limit = pageLimit(opts.limit, POST_SEARCH_PAGE_SIZE, POST_SEARCH_LIMIT_MAX)
 
@@ -6765,6 +6853,7 @@ export function createMemoryStore(
       const feedbackSet = postFeedbacks.get(viewerId)
       for (const post of posts.values()) {
         if (slice !== null && post.slice !== slice) continue
+        if (category !== null && post.category !== category) continue
         if (tagNeedle !== null && !extractPostTags(post.text).some((t) => t.toLowerCase() === tagNeedle)) continue
         if (feedbackSet?.has(post.id)) continue
         if (!canSeePost(post, viewerId)) continue
@@ -6793,6 +6882,116 @@ export function createMemoryStore(
         items: pageItems.map((entry) => postView(entry.post, viewerId)),
         nextCursor: rest.length > limit && last ? encodePostSearchCursor(key, last) : null,
       }
+    },
+
+    getSearchTrending(viewerId: string, input: SearchTrendingInput = {}): SearchTrending {
+      // 契约 §4：游客可读；独立频控桶（额度同帖子搜索）；只出排序与标签，绝不出任何数值
+      requirePostVisitor(viewerId)
+      const nowMs = now()
+      const recentCalls = (trendingRateEvents.get(viewerId) ?? []).filter(
+        (ts) => ts > nowMs - POST_SEARCH_WINDOW_MS && ts <= nowMs,
+      )
+      if (recentCalls.length >= POST_SEARCH_MINUTE_LIMIT) throw new DataError('刷新太频繁了，稍后再试', 'rate_limited')
+      recentCalls.push(nowMs)
+      trendingRateEvents.set(viewerId, recentCalls)
+
+      const windowStart = nowMs - TRENDING_WINDOW_MS
+      // 时间衰减：事件越新权重越高（1 / (1 + 小时龄 / 12)）
+      const decay = (atMs: number): number => 1 / (1 + Math.max(0, nowMs - atMs) / 3_600_000 / 12)
+      const inWindow = (atMs: number): boolean => atMs >= windowStart && atMs <= nowMs
+      const candidates: { post: Post; heat: number; createdAtMs: number }[] = []
+      for (const post of posts.values()) {
+        if (!canSeePost(post, viewerId)) continue
+        const authorAcc = accounts.get(post.authorId)
+        if (authorAcc && authorAcc.status !== 'guest' && authorAcc.status !== 'active') continue
+        const createdAtMs = Date.parse(post.createdAt)
+        let heat = 0
+        // ① 新同感 ×1（收藏只有本人可见，不计入）
+        for (const at of postLikes.get(post.id)?.values() ?? []) {
+          const ms = Date.parse(at)
+          if (inWindow(ms)) heat += decay(ms)
+        }
+        // ② 新评论 ×2
+        for (const comment of comments.values()) {
+          if (comment.postId === post.id && inWindow(comment.createdAtMs)) heat += 2 * decay(comment.createdAtMs)
+        }
+        // ③ 新转信号 ×3
+        for (const signalId of conversionsByPost.get(post.id) ?? []) {
+          const ms = Date.parse(conversions.get(signalId)?.at ?? '')
+          if (inWindow(ms)) heat += 3 * decay(ms)
+        }
+        // local 演示帖没有逐条事件：预置同感数按发帖时刻计入（只在本机，api 无演示帖）
+        if (post.isDemo && inWindow(createdAtMs)) heat += post.likeCount * decay(createdAtMs)
+        if (heat > 0) candidates.push({ post, heat, createdAtMs: Number.isNaN(createdAtMs) ? 0 : createdAtMs })
+      }
+      candidates.sort((a, b) => b.heat - a.heat || b.createdAtMs - a.createdAtMs || a.post.id.localeCompare(b.post.id))
+
+      const badgeOf = (rank: number, isNew: boolean): TrendingBadge => (rank < 3 ? 'hot' : isNew ? 'new' : null)
+      const trendingPosts: TrendingPost[] = candidates.slice(0, TRENDING_POSTS_MAX).map((entry, rank) => ({
+        id: entry.post.id,
+        title: entry.post.title,
+        excerpt: clipChars(entry.post.text.replace(/\s+/g, ' ').trim(), TRENDING_EXCERPT_MAX),
+        category: entry.post.category,
+        badge: badgeOf(rank, inWindow(entry.createdAtMs)),
+        isDemo: entry.post.isDemo,
+      }))
+
+      // 话题：按上榜候选聚合热度，至少 TRENDING_TOPIC_MIN_AUTHORS 位不同作者；「新」= 该标签最早出现在 24h 内
+      const topicStats = new Map<string, { tag: string; heat: number; authors: Set<string> }>()
+      for (const entry of candidates) {
+        for (const tag of extractPostTags(entry.post.text)) {
+          const key = tag.toLowerCase()
+          const stat = topicStats.get(key) ?? { tag, heat: 0, authors: new Set<string>() }
+          stat.heat += entry.heat
+          stat.authors.add(entry.post.authorId)
+          topicStats.set(key, stat)
+        }
+      }
+      const firstSeen = new Map<string, number>()
+      for (const post of posts.values()) {
+        const ms = Date.parse(post.createdAt)
+        if (Number.isNaN(ms)) continue
+        for (const tag of extractPostTags(post.text)) {
+          const key = tag.toLowerCase()
+          if (!topicStats.has(key)) continue
+          firstSeen.set(key, Math.min(firstSeen.get(key) ?? ms, ms))
+        }
+      }
+      const topics: TrendingTopic[] = [...topicStats.entries()]
+        .filter(([, stat]) => stat.authors.size >= TRENDING_TOPIC_MIN_AUTHORS)
+        .sort((a, b) => b[1].heat - a[1].heat || a[0].localeCompare(b[0]))
+        .slice(0, TRENDING_TOPICS_MAX)
+        .map(([key, stat], rank) => ({ tag: stat.tag, badge: badgeOf(rank, inWindow(firstSeen.get(key) ?? 0)) }))
+
+      // 同城信号风向：只到城市级、只出切片与趋势，不足 TRENDING_CITY_MIN_INITIATORS 位发起人的切片不出现
+      const rawCity = typeof input === 'object' && input !== null ? input.cityId : null
+      const city = typeof rawCity === 'string' ? CITIES.find((item) => item.id === rawCity) : undefined
+      let citySignals: SearchTrending['citySignals'] = null
+      if (city) {
+        const current = new Map<SliceKey, Set<string>>()
+        const previous = new Map<SliceKey, Set<string>>()
+        for (const signal of signals.values()) {
+          if (nearestCity(signal.latGrid, signal.lngGrid)?.id !== city.id) continue
+          const ms = Date.parse(signal.createdAt)
+          if (ms > nowMs) continue
+          const bucket = ms >= nowMs - TRENDING_CITY_WINDOW_MS ? current : ms >= nowMs - 2 * TRENDING_CITY_WINDOW_MS ? previous : null
+          if (!bucket) continue
+          if (bucket === current && (signal.status !== 'active' || Date.parse(signal.expiresAt) <= nowMs)) continue
+          const set = bucket.get(signal.slice) ?? new Set<string>()
+          set.add(signal.visitorId)
+          bucket.set(signal.slice, set)
+        }
+        const items = [...current.entries()]
+          .filter(([, set]) => set.size >= TRENDING_CITY_MIN_INITIATORS)
+          .sort((a, b) => b[1].size - a[1].size || sliceOrder(a[0]) - sliceOrder(b[0]))
+          .slice(0, TRENDING_CITY_SLICES_MAX)
+          .map(([slice, set]): CitySliceTrend => {
+            const before = previous.get(slice)?.size ?? 0
+            return { slice, trend: before === 0 || set.size >= before * 1.3 ? 'rising' : 'steady' }
+          })
+        if (items.length > 0) citySignals = { cityId: city.id, cityName: city.name, items }
+      }
+      return { topics, posts: trendingPosts, citySignals, generatedAt: new Date(nowMs).toISOString() }
     },
 
     exportAccounts(): StoredAccountRecord[] {
@@ -7211,14 +7410,18 @@ export function createMemoryStore(
       const invalid = (): DataError => new DataError('编辑内容不正确', 'invalid_input')
       if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) throw invalid()
       const raw = patch as Record<string, unknown>
-      if (Object.keys(raw).some((key) => key !== 'title' && key !== 'text' && key !== 'slice')) throw invalid()
+      if (Object.keys(raw).some((key) => key !== 'title' && key !== 'text' && key !== 'slice' && key !== 'category')) throw invalid()
       const hasTitle = raw.title !== undefined
       const hasText = raw.text !== undefined
       const hasSlice = raw.slice !== undefined
+      const hasCategory = raw.category !== undefined
       if (hasTitle && raw.title !== null && typeof raw.title !== 'string') throw invalid()
       if (hasText && typeof raw.text !== 'string') throw invalid()
       if (hasSlice && raw.slice !== null && !SLICES.some((item) => item.key === raw.slice)) throw invalid()
       const nextSlice = hasSlice ? (raw.slice as SliceKey | null) : post.slice
+      // V1.3-4 分区（契约 §1.2）：校验同 createPost；改成 meetup 时才查碰面资格，原本就是 meetup 的不再追溯
+      const nextCategory = hasCategory ? normalizePostCategory(raw.category, post.video, nextSlice) : post.category
+      if (nextCategory === 'meetup' && post.category !== 'meetup') requireMeetupCategory(viewerId)
       const normalized = normalizePostText({
         title: hasTitle ? raw.title : post.title,
         text: hasText ? raw.text : post.text,
@@ -7237,7 +7440,9 @@ export function createMemoryStore(
       const titleChanged = nextTitle !== post.title
       const textChanged = normalized.text !== post.text
       // 三键都缺省或与现值完全相同：直接返回当前视图，不计次、不改 editedAt
-      if (!titleChanged && !textChanged && nextSlice === post.slice) return postView(post, viewerId)
+      if (!titleChanged && !textChanged && nextSlice === post.slice && nextCategory === post.category) {
+        return postView(post, viewerId)
+      }
       const titleHit = titleChanged && nextTitle !== null ? containsSensitive(sensitiveText(nextTitle)) : null
       if (titleHit) throw new DataError(`标题包含敏感词「${titleHit}」，请修改后重试`, 'invalid_input', 'title')
       if (textChanged) {
@@ -7251,6 +7456,7 @@ export function createMemoryStore(
       post.title = nextTitle
       post.text = normalized.text
       post.slice = nextSlice
+      post.category = nextCategory
       post.editCount += 1
       post.editedAt = iso()
       return postView(post, viewerId)
@@ -7428,6 +7634,7 @@ export function createMemoryStore(
         images: post.images.map((image) => ({ ...image })),
         video: post.video ? { ...post.video } : null,
         slice: post.slice,
+        category: post.category,
         cityId: post.cityId,
         placeId: post.placeId,
         createdAt: post.createdAt,
@@ -7941,10 +8148,14 @@ export function createMemoryStore(
           typeof rawEditedAt === 'string' && !Number.isNaN(Date.parse(rawEditedAt)) && new Date(Date.parse(rawEditedAt)).toISOString() === rawEditedAt
             ? rawEditedAt
             : null
+        const rawFeaturedAt = seedPost.featuredAt
+        const featuredAt =
+          typeof rawFeaturedAt === 'string' && !Number.isNaN(Date.parse(rawFeaturedAt)) ? new Date(Date.parse(rawFeaturedAt)).toISOString() : null
         const post: Post = {
           id: seedPost.id ?? newId(),
           authorId: seedPost.visitorId,
           ...fields,
+          featuredAt,
           likeCount,
           signalCount,
           viewCount,

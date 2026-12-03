@@ -182,7 +182,7 @@ describe('V1.2-4b 广场轻量个性化推荐（真实 PG + Redis R1–R3）', (
     }
 
     // 验证第 2 页游标不重不漏，且画像已落 Redis（零坐标、零性别年龄）
-    const redisProfileA = await ctx.redis.get(`gs:rec:profile:${userA.id}`)
+    const redisProfileA = await ctx.redis.get(`gs:rec:profile:v2:${userA.id}`)
     expect(redisProfileA).toBeTruthy()
     assertNoSensitiveFields(JSON.parse(redisProfileA!), 'redis.profile.A')
     expect(redisProfileA!).not.toContain('31.2304')
@@ -228,7 +228,7 @@ describe('V1.2-4b 广场轻量个性化推荐（真实 PG + Redis R1–R3）', (
     assertNoSensitiveFields(feedA1, 'http.discover.A')
     assertNoSensitiveFields(feedB1, 'http.discover.B')
 
-    const redisProfileB = await ctx.redis.get(`gs:rec:profile:${userB.id}`)
+    const redisProfileB = await ctx.redis.get(`gs:rec:profile:v2:${userB.id}`)
     expect(redisProfileB).toBeTruthy()
     assertNoSensitiveFields(JSON.parse(redisProfileB!), 'redis.profile.B')
     expect(redisProfileB!).not.toContain('39.9042')

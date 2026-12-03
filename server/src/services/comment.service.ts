@@ -304,7 +304,7 @@ export function createCommentService(deps: CommentServiceDeps) {
         }
         if (funnelService) {
           onCommit(client, () => {
-            void funnelService.recordEvent('interacts', { slice: post.slice })
+            void funnelService.recordEvent('interacts', { slice: post.slice, category: post.category })
           })
         }
 

@@ -13,6 +13,8 @@ import type {
   PageOptions,
   PostPage,
   PostSearchOptions,
+  SearchTrending,
+  SearchTrendingInput,
   PostSearchPage,
   SocialCounts,
   SocialRelation,
@@ -40,6 +42,7 @@ export type SocialDomainMethods = Pick<
   | 'getCommentContext'
   | 'searchUsers'
   | 'searchPosts'
+  | 'getSearchTrending'
 >
 
 function appendQuery(params: URLSearchParams, key: string, value: string | number | null | undefined): void {
@@ -150,11 +153,20 @@ export function createSocialHttpMethods(req: HttpRequester): SocialDomainMethods
       appendQuery(qs, 'visitorId', viewerId)
       appendQuery(qs, 'q', query)
       appendQuery(qs, 'slice', options.slice)
+      appendQuery(qs, 'category', options.category)
       appendQuery(qs, 'tag', options.tag)
       appendQuery(qs, 'sort', options.sort)
       appendQuery(qs, 'cursor', options.cursor)
       appendQuery(qs, 'limit', options.limit)
       return call<PostSearchPage>('GET', `/search/posts?${qs.toString()}`)
+    },
+
+    /** V1.3-4 站内热榜（契约 §4.4）：只带内置城市 id，不带坐标 */
+    getSearchTrending: (viewerId, input: SearchTrendingInput = {}) => {
+      const qs = new URLSearchParams()
+      appendQuery(qs, 'visitorId', viewerId)
+      appendQuery(qs, 'city', input.cityId)
+      return call<SearchTrending>('GET', `/search/trending?${qs.toString()}`)
     },
   }
 }

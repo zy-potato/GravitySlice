@@ -4,9 +4,9 @@
  * 1. R1 轻量规则画像（PG + Redis）：
  *    - 仅聚合近 30 天站内切片/#标签/互动（碰面足迹/转信号 > 信号/收藏 > 评论/发帖 > 同感/浏览 + 负反馈降权）
  *      与 CITIES 白名单粗粒度常驻城市，严禁接触精确坐标（lat_grid/lng_grid/geom）与性别/年龄；
- *    - 读路径先查 Redis（gs:rec:profile:<uid>，受 gs:rec:dirty:<uid> 脏标记保护），次查 PG 5 分钟新鲜缓存，最后重算回写。
+ *    - 读路径先查 Redis（gs:rec:profile:v2:<uid>，受 gs:rec:dirty:<uid> 脏标记保护），次查 PG 5 分钟新鲜缓存，最后重算回写。
  * 2. R2 四路召回 + Redis ZSet 曝光去重 + 打散重排：
- *    - 并行召回：同城热门(city_hot)、偏好切片/标签(pref_slice)、一二度关系(social_2hop)、48h 新帖探索(explore_new)，
+ *    - 并行召回：同城热门(city_hot)、偏好分区/标签(pref_category，V1.3-4 前为 pref_slice)、一二度关系(social_2hop)、48h 新帖探索(explore_new)，
  *      全部内建 visiblePostWhereSql 与 NOT EXISTS post_feedback 实时过滤拉黑与负反馈；
  *    - 曝光去重通过 Redis ZSet + Lua（gsRecReadSeen / gsRecMarkSeen）维持最近 24h 最多 500 条已曝光集合，
  *      首页优先未曝光，仅不足一页时按最早曝光时间降权补齐；
@@ -15,7 +15,7 @@
  */
 import crypto from 'node:crypto'
 import type { Pool } from 'pg'
-import type { SliceKey } from '@/data/constants'
+import type { PostCategory, SliceKey } from '@/data/constants'
 import { DataError } from '@/data/errors'
 
 import type { ServerConfig } from '../config'
@@ -26,6 +26,7 @@ import {
   buildInterestProfileFromEvents,
   inferWhitelistCityId,
   PROFILE_PG_FRESH_MS,
+  PROFILE_REDIS_PREFIX,
   PROFILE_REDIS_TTL_SEC,
   PROFILE_WINDOW_DAYS,
   REC_EXPLORE_MAX_AGE_MS,
@@ -47,10 +48,12 @@ const RECALL_SOCIAL_LIMIT = 50
 const RECALL_EXPLORE_LIMIT = 40
 const RECALL_FALLBACK_LIMIT = 60
 
+/** V1.3-4 升 v3：绑定 category 筛选，旧 v2 游标一律拒绝 */
 export type DiscoverPersonalizedCursor = {
-  v: 2
+  v: 3
   tab: 'discover'
   slice: SliceKey | null
+  category: PostCategory | null
   tag: string | null
   personalize: true
   sessionId: string
@@ -101,8 +104,8 @@ export function createRecommendService(deps: RecommendServiceDeps) {
          WHERE (a_id = $1::uuid OR b_id = $1::uuid) AND met_at > $2::timestamptz`,
         [userId, cutoffIso],
       ),
-      pool.query<{ slice: SliceKey | null; created_at: Date | string; post_id: string; city_id: string | null }>(
-        `SELECT p.slice, pc.created_at, p.id AS post_id, p.city_id
+      pool.query<{ slice: SliceKey | null; category: PostCategory; created_at: Date | string; post_id: string; city_id: string | null }>(
+        `SELECT p.slice, p.category, pc.created_at, p.id AS post_id, p.city_id
          FROM post_conversions pc
          JOIN posts p ON p.id = pc.post_id
          WHERE pc.visitor_id = $1::uuid AND pc.created_at > $2::timestamptz`,
@@ -120,34 +123,34 @@ export function createRecommendService(deps: RecommendServiceDeps) {
          WHERE sr.responder_id = $1::uuid AND sr.status <> 'withdrawn' AND sr.created_at > $2::timestamptz`,
         [userId, cutoffIso],
       ),
-      pool.query<{ kind: 'liked' | 'favorited'; created_at: Date | string; post_id: string; slice: SliceKey | null; city_id: string | null }>(
-        `SELECT m.kind, m.created_at, p.id AS post_id, p.slice, p.city_id
+      pool.query<{ kind: 'liked' | 'favorited'; created_at: Date | string; post_id: string; slice: SliceKey | null; category: PostCategory; city_id: string | null }>(
+        `SELECT m.kind, m.created_at, p.id AS post_id, p.slice, p.category, p.city_id
          FROM post_marks m
          JOIN posts p ON p.id = m.post_id
          WHERE m.user_id = $1::uuid AND m.created_at > $2::timestamptz`,
         [userId, cutoffIso],
       ),
-      pool.query<{ created_at: Date | string; post_id: string; slice: SliceKey | null; city_id: string | null }>(
-        `SELECT c.created_at, p.id AS post_id, p.slice, p.city_id
+      pool.query<{ created_at: Date | string; post_id: string; slice: SliceKey | null; category: PostCategory; city_id: string | null }>(
+        `SELECT c.created_at, p.id AS post_id, p.slice, p.category, p.city_id
          FROM post_comments c
          JOIN posts p ON p.id = c.post_id
          WHERE c.author_id = $1::uuid AND c.created_at > $2::timestamptz`,
         [userId, cutoffIso],
       ),
-      pool.query<{ post_id: string; slice: SliceKey | null; city_id: string | null; created_at: Date | string }>(
-        `SELECT id AS post_id, slice, city_id, created_at FROM posts
+      pool.query<{ post_id: string; slice: SliceKey | null; category: PostCategory; city_id: string | null; created_at: Date | string }>(
+        `SELECT id AS post_id, slice, category, city_id, created_at FROM posts
          WHERE author_id = $1::uuid AND created_at > $2::timestamptz`,
         [userId, cutoffIso],
       ),
-      pool.query<{ viewed_at: Date | string; post_id: string; slice: SliceKey | null; city_id: string | null }>(
-        `SELECT pv.viewed_at, p.id AS post_id, p.slice, p.city_id
+      pool.query<{ viewed_at: Date | string; post_id: string; slice: SliceKey | null; category: PostCategory; city_id: string | null }>(
+        `SELECT pv.viewed_at, p.id AS post_id, p.slice, p.category, p.city_id
          FROM post_views pv
          JOIN posts p ON p.id = pv.post_id
          WHERE pv.viewer_id = $1::uuid AND pv.viewed_at > $2::timestamptz`,
         [userId, cutoffIso],
       ),
-      pool.query<{ reason: 'not_interested' | 'less_like_this'; created_at: Date | string; post_id: string; slice: SliceKey | null }>(
-        `SELECT pf.reason, pf.created_at, p.id AS post_id, p.slice
+      pool.query<{ reason: 'not_interested' | 'less_like_this'; created_at: Date | string; post_id: string; slice: SliceKey | null; category: PostCategory }>(
+        `SELECT pf.reason, pf.created_at, p.id AS post_id, p.slice, p.category
          FROM post_feedback pf
          JOIN posts p ON p.id = pf.post_id
          WHERE pf.user_id = $1::uuid AND pf.created_at > $2::timestamptz`,
@@ -173,6 +176,7 @@ export function createRecommendService(deps: RecommendServiceDeps) {
       events.push({
         kind: 'conversion',
         slice: r.slice,
+        category: r.category,
         tags: tagsMap.get(r.post_id),
         cityId: r.city_id,
         atMs: Date.parse(new Date(r.created_at).toISOString()),
@@ -198,6 +202,7 @@ export function createRecommendService(deps: RecommendServiceDeps) {
       events.push({
         kind: r.kind === 'favorited' ? 'favorite' : 'like',
         slice: r.slice,
+        category: r.category,
         tags: tagsMap.get(r.post_id),
         cityId: r.city_id,
         atMs: Date.parse(new Date(r.created_at).toISOString()),
@@ -207,6 +212,7 @@ export function createRecommendService(deps: RecommendServiceDeps) {
       events.push({
         kind: 'comment',
         slice: r.slice,
+        category: r.category,
         tags: tagsMap.get(r.post_id),
         cityId: r.city_id,
         atMs: Date.parse(new Date(r.created_at).toISOString()),
@@ -216,6 +222,7 @@ export function createRecommendService(deps: RecommendServiceDeps) {
       events.push({
         kind: 'post_create',
         slice: r.slice,
+        category: r.category,
         tags: tagsMap.get(r.post_id),
         cityId: r.city_id,
         atMs: Date.parse(new Date(r.created_at).toISOString()),
@@ -225,6 +232,7 @@ export function createRecommendService(deps: RecommendServiceDeps) {
       events.push({
         kind: 'view',
         slice: r.slice,
+        category: r.category,
         tags: tagsMap.get(r.post_id),
         cityId: r.city_id,
         atMs: Date.parse(new Date(r.viewed_at).toISOString()),
@@ -234,6 +242,7 @@ export function createRecommendService(deps: RecommendServiceDeps) {
       events.push({
         kind: r.reason === 'less_like_this' ? 'feedback_less' : 'feedback_not_interested',
         slice: r.slice,
+        category: r.category,
         tags: tagsMap.get(r.post_id),
         atMs: Date.parse(new Date(r.created_at).toISOString()),
       })
@@ -243,11 +252,12 @@ export function createRecommendService(deps: RecommendServiceDeps) {
 
     await pool.query(
       `INSERT INTO user_interest_profiles (
-         user_id, slice_weights, tag_weights, home_city_id, interaction_count, computed_at, updated_at
+         user_id, slice_weights, tag_weights, home_city_id, interaction_count, computed_at, updated_at, category_weights
        )
-       VALUES ($1, $2::jsonb, $3::jsonb, $4, $5, $6::timestamptz, $6::timestamptz)
+       VALUES ($1, $2::jsonb, $3::jsonb, $4, $5, $6::timestamptz, $6::timestamptz, $7::jsonb)
        ON CONFLICT (user_id) DO UPDATE
          SET slice_weights = EXCLUDED.slice_weights,
+             category_weights = EXCLUDED.category_weights,
              tag_weights = EXCLUDED.tag_weights,
              home_city_id = EXCLUDED.home_city_id,
              interaction_count = EXCLUDED.interaction_count,
@@ -260,12 +270,13 @@ export function createRecommendService(deps: RecommendServiceDeps) {
         profile.homeCityId,
         profile.interactionCount,
         nowIso,
+        JSON.stringify(profile.categoryWeights),
       ],
     )
 
     try {
       await Promise.all([
-        redis.set(`gs:rec:profile:${userId}`, JSON.stringify(profile), 'EX', PROFILE_REDIS_TTL_SEC),
+        redis.set(`${PROFILE_REDIS_PREFIX}${userId}`, JSON.stringify(profile), 'EX', PROFILE_REDIS_TTL_SEC),
         redis.del(`gs:rec:dirty:${userId}`),
       ])
     } catch {
@@ -279,22 +290,23 @@ export function createRecommendService(deps: RecommendServiceDeps) {
     try {
       const [dirty, cached] = await Promise.all([
         redis.get(`gs:rec:dirty:${userId}`),
-        redis.get(`gs:rec:profile:${userId}`),
+        redis.get(`${PROFILE_REDIS_PREFIX}${userId}`),
       ])
       if (!dirty && cached) {
         const parsed = JSON.parse(cached) as UserInterestProfile
-        if (parsed && parsed.userId === userId) return parsed
+        if (parsed && parsed.userId === userId) return { ...parsed, categoryWeights: parsed.categoryWeights ?? {} }
       }
 
       if (!dirty) {
         const pgRes = await pool.query<{
           slice_weights: Partial<Record<SliceKey, number>>
+          category_weights: Partial<Record<PostCategory, number>> | null
           tag_weights: Record<string, number>
           home_city_id: string | null
           interaction_count: number
           computed_at: Date | string
         }>(
-          `SELECT slice_weights, tag_weights, home_city_id, interaction_count, computed_at
+          `SELECT slice_weights, category_weights, tag_weights, home_city_id, interaction_count, computed_at
            FROM user_interest_profiles
            WHERE user_id = $1`,
           [userId],
@@ -306,13 +318,14 @@ export function createRecommendService(deps: RecommendServiceDeps) {
             const profile: UserInterestProfile = {
               userId,
               sliceWeights: row.slice_weights ?? {},
+              categoryWeights: row.category_weights ?? {},
               tagWeights: row.tag_weights ?? {},
               homeCityId: inferWhitelistCityId(row.home_city_id),
               interactionCount: row.interaction_count ?? 0,
               computedAt: new Date(computedMs).toISOString(),
             }
             await redis
-              .set(`gs:rec:profile:${userId}`, JSON.stringify(profile), 'EX', PROFILE_REDIS_TTL_SEC)
+              .set(`${PROFILE_REDIS_PREFIX}${userId}`, JSON.stringify(profile), 'EX', PROFILE_REDIS_TTL_SEC)
               .catch(() => undefined)
             return profile
           }
@@ -412,6 +425,7 @@ export function createRecommendService(deps: RecommendServiceDeps) {
     viewerId: string,
     orderedIds: readonly string[],
     slice: SliceKey | null,
+    category: PostCategory | null,
     tagNorm: string | null,
   ): Promise<PostViewRow[]> {
     if (orderedIds.length === 0) return []
@@ -424,6 +438,10 @@ export function createRecommendService(deps: RecommendServiceDeps) {
     if (slice) {
       params.push(slice)
       conds.push(`p.slice = $${params.length}`)
+    }
+    if (category) {
+      params.push(category)
+      conds.push(`p.category = $${params.length}`)
     }
     if (tagNorm) {
       params.push(tagNorm)
@@ -454,12 +472,13 @@ export function createRecommendService(deps: RecommendServiceDeps) {
       viewerId: string,
       options: {
         slice: SliceKey | null
+        category: PostCategory | null
         tagNorm: string | null
         limit: number
         cursor?: string | null
       },
     ): Promise<{ rows: PostViewRow[]; nextCursor: string | null }> {
-      const { slice, tagNorm, limit, cursor } = options
+      const { slice, category, tagNorm, limit, cursor } = options
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
 
@@ -468,10 +487,11 @@ export function createRecommendService(deps: RecommendServiceDeps) {
         const decoded = verifyCursor<DiscoverPersonalizedCursor>(config.authPepper, cursor)
         if (
           !decoded ||
-          decoded.v !== 2 ||
+          decoded.v !== 3 ||
           decoded.tab !== 'discover' ||
           decoded.personalize !== true ||
           decoded.slice !== slice ||
+          (decoded.category ?? null) !== category ||
           (decoded.tag ?? null) !== tagNorm ||
           typeof decoded.sessionId !== 'string' ||
           typeof decoded.offset !== 'number' ||
@@ -485,7 +505,7 @@ export function createRecommendService(deps: RecommendServiceDeps) {
         if (rawList) {
           const snapshotIds = JSON.parse(rawList) as string[]
           const windowIds = snapshotIds.slice(decoded.offset, decoded.offset + limit + 25)
-          const visibleRows = await fetchVisiblePostsByOrderedIds(viewerId, windowIds, slice, tagNorm)
+          const visibleRows = await fetchVisiblePostsByOrderedIds(viewerId, windowIds, slice, category, tagNorm)
           const pageRows = visibleRows.slice(0, limit)
           await markSeenIds(
             viewerId,
@@ -498,9 +518,10 @@ export function createRecommendService(deps: RecommendServiceDeps) {
           const hasMore = pageRows.length === limit && nextOffset < snapshotIds.length
           const nextCursor = hasMore
             ? signCursor(config.authPepper, {
-                v: 2,
+                v: 3,
                 tab: 'discover',
                 slice,
+                category,
                 tag: tagNorm,
                 personalize: true,
                 sessionId: decoded.sessionId,
@@ -518,11 +539,12 @@ export function createRecommendService(deps: RecommendServiceDeps) {
         loadSocialHopMap(viewerId),
       ])
 
-      const topSlices = Object.entries(profile.sliceWeights)
+      // V1.3-4：偏好路按内容分区召回（pref_category，命中 idx_posts_category_latest）
+      const topCategories = Object.entries(profile.categoryWeights ?? {})
         .filter(([, w]) => typeof w === 'number' && w > 0)
         .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))
         .slice(0, 3)
-        .map(([k]) => k as SliceKey)
+        .map(([k]) => k as PostCategory)
 
       const topTags = Object.entries(profile.tagWeights)
         .filter(([, w]) => w > 0)
@@ -538,6 +560,10 @@ export function createRecommendService(deps: RecommendServiceDeps) {
         if (slice) {
           params.push(slice)
           conds.push(`${alias}.slice = $${params.length}`)
+        }
+        if (category) {
+          params.push(category)
+          conds.push(`${alias}.category = $${params.length}`)
         }
         if (tagNorm) {
           params.push(tagNorm)
@@ -579,9 +605,9 @@ export function createRecommendService(deps: RecommendServiceDeps) {
         const params: unknown[] = [viewerId, nowIso]
         const where = baseFilter('p', params)
         const prefClauses: string[] = []
-        if (!slice && topSlices.length > 0) {
-          params.push(topSlices)
-          prefClauses.push(`p.slice = ANY($${params.length}::text[])`)
+        if (!category && topCategories.length > 0) {
+          params.push(topCategories)
+          prefClauses.push(`p.category = ANY($${params.length}::text[])`)
         }
         if (topTags.length > 0) {
           params.push(topTags)
@@ -695,6 +721,7 @@ export function createRecommendService(deps: RecommendServiceDeps) {
           id: row.id,
           authorId: row.author_id,
           slice: row.slice,
+          category: row.category,
           cityId: row.city_id,
           tags: tagsMap.get(row.id) ?? [],
           likeCount: row.like_count,
@@ -713,11 +740,11 @@ export function createRecommendService(deps: RecommendServiceDeps) {
         }
       })
 
-      const dominantSlice = topSlices[0] ?? null
+      const dominantCategory = topCategories[0] ?? null
       const reranked = rerankCandidates(scored, {
         limit,
-        hasSliceFilter: slice !== null,
-        dominantSlice,
+        hasCategoryFilter: category !== null,
+        dominantCategory,
       })
 
       const pageItems = reranked.slice(0, limit)
@@ -734,10 +761,10 @@ export function createRecommendService(deps: RecommendServiceDeps) {
               ? 'explore_new'
               : c.relationTier !== 'none'
                 ? 'social_2hop'
-                : c.slice && topSlices.includes(c.slice)
-                  ? 'pref_slice'
+                : topCategories.includes(c.category)
+                  ? 'pref_category'
                   : 'city_hot'
-            return { slice: c.slice, recallSource, personalizeEnabled: true }
+            return { slice: c.slice, category: c.category, recallSource, personalizeEnabled: true }
           }),
         )
       }
@@ -754,9 +781,10 @@ export function createRecommendService(deps: RecommendServiceDeps) {
             REC_FEED_REDIS_TTL_SEC,
           )
           nextCursor = signCursor(config.authPepper, {
-            v: 2,
+            v: 3,
             tab: 'discover',
             slice,
+            category,
             tag: tagNorm,
             personalize: true,
             sessionId,

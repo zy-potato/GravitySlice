@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import type {
+  PostCategory,
   CreatePostInput,
   EditPostInput,
   PlazaFeedTab,
@@ -26,6 +27,7 @@ const createPostSchema = z.object({
   images: z.unknown().optional(),
   video: z.unknown().optional(),
   slice: z.unknown().optional(),
+  category: z.unknown().optional(),
   cityId: z.unknown().optional(),
   placeId: z.unknown().optional(),
   aspect: z.unknown().optional(),
@@ -37,6 +39,7 @@ const editPostSchema = z.object({
   title: z.unknown().optional(),
   text: z.unknown().optional(),
   slice: z.unknown().optional(),
+  category: z.unknown().optional(),
 })
 
 const markSchema = z.object({
@@ -96,6 +99,7 @@ export function registerPlazaRoutes(
       tab?: string
       cityId?: string
       slice?: string
+      category?: string
       tag?: string
       sort?: string
       cursor?: string
@@ -107,6 +111,7 @@ export function registerPlazaRoutes(
       tab: (query.tab as PlazaFeedTab | undefined) ?? undefined,
       cityId: query.cityId ?? undefined,
       slice: (query.slice as SliceKey | undefined) ?? undefined,
+      category: (query.category as PostCategory | undefined) ?? undefined,
       tag: query.tag ?? undefined,
       sort: (query.sort as 'latest' | 'hot' | undefined) ?? undefined,
       cursor: query.cursor ?? undefined,

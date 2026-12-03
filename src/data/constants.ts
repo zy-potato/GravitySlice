@@ -346,6 +346,53 @@ export function isPostAspect(value: unknown): value is PostAspect {
   return typeof value === 'string' && (POST_ASPECTS as readonly string[]).includes(value)
 }
 
+// ---- V1.3-4 广场内容分区（docs/data/v1.3-4-plaza-search-metrics.md §1）
+
+/** 广场 6 个内容分区：与信号切片解耦，普通发帖不再强制选信号切片 */
+export type PostCategory = 'video' | 'study' | 'share' | 'city-guide' | 'sports' | 'meetup'
+
+export interface PostCategoryDef {
+  key: PostCategory
+  label: string
+  order: number
+}
+
+export const POST_CATEGORIES: readonly PostCategoryDef[] = [
+  { key: 'video', label: '精选视频', order: 1 },
+  { key: 'study', label: '学习站', order: 2 },
+  { key: 'share', label: '生活分享', order: 3 },
+  { key: 'city-guide', label: '城市探索', order: 4 },
+  { key: 'sports', label: '运动户外', order: 5 },
+  { key: 'meetup', label: '约局返图', order: 6 },
+]
+
+const POST_CATEGORY_KEYS: readonly string[] = POST_CATEGORIES.map((item) => item.key)
+
+export function isPostCategory(value: unknown): value is PostCategory {
+  return typeof value === 'string' && POST_CATEGORY_KEYS.includes(value)
+}
+
+/** 约局返图资格窗口：作者近 30 天至少有 1 条真实碰面记录（契约 §1.3） */
+export const MEETUP_CATEGORY_WINDOW_MS = 30 * 24 * 60 * 60_000
+
+/**
+ * 缺省分区推导（契约 §1.1 / §1.4，与 0011 迁移回填同口径）：
+ * 有视频 → video；篮球/羽毛球 → sports；咖啡/约饭 → city-guide；其余（含无切片）→ share
+ */
+export function defaultPostCategory(input: { video: unknown; slice: SliceKey | null | undefined }): PostCategory {
+  if (input.video) return 'video'
+  switch (input.slice) {
+    case 'basketball':
+    case 'badminton':
+      return 'sports'
+    case 'coffee':
+    case 'meal':
+      return 'city-guide'
+    default:
+      return 'share'
+  }
+}
+
 /** 对外帖子视图：红线——不含任何坐标字段，地点只有内置城市与内置地点的 id 和名称 */
 export interface PostView {
   id: string
@@ -356,7 +403,12 @@ export interface PostView {
   images: PostImage[]
   /** 一段视频（DATA §23.1）；与 images 二选一，null = 没有 */
   video: PostVideo | null
+  /** 关联信号切片（V1.3-4 起语义收窄：仅约局返图预填与转信号预设使用，普通帖可为 null） */
   slice: SliceKey | null
+  /** V1.3-4 内容分区（契约 §1.1） */
+  category: PostCategory
+  /** V1.3-4 后台加精（仅被加精时挂载，契约 §2.2） */
+  featured?: true
   cityId: string | null
   placeId: string | null
   /** 展示用：'上海 · 人民广场' 或 '上海'；null = 没附地点 */
@@ -506,6 +558,8 @@ export interface CreatePostInput {
   images?: PostImage[]
   video?: PostVideo | null
   slice?: SliceKey | null
+  /** V1.3-4 内容分区；缺省按 defaultPostCategory 推导 */
+  category?: PostCategory
   cityId?: string | null
   placeId?: string | null
   aspect?: PostAspect
@@ -513,11 +567,17 @@ export interface CreatePostInput {
   searchedPlace?: SearchedPlace | null
 }
 
-export type PlazaFeedTab = 'discover' | 'local' | 'following'
+/** 四列一级频道（V1.3-4 新增 featured 引力精选；同城 Key 沿用 local） */
+export type PlazaFeedTab = 'discover' | 'following' | 'local' | 'featured'
+
+export const PLAZA_FEED_TABS: readonly PlazaFeedTab[] = ['discover', 'following', 'local', 'featured']
 
 export interface PostQuery {
   cityId?: string | null
+  /** 兼容保留；V1.3-4 起界面改用 category */
   slice?: SliceKey | null
+  /** V1.3-4 内容分区筛选；null / 缺省 = 全部 */
+  category?: PostCategory | null
   /** P6 按轻量自由话题标签筛选（不含 `#`） */
   tag?: string | null
   sort?: 'latest' | 'hot'
@@ -534,6 +594,8 @@ export interface PostPage {
 
 /** 本机保留的帖子记录（DATA §20.2），由前端存进 IndexedDB，刷新后经 restoreLocalPosts 恢复 */
 export type StoredPost = Pick<PostView, 'id' | 'text' | 'images' | 'slice' | 'cityId' | 'placeId' | 'createdAt'> & {
+  /** V1.3-4：旧记录没有；缺失或非法时恢复按 defaultPostCategory 补，不丢整条 */
+  category?: PostCategory
   title?: string | null
   aspect?: PostAspect
   video?: PostVideo | null
@@ -572,6 +634,8 @@ export interface EditPostInput {
   title?: string | null
   text?: string
   slice?: SliceKey | null
+  /** V1.3-4：与文字同受 24h / 5 次编辑窗口约束，校验同 createPost */
+  category?: PostCategory
 }
 
 /** 足迹里的一次碰面（只给本人看）；不含地点、坐标、信号 id */
@@ -1301,8 +1365,10 @@ export const POST_SEARCH_WINDOW_MS = 60_000
 export type PostSearchSort = 'relevance' | 'latest'
 
 export interface PostSearchOptions extends PageOptions {
-  /** 只看某个切片（「话题」= 现有切片）；null / 缺省 = 全部 */
+  /** 只看某个切片（兼容保留）；null / 缺省 = 全部 */
   slice?: SliceKey | null
+  /** V1.3-4 内容分区筛选；null / 缺省 = 全部 */
+  category?: PostCategory | null
   /** P6 按轻量自由话题标签筛选（不含 `#`） */
   tag?: string | null
   /** 缺省 'relevance' */
@@ -1312,6 +1378,56 @@ export interface PostSearchOptions extends PageOptions {
 export interface PostSearchPage {
   items: PostView[]
   nextCursor: string | null
+}
+
+// ---- V1.3-4 搜索探索页站内热榜（契约 §4）：只出排序与标签，绝不出任何数值
+
+export const TRENDING_TOPICS_MAX = 10
+export const TRENDING_POSTS_MAX = 10
+export const TRENDING_CITY_SLICES_MAX = 5
+/** 话题至少来自几位不同作者才上榜（防单人刷标签） */
+export const TRENDING_TOPIC_MIN_AUTHORS = 2
+/** 城市切片风向至少几位不同发起人才展示（防从风向反推个人） */
+export const TRENDING_CITY_MIN_INITIATORS = 3
+/** 热度统计窗口 */
+export const TRENDING_WINDOW_MS = 24 * 60 * 60_000
+/** 城市风向比较窗口：近 3h 对比前 3h */
+export const TRENDING_CITY_WINDOW_MS = 3 * 60 * 60_000
+/** 正文摘录长度 */
+export const TRENDING_EXCERPT_MAX = 40
+
+export type TrendingBadge = 'hot' | 'new' | null
+
+export interface TrendingTopic {
+  /** 不含 '#' */
+  tag: string
+  badge: TrendingBadge
+}
+
+export interface TrendingPost {
+  id: string
+  title: string | null
+  excerpt: string
+  category: PostCategory
+  badge: TrendingBadge
+  isDemo: boolean
+}
+
+export interface CitySliceTrend {
+  slice: SliceKey
+  trend: 'rising' | 'steady'
+}
+
+export interface SearchTrending {
+  topics: TrendingTopic[]
+  posts: TrendingPost[]
+  /** 未传 cityId、城市未知或无一个切片达到门槛时为 null */
+  citySignals: { cityId: string; cityName: string; items: CitySliceTrend[] } | null
+  generatedAt: string
+}
+
+export interface SearchTrendingInput {
+  cityId?: string | null
 }
 
 type CoordinateField =
@@ -1486,7 +1602,7 @@ export type ViewsContainNoRawCredentials = AssertTrue<
 export type EmitField = 'slice' | 'note' | 'placeLabel' | 'need' | 'ttl' | 'place'
 
 /** createPost 拒绝时出错的字段（DATA §25.1）：标题、正文、搜到的地点（§29.1）；'images' 是站点图片已过期或不可用（code C-2） */
-export type PostField = 'title' | 'text' | 'place' | 'images' | 'video'
+export type PostField = 'title' | 'text' | 'place' | 'images' | 'video' | 'category'
 
 /** createComment 的输入拒绝（空、超长、敏感词）与频控带的字段（DATA §26.1） */
 export type CommentField = 'comment'
@@ -1640,6 +1756,10 @@ export interface SeedPostInput {
   images?: PostImage[]
   video?: PostVideo | null
   slice?: SliceKey | null
+  /** V1.3-4 内容分区；缺省按 defaultPostCategory 推导 */
+  category?: PostCategory
+  /** V1.3-4 演示加精时刻（只供 local 演示种子） */
+  featuredAt?: string | null
   cityId?: string | null
   placeId?: string | null
   aspect?: PostAspect
@@ -1814,6 +1934,9 @@ export interface DataStore {
 
   /** 广场帖子搜索（DATA §37.2） */
   searchPosts(viewerId: string, query: string, options?: PostSearchOptions): PostSearchPage
+
+  /** V1.3-4 搜索探索页站内热榜（契约 §4.1）；游客可读 */
+  getSearchTrending(viewerId: string, input?: SearchTrendingInput): SearchTrending
 
   /** 限时编辑、浏览数与组局足迹（DATA §38.2） */
   editPost(viewerId: string, postId: string, patch: EditPostInput): PostView

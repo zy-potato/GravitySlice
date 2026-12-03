@@ -1,6 +1,6 @@
 /**
  * V1.2-2 / V1.2-3 / V1.2-4 HttpApi 适配器单测（DATA §41.4 & v1.2-2~v1.2-4 契约）：
- * 用 mock fetch 验证 89+1 方法暴露、写请求安全头与 CSRF 同步（含 M-2 getCsrfToken 兜底）、Bearer Token、
+ * 用 mock fetch 验证 90+1 方法暴露、写请求安全头与 CSRF 同步（含 M-2 getCsrfToken 兜底）、Bearer Token、
  * 全量后端化路由映射（账号/信号/S2-S3/广场/图片直传/关注与档案/6类互动通知/私信与防绕过/隐私中心/搜索/P5-P6）、
  * 错误还原、404 not_found 与网络/非 JSON 降级。
  */
@@ -26,7 +26,7 @@ const EXPECTED_API_KEYS = [
   'listNotifications', 'getNotificationUnread', 'markNotificationsRead', 'getNotificationSettings', 'setNotificationSettings', 'getCommentContext',
   'getDirectPeerState', 'listDirectConversations', 'getDirectConversation', 'listDirectMessages', 'sendDirectMessage',
   'markDirectConversationRead', 'ignoreDirectRequest', 'deleteDirectConversation', 'getDmUnread', 'getDmRequestPolicy', 'setDmRequestPolicy',
-  'unblock', 'listBlockedUsers', 'getPrivacySettings', 'setPrivacySettings', 'searchUsers', 'searchPosts',
+  'unblock', 'listBlockedUsers', 'getPrivacySettings', 'setPrivacySettings', 'searchUsers', 'searchPosts', 'getSearchTrending',
   'editPost', 'recordPostView', 'getMyFootprint', 'submitPostFeedback',
   'setPassword', 'loginWithPassword', 'resetPassword',
   'logout',
@@ -89,10 +89,10 @@ async function catchDataError(p: Promise<unknown>): Promise<DataError> {
 }
 
 describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
-  it('完整暴露 DataApi 89 个方法 + logout()，全部为函数', () => {
+  it('完整暴露 DataApi 90 个方法 + logout()（V1.3-4 新增 getSearchTrending），全部为函数', () => {
     const api = createHttpApi({ fetch: vi.fn<typeof fetch>() })
     expect(Object.keys(api).sort()).toEqual(EXPECTED_API_KEYS)
-    expect(EXPECTED_API_KEYS).toHaveLength(90)
+    expect(EXPECTED_API_KEYS).toHaveLength(91)
     for (const fn of Object.values(api)) {
       expect(typeof fn).toBe('function')
     }

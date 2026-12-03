@@ -5,6 +5,7 @@ import { DataError } from '@/data/errors'
 
 import type { ServerConfig } from '../config'
 import type { RedisClient } from '../redis/client'
+import { recordActiveUser } from '../services/metrics.service'
 import {
   assertCsrfToken,
   assertWriteOriginAndHeader,
@@ -74,6 +75,8 @@ export async function requireReadSession(
     throw new DataError('身份校验失败，请重新进入', 'unauthorized')
   }
   reply.header('X-GS-CSRF-Token', session.csrfToken)
+  // V1.3-4 大屏日活：已鉴权请求打点 HyperLogLog（HMAC 后入集合，fire-and-forget）
+  recordActiveUser(deps.redis, deps.config.authPepper, session.userId, session.isRegistered, Date.now())
   return session
 }
 
@@ -93,5 +96,6 @@ export async function requireWriteSession(
     throw new DataError('身份校验失败，请重新进入', 'unauthorized')
   }
   reply.header('X-GS-CSRF-Token', session.csrfToken)
+  recordActiveUser(deps.redis, deps.config.authPepper, session.userId, session.isRegistered, Date.now())
   return session
 }

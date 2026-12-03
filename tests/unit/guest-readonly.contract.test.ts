@@ -109,10 +109,19 @@ describe('1. 游客写与互动：全部 auth_required，且不留下数据', ()
     expect(store.getVisitor(g)?.name).toBe('游客')
   })
 
-  it('私信与资料：游客不能私信（沿用 V1.1-3 的 forbidden 提示「升级正式账号后才能发私信」）、不能改资料（auth_required）', () => {
+  it('私信、资料与设置：游客不能私信、不能改资料、不能改通知/隐私/私信请求设置（V1.3-4 收口 M-3，统一 auth_required）', () => {
     const { store, owner, guest } = makeScene()
     const dm = catchDataError(() => store.sendDirectMessage(guest.id, owner.id, '你好'))
-    expect([dm.code, dm.reason]).toEqual(['forbidden', '升级正式账号后才能发私信'])
+    expect([dm.code, dm.reason]).toEqual(['auth_required', AUTH_REASON])
+    for (const run of [
+      () => store.setNotificationSettings(guest.id, { comments: false } as never),
+      () => store.setPrivacySettings(guest.id, { hideFollowLists: true }),
+      () => store.setDmRequestPolicy(guest.id, 'none'),
+    ]) {
+      const err = catchDataError(run)
+      expect([err.code, err.reason]).toEqual(['auth_required', AUTH_REASON])
+    }
+    expect(store.getPrivacySettings(guest.id).hideFollowLists).toBe(false)
     const profile = catchDataError(() => store.updateProfile(guest.id, { bio: '游客简介' }))
     expect([profile.code, profile.reason]).toEqual(['auth_required', AUTH_REASON])
     expect(store.getUserProfile(owner.id, guest.id)?.bio).toBe('')

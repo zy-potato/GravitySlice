@@ -331,3 +331,28 @@
      - 框架：`ADD CONSTRAINT ... NOT VALID`（只对新写入生效，瞬时拿锁）→ 业务低峰 `VALIDATE CONSTRAINT`（`SHARE UPDATE EXCLUSIVE`，不阻塞 DML）；迁移写成按目录表动态查名的幂等脚本，失败可重跑。
    - **Q3：改密 / 重置密码后，怎么保证其他设备立刻掉线，包括已经建立的 WebSocket？**
      - 框架：会话存在 Redis（不透明 token 的哈希），改密时逐条吊销其他会话、重置时全部吊销；长连接网关不查库，靠 Redis Pub/Sub `gs:rt:kick` 广播踢线 + 网关 60s 踢线墓碑，挡住「踢线和重连同时发生」的竞态。
+
+### `V1.3-4a` 研读卡（Redis HyperLogLog 日活、长格式聚合表、单飞锁防击穿、OTP 只读比对与发码时序侧信道，2026-12-03）
+
+1. **必读源码路径**：
+   - [server/src/services/metrics.service.ts](../server/src/services/metrics.service.ts)：`recordActiveUser`（HMAC 后 `PFADD`，进程内当日去重省往返）、`rollupDay`（`pg_advisory_xact_lock` + 删当日非 HLL 行 + 排序 `UNNEST` UPSERT 同事务）、`runRollup`（`SET NX PX` 汇总锁 + 值比对释放）、`buildOverview`（`PFCOUNT` 多键并集求 WAU/MAU）。
+   - [server/src/services/trending.service.ts](../server/src/services/trending.service.ts)：三张事件表按 `created_at` 范围 `UNION ALL` 聚合热度、`cached()` 单飞锁 + `:stale` 旧值回退、按查看者用 `visiblePostWhereSql` 复核全局缓存。
+   - [server/migrations/0011_v13_4_plaza_metrics.sql](../server/migrations/0011_v13_4_plaza_metrics.sql)：带常量默认值 `ADD COLUMN` 只改目录、窄回填条件、部分索引、`admin_daily_metrics(day, metric, dim)` 长格式、漏斗主键重建。
+   - [server/src/redis/client.ts](../server/src/redis/client.ts) `VERIFY_CONSUME_OTP_LUA` 的 `peek` 分支 + [account.service.ts](../server/src/services/account.service.ts) `resetPassword` 三段式与 `sendAuthCode(reset_password)` 后台投递。
+2. **核心原理与设计取舍**：
+   - **HyperLogLog 做日活**：固定 12KB 左右的寄存器、标准误差约 0.81%，`PFADD` 幂等、`PFCOUNT k1..kn` 直接得到并集基数，WAU/MAU 不用再建去重表；元素先 HMAC 再入集合，HLL 本身不可逆，既不落单人行为流水也无法反查用户。代价：只能计数不能列名单、历史日过了 TTL 无法回补，所以每天把 DAU 快照写进聚合表。
+   - **长格式窄表 vs 宽表**：`(day, metric, dim, value)` 新增指标只加行不改表结构，下游 Agent 按 `metric` 取数；代价是读时要在应用层透视。重写当天采用「删 + 批量 UPSERT」同事务，计数下降（删帖）也正确；同一天的多路重算用事务级咨询锁串行，并按 `(metric, dim)` 排序插入，避免两个事务以相反顺序锁行导致 `40P01`。
+   - **缓存击穿与单飞**：热点 key 过期瞬间大量请求同时回源会打满小库。`SET key:lock NX PX` 只放一个请求回源，其余读 1h 的旧值副本；缓存内容做成与查看者无关的全局候选，个体差异（拉黑、举报）在响应前用一条按 id 的 SQL 复核，兼顾命中率与正确性。
+   - **发码时序侧信道**：同一接口「账号存在才 await SMTP」会让响应耗时差几百毫秒，攻击者据此枚举账号。改为后台投递（`void send().catch(log)`）、IP 限频前置；剩余的毫秒级差来自命中时多查两次库，后续合成一条 JOIN 并让不存在分支也跑一次 Lua 对齐。
+   - **OTP 先比对后消费**：业务校验（新密码不能等于引力号、冷静期）若放在消费之后会误毁验证码；若放在比对之前又会变成「无需验证码即可探测邮箱对应哪个引力号」的枚举口。Lua `peek` 模式比对成功不删、失败照常计次，于是只有持码人能看到业务提示，最后再原子消费，并发下只有一个请求成功。
+3. **动手验证命令**：
+   - `pnpm exec vitest run --config vitest.api.config.ts tests/api/v13-4-plaza-metrics.api.test.ts`（含慢邮件时序、M-1 不毁码、HLL 日活与城市并桶）
+   - `docker compose exec redis redis-cli --scan --pattern 'gs:m:dau:*'` 后 `PFCOUNT <key>`；`docker compose exec redis redis-cli GET gs:trend:v1:global`
+   - `docker compose exec -T postgres psql -U gravityslice -d gravityslice -c "SELECT * FROM admin_daily_metrics ORDER BY day DESC, metric LIMIT 20"`
+4. **高频面试追问 + 回答框架**：
+   - **Q1：日活、周活、月活怎么低成本统计？为什么不用 `SELECT count(DISTINCT user_id)` 扫访问日志？**
+     - 框架：日志表要落每个用户每次访问，体积与隐私成本都高；Redis HLL 每天一个键、几 KB、`PFCOUNT` 多键并集直接得 WAU/MAU，误差 <1% 对运营大屏足够；需要精确值或名单的场景才用 Bitmap（按用户自增 id 置位）或离线数仓。
+   - **Q2：缓存击穿、穿透、雪崩分别是什么，各怎么防？**
+     - 框架：击穿 = 单个热点 key 过期瞬间大量回源 → 互斥锁 / 单飞 + 旧值兜底；穿透 = 查不存在的数据绕过缓存 → 缓存空值 / 布隆过滤器；雪崩 = 大量 key 同时过期或缓存宕机 → TTL 加随机抖动、多级缓存、熔断降级。本项目热榜用 `SET NX PX` 单飞 + 1h 旧值副本。
+   - **Q3：「找回密码」接口怎么做到不泄露账号是否存在？**
+     - 框架：结果面统一回包；时间面不在请求路径上等外部 I/O（邮件后台投递）、命中与否查询次数对齐、限频在查库前；流程面验证码校验先于任何账号相关的业务提示（先比对不消费），失败统一「验证码错误或已过期」。

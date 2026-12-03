@@ -5,6 +5,10 @@
 import crypto from 'node:crypto'
 import type { Pool } from 'pg'
 import {
+  MEETUP_CATEGORY_WINDOW_MS,
+  PLAZA_FEED_TABS,
+  isPostCategory,
+  type PostCategory,
   POST_EDIT_MAX,
   POST_EDIT_WINDOW_MS,
   POST_FEEDBACK_REASONS,
@@ -62,19 +66,20 @@ import {
   type PostRow,
   type PostViewRow,
 } from './plaza.shared'
-import { consumeRateBucket, isUuid, lazyExpireSignals, requireActiveUser, requireRegisteredUser, requireWritableUser } from './signal.shared'
+import { consumeRateBucket, isUuid, type Queryable, lazyExpireSignals, requireActiveUser, requireRegisteredUser, requireWritableUser } from './signal.shared'
 
 const MARK_WINDOW_MS = 10 * 60_000
 const MARK_LIMIT = 120
 const VIEW_DEDUPE_MS = 24 * 60 * 60_000
 const NEARBY_ACTIVE_RADIUS_METERS = 50_000
-const PLAZA_FEED_TABS: readonly PlazaFeedTab[] = ['discover', 'local', 'following']
 
 const CITY_MAP = new Map(CITIES.map((c) => [c.id, c]))
 
+/** V1.3-4 游标升级为 v2（新增 category 与 featured 分支）；v1 游标一律拒绝，前端丢弃游标重拉第一页（契约 §2.3） */
 type FeedCursorPayload =
-  | { v: 1; tab: 'local' | 'following'; cityId: string | null; slice: SliceKey | null; tag?: string | null; sort: 'latest' | 'hot'; createdAt: string; id: string; likes?: number }
-  | { v: 1; tab: 'discover'; cityId: null; slice: SliceKey | null; tag?: string | null; sort: 'discover'; personalize: boolean; anchorMs: number; scoreBp: number; createdAt: string; id: string }
+  | { v: 2; tab: 'local' | 'following'; cityId: string | null; slice: SliceKey | null; category: PostCategory | null; tag?: string | null; sort: 'latest' | 'hot'; createdAt: string; id: string; likes?: number }
+  | { v: 2; tab: 'discover'; cityId: null; slice: SliceKey | null; category: PostCategory | null; tag?: string | null; sort: 'discover'; personalize: boolean; anchorMs: number; scoreBp: number; createdAt: string; id: string }
+  | { v: 2; tab: 'featured'; cityId: null; slice: SliceKey | null; category: PostCategory | null; tag?: string | null; featuredAt: string; id: string }
 
 export interface PlazaServiceDeps {
   pool: Pool
@@ -90,6 +95,20 @@ export interface PlazaServiceDeps {
 export function createPlazaService(deps: PlazaServiceDeps) {
   const { pool, redis, s3, config, now, recommendService, moderationService, funnelService } = deps
   const iso = () => new Date(now()).toISOString()
+
+  /**
+   * V1.3-4 约局返图资格（契约 §1.3）：作者近 30 天在 user_meetups 中至少出现一次（a_id / b_id 各走一条
+   * (x_id, met_at DESC) 索引的范围扫描，EXISTS 命中首行即停）。只判定有 / 无，不把记录带进帖子。
+   */
+  async function requireMeetupCategory(client: Queryable, userId: string, nowMs: number): Promise<void> {
+    const since = new Date(nowMs - MEETUP_CATEGORY_WINDOW_MS).toISOString()
+    const res = await client.query<{ ok: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM user_meetups WHERE a_id = $1 AND met_at >= $2::timestamptz)
+           OR EXISTS (SELECT 1 FROM user_meetups WHERE b_id = $1 AND met_at >= $2::timestamptz) AS ok`,
+      [userId, since],
+    )
+    if (!res.rows[0]?.ok) throw new DataError('约局返图需要先完成一次线下碰面', 'invalid_input', 'category')
+  }
 
   /**
    * P4 批量计算「附近正在约」：按 (cityId, slice) 去重后 1 次 PostGIS 查询，
@@ -299,13 +318,15 @@ export function createPlazaService(deps: PlazaServiceDeps) {
           }
         }
 
+        if (payload.category === 'meetup') await requireMeetupCategory(client, visitorId, nowMs)
+
         await client.query(
           `INSERT INTO posts (
              id, author_id, title, text, aspect, slice,
              city_id, place_id, searched_place_name, searched_place_city, place_label,
-             auto_hidden, created_at
+             auto_hidden, created_at, category
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz, $14)`,
           [
             postId,
             visitorId,
@@ -320,6 +341,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
             payload.placeLabel,
             reviewHidden,
             nowIso,
+            payload.category,
           ],
         )
 
@@ -396,6 +418,11 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       if (slice && !SLICES.some((s) => s.key === slice)) {
         throw new DataError('分页参数不正确', 'invalid_input')
       }
+      const categoryRaw = query.category as unknown
+      const category = typeof categoryRaw === 'string' && categoryRaw !== '' ? categoryRaw : null
+      if (category !== null && !isPostCategory(category)) {
+        throw new DataError('内容分区无效', 'invalid_input', 'category')
+      }
       const tagCheck = normalizeTagFilter(query.tag)
       if (!tagCheck.valid) {
         throw new DataError('分页参数不正确', 'invalid_input')
@@ -413,6 +440,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       if (tab === 'discover' && personalize) {
         const { rows: recRows, nextCursor } = await recommendService.listDiscoverPersonalized(viewerId, {
           slice,
+          category,
           tagNorm,
           limit,
           cursor: query.cursor,
@@ -424,13 +452,22 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       let decodedCursor: FeedCursorPayload | null = null
       if (query.cursor) {
         decodedCursor = verifyCursor<FeedCursorPayload>(config.authPepper, query.cursor)
-        if (!decodedCursor) {
+        if (!decodedCursor || decodedCursor.v !== 2) {
           throw new DataError('分页参数不正确', 'invalid_input')
         }
-        if ((decodedCursor.tag ?? null) !== tagNorm) {
+        if ((decodedCursor.tag ?? null) !== tagNorm || (decodedCursor.category ?? null) !== category) {
           throw new DataError('分页参数不正确', 'invalid_input')
         }
-        if (tab === 'discover') {
+        if (tab === 'featured') {
+          if (
+            decodedCursor.tab !== 'featured' ||
+            decodedCursor.slice !== slice ||
+            typeof decodedCursor.featuredAt !== 'string' ||
+            Number.isNaN(Date.parse(decodedCursor.featuredAt))
+          ) {
+            throw new DataError('分页参数不正确', 'invalid_input')
+          }
+        } else if (tab === 'discover') {
           if (
             decodedCursor.tab !== 'discover' ||
             decodedCursor.slice !== slice ||
@@ -443,6 +480,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         } else {
           if (
             decodedCursor.tab === 'discover' ||
+            decodedCursor.tab === 'featured' ||
             decodedCursor.tab !== tab ||
             decodedCursor.cityId !== cityId ||
             decodedCursor.slice !== slice ||
@@ -470,6 +508,10 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         if (slice) {
           params.push(slice)
           conds.push(`p.slice = $${params.length}`)
+        }
+        if (category) {
+          params.push(category)
+          conds.push(`p.category = $${params.length}`)
         }
         if (tagNorm) {
           params.push(tagNorm)
@@ -521,23 +563,83 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         const items = await hydratePostViews(viewerId, pageRows, null)
         if (funnelService && items.length > 0) {
           void funnelService.recordBatchExposures(
-            items.map((item) => ({ slice: item.slice, recallSource: 'global', personalizeEnabled: false })),
+            items.map((item) => ({ slice: item.slice, category: item.category, recallSource: 'global', personalizeEnabled: false })),
           )
         }
         const last = pageRows[pageRows.length - 1]
         const nextCursor =
           hasMore && last
             ? signCursor(config.authPepper, {
-                v: 1,
+                v: 2,
                 tab: 'discover',
                 cityId: null,
                 slice,
+                category,
                 tag: tagNorm,
                 sort: 'discover',
                 personalize,
                 anchorMs,
                 scoreBp: Number(last.score_bp),
                 createdAt: new Date(last.created_at).toISOString(),
+                id: last.id,
+              })
+            : null
+        return { items, nextCursor }
+      }
+
+      if (tab === 'featured') {
+        // 引力精选（契约 §2.2）：(featured_at DESC, id DESC) 严格键集，命中部分索引 idx_posts_featured；
+        // 不做个性化、不进曝光去重；可见性与其他频道同一套 visiblePostWhereSql（拉黑双向 / 冷静期 / 封禁 / 隐藏）
+        const params: unknown[] = [viewerId]
+        const conds: string[] = [baseVisible, 'p.featured_at IS NOT NULL']
+        if (slice) {
+          params.push(slice)
+          conds.push(`p.slice = $${params.length}`)
+        }
+        if (category) {
+          params.push(category)
+          conds.push(`p.category = $${params.length}`)
+        }
+        if (tagNorm) {
+          params.push(tagNorm)
+          conds.push(`EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = p.id AND lower(pt.tag) = $${params.length})`)
+        }
+        if (decodedCursor && decodedCursor.tab === 'featured') {
+          params.push(decodedCursor.featuredAt, decodedCursor.id)
+          conds.push(`(p.featured_at, p.id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`)
+        }
+        params.push(limit + 1)
+        const res = await pool.query<PostViewRow>(
+          `SELECT p.*,
+                  u.name AS author_name,
+                  u.avatar_seed AS author_avatar_seed,
+                  u.avatar_url AS author_avatar_url,
+                  u.slice_id AS author_slice_id,
+                  u.is_demo AS author_is_demo,
+                  u.status AS author_status,
+                  EXISTS(SELECT 1 FROM post_marks m WHERE m.post_id = p.id AND m.user_id = $1::uuid AND m.kind = 'liked') AS viewer_liked,
+                  EXISTS(SELECT 1 FROM post_marks m WHERE m.post_id = p.id AND m.user_id = $1::uuid AND m.kind = 'favorited') AS viewer_favorited
+           FROM posts p
+           JOIN users u ON u.id = p.author_id
+           WHERE ${conds.join(' AND ')}
+           ORDER BY p.featured_at DESC, p.id DESC
+           LIMIT $${params.length}`,
+          params,
+        )
+        const hasMore = res.rows.length > limit
+        const pageRows = hasMore ? res.rows.slice(0, limit) : res.rows
+        const items = await hydratePostViews(viewerId, pageRows, null)
+        const last = pageRows[pageRows.length - 1]
+        const nextCursor =
+          hasMore && last && last.featured_at
+            ? signCursor(config.authPepper, {
+                v: 2,
+                tab: 'featured',
+                cityId: null,
+                slice,
+                category,
+                tag: tagNorm,
+                featuredAt: new Date(last.featured_at).toISOString(),
                 id: last.id,
               })
             : null
@@ -558,12 +660,16 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         params.push(slice)
         conds.push(`p.slice = $${params.length}`)
       }
+      if (category) {
+        params.push(category)
+        conds.push(`p.category = $${params.length}`)
+      }
       if (tagNorm) {
         params.push(tagNorm)
         conds.push(`EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = p.id AND lower(pt.tag) = $${params.length})`)
       }
 
-      if (decodedCursor && decodedCursor.tab !== 'discover') {
+      if (decodedCursor && (decodedCursor.tab === 'local' || decodedCursor.tab === 'following')) {
         if (sortRaw === 'hot') {
           if (typeof decodedCursor.likes !== 'number') {
             throw new DataError('分页参数不正确', 'invalid_input')
@@ -612,10 +718,11 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       const nextCursor =
         hasMore && last
           ? signCursor(config.authPepper, {
-              v: 1,
+              v: 2,
               tab,
               cityId,
               slice,
+              category,
               tag: tagNorm,
               sort: sortRaw,
               createdAt: new Date(last.created_at).toISOString(),
@@ -692,7 +799,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         throw new DataError('编辑内容不正确', 'invalid_input')
       }
       for (const k of Object.keys(patch)) {
-        if (k !== 'title' && k !== 'text' && k !== 'slice') {
+        if (k !== 'title' && k !== 'text' && k !== 'slice' && k !== 'category') {
           throw new DataError('编辑内容不正确', 'invalid_input')
         }
       }
@@ -708,6 +815,9 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         (typeof patch.slice !== 'string' || !SLICES.some((s) => s.key === patch.slice))
       ) {
         throw new DataError('编辑内容不正确', 'invalid_input')
+      }
+      if (patch.category !== undefined && !isPostCategory(patch.category)) {
+        throw new DataError('内容分区无效', 'invalid_input', 'category')
       }
 
       const nowMs = now()
@@ -753,8 +863,28 @@ export function createPlazaService(deps: PlazaServiceDeps) {
           throw new DataError('写点什么，或者加一张图', 'invalid_input')
         }
 
+        // V1.3-4 分区（契约 §1.2）：改成 video 须真有已挂载视频；改成 meetup 才查碰面资格，原本就是 meetup 不追溯
+        const nextCategory: PostCategory = patch.category === undefined ? post.category : patch.category
+        if (nextCategory !== post.category) {
+          if (nextCategory === 'video') {
+            const vidRes = await client.query(
+              `SELECT 1 FROM media_videos WHERE post_id = $1 AND status = 'attached' LIMIT 1`,
+              [postId],
+            )
+            if (vidRes.rows.length === 0) {
+              throw new DataError('精选视频分区需要附一段视频', 'invalid_input', 'category')
+            }
+          }
+          if (nextCategory === 'meetup') await requireMeetupCategory(client, viewerId, nowMs)
+        }
+
         // 无实质变更直接幂等返回，不计编辑次数、不更新 edited_at
-        if (nextTitle === post.title && normalized.text === post.text && nextSlice === post.slice) {
+        if (
+          nextTitle === post.title &&
+          normalized.text === post.text &&
+          nextSlice === post.slice &&
+          nextCategory === post.category
+        ) {
           return
         }
 
@@ -773,9 +903,9 @@ export function createPlazaService(deps: PlazaServiceDeps) {
 
         await client.query(
           `UPDATE posts
-           SET title = $2, text = $3, slice = $4, edit_count = edit_count + 1, edited_at = $5::timestamptz
+           SET title = $2, text = $3, slice = $4, category = $6, edit_count = edit_count + 1, edited_at = $5::timestamptz
            WHERE id = $1`,
-          [postId, nextTitle, normalized.text, nextSlice, nowIso],
+          [postId, nextTitle, normalized.text, nextSlice, nowIso, nextCategory],
         )
         if (normalized.text !== post.text) {
           await syncPostTags(client, postId, extractPostTags(normalized.text))
@@ -812,7 +942,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         )
         if (res.rows.length > 0) {
           await client.query(`UPDATE posts SET view_count = view_count + 1 WHERE id = $1`, [postId])
-          return { slice: post.slice }
+          return { slice: post.slice, category: post.category }
         }
         return null
       })
@@ -821,6 +951,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         if (funnelService) {
           void funnelService.recordEvent('clicks', {
             slice: recordedSlice.slice,
+            category: recordedSlice.category,
             recallSource: source === 'discover' ? 'global' : 'direct',
           })
         }
@@ -876,7 +1007,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
           )
           if (ins.rows.length > 0 && funnelService) {
             onCommit(client, () => {
-              void funnelService.recordEvent('interacts', { slice: visible.slice })
+              void funnelService.recordEvent('interacts', { slice: visible.slice, category: visible.category })
             })
           }
           if (ins.rows.length > 0) {
@@ -968,7 +1099,8 @@ export function createPlazaService(deps: PlazaServiceDeps) {
     },
 
     async setPrivacySettings(viewerId: string, patch: PrivacySettingsPatch): Promise<PrivacySettings> {
-      const user = await requireActiveUser(pool, viewerId)
+      // V1.3-4 收口 code-v1.3-3 M-3：游客改设置统一 403 auth_required
+      const user = await requireRegisteredUser(pool, viewerId)
       if (user.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，撤销注销后才能修改设置', 'forbidden')
       }

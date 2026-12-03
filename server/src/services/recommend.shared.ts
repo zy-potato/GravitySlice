@@ -3,10 +3,12 @@
  * 设计说明（LEARNING §2）：
  * 1. 全模块零坐标、零性别年龄：仅处理 6 官方切片、小写 #标签、CITIES 白名单粗粒度城市 ID 与站内互动梯度；
  * 2. 7 天半衰期指数衰减（exp(-ln(2) * ageDays / 7)）：近一周交互权重自然高于三周前旧偏好，无需定时离线批处理；
- * 3. 重排打散按「严格（同作者不连出 + 同切片最多连 2 + 15%-20% 新帖探索槽）-> 放宽切片 -> 兜底」逐级降级，
+ * 3. 重排打散按「严格（同作者不连出 + 同分区最多连 2 + 15%-20% 新帖探索槽）-> 放宽分区 -> 兜底」逐级降级，
  *    既打破信息茧房，又保证小候选集下绝不漏帖。
+ * 4. V1.3-4：广场与信号解耦，亲和与打散维度由信号切片改为 6 个内容分区；信号/碰面事件没有分区，
+ *    按 defaultPostCategory 的切片映射折算（如篮球 → 运动户外），slice_weights 继续计算但不再参与打分。
  */
-import type { SliceKey } from '@/data/constants'
+import { defaultPostCategory, type PostCategory, type SliceKey } from '@/data/constants'
 import { CITIES } from '@/lib/places'
 
 import type { RedisClient } from '../redis/client'
@@ -14,6 +16,8 @@ import type { RedisClient } from '../redis/client'
 export const PROFILE_HALF_LIFE_DAYS = 7
 export const PROFILE_WINDOW_DAYS = 30
 export const PROFILE_REDIS_TTL_SEC = 600
+/** V1.3-4 画像结构新增 categoryWeights：缓存键升版，旧结构缓存自然过期不被误读 */
+export const PROFILE_REDIS_PREFIX = 'gs:rec:profile:v2:'
 export const PROFILE_PG_FRESH_MS = 5 * 60_000
 export const REC_FEED_REDIS_TTL_SEC = 600
 export const REC_SEEN_WINDOW_MS = 24 * 60 * 60_000
@@ -66,6 +70,8 @@ const EVENT_BASE_WEIGHT: Record<ProfileSignalEventKind, number> = {
 export interface ProfileEvent {
   kind: ProfileSignalEventKind
   slice: SliceKey | null
+  /** 帖子类事件的内容分区；信号/碰面事件缺省，按切片映射折算 */
+  category?: PostCategory | null
   tags?: readonly string[]
   cityId?: string | null
   placeLabel?: string | null
@@ -75,6 +81,8 @@ export interface ProfileEvent {
 export interface UserInterestProfile {
   userId: string
   sliceWeights: Partial<Record<SliceKey, number>>
+  /** V1.3-4 分区亲和权重（打分与 pref_category 召回用） */
+  categoryWeights: Partial<Record<PostCategory, number>>
   tagWeights: Record<string, number>
   homeCityId: string | null
   interactionCount: number
@@ -87,6 +95,7 @@ export interface RecommendCandidate {
   id: string
   authorId: string
   slice: SliceKey | null
+  category: PostCategory
   cityId: string | null
   tags: readonly string[]
   likeCount: number
@@ -139,6 +148,7 @@ export function buildInterestProfileFromEvents(
   nowMs: number,
 ): UserInterestProfile {
   const sliceScores = new Map<SliceKey, number>()
+  const categoryScores = new Map<PostCategory, number>()
   const tagScores = new Map<string, number>()
   const cityCounts = new Map<string, number>()
   const windowCutoffMs = nowMs - PROFILE_WINDOW_DAYS * DAY_MS
@@ -152,6 +162,10 @@ export function buildInterestProfileFromEvents(
 
     if (ev.slice) {
       sliceScores.set(ev.slice, (sliceScores.get(ev.slice) ?? 0) + w)
+    }
+    const category = ev.category ?? (ev.slice ? defaultPostCategory({ video: null, slice: ev.slice }) : null)
+    if (category) {
+      categoryScores.set(category, (categoryScores.get(category) ?? 0) + w)
     }
     if (ev.tags && ev.tags.length > 0) {
       for (const rawTag of ev.tags) {
@@ -172,6 +186,11 @@ export function buildInterestProfileFromEvents(
   for (const [slice, score] of sliceScores.entries()) {
     const rounded = round2(clamp(score, SLICE_MIN, SLICE_MAX))
     if (rounded !== 0) sliceWeights[slice] = rounded
+  }
+  const categoryWeights: Partial<Record<PostCategory, number>> = {}
+  for (const [category, score] of categoryScores.entries()) {
+    const rounded = round2(clamp(score, SLICE_MIN, SLICE_MAX))
+    if (rounded !== 0) categoryWeights[category] = rounded
   }
 
   const sortedTags = [...tagScores.entries()]
@@ -197,6 +216,7 @@ export function buildInterestProfileFromEvents(
   return {
     userId,
     sliceWeights,
+    categoryWeights,
     tagWeights,
     homeCityId,
     interactionCount,
@@ -227,7 +247,7 @@ export function scoreCandidate(
     0.5
   const baseHot = (Math.log1p(engagement) / Math.pow(ageHours + 2.0, 0.7)) * 10.0
 
-  const sliceAffinity = candidate.slice ? (profile.sliceWeights[candidate.slice] ?? 0) * 0.25 : 0
+  const categoryAffinity = (profile.categoryWeights?.[candidate.category] ?? 0) * 0.25
 
   let tagAffinity = 0
   for (const rawTag of candidate.tags) {
@@ -248,19 +268,19 @@ export function scoreCandidate(
     seenPenalty = -1000 + Math.min(24, sinceSeenHours) * 0.2
   }
 
-  return round2(baseHot + sliceAffinity + tagAffinity + cityBonus + relationBonus + exploreBonus + seenPenalty)
+  return round2(baseHot + categoryAffinity + tagAffinity + cityBonus + relationBonus + exploreBonus + seenPenalty)
 }
 
 /**
  * R2 重排打散（V1.2-4b）：
  * 1. 同作者不连出；
- * 2. 未指定切片筛选时，同切片最多连续出现 2 条；
+ * 2. 未指定分区筛选时，同分区最多连续出现 2 条（V1.3-4 由切片改为内容分区）；
  * 3. 15%–20% 新帖探索穿插（每 5 条的末位 index=4,9,14... 优先放 48h 探索池非主导切片高分帖）；
  * 4. 候选不足时按「放宽切片连出 -> 放宽同作者连出」优雅降级，确保不丢帖。
  */
 export function rerankCandidates<T extends RecommendCandidate>(
   scored: readonly ScoredCandidate<T>[],
-  options: { limit: number; hasSliceFilter: boolean; dominantSlice?: SliceKey | null },
+  options: { limit: number; hasCategoryFilter: boolean; dominantCategory?: PostCategory | null },
 ): T[] {
   const maxItems = Math.min(scored.length, Math.max(options.limit, REC_MAX_SNAPSHOT_ITEMS))
   const pool = [...scored].sort((a, b) => {
@@ -278,10 +298,10 @@ export function rerankCandidates<T extends RecommendCandidate>(
   }
 
   const violatesSliceRun = (cand: T): boolean => {
-    if (options.hasSliceFilter || !cand.slice || picked.length < 2) return false
+    if (options.hasCategoryFilter || picked.length < 2) return false
     const p1 = picked[picked.length - 1]
     const p2 = picked[picked.length - 2]
-    return p1?.slice === cand.slice && p2?.slice === cand.slice
+    return p1?.category === cand.category && p2?.category === cand.category
   }
 
   const pickByPredicate = (predicate: (c: T) => boolean): number => {
@@ -302,7 +322,7 @@ export function rerankCandidates<T extends RecommendCandidate>(
         (c) =>
           c.isExploreCandidate &&
           c.seenAtMs === null &&
-          (!options.dominantSlice || c.slice !== options.dominantSlice) &&
+          (!options.dominantCategory || c.category !== options.dominantCategory) &&
           !violatesAuthor(c) &&
           !violatesSliceRun(c),
       )
@@ -343,7 +363,7 @@ export async function markRecommendProfileDirty(redis: RedisClient, userId: stri
   try {
     await Promise.all([
       redis.set(`gs:rec:dirty:${userId}`, '1', 'EX', PROFILE_REDIS_TTL_SEC),
-      redis.del(`gs:rec:profile:${userId}`),
+      redis.del(`${PROFILE_REDIS_PREFIX}${userId}`),
     ])
   } catch {
     // 推荐缓存失效属于旁路加速优化，Redis 瞬断不影响主业务正确性

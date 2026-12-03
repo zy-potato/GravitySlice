@@ -47,6 +47,7 @@ const ERROR_FIELDS: readonly string[] = [
   'password',
   'oldPassword',
   'inviteCode',
+  'category',
 ] satisfies DataErrorField[]
 
 interface ErrorBody {

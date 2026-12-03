@@ -49,7 +49,7 @@ import {
   visibleCommentWhereSql,
   visiblePostWhereSql,
 } from './plaza.shared'
-import { isUuid, requireActiveUser, toIsoRequired, toVisitorPublic } from './signal.shared'
+import { isUuid, requireActiveUser, requireRegisteredUser, toIsoRequired, toVisitorPublic } from './signal.shared'
 import { computeSocialRelationsMap } from './social.shared'
 
 const NOTIFICATION_FILTER_KINDS: Readonly<Record<NotificationFilter, readonly NotificationKind[]>> = {
@@ -505,7 +505,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       viewerId: string,
       patch: Partial<NotificationSettings>,
     ): Promise<NotificationSettings> {
-      await requireActiveUser(pool, viewerId)
+      // V1.3-4 收口 code-v1.3-3 M-3：游客改设置统一 403 auth_required，不在 PG 留游客设置行
+      await requireRegisteredUser(pool, viewerId)
       if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
         throw new DataError('免打扰设置不正确', 'invalid_input')
       }

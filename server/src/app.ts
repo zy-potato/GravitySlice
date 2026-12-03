@@ -41,6 +41,8 @@ import { createPlazaService } from './services/plaza.service'
 import { createRecommendService } from './services/recommend.service'
 import { createSafetyService } from './services/safety.service'
 import { createSearchService } from './services/search.service'
+import { createTrendingService } from './services/trending.service'
+import { createMetricsService, recordResponse } from './services/metrics.service'
 import { createSignalService } from './services/signal.service'
 import { configureActiveUserClock } from './services/signal.shared'
 import { createSocialService } from './services/social.service'
@@ -62,6 +64,8 @@ export interface BuildServerDeps {
   otpObserver?: OtpObserver
   logger?: boolean
   enableVideoConsumer?: boolean
+  /** V1.3-4 大屏 5 分钟定时汇总；API 测试关闭，改由用例显式触发 */
+  enableMetricsRollup?: boolean
 }
 
 const CODE_TO_STATUS: Record<string, number> = {
@@ -174,6 +178,8 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     const meta = req as unknown as { _gsStartMs?: number; _gsReqId?: string }
     const durationMs = meta._gsStartMs ? Date.now() - meta._gsStartMs : 0
     const route = req.routeOptions?.url || req.url.split('?')[0] || '/'
+    // V1.3-4 大屏近 1h 请求量与 5xx 率（分钟桶，fire-and-forget）
+    recordResponse(redis, reply.statusCode, Date.now())
     if (durationMs >= config.slowRequestMs) {
       app.log.warn(
         { reqId: meta._gsReqId, method: req.method, route, statusCode: reply.statusCode, durationMs },
@@ -227,6 +233,8 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   const suggestSignalService = createSuggestSignalService({ pool, redis, config, fetchImpl: deps.llmFetch, logger: app.log, now })
   const opsService = createOpsService({ pool, redis, config, now })
   const adminService = createAdminService({ pool, redis, config, now, s3 })
+  const metricsService = createMetricsService({ pool, redis, now, opsService })
+  if (deps.enableMetricsRollup !== false) metricsService.start()
   const accountService = createAccountService({
     pool,
     redis,
@@ -237,6 +245,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     otpObserver: deps.otpObserver,
     assertNotBanned: adminService.assertNotBanned,
     moderationService,
+    logger: app.log,
   })
   const signalService = createSignalService({ pool, redis, config, now, moderationService, funnelService })
   const meetService = createMeetService({ pool, redis, now, funnelService })
@@ -259,6 +268,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   const notificationService = createNotificationService({ pool, config, now })
   const dmService = createDmService({ pool, redis, config, now, moderationService })
   const searchService = createSearchService({ pool, redis, config, now })
+  const trendingService = createTrendingService({ pool, redis, now })
 
   registerHealthRoutes(app, { pool, redis })
   registerTelemetryRoutes(app, { redis, sentry, config, now })
@@ -270,6 +280,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     funnelService,
     collectionsService,
     opsService,
+    metricsService,
     redis,
     config,
     now,
@@ -282,10 +293,11 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   registerSocialRoutes(app, { socialService, redis, config })
   registerNotificationRoutes(app, { notificationService, redis, config })
   registerDmRoutes(app, { dmService, redis, config })
-  registerSearchRoutes(app, { searchService, redis, config })
+  registerSearchRoutes(app, { searchService, trendingService, redis, config })
   registerRealtimeRoutes(app, { redis, config, now })
 
   app.addHook('onClose', async () => {
+    metricsService.stop()
     unbindRealtime()
     unbindClock()
     if (videoConsumer) await videoConsumer.stop().catch(() => undefined)

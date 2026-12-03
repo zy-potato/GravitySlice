@@ -5,7 +5,7 @@
  */
 import type { Page } from '@playwright/test'
 
-import { confirmAndEnter, enterAsRegistered, expect, openEmitSignal, readLocalStorage, test } from './helpers'
+import { enterAsRegistered, expect, openEmitSignal, readLocalStorage, test } from './helpers'
 import { cards, composer, openComposer } from './plaza-helpers'
 
 async function assertApiPrivacyClean(page: Page): Promise<void> {
@@ -70,8 +70,8 @@ test.describe('V1.2-4b 真 API 浏览器烟雾（Docker 8787）', () => {
   test('2. 隐私设置「个性化内容推荐」真后端持久化与刷新恢复', async ({ page, context }) => {
     test.setTimeout(60_000)
     await context.grantPermissions([])
-    await page.goto('/')
-    await confirmAndEnter(page)
+    // V1.3-4 收口 code-v1.3-3 M-3：游客改设置统一 403 auth_required，此处以正式账号操作
+    await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
     await page.evaluate(() => {

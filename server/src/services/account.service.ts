@@ -304,10 +304,12 @@ export interface AccountServiceDeps {
   /** V1.3-1（收口 code-v1.2-7 M-3）：登录前封禁校验回调，阻止被封禁账号合并游客或吊销旧会话 */
   assertNotBanned?: (userId: string) => Promise<void>
   moderationService?: ModerationService
+  /** V1.3-4：后台投递失败的脱敏告警（只记用途，不记邮箱 / 验证码 / 账号） */
+  logger?: { warn: (obj: Record<string, unknown>, msg: string) => void }
 }
 
 export function createAccountService(deps: AccountServiceDeps) {
-  const { pool, redis, config, now, mailer, s3, otpObserver, assertNotBanned, moderationService } = deps
+  const { pool, redis, config, now, mailer, s3, otpObserver, assertNotBanned, moderationService, logger } = deps
   const iso = (): string => new Date(now()).toISOString()
 
   /** V1.3-1 仅邮箱开关守卫：开启后阻断手机号注册/登录/升级/绑定/换绑，不影响既有账号解绑或注销 */
@@ -671,6 +673,7 @@ export function createAccountService(deps: AccountServiceDeps) {
     purpose: AuthCodePurpose,
     rawCode: unknown,
     expectedVisitorId = '',
+    options: { peek?: boolean } = {},
   ): Promise<void> {
     const trimmed = validateCodeFormat(rawCode)
     const key = otpKey(provider, identifierHash, purpose)
@@ -683,6 +686,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       String(AUTH_CODE_MAX_ATTEMPTS),
       expectedHash,
       expectedVisitorId,
+      options.peek ? 'peek' : '',
     )
     if (status === 'OK') return
     if (status === 'EXPIRED') {
@@ -1035,16 +1039,18 @@ export function createAccountService(deps: AccountServiceDeps) {
 
       // V1.3-3：忘记密码防枚举分支——支持引力号 / 邮箱 / 手机号，IP + 账号哈希双限频，存在与否均返回相同 200 结构
       if (purpose === 'reset_password') {
-        const { accountKey, found } = await resolveResetAccount(input.account)
         const nowMs = now()
-        const expiresAtMs = nowMs + AUTH_CODE_TTL_MS
-        const expiresAt = new Date(expiresAtMs).toISOString()
-        const resetHash = resetOtpHashOf(accountKey)
+        // V1.3-4（code-v1.3-4a Medium 1）：IP 限频先于账号查找——被限频的 429 不再经过「命中账号多查库」的路径，
+        // 攻击者无法拿限频响应反复取样存在性时序
         const ipRlKey = `gs:rl:reset_ip:${hmacSha256Hex(config.authPepper, `reset-ip:${clientIp || 'unknown'}`)}`
         const ipHits = await redis.gsSlidingWindow(ipRlKey, String(nowMs), String(60 * 60_000), '20', 'consume', `${nowMs}:${generateOpaqueToken()}`)
         if (ipHits < 0) {
           throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
         }
+        const { accountKey, found } = await resolveResetAccount(input.account)
+        const expiresAtMs = nowMs + AUTH_CODE_TTL_MS
+        const expiresAt = new Date(expiresAtMs).toISOString()
+        const resetHash = resetOtpHashOf(accountKey)
 
         // 选择目标渠道：authEmailOnly 开启时优先/仅选 email，否则优先 email 其次 phone
         const activeBound = found
@@ -1079,17 +1085,27 @@ export function createAccountService(deps: AccountServiceDeps) {
           throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
         }
 
+        // V1.3-4（收口 code-v1.3-3 M-2，上线前必修）：找回密码发码绝不 await 外网投递。
+        // 账号存在时若等待 SMTP 握手（百毫秒至秒级），而不存在时立即返回，响应耗时差就成了账号存在性侧信道；
+        // 改为先返回统一结构、后台投递，失败只记脱敏告警（不含邮箱、验证码、账号）。
+        // otpObserver 只在测试进程注入（进程内同步收集），仍同步调用，保证测试能立刻拿到验证码。
         if (found && activeBound && isActiveAuthProvider(activeBound.provider)) {
           if (activeBound.provider !== 'phone' || otpObserver) {
             const plainDeliveryTarget = decryptText(config.encKeyHex, activeBound.identifier_enc)
-            await dispatchOtp({
-              purpose: 'reset_password',
+            const payload = {
+              purpose: 'reset_password' as const,
               provider: activeBound.provider,
               target: plainDeliveryTarget,
               maskedTarget: activeBound.masked_identifier,
               code,
               expiresAt,
-            })
+            }
+            if (otpObserver) await otpObserver(payload)
+            if (mailer && payload.provider === 'email') {
+              void mailer.sendOtpEmail(payload.target, payload.code, payload.purpose).catch(() => {
+                logger?.warn({ purpose: 'reset_password' }, 'otp_delivery_failed')
+              })
+            }
           }
         }
 
@@ -2125,18 +2141,24 @@ export function createAccountService(deps: AccountServiceDeps) {
         throw new DataError('验证码错误或已过期', 'unauthorized', 'code')
       }
 
-      try {
-        await verifyAndConsumeOtp(activeBound.provider, resetHash, 'reset_password', trimmedCode, found.user.id)
-      } catch (err) {
-        if (err instanceof DataError && err.code === 'rate_limited') throw err
-        throw new DataError('验证码错误或已过期', 'unauthorized', 'code')
+      // V1.3-4（收口 code-v1.3-3 M-1）：三段式「比对不消费 → 业务校验 → 原子消费」。
+      // ① peek 比对：错码照常累计尝试次数；只有持有正确验证码的人才能走到 ②，故 ② 的提示不构成账号枚举侧信道；
+      // ② 不能与引力号相同、注销冷静期——失败时验证码保持可用，用户改密码即可重试，不必再等 60 秒重发；
+      // ③ 普通模式原子消费（DEL），并发下只有一个请求能拿到 OK，其余按「验证码错误或已过期」处理。
+      const consumeOrReject = async (peek: boolean): Promise<void> => {
+        try {
+          await verifyAndConsumeOtp(activeBound.provider as ActiveAuthProvider, resetHash, 'reset_password', trimmedCode, found.user.id, { peek })
+        } catch (err) {
+          if (err instanceof DataError && err.code === 'rate_limited') throw err
+          throw new DataError('验证码错误或已过期', 'unauthorized', 'code')
+        }
       }
-
-      // OTP 通过后再校验不能与引力号相同及冷静期
+      await consumeOrReject(true)
       validatePassword(input.password, found.user.slice_id)
       if (found.user.status === 'pending_deletion') {
         throw new DataError('账号正在注销冷静期，请先登录后撤销注销', 'forbidden')
       }
+      await consumeOrReject(false)
 
       const passwordHash = await hashPasswordArgon2(input.password, passwordSemaphore)
       const nowIso = iso()

@@ -60,6 +60,7 @@ import {
   requireWritableUser,
   toIsoRequired,
   toVisitorPublic,
+  requireRegisteredUser,
   type Queryable,
   type UserRow,
 } from './signal.shared'
@@ -1007,9 +1008,9 @@ export function createDmService(deps: DmServiceDeps) {
     },
 
     async setDmRequestPolicy(viewerId: string, policy: DmRequestPolicy): Promise<DmRequestPolicy> {
-      const me = await requireActiveUser(pool, viewerId)
-      const meReg = await pool.query<{ is_registered: boolean }>(`SELECT is_registered FROM users WHERE id = $1`, [viewerId])
-      if (!isFormalActiveUser({ ...me, is_registered: meReg.rows[0]?.is_registered })) {
+      // V1.3-4 收口 code-v1.3-3 M-3：游客统一 403 auth_required；正式账号在注销冷静期仍按原口径 forbidden
+      const me = await requireRegisteredUser(pool, viewerId)
+      if (!isFormalActiveUser(me)) {
         throw new DataError('升级正式账号后才能修改此设置', 'forbidden')
       }
       if (policy !== 'everyone' && policy !== 'following' && policy !== 'none') {

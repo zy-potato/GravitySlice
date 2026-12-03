@@ -70,6 +70,9 @@ local nowMs = tonumber(ARGV[1])
 local maxAttempts = tonumber(ARGV[2])
 local expectedCodeHash = ARGV[3]
 local expectedVisitorId = ARGV[4]
+-- V1.3-4（收口 code-v1.3-3 M-1）：ARGV[5] = 'peek' 时只比对不消费。比对失败照常累计 attempts（防暴力枚举），
+-- 比对成功保留 Hash，供调用方先完成「只有持码人才能看到」的业务校验后再以普通模式原子消费
+local peekOnly = ARGV[5] == 'peek'
 
 if redis.call('EXISTS', KEYS[1]) == 0 then
   return 'MISSING'
@@ -101,6 +104,10 @@ end
 if storedCodeHash ~= expectedCodeHash then
   redis.call('HINCRBY', KEYS[1], 'attempts', 1)
   return 'MISMATCH'
+end
+
+if peekOnly then
+  return 'OK'
 end
 
 -- 验证成功：一次性消费，同时解除「未消费冷却锁定」
@@ -257,6 +264,7 @@ export type RedisClient = Redis & {
     maxAttempts: string,
     expectedCodeHash: string,
     expectedVisitorId: string,
+    mode?: '' | 'peek',
   ) => Promise<string>
   gsSlidingWindow: (
     zsetKey: string,

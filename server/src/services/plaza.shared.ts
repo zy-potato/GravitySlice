@@ -24,6 +24,9 @@ import {
   type SearchedPlace,
   type SliceKey,
   type VisitorPublic,
+  defaultPostCategory,
+  isPostCategory,
+  type PostCategory,
 } from '@/data/constants'
 import { DataError } from '@/data/errors'
 import { CITIES, PLACES } from '@/lib/places'
@@ -53,6 +56,10 @@ export interface PostRow {
   text: string
   aspect: PostAspect
   slice: SliceKey | null
+  /** V1.3-4 内容分区（0011） */
+  category: PostCategory
+  /** V1.3-4 后台加精时刻；null = 未加精 */
+  featured_at: Date | string | null
   city_id: string | null
   place_id: string | null
   searched_place_name: string | null
@@ -178,6 +185,7 @@ export interface NormalizedPostPayload {
   title: string | null
   text: string
   slice: SliceKey | null
+  category: PostCategory
   aspect: PostAspect
   cityId: string | null
   placeId: string | null
@@ -301,6 +309,18 @@ export function validateCreatePostInput(input: CreatePostInput): NormalizedPostP
     slice = input.slice
   }
 
+  // V1.3-4 内容分区（契约 §1.2）：与 local normalizePostCategory 同口径；meetup 资格需查库，由 plaza.service 另判
+  let category: PostCategory
+  if (input.category === undefined || input.category === null) {
+    category = defaultPostCategory({ video: parsedVideo, slice })
+  } else if (!isPostCategory(input.category)) {
+    throw new DataError('内容分区无效', 'invalid_input', 'category')
+  } else if (input.category === 'video' && !parsedVideo) {
+    throw new DataError('精选视频分区需要附一段视频', 'invalid_input', 'category')
+  } else {
+    category = input.category
+  }
+
   let aspect: PostAspect
   if (input.aspect !== undefined) {
     if (!isPostAspect(input.aspect)) throw new DataError(POST_INVALID, 'invalid_input')
@@ -367,6 +387,7 @@ export function validateCreatePostInput(input: CreatePostInput): NormalizedPostP
     title: normalized.title || null,
     text: normalized.text,
     slice,
+    category,
     aspect,
     cityId,
     placeId,
@@ -570,6 +591,7 @@ export function buildPostView(
     images,
     video,
     slice: row.slice,
+    category: row.category,
     cityId: row.city_id,
     placeId: row.place_id,
     placeLabel: row.place_label,
@@ -587,6 +609,9 @@ export function buildPostView(
     editsLeft: canEdit ? POST_EDIT_MAX - row.edit_count : null,
     viewCount: isMine ? row.view_count : null,
     meetCount: row.meet_count,
+  }
+  if (row.featured_at) {
+    view.featured = true
   }
   if (nearbyActive) {
     view.nearbyActive = true

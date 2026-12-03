@@ -23,7 +23,7 @@ const PLAZA_KEYS = keys<PlazaDomainMethods>(
   'createPost listPosts getPost deletePost setPostLike setPostFavorite listMarkedPosts createComment deleteComment listComments listReplies setCommentLike editPost recordPostView submitPostFeedback getPrivacySettings setPrivacySettings',
 )
 const SOCIAL_KEYS = keys<SocialDomainMethods>(
-  'getUserProfile listUserPosts followUser unfollowUser listFollows getSocialCounts getSocialRelations listBlockedUsers getMyFootprint listNotifications getNotificationUnread markNotificationsRead getNotificationSettings setNotificationSettings getCommentContext searchUsers searchPosts',
+  'getUserProfile listUserPosts followUser unfollowUser listFollows getSocialCounts getSocialRelations listBlockedUsers getMyFootprint listNotifications getNotificationUnread markNotificationsRead getNotificationSettings setNotificationSettings getCommentContext searchUsers searchPosts getSearchTrending',
 )
 const DM_KEYS = keys<DmDomainMethods>(
   'getDirectPeerState listDirectConversations getDirectConversation listDirectMessages sendDirectMessage markDirectConversationRead ignoreDirectRequest deleteDirectConversation getDmUnread getDmRequestPolicy setDmRequestPolicy',

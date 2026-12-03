@@ -31,7 +31,7 @@ import { DataError } from '@/data/errors'
 import { bandOrder, distanceBand } from '@/lib/distance'
 import { snapToGrid } from '@/lib/grid'
 import { haversineMeters } from '@/lib/haversine'
-import { CITIES, PLACES } from '@/lib/places'
+import { CITIES, PLACES, nearestCity } from '@/lib/places'
 import { containsSensitive } from '@/lib/sensitive'
 
 import type { ServerConfig } from '../config'
@@ -561,12 +561,12 @@ export function createSignalService(deps: SignalServiceDeps) {
             `INSERT INTO signals (
                id, visitor_id, slice, lat_grid, lng_grid, geom,
                place_label, note, need, ttl_minutes, status, is_demo,
-               source_post_id, extended_count, expires_at, created_at
+               source_post_id, extended_count, expires_at, created_at, city_id
              )
              VALUES (
                $1, $2, $3, $4, $5, ST_SetSRID(ST_MakePoint($5, $4), 4326)::geography,
                $6, $7, $8, $9, 'active', false,
-               $10, 0, $11::timestamptz, $12::timestamptz
+               $10, 0, $11::timestamptz, $12::timestamptz, $13
              )
              RETURNING *`,
             [
@@ -582,6 +582,8 @@ export function createSignalService(deps: SignalServiceDeps) {
               verifiedSourcePostId,
               expiresAtIso,
               createdAtIso,
+              // V1.3-4 城市风向 / 大屏城市排行：只存由吸附网格推出的内置城市 id（80km 内无城市为 NULL），读路径零坐标
+              nearestCity(snapped.lat, snapped.lng)?.id ?? null,
             ],
           )
           if (sigModVerdict?.decision === 'review' && moderationService) {

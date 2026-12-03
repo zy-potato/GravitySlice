@@ -224,11 +224,11 @@ describe('2. 正式账号准入与 getDirectPeerState / sendDirectMessage 一致
     const selfGuestState = store.getDirectPeerState(guest.id, formalA.id)
     expect(selfGuestState).toMatchObject({ mode: 'guest_self', maxLength: 0, conversation: null })
     expect(selfGuestState.peer?.id).toBe(formalA.id)
-    expect(errOf(() => store.sendDirectMessage(guest.id, formalA.id, '你好')).code).toBe('forbidden')
+    expect(errOf(() => store.sendDirectMessage(guest.id, formalA.id, '你好')).code).toBe('auth_required') // V1.3-4 收口 code-v1.3-3 M-3
     expect(store.listDirectConversations(guest.id, 'inbox')).toEqual({ items: [], nextCursor: null })
     expect(store.listDirectConversations(guest.id, 'requests')).toEqual({ items: [], nextCursor: null })
     expect(store.getDmUnread(guest.id)).toEqual({ normal: 0, requests: 0 })
-    expect(errOf(() => store.setDmRequestPolicy(guest.id, 'none')).code).toBe('forbidden')
+    expect(errOf(() => store.setDmRequestPolicy(guest.id, 'none')).code).toBe('auth_required')
 
     // 游客收信：guest_peer
     const peerGuestState = store.getDirectPeerState(formalA.id, guest.id)
@@ -498,7 +498,7 @@ describe('4. 频控与隐私策略（DATA §35.2）', () => {
 
     expect(store.getDmRequestPolicy(target.id)).toBe('everyone')
     expect(errOf(() => store.setDmRequestPolicy(target.id, 'vip' as never)).code).toBe('invalid_input')
-    expect(errOf(() => store.setDmRequestPolicy(guest.id, 'none')).code).toBe('forbidden')
+    expect(errOf(() => store.setDmRequestPolicy(guest.id, 'none')).code).toBe('auth_required')
 
     store.followUser(target.id, followedByTarget.id)
     makeMutual(target.id, mutual.id)

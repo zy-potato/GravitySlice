@@ -242,11 +242,11 @@ describe('V1.3-3 游客只读边界与第 7 切片「其他」（真实 PG + Pos
     expect(post.slice).toBe('other')
     expect((await peer.api.listPosts(peer.visitorId, { slice: 'other' })).items.map((p) => p.id)).toEqual([post.id])
 
-    // rec_funnel_daily CHECK 约束纳入 'other'
+    // rec_funnel_daily CHECK 约束纳入 'other'（V1.3-4 起主键含 category，缺省 'none'）
     await env.pool.query(
       `INSERT INTO rec_funnel_daily (day, slice, recall_source, personalize_enabled, exposures, updated_at)
        VALUES ('2026-12-02', 'other', 'city_hot', true, 1, $1)
-       ON CONFLICT (day, slice, recall_source, personalize_enabled) DO UPDATE SET exposures = rec_funnel_daily.exposures + 1`,
+       ON CONFLICT (day, slice, category, recall_source, personalize_enabled) DO UPDATE SET exposures = rec_funnel_daily.exposures + 1`,
       [env.isoNow()],
     )
     const funnelRow = await env.pool.query<{ slice: string; exposures: string }>(

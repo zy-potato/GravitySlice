@@ -17,7 +17,7 @@ export function configureData(api: DataApi): void {
   current = api
 }
 
-/** 界面唯一入口：稳定对象，每次调用转发给当前实现（89 个方法） */
+/** 界面唯一入口：稳定对象，每次调用转发给当前实现（90 个方法） */
 export const data: DataApi = {
   ensureVisitor: (...a) => active().ensureVisitor(...a),
   getVisitor: (...a) => active().getVisitor(...a),
@@ -104,6 +104,7 @@ export const data: DataApi = {
   setPrivacySettings: (...a) => active().setPrivacySettings(...a),
   searchUsers: (...a) => active().searchUsers(...a),
   searchPosts: (...a) => active().searchPosts(...a),
+  getSearchTrending: (...a) => active().getSearchTrending(...a),
   editPost: (...a) => active().editPost(...a),
   recordPostView: (...a) => active().recordPostView(...a),
   getMyFootprint: (...a) => active().getMyFootprint(...a),

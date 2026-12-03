@@ -15,6 +15,7 @@ import type { AccountService } from '../services/account.service'
 import type { AdminService } from '../services/admin.service'
 import type { CollectionsService } from '../services/collections.service'
 import type { FunnelService } from '../services/funnel.service'
+import type { MetricsService } from '../services/metrics.service'
 import type { OpsService } from '../services/ops.service'
 import { parseBody } from './helpers'
 
@@ -98,6 +99,7 @@ export function registerAdminRoutes(
     accountService: AccountService
     moderationService: ModerationService
     funnelService: FunnelService
+    metricsService: MetricsService
     collectionsService: CollectionsService
     opsService: OpsService
     redis: RedisClient
@@ -401,6 +403,25 @@ export function registerAdminRoutes(
     const summary = await deps.funnelService.getSummary(query.days ? Number(query.days) : 7)
     reply.header('Cache-Control', 'no-store')
     return reply.status(200).send(summary)
+  })
+
+  // 22. V1.3-4 数据总览大屏（契约 §5.3）与引力精选加精（契约 §2.2）
+  app.get('/api/admin/metrics/overview', async (req, reply) => {
+    await requireAdmin(req)
+    const query = req.query as { range?: string }
+    const overview = await deps.metricsService.getOverview(query.range ?? '7d')
+    reply.header('Cache-Control', 'no-store')
+    return reply.status(200).send(overview)
+  })
+
+  const featureSchema = z.object({ featured: z.boolean() })
+  app.put('/api/admin/posts/:id/featured', async (req, reply) => {
+    assertWriteOriginAndHeader(req, config)
+    await requireAdmin(req)
+    const { id } = req.params as { id: string }
+    const body = parseBody(featureSchema, req.body)
+    const result = await deps.metricsService.setPostFeatured(id, body.featured)
+    return reply.status(200).send(result)
   })
 
   // 21. V1.3-2 P7 广场官方精选专题管理

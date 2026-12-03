@@ -265,7 +265,7 @@ describe('1. 个人主页查询、大小写兼容、演示/游客支持与键集
     expect(unauth.reason).toBe('身份校验失败，请重新进入')
   })
 
-  it('VisitorPublic 4 键与 PostView 24 键契约未被破坏；listUserPosts 过滤隐藏帖与分页排序正确', () => {
+  it('VisitorPublic 4 键与 PostView 25 键（V1.3-4 新增 category）契约未被破坏；listUserPosts 过滤隐藏帖与分页排序正确', () => {
     const { store, advance, makeUser, registerWithPhone } = makeEnv()
     const viewer = makeUser('读者')
     // V1.3-3 起游客不能发帖：作者也是正式账号（无手机号绑定的测试账号）
@@ -277,11 +277,12 @@ describe('1. 个人主页查询、大小写兼容、演示/游客支持与键集
     const p2 = store.createPost(author.id, { text: '作者第二篇', slice: 'meal', cityId: SH_CITY })
     const regPost = store.createPost(regAuthor.id, { text: '正式作者帖子', slice: 'coffee', cityId: SH_CITY })
 
-    // 正式账号作者 Author 严格 5 键（含 sliceId）；PostView 严格 24 键
+    // 正式账号作者 Author 严格 5 键（含 sliceId）；PostView 严格 25 键
     expect(Object.keys(p1.author).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name', 'sliceId'])
     expect(Object.keys(p1).sort()).toEqual([
       'aspect',
       'author',
+      'category',
       'cityId',
       'commentCount',
       'createdAt',
@@ -305,7 +306,7 @@ describe('1. 个人主页查询、大小写兼容、演示/游客支持与键集
       'video',
       'viewCount',
     ])
-    expect(Object.keys(regPost)).toHaveLength(24)
+    expect(Object.keys(regPost)).toHaveLength(25)
     expect(Object.keys(regPost.author).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name', 'sliceId'])
 
     // 举报隐藏 p2 后，viewer 看到的 postCount 与 listUserPosts 同步减少

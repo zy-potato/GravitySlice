@@ -2,6 +2,7 @@ import { CITIES, PLACES } from '@/lib/places'
 import {
   store as defaultStore,
   type PostAspect,
+  type PostCategory,
   type PostImage,
   type PostVideo,
   type SeedCommentInput,
@@ -711,6 +712,7 @@ export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = de
   let otherIndex = 0
 
   const posts: SeedPostInput[] = DRAFTS.map((draft, i) => {
+    const createdAtMs = nowMs - draft.minutesAgo * MINUTE_MS
     let postCity: string = cityId
     let placeId: string | null = null
     if (draft.where === 'other') {
@@ -730,6 +732,10 @@ export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = de
       video: draft.video ?? null,
       aspect: draft.aspect,
       slice: draft.slice,
+      // V1.3-4 内容分区：少数帖子显式指定，其余按 defaultPostCategory 推导；六个分区都有内容
+      ...(DEMO_CATEGORY_OVERRIDES[i] ? { category: DEMO_CATEGORY_OVERRIDES[i] } : {}),
+      // V1.3-4 引力精选：演示加精时刻 = 发帖后 30 分钟（不晚于当前）
+      featuredAt: DEMO_FEATURED_INDEXES.has(i) ? new Date(Math.min(nowMs, createdAtMs + 30 * MINUTE_MS)).toISOString() : null,
       cityId: postCity,
       placeId,
       likeCount: draft.likeCount,
@@ -737,7 +743,7 @@ export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = de
       viewCount: draft.viewCount,
       meetCount: draft.meetCount,
       isDemo: true,
-      createdAt: new Date(nowMs - draft.minutesAgo * MINUTE_MS).toISOString(),
+      createdAt: new Date(createdAtMs).toISOString(),
     }
   })
   const postAuthors = posts.map((post) => post.visitorId)
@@ -745,6 +751,11 @@ export function ensureDemoPosts(options: DemoPostsOptions, store: DemoStore = de
   store.seed({ posts, comments })
   return result
 }
+
+/** V1.3-4 演示分区覆盖（DRAFTS 下标）：面馆返图 → 约局返图；AI 学习 / 记账工具 → 学习站 */
+const DEMO_CATEGORY_OVERRIDES: Readonly<Partial<Record<number, PostCategory>>> = { 2: 'meetup', 9: 'study', 10: 'study' }
+/** V1.3-4 演示加精（DRAFTS 下标）：约 20% */
+const DEMO_FEATURED_INDEXES: ReadonlySet<number> = new Set([2, 4, 9, 16])
 
 /**
  * 引用演示帖的演示信号用哪篇帖子（DATA §27.3）：每个切片一篇本城（where 'here'）有标题的帖子，DRAFTS 下标。

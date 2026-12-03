@@ -5,7 +5,7 @@ import { buildServer } from '../../server/src/app'
 import { loadConfig, type ServerConfig } from '../../server/src/config'
 import { runMigrations } from '../../server/src/db/migrate'
 import { createPool } from '../../server/src/db/pool'
-import { createMailer, type OtpDispatchPayload, type OtpObserver } from '../../server/src/mailer'
+import { createMailer, type Mailer, type OtpDispatchPayload, type OtpObserver } from '../../server/src/mailer'
 import { createRedisClient } from '../../server/src/redis/client'
 
 export const TEST_DATABASE_URL =
@@ -207,6 +207,10 @@ export async function createTestServer(
     llmFetch?: typeof fetch
     sentryFetch?: typeof fetch
     configOverrides?: Partial<ServerConfig>
+    /** V1.3-4：大屏定时汇总缺省关闭，用例通过管理接口按需触发 */
+    enableMetricsRollup?: boolean
+    /** V1.3-4：替换真实 Mailpit 投递（如注入慢邮件测发码时序侧信道） */
+    mailerOverride?: Mailer
   } = {},
 ): Promise<TestServerContext> {
   const config = loadConfig({
@@ -255,6 +259,8 @@ export async function createTestServer(
     mailer,
     otpObserver,
     logger: false,
+    enableMetricsRollup: options.enableMetricsRollup ?? false,
+    ...(options.mailerOverride ? { mailer: options.mailerOverride } : {}),
   })
 
   const address = await app.listen({ host: '127.0.0.1', port: 0 })
@@ -338,7 +344,8 @@ export async function createTestServer(
           moderation_tasks,
           rec_funnel_daily,
           plaza_collections,
-          plaza_collection_posts
+          plaza_collection_posts,
+          admin_daily_metrics
          CASCADE`,
       )
       await redis.flushdb()

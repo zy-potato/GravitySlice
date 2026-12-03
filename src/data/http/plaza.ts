@@ -56,6 +56,7 @@ export function createPlazaHttpMethods(req: HttpRequester): PlazaDomainMethods {
       appendQuery(qs, 'tab', query.tab)
       appendQuery(qs, 'cityId', query.cityId)
       appendQuery(qs, 'slice', query.slice)
+      appendQuery(qs, 'category', query.category)
       appendQuery(qs, 'tag', query.tag)
       appendQuery(qs, 'sort', query.sort)
       appendQuery(qs, 'cursor', query.cursor)

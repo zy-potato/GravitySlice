@@ -23,7 +23,9 @@ import {
   USER_SEARCH_QUERY_MAX,
   USER_SEARCH_WINDOW_MS,
   bareText,
+  isPostCategory,
   normalizeSliceId,
+  type PostCategory,
   type PageOptions,
   type PostSearchOptions,
   type PostSearchPage,
@@ -299,6 +301,11 @@ export function createSearchService(deps: SearchServiceDeps) {
         throw new DataError('无效的搜索条件', 'invalid_input')
       }
       const slice = (rawSlice ?? null) as SliceKey | null
+      const rawCategory: unknown = opts.category
+      if (rawCategory !== undefined && rawCategory !== null && rawCategory !== '' && !isPostCategory(rawCategory)) {
+        throw new DataError('无效的搜索条件', 'invalid_input')
+      }
+      const category = rawCategory === undefined || rawCategory === null || rawCategory === '' ? null : (rawCategory as PostCategory)
       const rawSort: unknown = opts.sort
       if (rawSort !== undefined && rawSort !== 'relevance' && rawSort !== 'latest') {
         throw new DataError('无效的搜索条件', 'invalid_input')
@@ -314,7 +321,7 @@ export function createSearchService(deps: SearchServiceDeps) {
 
       // 游标绑定摘要（code-v1.1-5 M-1）：防篡改条件或绕过首页扣次
       const qDigest = sha256Hex(
-        `gs-p-search-v2\u0000${terms.join('\u0001')}\u0000${slice ?? ''}\u0000${tag?.toLowerCase() ?? ''}\u0000${sort}`,
+        `gs-p-search-v3\u0000${terms.join('\u0001')}\u0000${slice ?? ''}\u0000${tag?.toLowerCase() ?? ''}\u0000${sort}\u0000${category ?? ''}`,
       ).slice(0, 20)
 
       let decodedCursor: PostSearchCursor | null = null
@@ -348,6 +355,10 @@ export function createSearchService(deps: SearchServiceDeps) {
         // GIN 粗筛后对全部词做 AND 精确子串校验，与 searchText.matchesAllTerms 100% 对齐
         `NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS t(term) WHERE strpos(p.search_body_norm, t.term) = 0)`,
       ]
+      if (category) {
+        params.push(category)
+        conds.push(`p.category = $${params.length}`)
+      }
       if (slice) {
         params.push(slice)
         conds.push(`p.slice = $${params.length}`)
