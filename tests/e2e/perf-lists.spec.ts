@@ -230,7 +230,7 @@ test.describe('V1.1-7 懒加载路由', () => {
 
     const checks: Array<{ path: string; ready: () => Promise<void> }> = [
       { path: '/me/settings', ready: () => expect(page.getByRole('heading', { level: 1, name: '设置' })).toBeVisible({ timeout: 10_000 }) },
-      { path: '/search', ready: () => expect(page.getByRole('searchbox').or(page.getByRole('textbox')).first()).toBeVisible({ timeout: 10_000 }) },
+      { path: '/search', ready: () => expect(page.getByRole('searchbox').or(page.getByRole('combobox')).or(page.getByRole('textbox')).first()).toBeVisible({ timeout: 10_000 }) },
       { path: postPath, ready: () => expect(page.getByTestId('post-detail').or(page.getByText('懒加载路由直达测试帖').first()).first()).toBeVisible({ timeout: 10_000 }) },
     ]
     for (const c of checks) {
