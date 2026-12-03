@@ -89,12 +89,34 @@ export function buildTemplateParam(config: SmsConfig, code: string): string {
   return JSON.stringify(param)
 }
 
+type Ctor = new (...args: never[]) => unknown
+
+/**
+ * 阿里云 SDK 是 CommonJS（`exports.default = Client` + 具名导出）。原生 ESM 动态 import 时，
+ * `mod.default` 是整个 module.exports，类在 `mod.default.default`；tsx / 打包器的 interop 又会把类直接放在
+ * `mod.default`。2026-12-03 线上 `Dypns is not a constructor` 即因生产走原生 ESM（esbuild --packages=external），
+ * 这里兼容两种形态并找不到时明确报错。
+ */
+export function resolveSdkClass<T extends Ctor>(mod: unknown, name: string): T {
+  const m = mod as Record<string, unknown> & { default?: Record<string, unknown> & { default?: unknown } }
+  const candidates = name === 'default' ? [m.default?.default, m.default] : [m[name], m.default?.[name]]
+  const found = candidates.find((item) => typeof item === 'function')
+  if (!found) throw new Error(`Aliyun SDK export not found: ${name}`)
+  return found as T
+}
+
 /** 真实阿里云客户端（动态加载 SDK） */
 export async function createAliyunClient(config: SmsConfig): Promise<AliSmsClient> {
-  const [{ default: Dypns, SendSmsVerifyCodeRequest }, { Config }] = await Promise.all([
+  const [dypnsMod, openapiMod] = await Promise.all([
     import('@alicloud/dypnsapi20170525'),
     import('@alicloud/openapi-client'),
   ])
+  type DypnsCtor = typeof import('@alicloud/dypnsapi20170525').default
+  type ReqCtor = typeof import('@alicloud/dypnsapi20170525').SendSmsVerifyCodeRequest
+  type ConfigCtor = typeof import('@alicloud/openapi-client').Config
+  const Dypns = resolveSdkClass<DypnsCtor>(dypnsMod, 'default')
+  const SendSmsVerifyCodeRequest = resolveSdkClass<ReqCtor>(dypnsMod, 'SendSmsVerifyCodeRequest')
+  const Config = resolveSdkClass<ConfigCtor>(openapiMod, 'Config')
   const client = new Dypns(
     new Config({
       accessKeyId: config.aliAccessKeyId,

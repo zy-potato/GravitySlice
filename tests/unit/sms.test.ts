@@ -12,6 +12,7 @@ import {
   buildTemplateParam,
   createAliyunLocalCodeSender,
   createSmsSender,
+  resolveSdkClass,
   type AliSmsClient,
   type SmsConfig,
 } from '../../server/src/sms'
@@ -52,6 +53,27 @@ async function catchError(p: Promise<unknown>): Promise<DataError> {
   }
   throw new Error('预期 reject DataError')
 }
+
+describe('resolveSdkClass（CommonJS SDK 的 ESM interop，2026-12-03 线上 Dypns is not a constructor 回归）', () => {
+  class Client {}
+  class Req {}
+
+  it('原生 Node ESM 形态：default 是 module.exports，类在 default.default，具名导出同时在顶层与 default 上', () => {
+    const nativeEsm = { SendSmsVerifyCodeRequest: Req, default: { default: Client, SendSmsVerifyCodeRequest: Req } }
+    expect(resolveSdkClass(nativeEsm, 'default')).toBe(Client)
+    expect(resolveSdkClass(nativeEsm, 'SendSmsVerifyCodeRequest')).toBe(Req)
+  })
+
+  it('tsx / 打包器 interop 形态：default 直接是类', () => {
+    const interop = { default: Client, SendSmsVerifyCodeRequest: Req }
+    expect(resolveSdkClass(interop, 'default')).toBe(Client)
+    expect(resolveSdkClass(interop, 'SendSmsVerifyCodeRequest')).toBe(Req)
+  })
+
+  it('找不到导出时明确报错', () => {
+    expect(() => resolveSdkClass({}, 'default')).toThrow(/export not found: default/)
+  })
+})
 
 describe('buildTemplateParam', () => {
   it('验证码变量名可配置，有效期变量按需附带', () => {
