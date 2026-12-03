@@ -410,7 +410,16 @@ export function PostEditSheet({
               <FieldError id={`${ids.category}-error`} testId="post-edit-category-error">
                 {fieldError.reason}
               </FieldError>
-            ) : null}
+            ) : (
+              // 与发帖抽屉同一口径的门槛提示（design-v1.3-4b 低）：选约局返图 / 精选视频时先说清楚，不等保存才知道
+              <p className="mt-1 text-xs text-text-secondary text-pretty" data-testid="post-edit-category-hint">
+                {category === 'meetup'
+                  ? '约局返图需要你近 30 天有过一次线下碰面。'
+                  : category === 'video'
+                    ? '精选视频需要附一段视频。'
+                    : '换分区不影响谁能看到这篇。'}
+              </p>
+            )}
 
             <FieldLabel id={ids.slice} className="mt-6">
               信号切片（选填）

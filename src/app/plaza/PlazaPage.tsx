@@ -99,8 +99,12 @@ export function PlazaPage() {
 
   const isApi = useDataMode() === 'api'
   const [collections, setCollections] = useState<PlazaCollectionView[]>([])
+  // P7 专题条只在「引力精选」频道顶部出现：第一次切到精选才取，取到后本次挂载内复用（code-v1.3-4b 低 4）
+  const wantCollections = isApi && filters.tab === 'featured'
+  const [collectionsAsked, setCollectionsAsked] = useState(false)
+  if (wantCollections && !collectionsAsked) setCollectionsAsked(true)
   useEffect(() => {
-    if (!isApi) return
+    if (!isApi || !collectionsAsked) return
     let alive = true
     void fetchPlazaCollections('api').then((items) => {
       if (alive) setCollections(items)
@@ -108,7 +112,7 @@ export function PlazaPage() {
     return () => {
       alive = false
     }
-  }, [isApi])
+  }, [isApi, collectionsAsked])
   const [demoHidden, setDemoHidden] = useState(storage.getDemoHidden)
   const effectiveDemoHidden = isApi ? false : demoHidden
   const [reloadTick, setReloadTick] = useState(0)

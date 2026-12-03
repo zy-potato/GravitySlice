@@ -870,11 +870,13 @@ export function createAdminService(deps: AdminServiceDeps) {
           like_count: number
           comment_count: number
           created_at: Date | string
+          category: string
+          featured_at: Date | string | null
           author_name: string | null
           author_slice_id: string | null
         }>(
           `SELECT p.id, p.author_id, p.title, p.text, p.slice, p.place_label, p.searched_place_name,
-                  p.auto_hidden, p.like_count, p.comment_count, p.created_at,
+                  p.auto_hidden, p.like_count, p.comment_count, p.created_at, p.category, p.featured_at,
                   u.name AS author_name, u.slice_id AS author_slice_id
            FROM posts p
            LEFT JOIN users u ON u.id = p.author_id
@@ -897,6 +899,9 @@ export function createAdminService(deps: AdminServiceDeps) {
             likeCount: row.like_count,
             commentCount: row.comment_count,
             createdAt: toIsoRequired(row.created_at),
+            // V1.3-4c：后台举报详情给「加精 / 取消加精」用的只读字段（契约 §5.4）
+            category: row.category,
+            featuredAt: row.featured_at ? toIsoRequired(row.featured_at) : null,
           }
           const imgs = await pool.query<{ id: string; width: number; height: number }>(
             `SELECT id, width, height FROM post_images

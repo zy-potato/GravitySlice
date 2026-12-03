@@ -219,7 +219,13 @@ describe('V1.2-7a admin API, penalties, appeals, and privacy boundaries', () => 
     // post 详情媒体与受控读取 + 未举报媒体 404 反遍历
     const postDetailRes = await fetch(`${ctx.baseUrl}/api/admin/reports/post/${reportedPost.id}`, { headers: adminHeaders() })
     expect(postDetailRes.status).toBe(200)
-    const postDetail = (await postDetailRes.json()) as { media: Array<{ kind: string; url: string; thumbUrl?: string }> }
+    const postDetail = (await postDetailRes.json()) as {
+      media: Array<{ kind: string; url: string; thumbUrl?: string }>
+      target: { category?: unknown; featuredAt?: unknown } | null
+    }
+    // V1.3-4c：帖子快照带分区与加精状态，供后台「加精 / 取消加精」入口使用
+    expect(typeof postDetail.target?.category).toBe('string')
+    expect(postDetail.target?.featuredAt).toBeNull()
     expect(postDetail.media).toHaveLength(1)
     expect(postDetail.media[0]?.kind).toBe('image')
 

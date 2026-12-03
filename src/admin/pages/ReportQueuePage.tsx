@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import { clsx as cx } from 'clsx'
 import { Inbox, ShieldAlert } from 'lucide-react'
 import { Button } from '@/components/Button'
+import { POST_CATEGORIES } from '@/data/constants'
 import {
   AdminApiError,
   type AdminClient,
@@ -11,6 +12,7 @@ import {
   type AdminStatsView,
 } from '../client'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { FeaturePostControl } from '../components/FeaturePostControl'
 import { DetailPanel } from '../components/DetailPanel'
 import {
   canRemoveReportTarget,
@@ -184,12 +186,20 @@ function TargetMediaPreview({ client, media }: { client: AdminClient; media: Adm
   )
 }
 
+function categoryLabel(key: string): string {
+  return POST_CATEGORIES.find((c) => c.key === key)?.label ?? key
+}
+
 function TargetSnapshotBox({
+  client,
   detail,
   onInspectUser,
+  onToast,
 }: {
+  client: AdminClient
   detail: AdminReportDetailView
   onInspectUser: (id: string) => void
+  onToast: (msg: string) => void
 }) {
   const t = detail.target
   if (!t) {
@@ -232,8 +242,17 @@ function TargetSnapshotBox({
           <p className="whitespace-pre-wrap text-text">{str('text') || '（无正文）'}</p>
           <p className="text-xs text-text-secondary">
             {str('placeLabel') ? `地点：${str('placeLabel')} · ` : ''}
+            {str('category') ? `分区：${categoryLabel(str('category'))} · ` : ''}
             状态：{bool('autoHidden') ? '已隐藏' : '公开可见'}
           </p>
+          <FeaturePostControl
+            key={detail.targetId}
+            client={client}
+            postId={detail.targetId}
+            initialFeaturedAt={str('featuredAt') || null}
+            hidden={bool('autoHidden')}
+            onToast={onToast}
+          />
         </div>
       ) : null}
 
@@ -668,7 +687,7 @@ export function ReportQueuePage({
 
             <section className="space-y-2.5">
               <h3 className="text-xs font-medium text-text-secondary">目标内容快照</h3>
-              <TargetSnapshotBox detail={detail} onInspectUser={onInspectUser} />
+              <TargetSnapshotBox client={client} detail={detail} onInspectUser={onInspectUser} onToast={onToast} />
               <TargetMediaPreview client={client} media={detail.media} />
             </section>
 

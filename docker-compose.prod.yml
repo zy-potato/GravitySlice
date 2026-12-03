@@ -88,7 +88,8 @@ services:
       retries: 20
 
   rustfs:
-    # V1.3-2：按 profile 挂载（默认 COMPOSE_PROFILES=local-s3 兼容方案 A）；切云对象存储后清空 COMPOSE_PROFILES 即可释放 256m 内存
+    # V1.3-2：按 profile 挂载。compose 没有默认 profile：方案 A 必须在 .env 显式写 COMPOSE_PROFILES=local-s3，
+    # 否则 rustfs 不会被创建/更新（/gs-media 502）；切云对象存储后清空 COMPOSE_PROFILES 即可释放 256m 内存
     profiles: ['local-s3']
     image: ${GS_RUSTFS_IMAGE:-rustfs/rustfs:latest}
     restart: unless-stopped
@@ -173,7 +174,7 @@ services:
       # V1.3-2 DeepSeek 辅助帖子转信号（留空自动回退本地规则推断）
       GS_LLM_API_KEY: ${GS_LLM_API_KEY:-}
       GS_LLM_BASE_URL: ${GS_LLM_BASE_URL:-https://api.deepseek.com}
-      GS_LLM_MODEL: ${GS_LLM_MODEL:-deepseek-chat}
+      GS_LLM_MODEL: ${GS_LLM_MODEL:-deepseek-flash}
       GS_LLM_TIMEOUT_MS: ${GS_LLM_TIMEOUT_MS:-6000}
       AMAP_KEY: ${AMAP_KEY:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}

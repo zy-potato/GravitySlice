@@ -55,6 +55,7 @@ import { formatActivityAgo, formatRecordTime } from '@/components/format'
 import { RelationBadges } from '@/components/RelationBadges'
 import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
+import { categoryLabel } from '@/app/plaza/categories'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { scrollBehavior } from '@/components/motionPreference'
@@ -289,7 +290,8 @@ export function PostDetailPage() {
                   text: post.text,
                   authorName: post.author.name,
                   authorSliceId: post.author.sliceId ?? null,
-                  sliceLabel: post.slice ? sliceMeta(post.slice).name : null,
+                  categoryLabel: categoryLabel(post.category),
+                  coverRef: post.images[0]?.ref ?? post.video?.posterRef ?? null,
                 })
               : null
           }

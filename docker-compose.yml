@@ -111,6 +111,12 @@ services:
       GS_ARGON2_MAX_QUEUE: ${GS_ARGON2_MAX_QUEUE:-16}
       GS_ARGON2_QUEUE_TIMEOUT_MS: ${GS_ARGON2_QUEUE_TIMEOUT_MS:-3000}
       GS_ADMIN_OPERATOR: ${GS_ADMIN_OPERATOR:-admin}
+      # V1.3-4c：DeepSeek 辅助帖子转信号（OpenAI-compatible）。Key 只放本机 .env，留空自动降级本地规则；
+      # 发出去的只有公开帖子的标题 / 截断正文 / 标签 / 切片 / 公开地名（docs/data/v1.3-2-ops-curation.md §6）
+      GS_LLM_API_KEY: ${GS_LLM_API_KEY:-}
+      GS_LLM_BASE_URL: ${GS_LLM_BASE_URL:-https://api.deepseek.com}
+      GS_LLM_MODEL: ${GS_LLM_MODEL:-deepseek-flash}
+      GS_LLM_TIMEOUT_MS: ${GS_LLM_TIMEOUT_MS:-6000}
     ports:
       # 仅绑定本机回环，避免局域网直连经 Docker NAT 伪造受信代理 X-Forwarded-For；V1.3 生产只用 expose 经 Caddy 反代
       - '127.0.0.1:${GS_API_PORT:-8787}:8787'

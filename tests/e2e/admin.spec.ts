@@ -4,6 +4,7 @@
  * 2. 举报队列：带图帖子举报受控 Blob 预览与「隐藏内容」处置 + 私信单条举报顶部「仅用于处理举报」审计提示（严禁泄露前后上下文、禁止 remove）与驳回；
  * 3. 用户管理（查号、强制下线立即失效会话、封禁处罚）→ 无会话公开申诉 POST /api/appeals (202) → 申诉处理通过并自动解封；
  * 4. 靓号指派（实时占用检测 + 二次确认 + 写入审计成功卡）与锁定退出清空口令。
+ * 5. V1.3-4c：默认首页「数据总览」区间切换、举报详情加精二次确认。
  */
 import { execFileSync } from 'node:child_process'
 import { expect, test } from '@playwright/test'
@@ -275,6 +276,20 @@ test.describe('V1.2-7b 独立管理后台 /admin/ 全流程 E2E（Docker 8787）
 
     await page.getByTestId('admin-token-input').fill(ADMIN_TOKEN)
     await page.getByTestId('admin-unlock-submit').click()
+    // V1.3-4c：解锁后默认落在「数据总览」（契约 §5.4），切区间后图表与分布仍可读
+    await expect(page.getByRole('heading', { level: 1, name: '数据总览' })).toBeVisible({ timeout: 15_000 })
+    const overview = page.getByTestId('admin-overview-page')
+    await expect(overview.locator('[data-range="7d"]')).toBeVisible({ timeout: 10_000 })
+    await expect(overview.getByTestId('admin-overview-card-signals')).toHaveText(/^\d[\d,]*$/)
+    await expect(overview.getByTestId('admin-overview-health')).toBeVisible()
+    await page.getByTestId('admin-overview-range-30d').click()
+    await expect(page.getByTestId('admin-overview-range-30d')).toHaveAttribute('aria-checked', 'true')
+    await expect(overview.locator('[data-range="30d"]')).toBeVisible({ timeout: 10_000 })
+    await expect(overview.getByRole('img').first()).toBeVisible()
+    await page.getByTestId('admin-overview-range-today').click()
+    await expect(overview.locator('[data-range="today"]')).toBeVisible({ timeout: 10_000 })
+
+    await page.getByTestId('admin-nav-reports').click()
     await expect(page.getByRole('heading', { level: 1, name: '举报队列' })).toBeVisible({ timeout: 15_000 })
 
     // 口令仅存 sessionStorage，严禁写入 localStorage
@@ -297,6 +312,15 @@ test.describe('V1.2-7b 独立管理后台 /admin/ 全流程 E2E（Docker 8787）
     await expect(blobImg).toBeVisible({ timeout: 10_000 })
     await expect(blobImg).toHaveAttribute('src', /^blob:/)
     expect(await blobImg.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+
+    // V1.3-4c：帖子举报详情里加精（二次确认）→ 状态即时翻转
+    const featureState = panel.getByTestId('admin-feature-state')
+    await expect(featureState).toHaveAttribute('data-featured', 'false')
+    await panel.getByTestId('admin-feature-toggle').click()
+    await expect(page.getByTestId('admin-confirm-dialog')).toContainText('引力精选')
+    await page.getByTestId('admin-confirm-submit').click()
+    await expect(featureState).toHaveAttribute('data-featured', 'true', { timeout: 10_000 })
+    await expect(panel.getByTestId('admin-feature-toggle')).toHaveText('取消加精')
 
     await panel.getByTestId('resolve-choice-remove').click()
     await panel.getByTestId('resolve-submit-btn').click()

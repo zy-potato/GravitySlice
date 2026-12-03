@@ -20,6 +20,7 @@ import {
   type PenaltyStatus,
   type ReportDecision,
 } from './lib'
+import type { PostCategory, SliceKey } from '@/data/constants'
 
 const SESSION_TOKEN_KEY = 'gs.admin.token'
 
@@ -306,6 +307,48 @@ export interface AdminFunnelSummaryView {
     converts: number
     meetups: number
   }>
+  /** V1.3-4a 契约 §9 §3：按内容分区拆分；信号转化 / 碰面事件无分区记为 'none' */
+  byCategory?: Array<AdminFunnelTotals & { category: PostCategory | 'none' }>
+}
+
+/** V1.3-4 契约 §5.3：后台「数据总览」大屏（零 PII、零坐标，只有城市级聚合） */
+export type AdminMetricsRange = 'today' | '7d' | '30d'
+
+export interface AdminMetricsOverview {
+  range: AdminMetricsRange
+  timezone: 'Asia/Shanghai'
+  generatedAt: string
+  cards: {
+    dau: number | null
+    wau: number | null
+    mau: number | null
+    registeredTotal: number
+    newRegistered: number
+    inviteRedeemRate: number | null
+    signalsCreated: number
+    signalMatchRate: number | null
+    postsCreated: number
+    postToSignal: number
+  }
+  series: Array<{
+    day: string
+    dau: number | null
+    newRegistered: number
+    signalsCreated: number
+    signalsMatched: number
+    postsCreated: number
+    postToSignal: number
+  }>
+  sliceDistribution: Array<{ slice: SliceKey; count: number }>
+  categoryDistribution: Array<{ category: PostCategory; count: number }>
+  cityTop: Array<{ cityId: string; cityName: string; count: number }>
+  health: {
+    activeConnections: number | null
+    videoQueueBacklog: number | null
+    videoQueuePending: number | null
+    requests1h: number | null
+    errorRate1h: number | null
+  }
 }
 
 export interface AdminCollectionView {
@@ -401,6 +444,8 @@ export interface AdminClient {
   ): Promise<AdminModerationTaskView>
   getOpsHealth(): Promise<AdminOpsHealthSnapshot>
   getFunnelSummary(days?: 7 | 14 | 30): Promise<AdminFunnelSummaryView>
+  getMetricsOverview(range: AdminMetricsRange): Promise<AdminMetricsOverview>
+  setPostFeatured(postId: string, featured: boolean): Promise<{ id: string; featuredAt: string | null }>
   listCollections(): Promise<{ items: AdminCollectionView[] }>
   createCollection(input: {
     slug: string
@@ -609,6 +654,15 @@ export function createAdminClient(getToken: () => string, onUnauthorized?: () =>
     },
     getFunnelSummary(days = 7) {
       return requestJson<AdminFunnelSummaryView>(`/admin/funnel?days=${days}`)
+    },
+    getMetricsOverview(range) {
+      return requestJson<AdminMetricsOverview>(`/admin/metrics/overview?range=${encodeURIComponent(range)}`)
+    },
+    setPostFeatured(postId, featured) {
+      return requestJson<{ id: string; featuredAt: string | null }>(
+        `/admin/posts/${encodeURIComponent(postId)}/featured`,
+        { method: 'PUT', body: { featured } },
+      )
     },
     listCollections() {
       return requestJson<{ items: AdminCollectionView[] }>('/admin/collections')

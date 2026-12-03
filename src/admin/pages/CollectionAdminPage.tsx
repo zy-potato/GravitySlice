@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button'
 import { AdminApiError, type AdminClient, type AdminCollectionView } from '../client'
+import { FeaturePostById } from '../components/FeaturePostControl'
 
 export function CollectionAdminPage({
   client,
@@ -127,8 +128,12 @@ export function CollectionAdminPage({
     <div className="mx-auto max-w-[920px] p-4 lg:p-6" data-testid="admin-collections-page">
       <h1 className="text-lg font-semibold">广场官方精选专题（P7）</h1>
       <p className="mt-0.5 text-xs text-text-secondary">
-        上线后的专题会在广场展示横向入口并可通过 <code>/plaza/collections/:slug</code> 访问，零坐标且自动遵循拉黑/隐藏规则。
+        上线后的专题会出现在广场「引力精选」频道顶部，也可通过 <code>/plaza/collections/:slug</code> 访问，零坐标且自动遵循拉黑/隐藏规则。
       </p>
+
+      <div className="mt-4">
+        <FeaturePostById client={client} onToast={onToast} />
+      </div>
 
       <form onSubmit={handleCreate} className="mt-4 grid gap-3 rounded-card border border-line bg-surface p-4 sm:grid-cols-2">
         <input

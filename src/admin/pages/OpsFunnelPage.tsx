@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/Button'
+import { POST_CATEGORIES } from '@/data/constants'
 import {
   AdminApiError,
   type AdminClient,
@@ -7,9 +8,19 @@ import {
   type AdminOpsHealthSnapshot,
 } from '../client'
 
+/** 比率 >100% 说明分子分母口径不同（如分区互动可来自非曝光入口），显示「—」不误导（design-v1.3-4c M-8） */
 function pct(v: number): string {
+  if (!Number.isFinite(v) || v > 1) return '—'
   return `${(v * 100).toFixed(1)}%`
 }
+
+/** 漏斗按分区的行名：信号转化与碰面事件没有分区，统一记为 none（契约 §9 §3） */
+function funnelCategoryLabel(key: string): string {
+  if (key === 'none') return '信号与碰面（无分区）'
+  return POST_CATEGORIES.find((c) => c.key === key)?.label ?? key
+}
+
+type FunnelRow = { label: string; data: AdminFunnelSummaryView['totals']; group?: boolean }
 
 export function OpsFunnelPage({
   client,
@@ -127,11 +138,32 @@ export function OpsFunnelPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-line tnum">
-                {[
-                  { label: '全量汇总', data: funnel.totals },
-                  { label: '个性化开启', data: funnel.byPersonalize.enabled },
-                  { label: '个性化关闭', data: funnel.byPersonalize.disabled },
-                ].map((row) => (
+                {(
+                  [
+                    { label: '全量汇总', data: funnel.totals },
+                    { label: '个性化开启', data: funnel.byPersonalize.enabled },
+                    { label: '个性化关闭', data: funnel.byPersonalize.disabled },
+                    ...(funnel.byCategory && funnel.byCategory.length > 0
+                      ? [
+                          { label: '按分区', data: funnel.totals, group: true },
+                          ...[...funnel.byCategory]
+                            .sort(
+                              (a, b) =>
+                                (POST_CATEGORIES.find((c) => c.key === a.category)?.order ?? 99) -
+                                (POST_CATEGORIES.find((c) => c.key === b.category)?.order ?? 99),
+                            )
+                            .map((row) => ({ label: funnelCategoryLabel(row.category), data: row })),
+                        ]
+                      : []),
+                  ] satisfies FunnelRow[]
+                ).map((row) =>
+                  row.group ? (
+                    <tr key="__by-category" data-testid="admin-funnel-by-category">
+                      <th scope="rowgroup" colSpan={6} className="pt-4 pb-1.5 text-left text-xs font-medium text-text-secondary">
+                        按分区
+                      </th>
+                    </tr>
+                  ) : (
                   <tr key={row.label}>
                     <td className="py-2.5 pr-3 font-medium text-text">{row.label}</td>
                     <td className="py-2.5 pr-3">{row.data.exposures}</td>
@@ -148,7 +180,8 @@ export function OpsFunnelPage({
                       {row.data.meetups} ({pct(row.data.meetupRate)})
                     </td>
                   </tr>
-                ))}
+                  ),
+                )}
               </tbody>
             </table>
           </div>

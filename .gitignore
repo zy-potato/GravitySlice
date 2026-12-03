@@ -21,3 +21,6 @@ sites-validation/
 .vitest/
 *.qoder.site
 backups/
+
+# 本地代码索引（含源码与配置副本，严禁提交）
+.codegraph/

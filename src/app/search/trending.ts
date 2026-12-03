@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { data, type SearchTrending } from '@/data'
+import { data, type SearchTrending, type TrendingBadge } from '@/data'
 import { normalizeSearchQuery } from '@/lib/searchText'
 import type { SearchHistoryEntry } from '@/app/storage'
 
@@ -12,7 +12,6 @@ export type TrendingState = { status: 'loading' } | { status: 'error' } | { stat
 const TRENDING_TTL_MS = 5 * 60_000
 let cache: { key: string; at: number; value: SearchTrending } | null = null
 
-
 /**
  * blockTick：外壳的拉黑计数并进缓存键——拉黑后回到搜索页立即重取，对方的帖子不会从 5 分钟缓存里冒出来
  * （服务端按查看者剔除，缓存的是剔除后的结果）。
@@ -22,6 +21,8 @@ export function useSearchTrending(
   cityId: string | null,
   prepare: () => Promise<void>,
   blockTick = 0,
+  /** false 时不发请求（用不到探索视图时），已有的状态与缓存照常返回 */
+  enabled = true,
 ): TrendingState {
   const key = `${visitorId}|${cityId ?? '_'}|${blockTick}`
   // 渲染期只认键（过期与否交给下面的 effect 判断并重取），过期旧值先顶着，不闪骨架
@@ -33,6 +34,7 @@ export function useSearchTrending(
   const current = state.key === key ? state.value : hit ? ({ status: 'ready', value: hit } as const) : ({ status: 'loading' } as const)
 
   useEffect(() => {
+    if (!enabled) return
     if (cache && cache.key === key && Date.now() - cache.at < TRENDING_TTL_MS) return
     let alive = true
     // 本机模式先按原点建好演示帖，热榜才有内容（与搜索同一口径）
@@ -44,7 +46,10 @@ export function useSearchTrending(
           if (alive) setState({ key, value: { status: 'ready', value } })
         },
         () => {
-          if (alive) setState({ key, value: { status: 'error' } })
+          if (!alive) return
+          // 过期重取失败：同键旧值还能用就继续顶着，不让错误态盖掉（code-v1.3-4b 低 2）
+          const stale = cache && cache.key === key ? cache.value : null
+          setState({ key, value: stale ? { status: 'ready', value: stale } : { status: 'error' } })
         },
       )
     return () => {
@@ -52,7 +57,7 @@ export function useSearchTrending(
     }
     // prepare 每次渲染都是新函数，但内部按访客只做一次；这里只按访客与城市重取
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, visitorId, cityId])
+  }, [key, visitorId, cityId, enabled])
 
   return current
 }
@@ -90,3 +95,16 @@ export function suggestionsFor(
     .map(({ kind, value }) => ({ kind, value }))
 }
 
+/** 榜单里「新」最多挂几条：本机演示帖都是刚生成的，全挂「新」等于没标（design-v1.3-4b 低） */
+export const TRENDING_NEW_BADGE_MAX = 3
+
+/** 按名次先到先得保留前 N 个「新」，其余去掉标记；「热」不受影响 */
+export function capNewBadges<T extends { badge: TrendingBadge }>(items: readonly T[], max = TRENDING_NEW_BADGE_MAX): TrendingBadge[] {
+  let left = max
+  return items.map((item) => {
+    if (item.badge !== 'new') return item.badge
+    if (left <= 0) return null
+    left -= 1
+    return 'new'
+  })
+}

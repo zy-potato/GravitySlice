@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Lock } from 'lucide-react'
 import { Button } from '@/components/Button'
 import {
@@ -11,15 +11,31 @@ import {
   type AdminStatsView,
 } from './client'
 import { AdminLayout, type AdminModuleKey } from './components/AdminLayout'
-import { AnnouncementPage } from './pages/AnnouncementPage'
-import { AppealPage } from './pages/AppealPage'
-import { CollectionAdminPage } from './pages/CollectionAdminPage'
-import { InvitePage } from './pages/InvitePage'
-import { ModerationQueuePage } from './pages/ModerationQueuePage'
-import { OpsFunnelPage } from './pages/OpsFunnelPage'
-import { ReportQueuePage } from './pages/ReportQueuePage'
-import { SliceIdPage } from './pages/SliceIdPage'
-import { UserPage } from './pages/UserPage'
+import { OverviewPage } from './pages/OverviewPage'
+
+// V1.3-4c：默认首页「数据总览」随入口加载，其余模块按需懒加载，后台首屏只付一页的代价（契约 §5.4）
+const AnnouncementPage = lazy(() => import('./pages/AnnouncementPage').then((m) => ({ default: m.AnnouncementPage })))
+const AppealPage = lazy(() => import('./pages/AppealPage').then((m) => ({ default: m.AppealPage })))
+const CollectionAdminPage = lazy(() =>
+  import('./pages/CollectionAdminPage').then((m) => ({ default: m.CollectionAdminPage })),
+)
+const InvitePage = lazy(() => import('./pages/InvitePage').then((m) => ({ default: m.InvitePage })))
+const ModerationQueuePage = lazy(() =>
+  import('./pages/ModerationQueuePage').then((m) => ({ default: m.ModerationQueuePage })),
+)
+const OpsFunnelPage = lazy(() => import('./pages/OpsFunnelPage').then((m) => ({ default: m.OpsFunnelPage })))
+const ReportQueuePage = lazy(() => import('./pages/ReportQueuePage').then((m) => ({ default: m.ReportQueuePage })))
+const SliceIdPage = lazy(() => import('./pages/SliceIdPage').then((m) => ({ default: m.SliceIdPage })))
+const UserPage = lazy(() => import('./pages/UserPage').then((m) => ({ default: m.UserPage })))
+
+function ModuleFallback() {
+  return (
+    <div className="mx-auto max-w-[920px] space-y-3 p-4 lg:p-6" aria-busy="true" data-testid="admin-module-loading">
+      <div className="h-6 w-40 rounded-card bg-subtle motion-safe:animate-pulse" />
+      <div className="h-40 rounded-card bg-subtle motion-safe:animate-pulse" />
+    </div>
+  )
+}
 
 export function AdminApp() {
   const [unlocked, setUnlocked] = useState(false)
@@ -28,7 +44,7 @@ export function AdminApp() {
   const [unlockBusy, setUnlockBusy] = useState(false)
   const [unlockError, setUnlockError] = useState<{ message: string; canRetry: boolean } | null>(null)
 
-  const [activeModule, setActiveModule] = useState<AdminModuleKey>('reports')
+  const [activeModule, setActiveModule] = useState<AdminModuleKey>('overview')
   const [userLookupSeed, setUserLookupSeed] = useState('')
   const [stats, setStats] = useState<AdminStatsView | null>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
@@ -240,6 +256,8 @@ export function AdminApp() {
         }}
         onLock={handleLock}
       >
+        {activeModule === 'overview' ? <OverviewPage client={client} /> : null}
+        <Suspense fallback={<ModuleFallback />}>
         {activeModule === 'reports' ? (
           <ReportQueuePage
             client={client}
@@ -271,6 +289,7 @@ export function AdminApp() {
         {activeModule === 'moderation' ? <ModerationQueuePage client={client} onToast={showToast} /> : null}
         {activeModule === 'collections' ? <CollectionAdminPage client={client} onToast={showToast} /> : null}
         {activeModule === 'ops' ? <OpsFunnelPage client={client} onToast={showToast} /> : null}
+        </Suspense>
       </AdminLayout>
 
       {toastMessage ? (

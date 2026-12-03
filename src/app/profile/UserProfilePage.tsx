@@ -738,6 +738,7 @@ export function UserProfilePage() {
                   name: profile.visitor.name,
                   sliceId: profile.sliceId,
                   bio: profile.bio,
+                  avatarUrl: profile.visitor.avatarUrl ?? null,
                 })
               : null
           }

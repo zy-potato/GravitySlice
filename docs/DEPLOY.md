@@ -30,6 +30,8 @@ ssh gs-hk "chmod 600 /opt/gravityslice/.env"
 | `SMTP_PASS` | Resend 控制台生成的 API Key（`SMTP_HOST=smtp.resend.com`、`SMTP_PORT=465`、`SMTP_SECURE=true`、`SMTP_USER=resend`） |
 | `GS_S3_ACCESS_KEY` / `GS_S3_SECRET_KEY` | `openssl rand -hex 16` 与 `openssl rand -hex 24` |
 | `AMAP_KEY` | 可选；留空回退内置 68 地点 |
+| `COMPOSE_PROFILES` | 方案 A（RustFS）**必须**写 `local-s3`：compose 没有默认 profile，缺了 rustfs 不会被创建 / 更新（`V1.3-4c` 上线终审 H-2）；切 OSS/COS 后清空 |
+| `GS_RUSTFS_IMAGE` | 锁定 `rustfs/rustfs@sha256:<digest>`，避免 `:latest` 拉到新版读旧数据卷 |
 
 ---
 
@@ -49,6 +51,8 @@ bash scripts/build-push-prod.sh --latest
 - 仅更新 API 镜像：`bash scripts/build-push-prod.sh --only api`
 
 ### 2.2 同步部署文件并启动服务
+
+> 首次上线用本节；**已有线上数据的升级发版一律按 §8 清单**（发版前备份、补 `.env`、显式迁移、保留旧 `dist` 以便回滚）。
 
 ```bash
 TAG="$(git rev-parse --short HEAD)"
@@ -144,7 +148,7 @@ ssh gs-hk 'cd /opt/gravityslice \
   ```bash
   ssh gs-hk "cd /opt/gravityslice && docker compose -f docker-compose.prod.yml logs -f --tail=100 api realtime caddy"
   ```
-- **一键回滚到上一个提交镜像**：
+- **一键回滚到上一个提交镜像**（前端需同时回退：发版前保留的 `dist-<旧TAG>` 换回 `dist`，见 §8 回滚段；schema 不回退，迁移对旧代码前向兼容）：
   ```bash
   PREV_TAG="<上一稳定短提交号>"
   ssh gs-hk "cd /opt/gravityslice && sed -i 's/^GS_IMAGE_TAG=.*/GS_IMAGE_TAG=${PREV_TAG}/' .env \
@@ -154,6 +158,8 @@ ssh gs-hk 'cd /opt/gravityslice \
 ---
 
 ## 6. `V1.3-2` 平滑切换至阿里云 OSS / 腾讯云 COS / Cloudflare R2 + CDN 指南
+
+> 配 `S3_CDN_BASE_URL` 时，CDN 回源响应须放行主站 Origin 的 `Access-Control-Allow-Origin`，否则分享卡（`crossOrigin='anonymous'` 取封面 / 头像）会静默降级为无图版式（`code-v1.3-4c` L-3）。
 
 > `V1.3-2` 已在 Node `server/src/storage/s3.ts` 与 C++20 `server/video-worker/src/s3_client.cpp` 双端补齐 **Virtual-Hosted Style（`S3_FORCE_PATH_STYLE=false`）**、AWS SDK `WHEN_REQUIRED` 校验和兼容、`S3_SKIP_BUCKET_INIT=true` 最小权限子账号支持以及公域媒体 `S3_CDN_BASE_URL` 302 卸载（私域聊天媒体 `/api/chat-media/*` 永不走公网 CDN）。
 
@@ -175,3 +181,52 @@ ssh gs-hk 'cd /opt/gravityslice \
    - 腾讯云香港 COS 示例：`S3_ENDPOINT=https://cos.ap-hongkong.myqcloud.com`、`S3_PUBLIC_ENDPOINT=https://cos.ap-hongkong.myqcloud.com`、`S3_REGION=ap-hongkong`、`S3_FORCE_PATH_STYLE=false`、`S3_SKIP_BUCKET_INIT=true`；
    - Cloudflare R2 示例：`S3_FORCE_PATH_STYLE=true`、`S3_REGION=auto`、`S3_SKIP_BUCKET_INIT=true`；
    - 清空 `.env` 中 `COMPOSE_PROFILES=`，执行 `docker compose -f docker-compose.prod.yml up -d --wait --remove-orphans` 验证发图、视频转码与聊天私域图无误即可。
+
+## 7. `V1.3-4c` 接通 DeepSeek 辅助帖子转信号（只换配置，不换镜像、不迁移）
+
+> **前提**：线上镜像已包含 `V1.3-2` 及之后的代码（含 `POST /api/plaza/posts/:id/suggest-signal`）。从 `V1.3-1`（`a18de08`）升级时先按 §8 整体发版，本节对应 §8 第 14 步。
+
+> 隐私口径见 `docs/data/v1.3-2-ops-curation.md §6`：只发公开帖子的标题 / 截断正文 / 标签 / 切片 / 公开地名，零坐标零 PII；Key 缺失、超时或返回不合规时自动降级本地规则。DeepSeek 按调用量计费，Key 由负责人本人在 DeepSeek 开放平台创建并充值，**只写进服务器 `.env`，绝不进 Git、聊天记录或日志**。
+
+1. **填 Key**（由用户本人 SSH 上去编辑，避免 Key 出现在命令历史）：`ssh gs-hk`，`vi /opt/gravityslice/.env`，填写 `GS_LLM_API_KEY=`（`GS_LLM_BASE_URL` / `GS_LLM_MODEL` / `GS_LLM_TIMEOUT_MS` 保持默认即可）。
+2. **只重建 api 容器**（沿用当前 `GS_IMAGE_TAG`）：
+   ```bash
+   ssh gs-hk "cd /opt/gravityslice && docker compose -f docker-compose.prod.yml up -d --no-deps --wait api"
+   ```
+3. **冒烟**：本机执行 `scripts/llm-smoke.sh prod`，期望输出 `{"ok":true,"status":200,...,"jsonOk":true}`；`/admin/`「运维与漏斗」卡片显示「LLM 开」。
+4. **回退**：把 `GS_LLM_API_KEY` 清空后重复第 2 步，即恢复本地规则降级。
+
+本机同理：Key 写进仓库根目录 `.env`（已被 `.gitignore`），`docker compose up -d --no-deps api` 后执行 `scripts/llm-smoke.sh local`。
+
+## 8. 升级发版清单（`V1.3-4c` 上线终审定稿：香港 `a18de08` → V1.3-2…4c，按顺序执行）
+
+**本机（发版前）**
+1. 修 H-1：还原 `docker-compose.yml` 的 `AMAP_KEY` 默认值；`.gitignore` 加 `.codegraph/` 等（L-2）。
+2. 4c 门禁和双审都通过后，**先本地 `git commit`**（得到干净的 `TAG`，见 L-1），再跑完整全量 `pnpm test:e2e`。
+3. `bash scripts/build-push-prod.sh`（不加 `--only`，四个产物全量构建；脚本自带 dist 密钥扫描），记下 `TAG`。
+
+**服务器（`ssh gs-hk`，`cd /opt/gravityslice`，低峰期执行；可先在后台挂维护公告）**
+4. 记录现状：`grep '^GS_IMAGE_TAG=' .env`（预期 `a18de08`，作为回滚目标）；查出 rustfs 容器的镜像 digest（见 H-2 改法第 2 步）；`docker compose -f docker-compose.prod.yml ps`。
+5. **发版前备份**：`GS_COMPOSE_FILE=docker-compose.prod.yml ./scripts/backup.sh`，必须看到 `restore_check ok`。另外建议做一次媒体卷冷备：`docker run --rm -v gravityslice_gs_rustfs_data:/d:ro -v /opt/gravityslice/backups:/b alpine tar czf /b/rustfs-pre-<TAG>.tgz -C /d .`（卷名以 `docker volume ls` 显示为准）。随后把备份拉回本机（§4.2）。
+6. **备份旧前端**：`cp -a dist dist-a18de08`（M-2）。
+7. **补 `.env`**（由用户本人编辑，不经命令历史；以下都不是密钥）：
+   - `COMPOSE_PROFILES=local-s3`
+   - `GS_RUSTFS_IMAGE=rustfs/rustfs@sha256:<第 4 步查到的线上 digest>`
+   - `S3_FORCE_PATH_STYLE=true`
+   - `S3_SKIP_BUCKET_INIT=false`
+   - `S3_CDN_BASE_URL=`
+   - `GS_MODERATION_PROVIDER=local`、`GS_MODERATION_FAIL_MODE=review`、`GS_MODERATION_TIMEOUT_MS=2500`；`GS_MODERATION_ACCESS_KEY=`、`GS_MODERATION_SECRET_KEY=`、`GS_MODERATION_ENDPOINT=`、`GS_MODERATION_REGION=` 均留空
+   - `GS_SENTRY_DSN=`（留空）、`GS_SENTRY_ENV=production`、`GS_SENTRY_RELEASE=<TAG>`
+   - `GS_SLOW_REQUEST_MS=500`
+   - `GS_RT_INTERNAL_METRICS_URL=http://realtime:8788/metrics`
+   - `GS_LLM_BASE_URL=https://api.deepseek.com`、`GS_LLM_MODEL=deepseek-flash`、`GS_LLM_TIMEOUT_MS=6000`、`GS_LLM_API_KEY=`（**先留空**，第 14 步再由用户填写）
+8. **同步文件**（本机执行）：`rsync docker-compose.prod.yml`、`deploy/Caddyfile`、`server/scripts/backup.sh`；`rsync -avz dist/ gs-hk:/opt/gravityslice/dist/`（这次先不带 `--delete`，见 L-5）。
+9. **前置校验**：`docker compose -f docker-compose.prod.yml config --services | grep -qx rustfs || echo ABORT`；`docker compose -f docker-compose.prod.yml config >/dev/null`（确认变量都能展开）。
+10. 修改 `GS_IMAGE_TAG=<TAG>`，执行 `docker compose -f docker-compose.prod.yml pull api realtime video-worker`（**不拉 rustfs 和 caddy**，避免顺带升级）。
+11. **停写、迁移**：`docker compose -f docker-compose.prod.yml stop api video-worker`；执行 `docker compose -f docker-compose.prod.yml run --rm --no-deps api node server/dist/migrate.mjs`，期望输出 `[migrate] done (3 applied)`（0009、0010、0011）。如果失败，**不要 up**，在旧 TAG 下执行 `up -d` 恢复服务，再排查；必要时用第 5 步的备份 `pg_restore`（§4.3）。
+12. **上线**：`docker compose -f docker-compose.prod.yml up -d --wait`（这一步不加 `--remove-orphans`）。再用 `ps` 确认 rustfs、api、realtime、video-worker、caddy 都是 healthy，且 rustfs 的镜像 digest 没有变。
+13. **冒烟**：`DEPLOY.md` §3 全部 5 项；再加上：广场四频道和分区、`/search` 热榜、`/admin/` 数据总览三个区间与加精二次确认、带图帖子分享卡导出、`other` 切片发信号、密码直登和忘记密码各走一遍。确认 `docker compose logs api --since 10m` 里没有坐标、邮箱、Token。
+14. **DeepSeek**：用户本人在 `.env` 填 `GS_LLM_API_KEY`，执行 `docker compose -f docker-compose.prod.yml up -d --no-deps --wait api`，本机执行 `scripts/llm-smoke.sh prod`，必须返回 `ok:true`（L-6）；后台「运维与漏斗」显示「LLM 开」。
+15. 收尾：观察 24 小时（`docker stats` 常驻内存 < 1.1Gi，错误率健康条正常）；确认第二天 04:00 的 cron 备份输出 `restore_check ok`；把本清单回写进 `DEPLOY.md` §2.2（M-4），`dist-a18de08` 保留到下次发版。
+
+**回滚（任一冒烟项失败且无法前向修复时）**：`.env` 改回 `GS_IMAGE_TAG=a18de08`，执行 `rm -rf dist && mv dist-a18de08 dist`，再执行 `docker compose -f docker-compose.prod.yml up -d --wait`。schema 保持新版即可（前向兼容，见上文）；只有在数据损坏时才用第 5 步的备份执行 §4.3 恢复，并接受丢失发版之后写入的数据。回滚后仍保留 `COMPOSE_PROFILES=local-s3`。

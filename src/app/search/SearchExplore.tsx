@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { Clock, Hash, TrendingUp } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import type { TrendingBadge } from '@/data'
-import type { TrendingState } from '@/app/search/trending'
+import { capNewBadges, type TrendingState } from '@/app/search/trending'
 import { categoryLabel } from '@/app/plaza/categories'
 import { DemoBadge } from '@/components/DemoBadge'
 import { SliceIcon } from '@/components/SliceIcon'
@@ -69,6 +69,7 @@ export function TrendingBoard({
     )
   }
   const { topics, posts, citySignals } = state.value
+  const postBadges = capNewBadges(posts)
   if (topics.length === 0 && posts.length === 0 && !citySignals) {
     return (
       <p className="mt-6 px-4 text-xs text-text-secondary text-pretty" data-testid="search-trending-empty">
@@ -129,7 +130,7 @@ export function TrendingBoard({
                           {post.isDemo ? <DemoBadge quiet /> : null}
                         </span>
                       </span>
-                      <Badge badge={post.badge} />
+                      <Badge badge={postBadges[index] ?? null} />
                     </Link>
                   </li>
                 )
@@ -170,25 +171,46 @@ export function TrendingBoard({
   )
 }
 
+/**
+ * 输入态联想（design-v1.3-4b 低：补读屏语义）：输入框是 combobox，这里是它控制的 listbox；
+ * 上下键经 aria-activedescendant 移动、回车选中，鼠标 / 触屏直接点。选项按下时不抢输入框焦点。
+ */
 export function SearchSuggestions({
+  id,
   items,
+  activeIndex,
   onPick,
 }: {
+  id: string
   items: readonly { kind: 'history' | 'topic'; value: string }[]
+  activeIndex: number
   onPick: (item: { kind: 'history' | 'topic'; value: string }) => void
 }) {
   if (items.length === 0) return null
   return (
-    <section aria-label="搜索联想" data-testid="search-suggestions" className="mb-4">
-      <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
-        {items.map((item) => (
-          <li key={`${item.kind}|${item.value}`}>
-            <button
-              type="button"
+    <section data-testid="search-suggestions" className="mb-4">
+      <ul
+        id={id}
+        role="listbox"
+        aria-label="搜索联想"
+        className="divide-y divide-line overflow-hidden rounded-card bg-surface"
+      >
+        {items.map((item, index) => {
+          const active = index === activeIndex
+          return (
+            <li
+              key={`${item.kind}|${item.value}`}
+              id={`${id}-${index}`}
+              role="option"
+              aria-selected={active}
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => onPick(item)}
               data-testid="search-suggestion"
               data-kind={item.kind}
-              className="focus-ring-inset flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left text-sm text-text transition-colors duration-micro hover:bg-subtle"
+              className={cx(
+                'flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left text-sm text-text transition-colors duration-micro hover:bg-subtle',
+                active && 'bg-subtle shadow-[inset_2px_0_0_var(--text)]',
+              )}
             >
               {item.kind === 'history' ? (
                 <Clock size={16} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
@@ -196,10 +218,10 @@ export function SearchSuggestions({
                 <Hash size={16} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
               )}
               <span className="min-w-0 flex-1 truncate">{item.kind === 'topic' ? `#${item.value}` : item.value}</span>
-              <span className="sr-only">{item.kind === 'history' ? '最近搜索' : '热门话题'}</span>
-            </button>
-          </li>
-        ))}
+              <span className="sr-only">{item.kind === 'history' ? '，最近搜索' : '，热门话题'}</span>
+            </li>
+          )
+        })}
       </ul>
     </section>
   )

@@ -50,9 +50,17 @@ function staticImports(code: string): string[] {
   return out
 }
 
+/** 动态 import：`import("./x.js")`（Vite 包在 __vitePreload 里也照样匹配） */
+function dynamicImports(code: string): string[] {
+  const out: string[] = []
+  for (const m of code.matchAll(/\bimport\(\s*(["'])(\.{1,2}\/[^"']+\.js)\1\s*\)/g)) if (m[2]) out.push(m[2])
+  return out
+}
+
 function firstLoad(
   dir: string,
   entryHtml = 'index.html',
+  opts: { followDynamic?: boolean } = {},
 ): { chunks: { name: string; gzip: number; abs: string }[]; total: number; css: number } {
   const html = readFileSync(path.join(dir, entryHtml), 'utf8')
   const entries = new Set<string>()
@@ -62,7 +70,9 @@ function firstLoad(
   const visit = (abs: string) => {
     if (seen.has(abs)) return
     seen.set(abs, gz(abs))
-    for (const rel of staticImports(readFileSync(abs, 'utf8'))) visit(path.resolve(path.dirname(abs), rel))
+    const code = readFileSync(abs, 'utf8')
+    const rels = opts.followDynamic ? [...staticImports(code), ...dynamicImports(code)] : staticImports(code)
+    for (const rel of rels) visit(path.resolve(path.dirname(abs), rel))
   }
   for (const href of entries) visit(path.join(dir, href.replace(/^\//, '')))
   const chunks = [...seen]
@@ -99,6 +109,11 @@ async function runProdBuild(dir: string, dataMode?: 'local' | 'api'): Promise<vo
 }
 
 describe('静态 import 解析', () => {
+  it('动态 import() 单独解析（后台独占包口径用）', () => {
+    const code = 'const a=()=>__vitePreload(()=>import("./lazy.js"),[]);const b=()=>import(\'./other.js\');import"./side.js"'
+    expect(dynamicImports(code)).toEqual(['./lazy.js', './other.js'])
+  })
+
   it('跟随 from / 副作用 import，忽略动态 import()', () => {
     const code = 'import{a as b}from"./a.js";import"./side.js";const x=()=>import("./lazy.js");export{b}'
     expect(staticImports(code)).toEqual(['./a.js', './side.js'])
@@ -193,7 +208,10 @@ describe('首包预算（VITE_DATA_MODE=api，DATA §41.5）', () => {
     expect(firstLoadCode, 'index.html 首包不应出现 gs.admin.token').not.toContain('gs.admin.token')
 
     const mainChunkSet = new Set(chunks.map((c) => c.name))
-    const adminLoad = firstLoad(apiOutDir, path.join('admin', 'index.html'))
+    // V1.3-4c（契约 §5.4）：/admin/ 独占包口径含后台入口能到达的全部分块（静态 + 懒加载），数据总览自绘 SVG 不引图表库
+    const adminLoad = firstLoad(apiOutDir, path.join('admin', 'index.html'), { followDynamic: true })
+    // 首屏口径（只跟静态 import）：含共享 React 的后台首屏 < 100KB
+    const adminFirst = firstLoad(apiOutDir, path.join('admin', 'index.html'))
     const adminExclusive = adminLoad.chunks
       .filter((c) => !mainChunkSet.has(c.name))
       .reduce((s, c) => s + c.gzip, 0)
@@ -201,10 +219,10 @@ describe('首包预算（VITE_DATA_MODE=api，DATA §41.5）', () => {
       .map((c) => `  ${c.name}  ${kb(c.gzip)}${mainChunkSet.has(c.name) ? '  [shared-vendor]' : ''}`)
       .join('\n')
     const adminMsg =
-      `admin 独立入口 JS gzip：后台专属 ${kb(adminExclusive)}（软阈值 60KB）｜含共享 React 全口径 ${kb(adminLoad.total)}\n${adminDetail}`
+      `admin 独立入口 JS gzip：后台独占（含懒块）${kb(adminExclusive)}（预算 60KB）｜首屏含共享 React ${kb(adminFirst.total)}（上限 100KB）｜全部分块 ${kb(adminLoad.total)}\n${adminDetail}`
     expect(adminLoad.chunks.length, '没解析到 admin/index.html 入口脚本').toBeGreaterThan(0)
     expect(adminExclusive, adminMsg).toBeLessThan(60 * 1024)
-    expect(adminLoad.total, adminMsg).toBeLessThan(100 * 1024)
+    expect(adminFirst.total, adminMsg).toBeLessThan(100 * 1024)
 
     // 全产物与源码安全守卫：禁止任何 VITE_ADMIN_* 或默认管理员口令泄露进前端构建产物
     for (const f of allFiles.filter((p) => /\.(js|html|css)$/.test(p))) {

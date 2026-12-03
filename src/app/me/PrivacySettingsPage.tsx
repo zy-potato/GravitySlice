@@ -207,6 +207,12 @@ export function PrivacySettingsPage() {
   const privacyDisabled = isSite || isCooling || !isRegistered || settingsState.status !== 'ready'
   /** 私信请求单选组下方是否有说明块（游客 / 冷静期 / 站点模式）：有时末项不是卡片的最后一行 */
   const hasPolicyFooter = isSite || !isRegistered || isCooling
+  /** 游客登录引导：说明块按钮与点置灰开关共用（design-v1.3-4b 中：点置灰开关不再毫无反馈） */
+  const openGuestLogin = () => {
+    toast.dismiss()
+    setAuthOpen(true)
+  }
+  const guestPress = !isSite && !isRegistered ? openGuestLogin : undefined
 
   const selectPolicy = useCallback(
     async (next: DmRequestPolicy) => {
@@ -420,6 +426,7 @@ export function PrivacySettingsPage() {
                         data-testid={opt.testId}
                         onClick={() => {
                           if (!disabled) void selectPolicy(opt.value)
+                          else guestPress?.()
                         }}
                         className={cx(
                           'focus-ring-inset flex min-h-12 w-full items-center gap-3 px-4 py-3 text-left transition-[background-color] duration-micro',
@@ -501,6 +508,7 @@ export function PrivacySettingsPage() {
                   checked={currentPrivacy.hideFollowLists}
                   disabled={privacyDisabled || Boolean(privacySaving.hideFollowLists)}
                   onChange={(next) => void togglePrivacy('hideFollowLists', next)}
+                  onDisabledPress={guestPress}
                   testId="privacy-hide-follows"
                 />
                 <SwitchRow
@@ -509,6 +517,7 @@ export function PrivacySettingsPage() {
                   checked={currentPrivacy.hideFromNicknameSearch}
                   disabled={privacyDisabled || Boolean(privacySaving.hideFromNicknameSearch)}
                   onChange={(next) => void togglePrivacy('hideFromNicknameSearch', next)}
+                  onDisabledPress={guestPress}
                   testId="privacy-hide-search"
                 />
                 <SwitchRow
@@ -517,6 +526,7 @@ export function PrivacySettingsPage() {
                   checked={currentPrivacy.personalizeEnabled ?? true}
                   disabled={privacyDisabled || Boolean(privacySaving.personalizeEnabled)}
                   onChange={(next) => void togglePrivacy('personalizeEnabled', next)}
+                  onDisabledPress={guestPress}
                   testId="privacy-personalize"
                 />
               </div>
@@ -525,20 +535,18 @@ export function PrivacySettingsPage() {
                   当前站点模式暂不支持修改主页与搜索隐私。
                 </p>
               ) : !isRegistered ? (
-                <div data-testid="privacy-visibility-disabled-note" className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4">
-                  <p className="min-w-0 text-xs text-text-secondary text-pretty">游客的主页不对外展示，登录正式账号后再调整这些开关。</p>
-                  <Button
-                    type="button"
-                    variant="text"
-                    className="-mr-3 px-3 text-xs"
-                    data-testid="privacy-visibility-login"
-                    onClick={() => {
-                      toast.dismiss()
-                      setAuthOpen(true)
-                    }}
-                  >
-                    登录
-                  </Button>
+                <div data-testid="privacy-visibility-disabled-note" className="mt-2 px-4">
+                  <p className="text-xs text-text-secondary text-pretty">游客的主页不对外展示，登录正式账号后再调整这些开关。</p>
+                  <div className="mt-2.5">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      data-testid="privacy-visibility-login"
+                      onClick={openGuestLogin}
+                    >
+                      登录正式账号
+                    </Button>
+                  </div>
                 </div>
               ) : isCooling ? (
                 <p data-testid="privacy-visibility-disabled-note" className="mt-2 px-4 text-xs text-text-secondary text-pretty">

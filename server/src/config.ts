@@ -270,7 +270,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
       /\/+$/,
       '',
     ),
-    llmModel: overrides.llmModel ?? (process.env.GS_LLM_MODEL?.trim() || 'deepseek-chat'),
+    llmModel: overrides.llmModel ?? (process.env.GS_LLM_MODEL?.trim() || 'deepseek-flash'),
     llmTimeoutMs: overrides.llmTimeoutMs ?? parseIntEnv(process.env.GS_LLM_TIMEOUT_MS, 6000, 1000),
   }
 }

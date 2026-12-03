@@ -13,13 +13,24 @@ export interface SwitchRowProps {
    * 不用 disabled：焦点不掉、Tab 走得到，置灰的原因才有人听得到
    */
   disabled?: boolean
+  /** 置灰时点按的反馈（如游客点开关拉起登录引导）；不给则置灰行点了没反应 */
+  onDisabledPress?: () => void
   testId?: string
   /** 左侧 18px 次级色图标：放在设置页这类每行都有图标的分组里时给，与其余行对齐（DESIGN §15.4） */
   icon?: LucideIcon
 }
 
 /** 分组列表里的一行开关：整行可点（≥44px），开为中性深色轨道，不占用强调色 */
-export function SwitchRow({ label, checked, onChange, hint, disabled = false, testId, icon: Icon }: SwitchRowProps) {
+export function SwitchRow({
+  label,
+  checked,
+  onChange,
+  hint,
+  disabled = false,
+  onDisabledPress,
+  testId,
+  icon: Icon,
+}: SwitchRowProps) {
   const hintId = useId()
   const on = checked && !disabled
   return (
@@ -32,10 +43,11 @@ export function SwitchRow({ label, checked, onChange, hint, disabled = false, te
       data-testid={testId}
       onClick={() => {
         if (!disabled) onChange(!checked)
+        else onDisabledPress?.()
       }}
       className={cx(
         'focus-ring-inset flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left',
-        disabled ? 'cursor-default' : 'cursor-pointer',
+        disabled && !onDisabledPress ? 'cursor-default' : 'cursor-pointer',
       )}
     >
       {Icon ? <Icon size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden /> : null}

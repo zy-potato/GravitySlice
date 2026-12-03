@@ -124,6 +124,8 @@ export function SearchPage() {
   const inputRef = useRef<HTMLInputElement>(null)
   const inputId = useId()
   const noteId = useId()
+  const suggestListId = useId()
+  const [activeSuggestion, setActiveSuggestion] = useState(-1)
 
   useEffect(() => {
     searchSession.category = category
@@ -149,8 +151,10 @@ export function SearchPage() {
     return prepared.current.promise
   }
 
-  // 探索视图（契约 v1.3-4 §4.5）：热榜 + 同城风向，进入页面就取（会话内 5 分钟复用）
-  const trending = useSearchTrending(visitorId, originCityId, prepare, blockTick)
+  // 探索视图（契约 v1.3-4 §4.5）：热榜 + 同城风向（会话内 5 分钟复用）。
+  // 输入框仍是地址栏里的词（带 ?q= 进入或刚提交）时看的是结果，用不到探索视图，不取热榜（code-v1.3-4b 低 1）
+  const trendingEnabled = !urlQuery || normalizeSearchQuery(draft) !== urlQuery
+  const trending = useSearchTrending(visitorId, originCityId, prepare, blockTick, trendingEnabled)
 
   function writeUrl(query: string, nextTab: SearchTab, nextTag: string | null) {
     if (!alive.current) return
@@ -483,9 +487,11 @@ export function SearchPage() {
 
   const hasResults = shown !== null || users.status !== 'idle' || posts.status !== 'idle'
   const showHistory = draft.trim() === '' || !hasResults
-  // 输入态联想：只在本机算（历史 + 已拉到的话题），输入框里的词和正在展示的结果不同时才出现
+  // 输入态联想：只在本机算（历史 + 已拉到的话题），输入框里的词和正在展示的结果不同时才出现；
+  // 带 ?q= 恢复时结果回来前 shown 为 null，再比一次地址栏里的词，避免联想短暂闪出（code-v1.3-4b 低 3）
+  const draftQuery = normalizeSearchQuery(draft)
   const suggestions =
-    normalizeSearchQuery(draft) !== (shown ?? '')
+    draftQuery !== (shown ?? '') && draftQuery !== urlQuery
       ? suggestionsFor(draft, history, trending.status === 'ready' ? trending.value : null)
       : []
   /**
@@ -493,6 +499,14 @@ export function SearchPage() {
    * 只看规范化后的码点数，与数据层同一口径；提交按钮不变，点了只是聚焦回输入框。
    */
   const overLimit = [...normalizeSearchQuery(draft)].length > POST_SEARCH_QUERY_MAX
+  /** 输入框是 combobox：超 20 字提示时不给联想；高亮项按当前列表长度兜底 */
+  const visibleSuggestions = overLimit ? [] : suggestions
+  const activeIdx = activeSuggestion < visibleSuggestions.length ? activeSuggestion : -1
+  const pickSuggestion = (item: { kind: 'history' | 'topic'; value: string }) => {
+    setActiveSuggestion(-1)
+    if (item.kind === 'topic') pickTopic(item.value)
+    else pickQuery(item.value)
+  }
   const shownNote: InlineNote = overLimit ? { kind: 'invalid', text: `搜索词最多 ${POST_SEARCH_QUERY_MAX} 字` } : note
   const invalid = shownNote?.kind === 'invalid'
 
@@ -544,7 +558,32 @@ export function SearchPage() {
               value={draft}
               onChange={(event) => {
                 setDraft(event.target.value)
+                setActiveSuggestion(-1)
                 if (invalid) setNote(null)
+              }}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={visibleSuggestions.length > 0}
+              aria-controls={visibleSuggestions.length > 0 ? suggestListId : undefined}
+              aria-activedescendant={activeIdx >= 0 ? `${suggestListId}-${activeIdx}` : undefined}
+              onKeyDown={(event) => {
+                const n = visibleSuggestions.length
+                if (n === 0 || event.nativeEvent.isComposing) return
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault()
+                  setActiveSuggestion(activeIdx < 0 ? 0 : (activeIdx + 1) % n)
+                } else if (event.key === 'ArrowUp') {
+                  event.preventDefault()
+                  setActiveSuggestion(activeIdx <= 0 ? n - 1 : activeIdx - 1)
+                } else if (event.key === 'Enter' && activeIdx >= 0) {
+                  const item = visibleSuggestions[activeIdx]
+                  if (!item) return
+                  event.preventDefault()
+                  pickSuggestion(item)
+                } else if (event.key === 'Escape' && activeIdx >= 0) {
+                  event.preventDefault()
+                  setActiveSuggestion(-1)
+                }
               }}
               aria-invalid={invalid || undefined}
               aria-describedby={shownNote ? noteId : undefined}
@@ -601,12 +640,15 @@ export function SearchPage() {
           </p>
         ) : null}
 
-        {overLimit ? null : (
-          <SearchSuggestions
-            items={suggestions}
-            onPick={(item) => (item.kind === 'topic' ? pickTopic(item.value) : pickQuery(item.value))}
-          />
-        )}
+        <p aria-live="polite" className="sr-only" data-testid="search-suggestions-live">
+          {visibleSuggestions.length > 0 ? `${visibleSuggestions.length} 条联想，可用上下键选择` : ''}
+        </p>
+        <SearchSuggestions
+          id={suggestListId}
+          items={visibleSuggestions}
+          activeIndex={activeIdx}
+          onPick={pickSuggestion}
+        />
         {overLimit ? null : showHistory ? (
           <>
             <SearchHistory
