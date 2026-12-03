@@ -1,7 +1,7 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**无（`V1.3-4c` 已于 2026-12-03 结项并整体发版香港 `50aee2a`）**；下一棒 **`V1.3-5`**（前端 UI 分批精修，原 `V1.3-6` 提前）。Agent 项目已单列为 **`V-AgentReviewer`**（V1.3 收口后启动）。
-> 唯一一处未闭环：**线上 DeepSeek Key 待用户本人填写**（见下文三-1）。
+> 当前接棒：**无**。`V1.3-4c` 已结项并整体发版香港 `50aee2a`，**线上 DeepSeek 已接通**（`llm-smoke prod` `ok:true`，406ms）。
+> 下一棒 **`V1.3-5` 手机号短信登录**：后端（Antigravity `phone` 分支）已于 2026-12-03 合入 main，**剩前端适配 + E2E + code 审 + 发版**（契约 [docs/data/v1.3-5-sms-login.md](data/v1.3-5-sms-login.md) §7）。之后 `V1.3-6` UI 精修；Agent 单列 `V-AgentReviewer`。
 
 ## 一、`V1.3-4c` 已完成（Claude Code，2026-12-03）
 
@@ -14,15 +14,17 @@
 - **门禁**：`test` 1,201；`test:api` 80；`test:e2e` 本机全量 607 过 + 环境抖动 8 例与断言更新 2 例复跑 58/58；`test:e2e:api` 17/17；`smoke` 62/62（[reports/test-v1.3-4c.md](../reports/test-v1.3-4c.md)）。
 - **香港整体发版（`docs/DEPLOY.md` §8，用户同意）**：`a18de08` → `50aee2a`；发版前 `backup.sh` `restore_check ok` + RustFS 卷冷备 + `dist-a18de08` 保留，均已拉回 `~/Backups/gravityslice-hk/`；服务器 `.env` 追加 21 个非密钥变量（备份为 `.env.bak-a18de08`，`COMPOSE_PROFILES=local-s3`，RustFS 锁 digest）；停 api / worker → `[migrate] done (3 applied)` → `up --wait` 全部 healthy；冒烟：HTTPS / health / public config / 媒体 403 / 6 个页面 200 / 后台三接口 200 / 内部端口零暴露 / api 日志零错误零 PII。
 
-## 二、`V1.3-5` 开工须知
+## 二、`V1.3-5` 手机号短信登录开工须知（按顺序）
 
-1. 按 [V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) §9 分批精修（不改契约与 `data-testid`，守 api 首包 <150KB），先读 STATUS「遗留小项」里 `design-v1.3-4c` 中 3/7、中 6 余项 / 低。
-2. 先给 `resetPassword` 补 IP 限频（`code-v1.3-4c` 对 `code-v1.3-4a` M-1 余项的建议），再改 `build-push-prod.sh` 脏工作树拒绝构建与 `rsync --delete` 隔版清理（`code-v1.3-4c` L-1/L-5）。
-3. 收尾发版按 `DEPLOY.md` §8（服务器 `dist-a18de08` 可在本次确认稳定后删除，下一次发版前保留 `dist-50aee2a`）。
+1. **已就绪**：`server/src/sms/index.ts`（`SMS_MODE=off|mock|local_code`，方案 B 已真机验证）、`account.service` 的 `phone` 分支、`tests/unit/sms.test.ts`、`tests/api/sms-login.api.test.ts`；合入后 `typecheck`/`lint` 0 错、`test` 1,209、`sms-login`+`account` API 12/12。`phone` 分支与 worktree `../GravitySlice-phone` 可在本棒结束后清理。
+2. **前端适配**（契约 §7）：登录抽屉手机号入口去掉「后续版本开通」、处理 `unavailable`（发码失败可重试 / 改用邮箱）、`authProviders` 与 `GS_AUTH_EMAIL_ONLY` 灰度联动；本机用 `SMS_MODE=mock`（验证码写 api 日志）跑通。手机号只在发码请求里出现，界面与日志不回显完整号码。
+3. **顺手**：`resetPassword` 补 IP 限频（`code-v1.3-4c` 对 4a M-1 余项建议，同属凭证链路）。
+4. **验收**：高风险档——`code-reviewer` 必审（凭证、防枚举、短信轰炸频控、日志脱敏），界面改动大再加 `design-reviewer`；跑 `test:api` 全量 + `test:e2e:api` + 受影响 `test:e2e:local` + `smoke`。
+5. **发版**：按 `docs/DEPLOY.md` §8；服务器 `.env` 由用户本人填 `SMS_MODE=local_code`、`ALIBABA_CLOUD_ACCESS_KEY_ID/SECRET`、`ALI_SMS_SIGN_NAME`、`ALI_SMS_TEMPLATE_CODE`，并把 `GS_AUTH_EMAIL_ONLY` 改为 `false` 才会开放手机号入口。
 
 ## 三、未决与提醒
 
-1. **线上 DeepSeek（发版清单第 14 步）**：用户本人 `ssh gs-hk`，编辑 `/opt/gravityslice/.env` 末尾 `GS_LLM_API_KEY=`；然后由负责人执行 `ssh gs-hk "cd /opt/gravityslice && docker compose -f docker-compose.prod.yml up -d --no-deps --wait api"` 与 `scripts/llm-smoke.sh prod`，须见 `ok:true`，后台「运维与漏斗」显示「LLM 开」。
+1. **线上 DeepSeek**：已接通（用户填 Key → 负责人重建 api → `llm-smoke prod` `ok:true`）。
 2. **人工冒烟待用户走一遍**（清单第 13 步需真人邮箱 / 邀请码）：注册登录、发带图帖子、分享卡导出扫码、广场四频道与分区、`/search` 热榜、`/admin/` 数据总览与加精、`other` 切片发信号、密码直登与忘记密码。
 3. 观察 24 小时：`docker stats` 常驻 <1.1Gi；次日 04:00 cron 备份 `restore_check ok`。回滚见 `DEPLOY.md` §8 回滚段（只回镜像与 dist，schema 前向兼容）。
 4. 本次曾有外部改动把 DeepSeek 真 Key 与高德 Key 写进受版本控制的 compose 默认值，已还原未提交；Key 只放 `.env`。用户选择不轮换 DeepSeek Key。
