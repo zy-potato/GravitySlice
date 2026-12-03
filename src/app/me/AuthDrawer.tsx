@@ -57,6 +57,14 @@ export interface AuthDrawerProps {
 
 type RebindStep = 'verify_old' | 'bind_new'
 
+/**
+ * V1.3-5 发码投递异常：
+ * - failed：服务端已生成验证码并占用 60 秒冷却，但短信 / 邮件外发失败（`unavailable`）。超时类失败短信可能仍会到达，
+ *   验证码 5 分钟内有效，所以输入框保持可用；
+ * - closed：服务端手机号通道未开（`not_implemented`，本地配置缓存过期等边缘情况），引导改用邮箱。
+ */
+type DeliveryNotice = 'failed' | 'closed'
+
 function providerLabel(provider: ActiveAuthProvider | AuthIdentityView['provider']): string {
   return provider === 'email' ? '邮箱' : '手机号'
 }
@@ -144,6 +152,7 @@ export function AuthDrawer({
   const [cooldownUntil, setCooldownUntil] = useState(0)
   const [cooldownSec, setCooldownSec] = useState(AUTH_CODE_COOLDOWN_SECONDS)
   const [sentOnce, setSentOnce] = useState(false)
+  const [deliveryNotice, setDeliveryNotice] = useState<DeliveryNotice | null>(null)
 
   const [sending, setSending] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -190,6 +199,7 @@ export function AuthDrawer({
       setCooldownUntil(0)
       setCooldownSec(AUTH_CODE_COOLDOWN_SECONDS)
       setSentOnce(false)
+      setDeliveryNotice(null)
       setSending(false)
       setSubmitting(false)
       setIdentifierError(null)
@@ -248,6 +258,7 @@ export function AuthDrawer({
     setAgeError(null)
     setFormError(null)
     setConflictCanLogin(false)
+    setDeliveryNotice(null)
   }
 
   function switchProvider(next: ActiveAuthProvider) {
@@ -361,6 +372,22 @@ export function AuthDrawer({
       setDemoCode(res.demoCode ?? null)
       codeRef.current?.focus()
     } catch (err) {
+      if (err instanceof DataError && err.code === 'unavailable') {
+        // 服务端先生成验证码、占用冷却再外发；外发失败时同步本地倒计时，避免立刻重试撞上「发送太频繁」
+        const failedAt = Date.now()
+        setCooldownSec(AUTH_CODE_COOLDOWN_SECONDS)
+        setCooldownStartedAt(failedAt)
+        setCooldownUntil(failedAt + AUTH_CODE_COOLDOWN_SECONDS * 1000)
+        setSentOnce(true)
+        setMaskedSentTo(null)
+        setDemoCode(null)
+        setDeliveryNotice('failed')
+        return
+      }
+      if (err instanceof DataError && err.code === 'not_implemented' && effectiveProvider === 'phone') {
+        setDeliveryNotice('closed')
+        return
+      }
       routeError(err, '验证码发送失败，请稍后重试')
     } finally {
       setSending(false)
@@ -566,6 +593,16 @@ export function AuthDrawer({
               ? '正在验证…'
               : '登录 / 注册'
 
+  /** 只有能切换页签的场景（登录 / 升级 / 绑定）才给「改用邮箱」；换绑、解绑手机号必须验证原号码 */
+  const canSwitchToEmail = effectiveProvider === 'phone' && showTabs
+  const smsSignName = effectiveProvider === 'phone' ? publicConfig.smsSignName : undefined
+  const deliveryNoticeText =
+    deliveryNotice === 'closed'
+      ? '手机号验证暂未开放，请改用邮箱验证。'
+      : deliveryNotice === 'failed'
+        ? `${effectiveProvider === 'phone' ? '短信' : '邮件'}暂时没发出去。已经收到验证码可直接填写；没收到可稍后重新获取${canSwitchToEmail ? '，或改用邮箱验证' : ''}。`
+        : null
+
   const nicknameLen = [...nickname.trim()].length
   const showReservedChip = Boolean(reservedSliceId) && (mode === 'upgrade' || mode === 'login')
 
@@ -769,6 +806,11 @@ export function AuthDrawer({
                           </button>
                         ) : null}
                       </div>
+                    ) : smsSignName ? (
+                      // 个人账号只能用阿里云系统赠送签名，短信抬头不是「引力切片」；发码前就告知，免得用户当成诈骗短信
+                      <p data-testid="auth-sms-sign-hint" className="mt-1.5 px-1 text-xs text-text-secondary text-pretty">
+                        验证码短信署名为「{smsSignName}」（短信服务商的通用签名），请认准。
+                      </p>
                     ) : null}
                   </div>
                 )}
@@ -827,6 +869,29 @@ export function AuthDrawer({
                     <p id={codeErrorId} role="alert" className="mt-1.5 px-1 text-xs text-danger text-pretty">
                       {codeError}
                     </p>
+                  ) : null}
+                  {deliveryNoticeText ? (
+                    <div
+                      data-testid="auth-delivery-notice"
+                      data-kind={deliveryNotice ?? undefined}
+                      role="alert"
+                      className="mt-2 flex items-center justify-between gap-3 rounded-card border border-line bg-surface px-3 py-2"
+                    >
+                      <p className="min-w-0 text-xs text-text-secondary text-pretty">{deliveryNoticeText}</p>
+                      {canSwitchToEmail ? (
+                        <InlineButton
+                          type="button"
+                          variant="secondary"
+                          data-testid="auth-switch-email"
+                          onClick={() => {
+                            switchProvider('email')
+                            requestAnimationFrame(() => identifierRef.current?.focus())
+                          }}
+                        >
+                          改用邮箱
+                        </InlineButton>
+                      ) : null}
+                    </div>
                   ) : null}
                   {demoCode ? (
                     <div

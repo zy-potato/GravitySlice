@@ -233,6 +233,9 @@ export async function createTestServer(
     s3Bucket: process.env.S3_BUCKET ?? 'gs-media-test',
     amapKey: options.amapKey ?? '',
     cookieSecureOverride: false,
+    // V1.3-5：测试进程所有请求同一 IP（127.0.0.1），放宽短信 IP / 日额度；专门的限频用例通过 configOverrides 收紧
+    smsIpHourlyLimit: 10_000,
+    smsDailyCap: 10_000,
     ...options.configOverrides,
   })
 

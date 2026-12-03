@@ -157,7 +157,7 @@ describe('createSmsSender / 配置', () => {
     expect(() => createSmsSender(smsConfig({ aliSmsSignName: '' }))).toThrow(/ALI_SMS_SIGN_NAME/)
   })
 
-  it('loadConfig：默认 off；mock 禁止生产；aliyun_verify 方案 A 尚未接线会被拒绝', () => {
+  it('loadConfig：默认 off；mock 仅允许回环来源（生产公网拒绝）；aliyun_verify 方案 A 尚未接线会被拒绝', () => {
     const keep = process.env.SMS_MODE
     try {
       delete process.env.SMS_MODE
@@ -166,9 +166,18 @@ describe('createSmsSender / 配置', () => {
       expect(loadConfig({ nodeEnv: 'test' }).smsMode).toBe('local_code')
       process.env.SMS_MODE = 'mock'
       expect(loadConfig({ nodeEnv: 'test' }).smsMode).toBe('mock')
+      const prodBase = { nodeEnv: 'production', encKeyHex: '0'.repeat(64), authPepper: 'a'.repeat(32), otpPepper: 'b'.repeat(32) }
+      // V1.3-5：生产 + 任一公网来源 → 拒绝启动（线上 https://gravityslice.cn 走这条）
+      expect(() => loadConfig({ ...prodBase, allowedOrigins: new Set(['https://gravityslice.cn']) })).toThrow(/only allowed when/)
       expect(() =>
-        loadConfig({ nodeEnv: 'production', encKeyHex: '0'.repeat(64), authPepper: 'a'.repeat(32), otpPepper: 'b'.repeat(32) }),
-      ).toThrow(/not allowed in production/)
+        loadConfig({ ...prodBase, allowedOrigins: new Set(['http://localhost:5173', 'https://gravityslice.cn']) }),
+      ).toThrow(/only allowed when/)
+      expect(() => loadConfig({ ...prodBase, allowedOrigins: new Set() })).toThrow(/only allowed when/)
+      // 本机 Docker 栈（NODE_ENV=production 但只接受回环来源）允许 mock
+      expect(
+        loadConfig({ ...prodBase, allowedOrigins: new Set(['http://localhost:5173', 'http://127.0.0.1:5199', 'http://[::1]:5173']) })
+          .smsMode,
+      ).toBe('mock')
       process.env.SMS_MODE = 'aliyun_verify'
       expect(() => loadConfig({ nodeEnv: 'test' })).toThrow(/尚未接线/)
       process.env.SMS_MODE = 'bogus'

@@ -173,9 +173,11 @@ export function registerAuthRoutes(
     redis: RedisClient
     config: ServerConfig
     now: () => number
+    /** V1.3-5：短信通道是否已创建（SMS_MODE≠off 或测试注入）；与 GS_AUTH_EMAIL_ONLY 共同决定是否对外开放手机号入口 */
+    phoneAuthEnabled?: boolean
   },
 ): void {
-  const { accountService, adminService, redis, config, now } = deps
+  const { accountService, adminService, redis, config, now, phoneAuthEnabled = false } = deps
   const iso = () => new Date(now()).toISOString()
 
   async function requireAuthSession(req: FastifyRequest, expectedVisitorId?: string): Promise<ActiveSession> {
@@ -216,11 +218,18 @@ export function registerAuthRoutes(
   }
 
   // 0. GET /api/config/public（V1.3-1 公开运行配置：仅邮箱登录开关与邀请码开关）
+  // V1.3-5 灰度联动：手机号入口 = 未开仅邮箱 && 短信通道已就绪。SMS_MODE=off 时前端不再露出手机号页签，
+  // 避免用户填完号码才撞上「通道未开通」。smsSignName 只在真实下发（local_code）时给出：个人账号只能用
+  // 阿里云系统赠送签名，短信抬头不是「引力切片」，登录页据此提示用户认准署名；签名本就印在短信里，不属敏感信息。
+  const phoneOpen = !config.authEmailOnly && phoneAuthEnabled
   app.get('/api/config/public', async (_req, reply) => {
     reply.header('Cache-Control', 'public, max-age=30')
     return reply.status(200).send({
-      authProviders: config.authEmailOnly ? ['email'] : ['phone', 'email'],
+      authProviders: phoneOpen ? ['phone', 'email'] : ['email'],
       inviteRequired: config.inviteRequired,
+      ...(phoneOpen && config.smsMode === 'local_code' && config.aliSmsSignName
+        ? { smsSignName: config.aliSmsSignName }
+        : {}),
     })
   })
 
@@ -456,7 +465,7 @@ export function registerAuthRoutes(
   app.post('/api/auth/password/reset', async (req, reply) => {
     assertWriteOriginAndHeader(req, config)
     const body = parseBody(resetPasswordSchema, req.body)
-    await accountService.resetPassword(body as never)
+    await accountService.resetPassword(body as never, req.ip)
     return reply.status(204).send()
   })
 

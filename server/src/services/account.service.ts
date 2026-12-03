@@ -89,6 +89,10 @@ const AVATAR_SEED_SAFE = /^[A-Za-z0-9_-]{1,64}$/
 const PASSWORD_LOGIN_IP_MAX_FAILURES = 30
 const INVITE_FAIL_WINDOW_MS = 10 * 60_000
 const INVITE_FAIL_LIMIT = 10
+/** V1.3-4（收口 code-v1.3-4a M-1 余项）：找回密码「提交新密码」单 IP 每小时上限，限住跨账号撞验证码 */
+const RESET_SUBMIT_IP_HOURLY_LIMIT = 30
+/** V1.3-5：全站短信日额度键（24 小时滑窗 ZSET；成员只含时间戳 + 随机串，不含号码） */
+const SMS_DAILY_BUDGET_KEY = 'gs:rl:sms_daily_budget'
 const EMAIL_ONLY_REJECT_REASON = '内测阶段暂仅支持邮箱验证，手机号登录将在备案完成后开放'
 
 const AUTH_CODE_PURPOSES: readonly AuthCodePurpose[] = [
@@ -320,6 +324,70 @@ export function createAccountService(deps: AccountServiceDeps) {
     if (config.authEmailOnly && provider === 'phone') {
       throw new DataError(EMAIL_ONLY_REJECT_REASON, 'forbidden', 'phone')
     }
+  }
+
+  /**
+   * V1.3-5 防短信轰炸第 ② 层：单 IP 每小时手机号发码上限（第 ① 层是同号码 60 秒冷却 + 每小时 10 条，挡不住
+   * 「一个 IP 轮换大量号码」的轰炸 / 刷量）。键经 HMAC(authPepper) 脱敏不存明文 IP；先于号码维度 Lua 执行，
+   * 被 IP 限住时不会占用目标号码的冷却。
+   */
+  async function assertSmsIpBudget(clientIp: string): Promise<void> {
+    const nowMs = now()
+    const key = `gs:rl:sms_ip:${hmacSha256Hex(config.authPepper, `sms-ip:${clientIp || 'unknown'}`)}`
+    const hits = await redis.gsSlidingWindow(
+      key,
+      String(nowMs),
+      String(60 * 60_000),
+      String(config.smsIpHourlyLimit),
+      'consume',
+      `${nowMs}:${generateOpaqueToken()}`,
+    )
+    if (hits < 0) {
+      throw new DataError('获取验证码太频繁，请稍后再试或改用邮箱', 'rate_limited', 'code')
+    }
+  }
+
+  /**
+   * V1.3-5 防短信轰炸第 ③ 层（费用熔断）：每条真实下发前占用全站 24 小时额度，超额统一 unavailable，
+   * 前端据此引导改用邮箱。只在真正调用 smsSender 时计数（测试 otpObserver 不占额度）；告警只记用途。
+   */
+  async function sendSmsWithinBudget(sender: SmsSender, to: string, code: string, purpose: AuthCodePurpose): Promise<void> {
+    const nowMs = now()
+    // code-v1.3-5 H-1：按「真正收短信的号码」再限一层（60 秒 1 条、1 小时 AUTH_CODE_HOURLY_LIMIT 条）。
+    // 号码维度 Lua 的键随入口不同而不同（登录按号码哈希、找回密码按「引力号 / 号码」输入写法），
+    // 交替走登录、按号找回、按引力号找回可让同一号码一小时收到 3 倍上限；这里在唯一的外发出口统一收口。
+    // 键为 HMAC(authPepper, 号码)，不存明文号码；找回密码走后台投递，超限只会静默丢弃，响应不变。
+    const toHash = hmacSha256Hex(config.authPepper, `sms-to:${to}`)
+    const member = `${nowMs}:${generateOpaqueToken()}`
+    const perMinute = await redis.gsSlidingWindow(`gs:rl:sms_to_min:${toHash}`, String(nowMs), String(60_000), '1', 'consume', member)
+    const perHour =
+      perMinute < 0
+        ? -1
+        : await redis.gsSlidingWindow(
+            `gs:rl:sms_to_hour:${toHash}`,
+            String(nowMs),
+            String(60 * 60_000),
+            String(AUTH_CODE_HOURLY_LIMIT),
+            'consume',
+            member,
+          )
+    if (perHour < 0) {
+      logger?.warn({ purpose }, 'sms_recipient_rate_limited')
+      throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
+    }
+    const used = await redis.gsSlidingWindow(
+      SMS_DAILY_BUDGET_KEY,
+      String(nowMs),
+      String(24 * 60 * 60_000),
+      String(config.smsDailyCap),
+      'consume',
+      `${nowMs}:${generateOpaqueToken()}`,
+    )
+    if (used < 0) {
+      logger?.warn({ purpose }, 'sms_daily_cap_reached')
+      throw new DataError('短信通道暂时繁忙，请稍后重试或改用邮箱验证', 'unavailable')
+    }
+    await sender.sendOtpSms(to, code, purpose)
   }
 
   /** V1.3-1 邀请码 IP 失败滑窗键（经 HMAC-SHA256 脱敏，不存明文 IP） */
@@ -716,10 +784,10 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
       // V1.3-5 方案 B：验证码已由本函数上游生成并以哈希入 Redis，这里只负责经阿里云下发
       if (smsSender) {
-        await smsSender.sendOtpSms(payload.target, payload.code, payload.purpose)
+        await sendSmsWithinBudget(smsSender, payload.target, payload.code, payload.purpose)
         return
       }
-      throw new DataError('短信验证码通道将在后续版本开通，请先使用邮箱登录', 'not_implemented')
+      throw new DataError('手机号验证暂未开放，请先使用邮箱验证', 'not_implemented')
     }
     if (otpObserver) {
       await otpObserver(payload)
@@ -1055,6 +1123,11 @@ export function createAccountService(deps: AccountServiceDeps) {
         if (ipHits < 0) {
           throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
         }
+        // V1.3-5（code-v1.3-5 H-1）：手机号通道开放时，找回密码同样消耗单 IP 短信额度。无条件消耗（不看账号是否存在、
+        // 绑的是邮箱还是手机），限频响应因此与账号状态无关，不构成存在性侧信道
+        if (!config.authEmailOnly && smsSender) {
+          await assertSmsIpBudget(clientIp)
+        }
         const { accountKey, found } = await resolveResetAccount(input.account)
         const expiresAtMs = nowMs + AUTH_CODE_TTL_MS
         const expiresAt = new Date(expiresAtMs).toISOString()
@@ -1116,7 +1189,7 @@ export function createAccountService(deps: AccountServiceDeps) {
             }
             // 手机号同理后台投递（不 await，避免外网耗时差泄露账号存在性）；已被 otpObserver 接管时不重复外发
             if (smsSender && !otpObserver && payload.provider === 'phone') {
-              void smsSender.sendOtpSms(payload.target, payload.code, payload.purpose).catch(() => {
+              void sendSmsWithinBudget(smsSender, payload.target, payload.code, payload.purpose).catch(() => {
                 logger?.warn({ purpose: 'reset_password' }, 'otp_delivery_failed')
               })
             }
@@ -1131,6 +1204,11 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
 
       const provider = requireActiveProvider(input.provider)
+      // V1.3-5（code-v1.3-5 M-3）：单 IP 手机号发码上限先于「该手机号已被其他账号绑定」等冲突检查，
+      // 否则 upgrade / bind / rebind 的冲突回包可被无限调用来探测号码是否注册
+      if (provider === 'phone' && !config.authEmailOnly && (smsSender || otpObserver)) {
+        await assertSmsIpBudget(clientIp)
+      }
       if (
         purpose === 'login_or_register' ||
         purpose === 'upgrade' ||
@@ -1270,7 +1348,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
 
       if (provider === 'phone' && !otpObserver && !smsSender) {
-        throw new DataError('短信验证码通道将在后续版本开通，请先使用邮箱登录', 'not_implemented')
+        throw new DataError('手机号验证暂未开放，请先使用邮箱验证', 'not_implemented')
       }
 
       const nowMs = now()
@@ -2134,10 +2212,26 @@ export function createAccountService(deps: AccountServiceDeps) {
       return result
     },
 
-    async resetPassword(input: ResetPasswordInput): Promise<void> {
+    async resetPassword(input: ResetPasswordInput, clientIp = ''): Promise<void> {
       await settleOverdueDeletions()
       if (typeof input !== 'object' || input === null) {
         throw new DataError('请求内容无效', 'invalid_input')
+      }
+      // V1.3-5（收口 code-v1.3-4c 对 4a M-1 余项建议）：提交新密码也做单 IP 限频，且先于账号查找——
+      // 与发码入口同理，被限频的 429 不经过「命中账号多查库」路径，无法拿限频响应取样存在性时序；
+      // 同时封住「一个 IP 轮换大量账号、每个账号试满 5 次错码」的跨账号撞码（单账号错 5 次锁定挡不住）。
+      const resetNowMs = now()
+      const resetIpKey = `gs:rl:reset_submit_ip:${hmacSha256Hex(config.authPepper, `reset-submit-ip:${clientIp || 'unknown'}`)}`
+      const resetIpHits = await redis.gsSlidingWindow(
+        resetIpKey,
+        String(resetNowMs),
+        String(60 * 60_000),
+        String(RESET_SUBMIT_IP_HOURLY_LIMIT),
+        'consume',
+        `${resetNowMs}:${generateOpaqueToken()}`,
+      )
+      if (resetIpHits < 0) {
+        throw new DataError('尝试太频繁，请稍后再试', 'rate_limited', 'code')
       }
       const { accountKey, found } = await resolveResetAccount(input.account)
       const trimmedCode = validateCodeFormat(input.code)

@@ -45,6 +45,10 @@ export interface ServerConfig {
   aliSmsSchemeName: string
   aliSmsEndpoint: string
   smsTimeoutMs: number
+  /** V1.3-5 防短信轰炸：单 IP 每小时手机号发码上限（GS_SMS_IP_HOURLY_LIMIT，默认 10） */
+  smsIpHourlyLimit: number
+  /** V1.3-5 费用熔断：全站 24 小时滑窗真实下发短信总量上限（GS_SMS_DAILY_CAP，默认 500；超出后手机号发码返回 unavailable） */
+  smsDailyCap: number
   /** V1.3-1：香港种子内测仅允许邮箱验证开关（开启后拒绝 phone OTP/登录/升级/绑定） */
   authEmailOnly: boolean
   /** V1.3-1：新账号注册与游客升级强制要求有效内测邀请码开关（老用户登录免填） */
@@ -139,12 +143,30 @@ function parseBoolEnv(raw: string | undefined, fallback: boolean): boolean {
   return fallback
 }
 
-function parseSmsMode(raw: string | undefined, nodeEnv: string): SmsMode {
+/** 浏览器来源是否全部是本机回环（localhost / 127.0.0.1 / [::1]） */
+function onlyLoopbackOrigins(origins: Set<string>): boolean {
+  if (origins.size === 0) return false
+  for (const origin of origins) {
+    let host: string
+    try {
+      host = new URL(origin).hostname
+    } catch {
+      return false
+    }
+    if (host !== 'localhost' && host !== '127.0.0.1' && host !== '[::1]') return false
+  }
+  return true
+}
+
+function parseSmsMode(raw: string | undefined, nodeEnv: string, allowedOrigins: Set<string>): SmsMode {
   const v = (raw ?? '').trim().toLowerCase()
   if (v === '' || v === 'off') return 'off'
   if (v === 'mock') {
-    // mock 会把验证码写进日志，生产环境绝不允许
-    if (nodeEnv === 'production') throw new Error('SMS_MODE=mock is not allowed in production')
+    // mock 会把验证码写进日志，对公网可用的部署绝不允许。本机 Docker 栈也跑 NODE_ENV=production（贴近线上），
+    // 所以 production 下只在「浏览器来源全是本机回环」时放行——公网域名（如 https://gravityslice.cn）一律拒绝启动。
+    if (nodeEnv === 'production' && !onlyLoopbackOrigins(allowedOrigins)) {
+      throw new Error('SMS_MODE=mock is only allowed when GS_ALLOWED_ORIGINS are all loopback (localhost/127.0.0.1)')
+    }
     return 'mock'
   }
   if (v === 'local_code') return 'local_code'
@@ -213,6 +235,8 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     s3Endpoint
   ).replace(/\/+$/, '')
 
+  const allowedOrigins = overrides.allowedOrigins ?? parseOrigins(process.env.GS_ALLOWED_ORIGINS ?? DEFAULT_ORIGINS)
+
   return {
     nodeEnv,
     host: overrides.host ?? process.env.HOST ?? '0.0.0.0',
@@ -226,7 +250,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     otpPepper: overrides.otpPepper ?? readSecret('GS_OTP_PEPPER', DEV_OTP_PEPPER, nodeEnv),
     encKeyHex,
     adminToken: overrides.adminToken ?? process.env.GS_ADMIN_TOKEN?.trim() ?? '',
-    allowedOrigins: overrides.allowedOrigins ?? parseOrigins(process.env.GS_ALLOWED_ORIGINS ?? DEFAULT_ORIGINS),
+    allowedOrigins,
     smtpHost: overrides.smtpHost ?? process.env.SMTP_HOST ?? '127.0.0.1',
     smtpPort: overrides.smtpPort ?? (Number.isInteger(smtpPortRaw) && smtpPortRaw > 0 ? smtpPortRaw : 1025),
     smtpSecure:
@@ -240,7 +264,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     smtpPass: overrides.smtpPass ?? process.env.SMTP_PASS ?? '',
     smtpFrom: overrides.smtpFrom ?? process.env.SMTP_FROM ?? 'no-reply@gravityslice.local',
     smtpTimeoutMs: overrides.smtpTimeoutMs ?? parseIntEnv(process.env.SMTP_TIMEOUT_MS, 10_000, 1000),
-    smsMode: overrides.smsMode ?? parseSmsMode(process.env.SMS_MODE, nodeEnv),
+    smsMode: overrides.smsMode ?? parseSmsMode(process.env.SMS_MODE, nodeEnv, allowedOrigins),
     aliAccessKeyId: overrides.aliAccessKeyId ?? process.env.ALIBABA_CLOUD_ACCESS_KEY_ID?.trim() ?? '',
     aliAccessKeySecret: overrides.aliAccessKeySecret ?? process.env.ALIBABA_CLOUD_ACCESS_KEY_SECRET?.trim() ?? '',
     aliSmsSignName: overrides.aliSmsSignName ?? process.env.ALI_SMS_SIGN_NAME?.trim() ?? '',
@@ -250,6 +274,8 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     aliSmsSchemeName: overrides.aliSmsSchemeName ?? process.env.ALI_SMS_SCHEME_NAME?.trim() ?? '',
     aliSmsEndpoint: overrides.aliSmsEndpoint ?? (process.env.ALI_SMS_ENDPOINT?.trim() || 'dypnsapi.aliyuncs.com'),
     smsTimeoutMs: overrides.smsTimeoutMs ?? parseIntEnv(process.env.SMS_TIMEOUT_MS, 10_000, 1000),
+    smsIpHourlyLimit: overrides.smsIpHourlyLimit ?? parseIntEnv(process.env.GS_SMS_IP_HOURLY_LIMIT, 10, 1),
+    smsDailyCap: overrides.smsDailyCap ?? parseIntEnv(process.env.GS_SMS_DAILY_CAP, 500, 1),
     authEmailOnly:
       overrides.authEmailOnly !== undefined
         ? overrides.authEmailOnly

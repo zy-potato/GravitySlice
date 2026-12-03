@@ -180,8 +180,44 @@ export async function otpFromMailpit(email: string, after = 0): Promise<string> 
 }
 
 /**
+ * V1.3-5 api 模式：本机 Docker 以 SMS_MODE=mock 启动时，验证码只写进 api 容器日志（相当于手机号版 Mailpit）。
+ * 按号码后 4 位 + 发码时间从 `docker compose logs api` 里取最近一条；日志本身只含尾号不含完整号码。
+ */
+export async function otpFromSmsMockLog(phone: string, after: number, purpose = 'login_or_register'): Promise<string> {
+  const { execFileSync } = await import('node:child_process')
+  const tail = phone.slice(-4)
+  const since = new Date(after - 2000).toISOString()
+  let code = ''
+  await expect
+    .poll(
+      () => {
+        const out = execFileSync('docker', ['compose', 'logs', 'api', '--since', since, '--no-log-prefix'], {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+        })
+        for (const line of out.split('\n').reverse()) {
+          if (!line.includes('SMS_MOCK')) continue
+          try {
+            const row = JSON.parse(line) as { phoneTail?: string; purpose?: string; code?: string }
+            if (row.phoneTail === tail && row.purpose === purpose && /^\d{6}$/.test(row.code ?? '')) {
+              code = row.code!
+              return code
+            }
+          } catch {
+            // 非 JSON 行忽略
+          }
+        }
+        return ''
+      },
+      { timeout: 15_000 },
+    )
+    .toMatch(/^\d{6}$/)
+  return code
+}
+
+/**
  * 在已打开的验证码登录 / 升级抽屉里完成「填账号 → 取码 → 填码」（不提交）。
- * local：手机号 + 本机演示码；api：邮箱 + Mailpit 取码。返回实际使用的账号。
+ * local：手机号 + 本机演示码；api：邮箱 + Mailpit 取码（手机号需 Docker SMS_MODE=mock，从 api 日志取码）。返回实际使用的账号。
  */
 export async function fillAuthDrawer(
   drawer: Locator,
@@ -195,8 +231,8 @@ export async function fillAuthDrawer(
   const sentAt = Date.now()
   await drawer.getByTestId('auth-send-code').click()
   if (isApiScope()) {
-    if (provider !== 'email') throw new Error('api 模式 E2E 只能用邮箱（Mailpit）取码')
-    await drawer.getByTestId('auth-code-input').fill(await otpFromMailpit(identifier, sentAt))
+    const otp = provider === 'email' ? await otpFromMailpit(identifier, sentAt) : await otpFromSmsMockLog(identifier, sentAt)
+    await drawer.getByTestId('auth-code-input').fill(otp)
   } else {
     await expect(drawer.getByTestId('auth-demo-code')).toBeVisible()
     await drawer.getByTestId('auth-fill-demo-code').click()

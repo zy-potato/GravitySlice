@@ -10,6 +10,17 @@ const DEFAULT_PUBLIC_CONFIG: PublicRuntimeConfig = {
   inviteRequired: false,
 }
 
+/**
+ * V1.3-5：api 模式下读不到配置时只开邮箱——邮箱通道在任何部署都可用，而手机号依赖服务端短信通道；
+ * 宁可少露一个入口，也不让用户填完号码才撞上「通道未开通」。
+ */
+const API_FALLBACK_CONFIG: PublicRuntimeConfig = {
+  authProviders: ['email'],
+  inviteRequired: false,
+}
+
+const SMS_SIGN_NAME_MAX = 20
+
 const PUBLIC_CONFIG_TTL_MS = 30_000
 let cachedConfig: { value: PublicRuntimeConfig; fetchedAt: number } | null = null
 
@@ -33,19 +44,22 @@ export async function fetchPublicConfig(
       credentials: 'same-origin',
       headers: { Accept: 'application/json' },
     })
-    if (!res.ok) return DEFAULT_PUBLIC_CONFIG
+    if (!res.ok) return cachedConfig?.value ?? API_FALLBACK_CONFIG
     const raw = (await res.json()) as Partial<PublicRuntimeConfig>
     const providers = Array.isArray(raw.authProviders)
       ? raw.authProviders.filter((p): p is 'phone' | 'email' => p === 'phone' || p === 'email')
       : []
+    const signName =
+      typeof raw.smsSignName === 'string' ? raw.smsSignName.trim().slice(0, SMS_SIGN_NAME_MAX) : ''
     const value: PublicRuntimeConfig = {
       authProviders: providers.length > 0 ? providers : ['email'],
       inviteRequired: raw.inviteRequired === true,
+      ...(signName && providers.includes('phone') ? { smsSignName: signName } : {}),
     }
     cachedConfig = { value, fetchedAt: now }
     return value
   } catch {
-    return cachedConfig?.value ?? DEFAULT_PUBLIC_CONFIG
+    return cachedConfig?.value ?? API_FALLBACK_CONFIG
   }
 }
 

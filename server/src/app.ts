@@ -279,7 +279,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
 
   registerHealthRoutes(app, { pool, redis })
   registerTelemetryRoutes(app, { redis, sentry, config, now })
-  registerAuthRoutes(app, { accountService, adminService, redis, config, now })
+  registerAuthRoutes(app, { accountService, adminService, redis, config, now, phoneAuthEnabled: Boolean(smsSender) })
   registerAdminRoutes(app, {
     adminService,
     accountService,

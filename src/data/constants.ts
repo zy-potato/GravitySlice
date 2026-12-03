@@ -845,8 +845,11 @@ export interface UpgradeGuestInput {
 
 /** V1.3-1 公开运行配置（GET /api/config/public） */
 export interface PublicRuntimeConfig {
+  /** V1.3-5：服务端 = 未开 GS_AUTH_EMAIL_ONLY 且短信通道已就绪才含 'phone' */
   authProviders: ('phone' | 'email')[]
   inviteRequired: boolean
+  /** V1.3-5：真实短信下发（SMS_MODE=local_code）时的短信签名（系统赠送签名不是「引力切片」，登录页据此提示） */
+  smsSignName?: string
 }
 
 /** V1.3-1 公开生效公告（GET /api/announcements/active） */
