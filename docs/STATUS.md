@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **当前最新进度：`V1.3-3`（引力号密码一步直登 + 三步改密 + 忘记密码防枚举、游客只读边界前后端 `403 auth_required` 与登录后原地续接、第 7 切片「其他」、全局双选「发起」）已于 2026-12-03 完成**（Antigravity Step 1–2 → Claude Code Step 3–5 接力）；独立 [code](../reviews/code-v1.3-3.md) + [design](../reviews/design-v1.3-3.md) 双审共 3 项阻塞（退避窗口 30m→120m、续接闭包二次弹登录、广场空状态绕过拦截）一轮关闭；门禁全绿见 [reports/test-v1.3-3.md](../reports/test-v1.3-3.md)。**`V1.3-4a`（契约 + 0011 + 双适配器 + 后端 + M-1/M-2/M-3）已于 2026-12-03 完成**；**`V1.3-4b`（首包腾挪 + 广场四频道/分区 + `/search` 探索页 + 游客设置引导）已于 2026-12-03 完成**；**`V1.3-4c` 已于 2026-12-03 完成并整体发版香港（`50aee2a`，线上 DeepSeek 已接通）**；下一步 `V1.3-5` 手机号短信登录前端适配（后端已合入），再 `V1.3-5`（UI 精修 + 香港上线收口，原 `V1.3-6` 提前），Agent 单列为 `V-AgentReviewer`。
+> **当前最新进度：`V1.3-3`（引力号密码一步直登 + 三步改密 + 忘记密码防枚举、游客只读边界前后端 `403 auth_required` 与登录后原地续接、第 7 切片「其他」、全局双选「发起」）已于 2026-12-03 完成**（Antigravity Step 1–2 → Claude Code Step 3–5 接力）；独立 [code](../reviews/code-v1.3-3.md) + [design](../reviews/design-v1.3-3.md) 双审共 3 项阻塞（退避窗口 30m→120m、续接闭包二次弹登录、广场空状态绕过拦截）一轮关闭；门禁全绿见 [reports/test-v1.3-3.md](../reports/test-v1.3-3.md)。**`V1.3-4a`（契约 + 0011 + 双适配器 + 后端 + M-1/M-2/M-3）已于 2026-12-03 完成**；**`V1.3-4b`（首包腾挪 + 广场四频道/分区 + `/search` 探索页 + 游客设置引导）已于 2026-12-03 完成**；**`V1.3-4c` 已于 2026-12-03 完成并整体发版香港（`50aee2a`，线上 DeepSeek 已接通）**；**`V1.3-5` 手机号短信登录已完成并发版香港 `3793dd7`（2026-12-03，灰度联动 + 外发失败可重试 / 改用邮箱 + 三层短信防轰炸 + `resetPassword` IP 限频；手机号入口待用户填服务器 `.env` 后开放）**；下一步 `V1.3-6` 前端 UI 分批精修与 V1.3 上线收口，Agent 单列为 `V-AgentReviewer`。
 
 ---
 
@@ -60,7 +60,7 @@
 | **V1.3-4a 广场分区/精选频道、搜索热榜、数据大屏的契约与后端** | 唯一契约 [v1.3-4-plaza-search-metrics.md](data/v1.3-4-plaza-search-metrics.md) §1–§5、§7.1–§7.3：`0011` 迁移（`posts.category`/`featured_at`、`signals.city_id`、`admin_daily_metrics`、推荐画像与漏斗按分区）；双适配器 `category`/`featured`/`getSearchTrending`（`DataApi` 89→90）；`GET /api/search/trending`、`GET /api/admin/metrics/overview`、`PUT /api/admin/posts/:id/featured`；HLL 日活采集与 5 分钟汇总；收口 `code-v1.3-3` M-1/M-2（上线前必修）/M-3 | Docker | code | **已完成（2026-12-03）**：`code-reviewer` 0 High（Medium 2/5 与 M-1 限频前置当轮修复）；`test` 1,176 过、`test:api` 80 过、受影响 `test:e2e:local` 152 过、`test:e2e:api` 17/17、`smoke` 62/62（[reports/test-v1.3-4a.md](../reports/test-v1.3-4a.md)） |
 | **V1.3-4b 首包腾挪、广场四频道与分区、`/search` 探索页（主站界面）** | 同契约 §1.1/§2/§4.5/§7.3/§7.4：先腾挪首包（`code-v1.3-3` M-4 / `code-v1.3-4a` M-6，余量 ≥3KB）；广场四频道 + 6 分区胶囊条、「引力精选」频道顶部复用 P7 专题条、发帖选分区、精选角标、接头「发篇返图」预填 `meetup`；探索页（历史/热榜/同城风向/本机联想，收口 `code-v1.2-4b` M-1）；游客设置页登录引导；顺手 `design-v1.3-3` 中 4、低 1~3 | 本机 + Docker | design（+ code 复核前端数据流） | **已完成（2026-12-03）**：api 首包 149.2→146.5KB；code 0 High、design 3 High 一轮关闭；`test` 1,183 过、全量 `test:e2e:local` 617 过、`test:e2e:api` 17/17、`smoke` 62/62（[reports/test-v1.3-4b.md](../reports/test-v1.3-4b.md)） |
 | **V1.3-4c `/admin/` 数据总览与分享卡精修（界面）** | 同契约 §5.4/§6：`/admin/` 默认首页「数据总览」（指标卡 + `today/7d/30d` + 自绘 SVG + 三个分布 + 健康条）、漏斗「按分区」、帖子加精 / 取消加精（独占包 `<60KB`，`bundle-budget` 补守卫）；分享卡 Canvas 重绘（`ShareCardPayload` 改 `categoryLabel` / `coverUrl` / `avatarUrl`，二维码纠错 Q）；顺手 `code-v1.3-4b` 低 1~5 与 `design-v1.3-4b` 中/低 4 项；DeepSeek 真 Key 接通（本机 `docker-compose.yml` 透传 `GS_LLM_*` + 香港线上配置，用户 2026-12-03 同意） | 本机 + Docker | design（+ code 复核） | **已完成（2026-12-03）**：design 4 High、code 2 High 一轮关闭；`test` 1,201、`test:api` 80、`test:e2e` 本机全量（环境抖动 8 例复跑全过）、`test:e2e:api` 17/17、`smoke` 62/62；**香港已整体发版 `a18de08`→`50aee2a`**（迁移 0009–0011，冒烟通过）；线上 DeepSeek Key 待用户填写后冒烟（[reports/test-v1.3-4c.md](../reports/test-v1.3-4c.md)） |
-| **V1.3-5 手机号短信登录（阿里云号码认证 · 方案 B）** | 契约 [v1.3-5-sms-login.md](data/v1.3-5-sms-login.md)：后端 `SmsSender`（`SMS_MODE=off|mock|local_code`，项目生成验证码经阿里云下发、本地哈希核验与 Redis Lua 风控复用，日志零手机号零验证码零 AccessKey）**已在 Antigravity `phone` 分支完成并真机验证、2026-12-03 合入 main**；**待做**：前端登录抽屉手机号入口适配（去掉「后续版本开通」、`unavailable` 提示、`authProviders` 与 `GS_AUTH_EMAIL_ONLY` 灰度联动）、`test:e2e:api` + `smoke`、`code-reviewer`（凭证与隐私，高风险必审）、香港发版（服务器 `.env` 由用户填阿里云 AccessKey 与签名模板） | 本机 + Docker + 服务器 | code + design | **进行中**：后端已合入（合入后 `typecheck`/`lint` 0 错、`test` 1,209、`sms-login`+`account` API 12/12）；前端适配未开始 |
+| **V1.3-5 手机号短信登录（阿里云号码认证 · 方案 B）** | 契约 [v1.3-5-sms-login.md](data/v1.3-5-sms-login.md)：后端 `SmsSender`（`SMS_MODE=off|mock|local_code`，项目生成验证码经阿里云下发、本地哈希核验与 Redis Lua 风控复用，日志零手机号零验证码零 AccessKey）**已在 Antigravity `phone` 分支完成并真机验证、2026-12-03 合入 main**；**待做**：前端登录抽屉手机号入口适配（去掉「后续版本开通」、`unavailable` 提示、`authProviders` 与 `GS_AUTH_EMAIL_ONLY` 灰度联动）、`test:e2e:api` + `smoke`、`code-reviewer`（凭证与隐私，高风险必审）、香港发版（服务器 `.env` 由用户填阿里云 AccessKey 与签名模板） | 本机 + Docker + 服务器 | code + design | **代码完成并已发版香港（`3793dd7`，2026-12-03，线上仍仅邮箱）；待用户在服务器 `.env` 填阿里云配置并置 `GS_AUTH_EMAIL_ONLY=false` 后由负责人重启 api 开放手机号**（门禁见 [test-v1.3-5.md](../reports/test-v1.3-5.md)，审查 [code-v1.3-5.md](../reviews/code-v1.3-5.md) 复审 APPROVE） |
 | **V1.3-6 前端 UI 分批精修与 V1.3 上线收口** | 按 [V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) §9 使用 Opus 按页逐批打磨视觉与交互（不改契约与 `data-testid`，守 `<150KB` 首包）；收尾把本轮界面精修增量发布到香港，并收口 `code-v1.3-4a` M-1 余项（若 4c 上线终审未判为阻塞） | 本机 + 服务器 | design（发版加 code 终审） | 未开始（`V1.3-5` 完成后开工） |
 
 ### 第三段半 · V-AgentReviewer 独立 Agent 项目（2026-12-03 用户定：从 V1.3 单列，V1.3 收口后启动）
@@ -84,6 +84,16 @@
 | --- | --- | --- | --- | --- |
 | **VX 国内企业主体备案迁移、国内短信与微信公众号登录** | 企业主体资质、ICP 备案与公安联网备案；同一套 Docker 镜像迁回国内云节点；接入国内短信验证码适配器（阿里云/腾讯云短信）；微信公众号/开放平台扫码登录（企业认证后）；实名与未成年人合规 | 企业资质 + 备案 + 服务器 | code + design | 待资质就绪后启动 |
 
+
+#### V1.3-5 任务表（档位：**高风险**——凭证、防枚举、短信轰炸频控、日志脱敏 + 香港发版；`code-reviewer` 必审；界面改动小（一条提示 + 一行签名），不派 `design-reviewer`）
+
+| 编号 | 负责 | 目录 | 产出 | 验收命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T1 | 主会话（§5.1 连贯开发） | `server/src/{routes/auth,services/account.service,config,app}.ts`、双 compose、`.env*.example` | 公开配置灰度联动（`!GS_AUTH_EMAIL_ONLY && 短信通道就绪`，local_code 下发 `smsSignName`）；单 IP 手机号发码上限 + 收件号码 60s/1h 窗口 + 全站 24h 熔断；`resetPassword` 单 IP 30 次/小时；mock 仅回环来源放行 | `pnpm typecheck && pnpm test:api` | 已完成 |
+| T2 | 主会话 | `src/data/{publicConfig,constants}.ts`、`src/app/me/AuthDrawer.tsx` | api 读配置失败回退仅邮箱；外发失败倒计时 + 可重试 + 「改用邮箱」；发码前签名提示；去掉「后续版本开通」 | `pnpm test` + E2E | 已完成 |
+| T3 | 主会话 | `tests/**`、`playwright.config.ts`、`reports/test-v1.3-5.md` | API 9 例（含 H-1 跨入口回归）、`public-config.v135` 单测、`sms-login-api.spec.ts`（mock 真码注册 + 外发失败） | `pnpm test:api && pnpm test:e2e:api` | 已完成 |
+| R1 | code-reviewer（Opus） | `reviews/code-v1.3-5.md` | 凭证 / 防枚举 / 短信轰炸 / 日志脱敏 | — | **复审通过**：H-1（号码限频按输入写法分桶可 3 倍绕过）一轮关闭；M-3、M-4 顺手修；余 2 中 3 低记入遗留小项 |
+| T4 | 主会话 + 用户 | 服务器 | 香港发版（`DEPLOY.md` §8，无新迁移）；用户本人填 `.env` 阿里云 AccessKey / 签名 / 模板与 `GS_AUTH_EMAIL_ONLY=false` | 冒烟 | 见 HANDOFF |
 
 #### V1.3-4c 任务表（档位：**高风险**——界面为主，但本轮收尾香港整体发版（2026-12-03 用户定）；`design-reviewer` 必审 + `code-reviewer` 复核兼上线终审；发版前跑完整全量 `pnpm test:e2e`）
 
@@ -319,7 +329,10 @@
 | `reviews/code-v1.3-3.md` M-4 | api 首包余量 < 1KB（149.05KB），`AppRoot`/`ShellContext` 的 `gate`/`resume` 可下沉懒块 | **已收口（V1.3-4b，api 首包 146.50KB，见契约 §9.1）** |
 | `reviews/code-v1.3-3.md` L-1~L-3 | `unconsumedKey` 键名不对称；`change_password` 未设密前校验双端不一致；`PasswordLogin` 未用 `open` 属性、`resume` effect 取消时清 `pending`、通配脱敏 `*.oldPassword` | 后续顺手 |
 | `reviews/design-v1.3-3.md` 中 4、低 1~3 | ≥1024 详情右栏评论框对游客可输入至发送才拦；`ComposeActionSheet` 240ms 防连点与减弱动效；`ForgotPassword` 改账号后旧提示残留；`PasswordLogin` 透传 `emailOnly` 与 `formError` 滚入视野 | **已收口（V1.3-4b）** |
-| `reviews/code-v1.3-4a.md` M-1 余项 | 找回密码命中账号时多 2 次查库（毫秒级时序差）：用户 + 身份合并为一条 JOIN；`resetPassword` 账号不存在时也对 `gs:otp_noop:<hash>` 跑一次 Lua（IP 限频前置已于 4a 修） | `V1.3-5`（与手机号登录同属凭证链路一并修；4c 上线终审判定不阻塞上线；先给 `resetPassword` 补 IP 限频，见 `code-v1.3-4c`） |
+| `reviews/code-v1.3-4a.md` M-1 余项 | 找回密码命中账号时多 2 次查库（毫秒级时序差）：用户 + 身份合并为一条 JOIN；`resetPassword` 账号不存在时也对 `gs:otp_noop:<hash>` 跑一次 Lua | `resetPassword` 单 IP 限频**已收口（V1.3-5）**；JOIN 合并与 noop Lua 时序对齐 → `V1.3-6` 顺手 |
+| `reviews/code-v1.3-5.md` M-1 | 短信 / 找回密码等 IP 限频按完整 IPv6 地址计数，同一 /64 内换地址可绕过 → 按 /64 前缀分桶 | `V1.3-6` |
+| `reviews/code-v1.3-5.md` M-2 | 全站短信日额度（`GS_SMS_DAILY_CAP`）可被恶意耗光致手机号登录停摆 24h → 用到 80% 告警、按用途预留（找回密码留额） | `V1.3-6` 或开放手机号后观察 |
+| `reviews/code-v1.3-5.md` 残余 + L-1~L-3 | 收件号码 60 秒窗口跨用途共享，可经 429/200 差异探测「仅绑手机号」账号（受单 IP 额度约束、每次触发真实短信，与 upgrade 冲突提示同量级）；`scrubMessage` 不抹 6 位验证码；`GS_AUTH_EMAIL_ONLY` 代码缺省 false（`SMS_MODE=off` 兜底）；共享 NAT 下 10 条/小时可能偏紧 | `V1.3-6` 顺手 / 视线上反馈调 `GS_SMS_IP_HOURLY_LIMIT` |
 | `reviews/code-v1.3-4a.md` M-3 | `registered_total` 每日汇总全表扫 `users`：历史日改「前日快照 + 当日新增」或改走身份表时间索引 | `V-AgentReviewer`（Agent 取数前） |
 | `reviews/code-v1.3-4a.md` M-4 | 热榜冷启动抢锁失败且无旧值时并发回源；`heatCte` 帖子与话题各算一遍 → 抢锁失败轮询 3×100ms 后返回空榜、话题从候选聚合 | 后续后端打磨 |
 | `reviews/code-v1.3-4a.md` M-6 | api 首包 149.2KB / 150KB，余量 < 1KB（续 `code-v1.3-3` M-4） | **已收口（V1.3-4b）** |

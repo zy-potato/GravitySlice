@@ -75,7 +75,7 @@ build_web() {
     echo "[build-push] ERROR: dist/index.html or dist/admin/index.html missing" >&2
     exit 1
   fi
-  if grep -rnE "VITE_ADMIN|GS_ADMIN_TOKEN|GS_ENC_KEY|SMTP_PASS|GS_S3_SECRET_KEY|GS_AUTH_PEPPER|GS_OTP_PEPPER|dev-local-admin-token" dist/ >/dev/null 2>&1; then
+  if grep -rnE "VITE_ADMIN|GS_ADMIN_TOKEN|GS_ENC_KEY|SMTP_PASS|GS_S3_SECRET_KEY|GS_AUTH_PEPPER|GS_OTP_PEPPER|dev-local-admin-token|ALIBABA_CLOUD|LTAI[0-9A-Za-z]{12}" dist/ >/dev/null 2>&1; then
     echo "[build-push] ERROR: secret marker detected in dist/! Aborting." >&2
     exit 1
   fi
