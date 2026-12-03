@@ -62,6 +62,7 @@ import { generateRandomSliceId, inspectSliceId, isValidSliceId, normalizeSliceId
 import type { ServerConfig } from '../config'
 import { withTransaction } from '../db/pool'
 import type { Mailer, OtpObserver } from '../mailer'
+import type { SmsSender } from '../sms'
 import type { ModerationService } from '../moderation'
 import type { RedisClient } from '../redis/client'
 import type { S3Storage } from '../storage/s3'
@@ -299,6 +300,8 @@ export interface AccountServiceDeps {
   config: ServerConfig
   now: () => number
   mailer?: Mailer
+  /** V1.3-5：短信验证码通道；undefined 表示未开通（SMS_MODE=off），phone 发码保持 not_implemented */
+  smsSender?: SmsSender
   s3?: S3Storage
   otpObserver?: OtpObserver
   /** V1.3-1（收口 code-v1.2-7 M-3）：登录前封禁校验回调，阻止被封禁账号合并游客或吊销旧会话 */
@@ -309,7 +312,7 @@ export interface AccountServiceDeps {
 }
 
 export function createAccountService(deps: AccountServiceDeps) {
-  const { pool, redis, config, now, mailer, s3, otpObserver, assertNotBanned, moderationService, logger } = deps
+  const { pool, redis, config, now, mailer, smsSender, s3, otpObserver, assertNotBanned, moderationService, logger } = deps
   const iso = (): string => new Date(now()).toISOString()
 
   /** V1.3-1 仅邮箱开关守卫：开启后阻断手机号注册/登录/升级/绑定/换绑，不影响既有账号解绑或注销 */
@@ -711,6 +714,11 @@ export function createAccountService(deps: AccountServiceDeps) {
         await otpObserver(payload)
         return
       }
+      // V1.3-5 方案 B：验证码已由本函数上游生成并以哈希入 Redis，这里只负责经阿里云下发
+      if (smsSender) {
+        await smsSender.sendOtpSms(payload.target, payload.code, payload.purpose)
+        return
+      }
       throw new DataError('短信验证码通道将在后续版本开通，请先使用邮箱登录', 'not_implemented')
     }
     if (otpObserver) {
@@ -1090,7 +1098,7 @@ export function createAccountService(deps: AccountServiceDeps) {
         // 改为先返回统一结构、后台投递，失败只记脱敏告警（不含邮箱、验证码、账号）。
         // otpObserver 只在测试进程注入（进程内同步收集），仍同步调用，保证测试能立刻拿到验证码。
         if (found && activeBound && isActiveAuthProvider(activeBound.provider)) {
-          if (activeBound.provider !== 'phone' || otpObserver) {
+          if (activeBound.provider !== 'phone' || otpObserver || smsSender) {
             const plainDeliveryTarget = decryptText(config.encKeyHex, activeBound.identifier_enc)
             const payload = {
               purpose: 'reset_password' as const,
@@ -1103,6 +1111,12 @@ export function createAccountService(deps: AccountServiceDeps) {
             if (otpObserver) await otpObserver(payload)
             if (mailer && payload.provider === 'email') {
               void mailer.sendOtpEmail(payload.target, payload.code, payload.purpose).catch(() => {
+                logger?.warn({ purpose: 'reset_password' }, 'otp_delivery_failed')
+              })
+            }
+            // 手机号同理后台投递（不 await，避免外网耗时差泄露账号存在性）；已被 otpObserver 接管时不重复外发
+            if (smsSender && !otpObserver && payload.provider === 'phone') {
+              void smsSender.sendOtpSms(payload.target, payload.code, payload.purpose).catch(() => {
                 logger?.warn({ purpose: 'reset_password' }, 'otp_delivery_failed')
               })
             }
@@ -1255,7 +1269,7 @@ export function createAccountService(deps: AccountServiceDeps) {
         }
       }
 
-      if (provider === 'phone' && !otpObserver) {
+      if (provider === 'phone' && !otpObserver && !smsSender) {
         throw new DataError('短信验证码通道将在后续版本开通，请先使用邮箱登录', 'not_implemented')
       }
 

@@ -2,6 +2,8 @@
  * 服务端环境变量配置（DATA §41.1、§41.3、v1.2-3-plaza.md）。
  * 严禁读取 .env 文件；只读 process.env，本机开发提供安全非生产缺省值。
  */
+export type SmsMode = 'off' | 'mock' | 'local_code'
+
 export interface ServerConfig {
   nodeEnv: string
   host: string
@@ -22,6 +24,27 @@ export interface ServerConfig {
   smtpFrom: string
   /** V1.3-1：SMTP 建连与收发超时毫秒，防止外部发信慢响应拖死 Fastify worker */
   smtpTimeoutMs: number
+  /**
+   * V1.3-5：短信验证码通道模式。
+   * off=未开通（默认，保持 not_implemented）；mock=仅开发用，脱敏日志输出验证码、不外发；
+   * local_code=方案 B，项目自己生成验证码，仅借阿里云号码认证下发（核验仍走本地哈希 + 风控）。
+   * 方案 A（aliyun_verify，阿里托管生成与核验）尚未接线，配置会被拒绝。
+   */
+  smsMode: SmsMode
+  aliAccessKeyId: string
+  aliAccessKeySecret: string
+  /** 号码认证服务控制台“系统赠送签名”，个人开发者不能自定义 */
+  aliSmsSignName: string
+  /** 号码认证服务控制台“系统赠送模板”编号 */
+  aliSmsTemplateCode: string
+  /** 模板里验证码变量名，默认 code；以控制台模板为准 */
+  aliSmsCodeParam: string
+  /** 模板里的有效期变量名（分钟）；模板没有该变量则留空 */
+  aliSmsMinParam: string
+  /** 可选：号码认证“认证方案名”，不填走默认方案 */
+  aliSmsSchemeName: string
+  aliSmsEndpoint: string
+  smsTimeoutMs: number
   /** V1.3-1：香港种子内测仅允许邮箱验证开关（开启后拒绝 phone OTP/登录/升级/绑定） */
   authEmailOnly: boolean
   /** V1.3-1：新账号注册与游客升级强制要求有效内测邀请码开关（老用户登录免填） */
@@ -116,6 +139,21 @@ function parseBoolEnv(raw: string | undefined, fallback: boolean): boolean {
   return fallback
 }
 
+function parseSmsMode(raw: string | undefined, nodeEnv: string): SmsMode {
+  const v = (raw ?? '').trim().toLowerCase()
+  if (v === '' || v === 'off') return 'off'
+  if (v === 'mock') {
+    // mock 会把验证码写进日志，生产环境绝不允许
+    if (nodeEnv === 'production') throw new Error('SMS_MODE=mock is not allowed in production')
+    return 'mock'
+  }
+  if (v === 'local_code') return 'local_code'
+  if (v === 'aliyun_verify') {
+    throw new Error('SMS_MODE=aliyun_verify (方案 A) 尚未接线，请先使用 local_code，详见 docs/data/v1.3-5-sms-login.md')
+  }
+  throw new Error(`Unknown SMS_MODE: ${v}`)
+}
+
 function parseIntEnv(raw: string | undefined, fallback: number, min: number): number {
   if (raw === undefined || raw.trim() === '') return fallback
   const n = Number(raw.trim())
@@ -202,6 +240,16 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     smtpPass: overrides.smtpPass ?? process.env.SMTP_PASS ?? '',
     smtpFrom: overrides.smtpFrom ?? process.env.SMTP_FROM ?? 'no-reply@gravityslice.local',
     smtpTimeoutMs: overrides.smtpTimeoutMs ?? parseIntEnv(process.env.SMTP_TIMEOUT_MS, 10_000, 1000),
+    smsMode: overrides.smsMode ?? parseSmsMode(process.env.SMS_MODE, nodeEnv),
+    aliAccessKeyId: overrides.aliAccessKeyId ?? process.env.ALIBABA_CLOUD_ACCESS_KEY_ID?.trim() ?? '',
+    aliAccessKeySecret: overrides.aliAccessKeySecret ?? process.env.ALIBABA_CLOUD_ACCESS_KEY_SECRET?.trim() ?? '',
+    aliSmsSignName: overrides.aliSmsSignName ?? process.env.ALI_SMS_SIGN_NAME?.trim() ?? '',
+    aliSmsTemplateCode: overrides.aliSmsTemplateCode ?? process.env.ALI_SMS_TEMPLATE_CODE?.trim() ?? '',
+    aliSmsCodeParam: overrides.aliSmsCodeParam ?? (process.env.ALI_SMS_CODE_PARAM_NAME?.trim() || 'code'),
+    aliSmsMinParam: overrides.aliSmsMinParam ?? process.env.ALI_SMS_MIN_PARAM_NAME?.trim() ?? '',
+    aliSmsSchemeName: overrides.aliSmsSchemeName ?? process.env.ALI_SMS_SCHEME_NAME?.trim() ?? '',
+    aliSmsEndpoint: overrides.aliSmsEndpoint ?? (process.env.ALI_SMS_ENDPOINT?.trim() || 'dypnsapi.aliyuncs.com'),
+    smsTimeoutMs: overrides.smsTimeoutMs ?? parseIntEnv(process.env.SMS_TIMEOUT_MS, 10_000, 1000),
     authEmailOnly:
       overrides.authEmailOnly !== undefined
         ? overrides.authEmailOnly

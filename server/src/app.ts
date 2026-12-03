@@ -6,6 +6,7 @@ import { DataError } from '@/data/errors'
 
 import { loadConfig, type ServerConfig } from './config'
 import { createPool } from './db/pool'
+import { createSmsSender, type SmsSender } from './sms'
 import { createMailer, type Mailer, type OtpObserver } from './mailer'
 import { createModerationService } from './moderation'
 import { createSentryReporter } from './observability/sentry'
@@ -61,6 +62,8 @@ export interface BuildServerDeps {
   sentryFetch?: typeof fetch
   now?: () => number
   mailer?: Mailer
+  /** V1.3-5：测试可注入假短信通道；缺省按 config.smsMode 创建 */
+  smsSender?: SmsSender
   otpObserver?: OtpObserver
   logger?: boolean
   enableVideoConsumer?: boolean
@@ -151,6 +154,8 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
                 '*.uploadUrl',
                 '*.s3SecretKey',
                 '*.smtpPass',
+                '*.aliAccessKeyId',
+                '*.aliAccessKeySecret',
                 '*.sentryDsn',
                 '*.moderationAccessKey',
                 '*.moderationSecretKey',
@@ -227,6 +232,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   const unbindClock = configureActiveUserClock(now)
 
   const mailer = deps.mailer ?? (deps.otpObserver ? undefined : createMailer(config, app.log))
+  const smsSender = deps.smsSender ?? createSmsSender(config, app.log)
   const moderationService = createModerationService({ pool, config, fetchImpl: deps.moderationFetch, logger: app.log, now })
   const funnelService = createFunnelService({ pool, now })
   const collectionsService = createCollectionsService({ pool, config, now })
@@ -241,6 +247,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     config,
     now,
     mailer,
+    smsSender,
     s3,
     otpObserver: deps.otpObserver,
     assertNotBanned: adminService.assertNotBanned,
