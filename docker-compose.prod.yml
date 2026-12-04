@@ -136,9 +136,9 @@ services:
       GS_ARGON2_MAX_QUEUE: ${GS_ARGON2_MAX_QUEUE:-16}
       GS_ARGON2_QUEUE_TIMEOUT_MS: ${GS_ARGON2_QUEUE_TIMEOUT_MS:-3000}
       GS_ADMIN_OPERATOR: ${GS_ADMIN_OPERATOR:-admin}
-      # V1.3-1 种子内测认证收敛：仅邮箱 + 新用户邀请码
+      # V1.3-1 种子内测认证收敛；V1.3-6b 起开放注册（邀请码默认关闭，后台邀请码页保留以备再开）
       GS_AUTH_EMAIL_ONLY: ${GS_AUTH_EMAIL_ONLY:-true}
-      GS_INVITE_REQUIRED: ${GS_INVITE_REQUIRED:-true}
+      GS_INVITE_REQUIRED: ${GS_INVITE_REQUIRED:-false}
       # Resend 生产 SMTP（465 TLS）
       SMTP_HOST: ${SMTP_HOST:-smtp.resend.com}
       SMTP_PORT: ${SMTP_PORT:-465}
@@ -158,7 +158,12 @@ services:
       ALI_SMS_SCHEME_NAME: ${ALI_SMS_SCHEME_NAME:-}
       SMS_TIMEOUT_MS: ${SMS_TIMEOUT_MS:-10000}
       GS_SMS_IP_HOURLY_LIMIT: ${GS_SMS_IP_HOURLY_LIMIT:-10}
-      GS_SMS_DAILY_CAP: ${GS_SMS_DAILY_CAP:-500}
+      GS_SMS_DAILY_CAP: ${GS_SMS_DAILY_CAP:-200}
+      # V1.3-6b 开放注册防刷：邮箱发码单 IP（IPv6 按 /64）每小时上限、全站 24 小时验证码邮件熔断
+      # （Resend 免费层 100 封/日留 10 封余量，用量过 80% 打一次 warn）、单 IP 每日新注册上限
+      GS_EMAIL_IP_HOURLY_LIMIT: ${GS_EMAIL_IP_HOURLY_LIMIT:-20}
+      GS_EMAIL_DAILY_CAP: ${GS_EMAIL_DAILY_CAP:-90}
+      GS_REGISTER_IP_DAILY_LIMIT: ${GS_REGISTER_IP_DAILY_LIMIT:-10}
       # 对象存储：方案 A 走 rustfs:9000 + path-style；切 OSS/COS 改 S3_FORCE_PATH_STYLE=false、S3_SKIP_BUCKET_INIT=true 与可选 S3_CDN_BASE_URL
       S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-https://gravityslice.cn}

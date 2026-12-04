@@ -392,3 +392,19 @@
    - **Q1：如何设计短信验证码防刷？** 框架：按「目标 / 来源 / 全局」三个维度分层限频 + 图形 / 人机验证兜底；目标维度按收件人归一化；全局做费用熔断与告警；所有键脱敏。
    - **Q2：滑动窗口限流有几种实现？各自代价？** 框架：固定窗计数（INCR+EXPIRE，边界突刺）、滑动日志（ZSET，精确但 O(N) 内存）、滑动窗口计数（两个固定窗加权近似）、令牌桶 / 漏桶（平滑突发）；用 Lua 保证「淘汰 + 计数 + 写入」原子。
    - **Q3：防账号枚举时，限频本身会不会泄露信息？** 框架：会——429 与 200 的先后、耗时、是否触发外发都可能是侧信道；做法是限频前置于查找、对存在 / 不存在走同样的 Redis 操作与同样的响应、外发异步化；残余风险（如本轮记录的跨用途 60 秒窗口差异）要量化并受上层 IP 额度约束。
+
+### `V1.3-6b` 研读卡（开放注册防刷：IPv6 /64 分桶、免费额度日帽熔断与 80% 告警、唯一外发出口，2026-12-04）
+
+1. **必读源码**：`server/src/security/ipBucket.ts`（IP 归一化分桶）、`server/src/services/account.service.ts` 的 `sendEmailWithinBudget` / `warnDailyBudgetOnce`（邮件唯一出口 + 日帽 + 告警）、`tests/api/register-abuse.api.test.ts`（8 例）。
+2. **原理与取舍**：
+   - **IPv6 按 /64 计数**：运营商通常给一户整段 /64（2^64 个地址），按单地址限频等于不限；IPv4 原样返回保证旧键不变、升级不重置窗口；`::ffff:a.b.c.d` 映射地址还原为 IPv4，避免双栈监听下同一客户端落两个桶。分桶结果只作 HMAC 输入，Redis 键与日志不落明文 IP。
+   - **唯一外发出口**：登录 / 注册 / 找回 / 绑定四个入口的发信全部经 `sendEmailWithinBudget`，限额只在一处实现，新增入口不会漏计——这是审查 H-1「邮箱无单 IP 限额与全站日帽」的根治方式，而不是在每个路由各补一份。
+   - **日帽 = 费用熔断**：Resend 免费层 100 封/日，日帽 90 留余量给运维；超额返回 `unavailable`（与外发失败同口径，不泄露「是被熔断」），用量首次过 80% 只告警一次（Redis `SET … PX 24h NX` 标记，24 小时内只打一次 `email_daily_budget_80pct`），避免日志风暴。
+   - **注册额度同计游客升级**：`upgradeGuestAccount` 也算一次注册，否则「先 ensure 游客再升级」可绕过单 IP 每日注册上限。
+3. **动手验证命令**：
+   - `env -u ALIBABA_CLOUD_ACCESS_KEY_ID -u ALIBABA_CLOUD_ACCESS_KEY_SECRET -u ALI_SMS_SIGN_NAME -u ALI_SMS_TEMPLATE_CODE SMS_MODE=off pnpm exec vitest run --config vitest.api.config.ts tests/api/register-abuse.api.test.ts`
+   - `docker compose exec -T redis redis-cli --scan --pattern 'gs:rl:*'`，确认键名中无明文 IP / 邮箱
+4. **高频面试追问 + 回答框架**：
+   - **Q1：IPv6 下按 IP 限流有什么坑？** 框架：地址空间巨大、用户整段分配 → 按前缀（/64，必要时 /56、/48 多级）聚合；处理 IPv4-mapped 与 zone id；注意 CGNAT 下 IPv4 反而多人共享，限额不能太紧。
+   - **Q2：第三方计费通道怎么防被刷爆？** 框架：来源维度（IP 段）+ 目标维度（收件人）+ 全局日帽三层；全局帽做熔断并分级告警；统一出口集中计量；超限响应与正常失败同形，避免给攻击者反馈。
+   - **Q3：限额计数先扣还是后扣？** 框架：先扣防并发穿透但会被「连点重发」白耗（本轮记为遗留 L-1）；后扣体验好但并发下可超额；常见折中是先扣 + 同地址冷却命中时不扣，或用 Lua 把「冷却判断 + 扣减」放进同一原子操作。

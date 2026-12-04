@@ -11,6 +11,7 @@ import {
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { UserPickerSearch, UserSummaryCard } from '../components/UserPicker'
 import { inspectSliceId, normalizeSliceId } from '../lib'
+import { AdminPageHeader } from '../components/AdminPageHeader'
 
 const PRESET_CANDIDATES = ['GS88888888', 'XL00000001', 'GS12345678', 'XL52013140'] as const
 
@@ -148,15 +149,8 @@ export function SliceIdPage({ client, onToast }: SliceIdPageProps) {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 px-4 py-5 lg:px-6 lg:py-6">
-      <header>
-        <h1 ref={h1Ref} tabIndex={-1} className="text-xl font-semibold outline-none">
-          靓号指派
-        </h1>
-        <p className="mt-1 text-xs text-text-secondary">
-          为已转正的正式账号分配 7 类预留靓号池或指定引力号，变更由受控数据库会话变量放行并记入审计日志。
-        </p>
-      </header>
+    <div className="mx-auto max-w-[920px] space-y-6 px-4 py-5 lg:px-6 lg:py-6">
+      <AdminPageHeader headingRef={h1Ref} title="靓号指派" description="为已转正的正式账号分配 7 类预留靓号池或指定引力号，变更由受控数据库会话变量放行并记入审计日志。" />
 
       <UserPickerSearch
         loading={lookupLoading}

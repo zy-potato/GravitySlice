@@ -236,6 +236,10 @@ export async function createTestServer(
     // V1.3-5：测试进程所有请求同一 IP（127.0.0.1），放宽短信 IP / 日额度；专门的限频用例通过 configOverrides 收紧
     smsIpHourlyLimit: 10_000,
     smsDailyCap: 10_000,
+    // V1.3-6b：邮箱单 IP / 全站日额度与单 IP 每日注册上限同理放宽（生产缺省 20 / 90 / 10）
+    emailIpHourlyLimit: 10_000,
+    emailDailyCap: 10_000,
+    registerIpDailyLimit: 10_000,
     ...options.configOverrides,
   })
 

@@ -47,8 +47,14 @@ export interface ServerConfig {
   smsTimeoutMs: number
   /** V1.3-5 防短信轰炸：单 IP 每小时手机号发码上限（GS_SMS_IP_HOURLY_LIMIT，默认 10） */
   smsIpHourlyLimit: number
-  /** V1.3-5 费用熔断：全站 24 小时滑窗真实下发短信总量上限（GS_SMS_DAILY_CAP，默认 500；超出后手机号发码返回 unavailable） */
+  /** V1.3-5 费用熔断：全站 24 小时滑窗真实下发短信总量上限（GS_SMS_DAILY_CAP，V1.3-6b 起默认 200；超出后手机号发码返回 unavailable，用量过 80% 打一次 warn） */
   smsDailyCap: number
+  /** V1.3-6b 防邮件轰炸：单 IP（IPv6 按 /64）每小时邮箱发码上限（GS_EMAIL_IP_HOURLY_LIMIT，默认 20；先于冲突检查） */
+  emailIpHourlyLimit: number
+  /** V1.3-6b 配额熔断：全站 24 小时滑窗真实外发验证码邮件上限（GS_EMAIL_DAILY_CAP，默认 90，对应 Resend 免费层 100 封/日留余量） */
+  emailDailyCap: number
+  /** V1.3-6b 开放注册防批量：单 IP（IPv6 按 /64）24 小时新注册账号上限（GS_REGISTER_IP_DAILY_LIMIT，默认 10） */
+  registerIpDailyLimit: number
   /** V1.3-1：香港种子内测仅允许邮箱验证开关（开启后拒绝 phone OTP/登录/升级/绑定） */
   authEmailOnly: boolean
   /** V1.3-1：新账号注册与游客升级强制要求有效内测邀请码开关（老用户登录免填） */
@@ -275,7 +281,10 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     aliSmsEndpoint: overrides.aliSmsEndpoint ?? (process.env.ALI_SMS_ENDPOINT?.trim() || 'dypnsapi.aliyuncs.com'),
     smsTimeoutMs: overrides.smsTimeoutMs ?? parseIntEnv(process.env.SMS_TIMEOUT_MS, 10_000, 1000),
     smsIpHourlyLimit: overrides.smsIpHourlyLimit ?? parseIntEnv(process.env.GS_SMS_IP_HOURLY_LIMIT, 10, 1),
-    smsDailyCap: overrides.smsDailyCap ?? parseIntEnv(process.env.GS_SMS_DAILY_CAP, 500, 1),
+    smsDailyCap: overrides.smsDailyCap ?? parseIntEnv(process.env.GS_SMS_DAILY_CAP, 200, 1),
+    emailIpHourlyLimit: overrides.emailIpHourlyLimit ?? parseIntEnv(process.env.GS_EMAIL_IP_HOURLY_LIMIT, 20, 1),
+    emailDailyCap: overrides.emailDailyCap ?? parseIntEnv(process.env.GS_EMAIL_DAILY_CAP, 90, 1),
+    registerIpDailyLimit: overrides.registerIpDailyLimit ?? parseIntEnv(process.env.GS_REGISTER_IP_DAILY_LIMIT, 10, 1),
     authEmailOnly:
       overrides.authEmailOnly !== undefined
         ? overrides.authEmailOnly

@@ -196,7 +196,7 @@ function IdentityCard({
 
           {isRegistered && account?.sliceId ? (
             <>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              <div className="mt-1 flex flex-wrap items-center gap-1">
                 <span data-testid="me-slice-id" className="text-xs text-text-secondary tnum">
                   引力号：{account.sliceId}
                 </span>
@@ -214,7 +214,7 @@ function IdentityCard({
               <p
                 data-testid="me-bio"
                 className={cx(
-                  'mt-1.5 [overflow-wrap:anywhere]',
+                  'mt-2 [overflow-wrap:anywhere]',
                   bio ? 'text-sm text-text' : 'text-xs text-text-secondary',
                 )}
               >

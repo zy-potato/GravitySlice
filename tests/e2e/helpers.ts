@@ -216,6 +216,21 @@ export async function otpFromSmsMockLog(phone: string, after: number, purpose = 
 }
 
 /**
+ * 在已打开的登录 / 升级抽屉里切到指定方式。
+ * api 模式抽屉先按「手机号 + 邮箱」缺省渲染 Tab，公开配置回来若仅邮箱则 Tab 被移除——
+ * 因此 Tab 存在时尽力点击（被移除则忽略），再以输入框 type 落定为准。
+ */
+export async function chooseAuthProvider(drawer: Locator, provider: 'phone' | 'email'): Promise<void> {
+  const tab = drawer.getByTestId(provider === 'email' ? 'auth-tab-email' : 'auth-tab-phone')
+  if ((await tab.count()) > 0) await tab.click({ timeout: 3_000 }).catch(() => {})
+  await expect(drawer.getByTestId('auth-identifier-input')).toHaveAttribute(
+    'type',
+    provider === 'email' ? 'email' : 'tel',
+    { timeout: 10_000 },
+  )
+}
+
+/**
  * 在已打开的验证码登录 / 升级抽屉里完成「填账号 → 取码 → 填码」（不提交）。
  * local：手机号 + 本机演示码；api：邮箱 + Mailpit 取码（手机号需 Docker SMS_MODE=mock，从 api 日志取码）。返回实际使用的账号。
  */
@@ -225,8 +240,7 @@ export async function fillAuthDrawer(
 ): Promise<{ provider: 'phone' | 'email'; identifier: string }> {
   const provider = opts.provider ?? (isApiScope() ? 'email' : 'phone')
   const identifier = opts.identifier ?? (provider === 'email' ? uniqueEmail() : uniquePhone())
-  const tab = drawer.getByTestId(provider === 'email' ? 'auth-tab-email' : 'auth-tab-phone')
-  if ((await tab.count()) > 0) await tab.click()
+  await chooseAuthProvider(drawer, provider)
   await drawer.getByTestId('auth-identifier-input').fill(identifier)
   const sentAt = Date.now()
   await drawer.getByTestId('auth-send-code').click()

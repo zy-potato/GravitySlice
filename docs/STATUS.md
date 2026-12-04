@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **当前最新进度：`V1.3-3`（引力号密码一步直登 + 三步改密 + 忘记密码防枚举、游客只读边界前后端 `403 auth_required` 与登录后原地续接、第 7 切片「其他」、全局双选「发起」）已于 2026-12-03 完成**（Antigravity Step 1–2 → Claude Code Step 3–5 接力）；独立 [code](../reviews/code-v1.3-3.md) + [design](../reviews/design-v1.3-3.md) 双审共 3 项阻塞（退避窗口 30m→120m、续接闭包二次弹登录、广场空状态绕过拦截）一轮关闭；门禁全绿见 [reports/test-v1.3-3.md](../reports/test-v1.3-3.md)。**`V1.3-4a`（契约 + 0011 + 双适配器 + 后端 + M-1/M-2/M-3）已于 2026-12-03 完成**；**`V1.3-4b`（首包腾挪 + 广场四频道/分区 + `/search` 探索页 + 游客设置引导）已于 2026-12-03 完成**；**`V1.3-4c` 已于 2026-12-03 完成并整体发版香港（`50aee2a`，线上 DeepSeek 已接通）**；**`V1.3-5` 手机号短信登录已完成并发版香港 `3793dd7`（2026-12-03，灰度联动 + 外发失败可重试 / 改用邮箱 + 三层短信防轰炸 + `resetPassword` IP 限频；手机号入口待用户填服务器 `.env` 后开放）**；**`V1.3-6a` 已完成并发版香港（前端 `ac09cb9`，2026-12-04；线上手机号登录已开放）**；下一步 `V1.3-6b`（已缩范围，见下表），随后 **`V1.4` 移动端体验与账号入口重构**（2026-12-04 用户真机反馈，方案 [V1.4-UX-ITERATION.md](V1.4-UX-ITERATION.md)），Agent 单列为 `V-AgentReviewer`。
+> **当前最新进度：`V1.3-3`（引力号密码一步直登 + 三步改密 + 忘记密码防枚举、游客只读边界前后端 `403 auth_required` 与登录后原地续接、第 7 切片「其他」、全局双选「发起」）已于 2026-12-03 完成**（Antigravity Step 1–2 → Claude Code Step 3–5 接力）；独立 [code](../reviews/code-v1.3-3.md) + [design](../reviews/design-v1.3-3.md) 双审共 3 项阻塞（退避窗口 30m→120m、续接闭包二次弹登录、广场空状态绕过拦截）一轮关闭；门禁全绿见 [reports/test-v1.3-3.md](../reports/test-v1.3-3.md)。**`V1.3-4a`（契约 + 0011 + 双适配器 + 后端 + M-1/M-2/M-3）已于 2026-12-03 完成**；**`V1.3-4b`（首包腾挪 + 广场四频道/分区 + `/search` 探索页 + 游客设置引导）已于 2026-12-03 完成**；**`V1.3-4c` 已于 2026-12-03 完成并整体发版香港（`50aee2a`，线上 DeepSeek 已接通）**；**`V1.3-5` 手机号短信登录已完成并发版香港 `3793dd7`（2026-12-03，灰度联动 + 外发失败可重试 / 改用邮箱 + 三层短信防轰炸 + `resetPassword` IP 限频；手机号入口待用户填服务器 `.env` 后开放）**；**`V1.3-6a` 已完成并发版香港（前端 `ac09cb9`，2026-12-04；线上手机号登录已开放）**；**`V1.3-6b` 本机验收已完成（2026-12-04），待用户同意香港发版并关闭邀请码**，随后 **`V1.4` 移动端体验与账号入口重构**（2026-12-04 用户真机反馈，方案 [V1.4-UX-ITERATION.md](V1.4-UX-ITERATION.md)），Agent 单列为 `V-AgentReviewer`。
 
 ---
 
@@ -62,11 +62,11 @@
 | **V1.3-4c `/admin/` 数据总览与分享卡精修（界面）** | 同契约 §5.4/§6：`/admin/` 默认首页「数据总览」（指标卡 + `today/7d/30d` + 自绘 SVG + 三个分布 + 健康条）、漏斗「按分区」、帖子加精 / 取消加精（独占包 `<60KB`，`bundle-budget` 补守卫）；分享卡 Canvas 重绘（`ShareCardPayload` 改 `categoryLabel` / `coverUrl` / `avatarUrl`，二维码纠错 Q）；顺手 `code-v1.3-4b` 低 1~5 与 `design-v1.3-4b` 中/低 4 项；DeepSeek 真 Key 接通（本机 `docker-compose.yml` 透传 `GS_LLM_*` + 香港线上配置，用户 2026-12-03 同意） | 本机 + Docker | design（+ code 复核） | **已完成（2026-12-03）**：design 4 High、code 2 High 一轮关闭；`test` 1,201、`test:api` 80、`test:e2e` 本机全量（环境抖动 8 例复跑全过）、`test:e2e:api` 17/17、`smoke` 62/62；**香港已整体发版 `a18de08`→`50aee2a`**（迁移 0009–0011，冒烟通过）；线上 DeepSeek Key 待用户填写后冒烟（[reports/test-v1.3-4c.md](../reports/test-v1.3-4c.md)） |
 | **V1.3-5 手机号短信登录（阿里云号码认证 · 方案 B）** | 契约 [v1.3-5-sms-login.md](data/v1.3-5-sms-login.md)：后端 `SmsSender`（`SMS_MODE=off|mock|local_code`，项目生成验证码经阿里云下发、本地哈希核验与 Redis Lua 风控复用，日志零手机号零验证码零 AccessKey）**已在 Antigravity `phone` 分支完成并真机验证、2026-12-03 合入 main**；**待做**：前端登录抽屉手机号入口适配（去掉「后续版本开通」、`unavailable` 提示、`authProviders` 与 `GS_AUTH_EMAIL_ONLY` 灰度联动）、`test:e2e:api` + `smoke`、`code-reviewer`（凭证与隐私，高风险必审）、香港发版（服务器 `.env` 由用户填阿里云 AccessKey 与签名模板） | 本机 + Docker + 服务器 | code + design | **已完成并上线手机号（2026-12-03 热修 `ac49b19` 发版后线上 `/api/config/public` 为 `["phone","email"]`，2026-12-04 核实；12 小时内零 `SMS OTP dispatch failed`）**（门禁见 [test-v1.3-5.md](../reports/test-v1.3-5.md)，审查 [code-v1.3-5.md](../reviews/code-v1.3-5.md) 复审 APPROVE） |
 | **V1.3-6a 手机键盘适配 + UI 精修第①②批 + 香港发版** | 全站底部抽屉 iOS 键盘弹起错位修复（2026-12-03 用户真机截图：编辑资料抽屉顶部被顶出屏幕、按钮与键盘间大片空白）；按 [V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) §9.4 第①批（分享卡 + 统一「发起」面板）与第②批（广场四频道与卡片 + 搜索页）精修；收口 `design-v1.3-4c` 中低遗留与 `code-v1.3-4c` L-1/L-5；不改契约与 `data-testid`，守 `<150KB` 首包；收尾发版香港 | 本机 + 服务器 | design（发版加 code 终审） | **已完成并发版香港（2026-12-04，前端 `ac09cb9`）**：R1/R2 无高项；`test` 1,216、`test:e2e` 本机 622、`test:api` 89、`test:e2e:api` 21/21（[reports/test-v1.3-6a.md](../reports/test-v1.3-6a.md)） |
-| **V1.3-6b 个人主页与 `/admin/` 精修、V1.3 上线收口** | §9.4 第③批中的**个人主页**与第④批（`/admin/` 大屏）；`design-v1.3-6a` / `code-v1.3-6a` 遗留低项；**取消注册邀请码**（2026-12-04 用户定：`docker-compose.prod.yml` 的 `GS_INVITE_REQUIRED` 默认改 `false` 并重启 api，公开配置 `inviteRequired:false` 后前端自动隐藏邀请码框；开放注册前由 `code-reviewer` 核对短信 / 邮箱发码与注册的防刷限额是否足够、后台邀请码页保留不删）；V1.3 上线收口。**登录 / 改密抽屉移入 V1.4**（V1.4-1 改密全屏化、V1.4-4 登录页重设计，避免同一界面做两遍，2026-12-04 负责人定） | 本机 + 服务器 | design + code（开放注册防刷 + 发版终审） | 未开始（`V1.3-6a` 已完成） |
+| **V1.3-6b 个人主页与 `/admin/` 精修、V1.3 上线收口** | §9.4 第③批中的**个人主页**与第④批（`/admin/` 大屏）；`design-v1.3-6a` / `code-v1.3-6a` 遗留低项；**取消注册邀请码**（2026-12-04 用户定：`docker-compose.prod.yml` 的 `GS_INVITE_REQUIRED` 默认改 `false` 并重启 api，公开配置 `inviteRequired:false` 后前端自动隐藏邀请码框；开放注册前由 `code-reviewer` 核对短信 / 邮箱发码与注册的防刷限额是否足够、后台邀请码页保留不删）；V1.3 上线收口。**登录 / 改密抽屉移入 V1.4**（V1.4-1 改密全屏化、V1.4-4 登录页重设计，避免同一界面做两遍，2026-12-04 负责人定） | 本机 + 服务器 | design + code（开放注册防刷 + 发版终审） | **本机验收完成（2026-12-04，门禁全绿、三审无高项），待用户同意香港发版 + 关闭邀请码（T4）** |
 
 ### 第三段¾ · V1.4 移动端体验与账号入口重构（2026-12-04 用户真机反馈；方案与对标分析 [V1.4-UX-ITERATION.md](V1.4-UX-ITERATION.md)）
 
-> 总原则「移动端输入三分法」：多字段表单与长文本创作改**全屏页（手机）/ 居中对话框（电脑）**、主操作在顶栏右上；评论 / 私信等短输入用「占位条 → 贴键盘输入条」；底部抽屉只留给选择 / 确认 / 操作菜单。凡改输入交互的里程碑，验收必含**用户真机矩阵**（iPhone Safari、iPhone 微信、安卓 Chrome、安卓微信），Playwright 模拟键盘只作回归。与 `V-AgentReviewer` 的先后待用户定（负责人推荐先 V1.4）。
+> 总原则「移动端输入三分法」：多字段表单与长文本创作改**全屏页（手机）/ 居中对话框（电脑）**、主操作在顶栏右上；评论 / 私信等短输入用「占位条 → 贴键盘输入条」；底部抽屉只留给选择 / 确认 / 操作菜单。凡改输入交互的里程碑，验收必含**用户真机矩阵**（iPhone Safari、iPhone 微信、安卓 Chrome、安卓微信），Playwright 模拟键盘只作回归。2026-12-04 用户定：先做完 V1.4 再做 `V-AgentReviewer`。
 
 | 小里程碑 | 范围 | 需要什么 | 审查 | 状态 |
 | --- | --- | --- | --- | --- |
@@ -75,7 +75,7 @@
 | **V1.4-3 媒体查看器与回到顶部** | ① 帖子卡片与详情的图片 / 视频可点开全屏查看器（左右滑、双指 / 双击缩放、页码、下滑 / 返回键 / Esc 关闭，URL 带查看状态；视频全屏播放记住静音；原位放大过渡，减少动效时淡入）（F4）；② 广场悬浮「回到顶部」（超过约两屏出现）+ 再点当前 Tab 回顶、在顶部再点 = 刷新，兼容 `VirtualPostFeed` 不重新请求；附近 / 搜索结果 / 通知复用（F5） | 本机 | design | 未开始 |
 | **V1.4-4 登录页全屏重设计** | 新 `/login` 全屏路由替代登录抽屉（所有登录入口跳转并回跳原页）；手机：上品牌区 + 下「手机号登录 / 注册」主按钮、「邮箱登录 / 注册」次按钮、「密码登录」文字链、协议勾选；电脑：左品牌叙事（仅演示 / 聚合文案，零真实坐标与真实用户）+ 右登录卡片；先出 2～3 个方向静态稿由用户选定再实现；本轮游客入口降为页底次级文字链「先逛逛」（V1.4-5 删除）（F3） | 本机 + Docker | design 必审 + code 复核 | 未开始 |
 | **V1.4-5 取消游客访问** | 前端路由守卫（除 `/login`、法律页、申诉页及 D1 定下的分享落地外全部需登录）；后端业务接口统一要求正式账号会话（游客票据退役）；分享落地单帖只读预览（D1）；存量游客登录时提示并入、未并入 30 天后清理（D2）；仅 `local` 构建提供「本机演示账号」一键登录（D3）；E2E 夹具从「游客进入」迁到登录态夹具（约 16 个 spec）；`PRODUCT.md` / `DATA.md` 改写游客相关口径（F2）。D1～D4 已定（2026-12-04） | 本机 + Docker + 服务器 | **高风险**：code 必审 + design | 未开始 |
-| **V1.4-6 对标体验补齐（候选池）** | 开工前由用户勾选：双击点赞、长按帖子快捷菜单、下拉刷新、顶部「N 条新帖」胶囊、评论楼中楼折叠、@ 提及、发帖自动存草稿、个人主页 Tab 吸顶等（参考小红书 / 抖音 / X）（F8） | 视勾选 | 视勾选 | 待用户勾选 |
+| **V1.4-6 对标体验补齐（候选池）** | 开工前由用户勾选：双击点赞、长按帖子快捷菜单、下拉刷新、顶部「N 条新帖」胶囊、评论楼中楼折叠、@ 提及、发帖自动存草稿、个人主页 Tab 吸顶、个人主页「搭子数」（需先定 DATA 契约，`V1.3-6b` T1 提出）等（参考小红书 / 抖音 / X）（F8） | 视勾选 | 视勾选 | 待用户勾选 |
 
 ### 第三段半 · V-AgentReviewer 独立 Agent 项目（2026-12-03 用户定：从 V1.3 单列，V1.3 收口后启动）
 
@@ -98,6 +98,20 @@
 | --- | --- | --- | --- | --- |
 | **VX 国内企业主体备案迁移、国内短信与微信公众号登录** | 企业主体资质、ICP 备案与公安联网备案；同一套 Docker 镜像迁回国内云节点；接入国内短信验证码适配器（阿里云/腾讯云短信）；微信公众号/开放平台扫码登录（企业认证后）；实名与未成年人合规 | 企业资质 + 备案 + 服务器 | code + design | 待资质就绪后启动 |
 
+
+#### V1.3-6b 任务表（档位：**高风险**——开放注册（账号凭证防刷）+ 香港发版；`code-reviewer` 必审（开放注册防刷 + 发版终审），界面精修 `design-reviewer` 并审；外壳「发起」面板定位属全局底座，收尾跑完整全量 `pnpm test:e2e`；**不碰**登录 / 改密 / 编辑资料抽屉（移入 V1.4）、不做个人主页 Tab 吸顶（V1.4-6 候选））
+
+| 编号 | 负责 | 目录 | 产出 | 验收命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T0 | 主会话 | `docs/**`、`docker-compose.prod.yml` | 本表、`DECISIONS.md`（含「先 V1.4 后 Agent」）；`GS_INVITE_REQUIRED` 生产默认 `true`→`false` | — | 已完成 |
+| T1 | frontend-engineer（Opus）A | `src/app/profile/**`、`src/app/me/MePage.tsx`、`src/app/shell/**`、`src/components/**`、`src/styles/**` | 第③批个人主页精修；`design-v1.3-6a` L-1（键盘开合抽屉 `bottom` 过渡）/ L-4（电脑宽度「发起」面板贴近左栏触发按钮）/ L-5（横屏键盘）；`code-v1.3-6a` L-3/L-4（rAF 与定时器卸载清理、分享卡关闭释放画布） | `pnpm typecheck && pnpm lint` + 受影响 vitest / E2E | **已完成**（`test` 1,216 过；受影响 E2E 130 过 6 跳；首包 146.68KB；电脑宽度「发起」改锚定左栏弹出；见 `reports/dev-v1.3-6b-A.md`；L-1/L-5 待 iOS 真机） |
+| T2 | frontend-engineer（Opus）B | `src/admin/**` | 第④批 `/admin/` 大屏与各页精修；`code-v1.3-6a` L-1（`formatCompactCount` 进位升「亿」）/ L-2（testId 挂纯数字节点） | 同上 + `VITE_DATA_MODE=api pnpm build`（后台独占包 `<60KB`） | **已完成**（`test` 1,223 过；admin 包约 15.3KB；`admin.spec` 1 过；新增 `AdminPageHeader` / `AdminStates`、趋势图逐日读数、`ConfirmDialog` 焦点修复；见 `reports/dev-v1.3-6b-B.md`） |
+| R1 | code-reviewer（Opus） | `reviews/code-v1.3-6b-register.md` | 开放注册防刷核对：短信 / 邮箱发码、注册、找回密码限额与 `inviteRequired:false` 路径 | — | **已完成：修完高项后可开放**（H-1 邮箱无单 IP 限额与全站日帽；M-1～M-4、L-1～L-3） |
+| B1 | backend-engineer（Opus） | `server/**`、`tests/api/**`（负责人授权）、compose env 行 | H-1 邮箱唯一外发出口 + `GS_EMAIL_IP_HOURLY_LIMIT`=20 / `GS_EMAIL_DAILY_CAP`=90；`ipBucket`（IPv6 /64）；M-3 `GS_REGISTER_IP_DAILY_LIMIT`=10；M-2 `GS_SMS_DAILY_CAP` 500→200 + 80% warn；L-3 用例 | `pnpm test:api`（隔离短信变量） | **已完成**（`test:api` 97 过 1 跳；新增 `register-abuse.api.test.ts` 8 例；`upgradeGuestAccount` 同计注册额度防游客升级绕过）；**R1 复审通过，H-1 关闭，可开放注册** |
+| T3 | qa-engineer（Sonnet）起稿 → 主会话收尾 | `tests/**`、`reports/test-v1.3-6b.md` | 受影响 E2E 回归 + 主页 / 后台各 1 条主流程；`inviteRequired:false` 注册无邀请码框 | 受影响 spec | **已完成**（`v136-ui.spec.ts` 新增；全量门禁：`test` 1,223 过、`test:api` 97 过、`test:e2e:local` 626 过 18 跳、`test:e2e:api` 19 过 2 跳；修 2 处测试脆弱点：WebKit 点击不获焦、仅邮箱时登录 Tab 竞态 → `chooseAuthProvider`；见 `reports/test-v1.3-6b.md`） |
+| R2 | design-reviewer（Opus） | `reviews/design-v1.3-6b.md` | 个人主页 + 后台观感 / 无障碍 / 375 与 1280 | — | **通过（无高项）**；中 2（触屏读数复位、漏斗表格键盘滚动）成员 B 已修；低 8 记入遗留小项 |
+| R3 | code-reviewer（Opus） | `reviews/code-v1.3-6b.md` | 发版终审 | — | **可发版（无高项）**；M-1（「发起」面板 ref 清理被 vaul 丢弃致监听泄漏）成员 A 已修（卸载函数存 ref，负责人看过 diff）；L-1～L-4 记入遗留；发版须核对线上 `.env` 是否写死 `GS_INVITE_REQUIRED=true` / `GS_SMS_DAILY_CAP=500` |
+| T4 | 主会话 | 服务器 | 香港发版 + 关闭邀请码（须用户同意） | 冒烟 + `/api/config/public` `inviteRequired:false` | 待用户同意 |
 
 #### V1.3-6a 任务表（档位：**常规偏高**——纯界面 + 全局抽屉底座 + 香港发版；`design-reviewer` 必审，发版前 `code-reviewer` 终审；收尾跑完整全量 `pnpm test:e2e`；后端遗留安全小项本轮不并入（2026-12-03 用户定））
 
@@ -371,6 +385,10 @@
 | `reviews/design-v1.3-4b.md` 中/低 4 项 | 隐私页游客「登录」按钮孤立换行且点置灰开关无反馈；热榜「新」标记区分度低；编辑抽屉分区下缺提示行；联想列表缺读屏语义（listbox/combobox） | **已收口（V1.3-4c）**；置顶卡占位 4b 已修，`postPath` 重复定义为守首包刻意保留 |
 | `reviews/design-v1.3-4c.md` 中 3/7 | 指标卡千万级数字贴边（`formatCount` ≥10 万缩写「万」）；深色下分享卡预览为深色而导出恒浅色（预览改用导出画布 `toDataURL()`） | **已收口（V1.3-6a）** |
 | `reviews/design-v1.3-4c.md` 中 6 余项 / 低 | `wrapLines` 补避头尾；分享卡关闭键 40→44 与外层无 role 的 `aria-label`；漏斗页区间按钮改用数据总览同款选中态，图表强调色在 DESIGN §1.2 补「后台图表转化系列」例外；隐私页由「隐藏关注列表」开关拉起的登录抽屉文案改通用 | **已收口（V1.3-6a）** |
+| `reviews/design-v1.3-6b.md` 低 1～8 | 后台错误卡「重试」不像按钮；电脑「发起」面板卡片套卡片；「发起」透明遮罩拦截左栏点击需点两次；主页空状态说明与按钮重复；主页加载中页头标题闪一下；漏斗页手机刷新键单独一行；横屏键盘 `.flex-col > *` 作用范围偏大；后台筛选胶囊 `role=tab` 缺方向键 | `V1.4-1`（顺手） |
+| `reviews/code-v1.3-6b.md` L-1～L-4 | 分享卡打开期间换 key 旧画布未释放；`AdminLayout` 导航滚动多减一次 `nav.offsetLeft`（现为 0）；机审下架 / 专题删除二次确认无 E2E；下架后焦点落回 body | `V1.4-1`（顺手） |
+| `reports/test-v1.3-6b.md` 顺带发现 | api 模式公开配置仅邮箱时，登录抽屉先按缺省「手机号 + 邮箱」渲染 Tab、配置回来后移除（闪一帧；线上两种均开不可见） | `V1.4-4`（登录页重设计） |
+| `reviews/code-v1.3-6b-register.md` M-4 / L-1 / L-2 / 复审低 ①～③ | `/api/visitors/ensure` 无单 IP 限额（V1.4-5 取消游客后消失）；IP 额度先于同地址冷却扣减（连点重发耗额度）；日帽在发码登记后才拒绝致提示前后不一；邮件无按真实收件地址计数（三入口交替约 3 倍）；单 IP 20 封/时约 4.5 小时可熔断 90 封日帽（用户 2026-12-04 定暂不升级 Resend）；注册额度并发撞 `raceOwner` 白占 1 次 | `V1.4-4` / `V1.4-5` |
 | `reviews/design-v1.3-6a.md` L-1/L-4/L-5 | 键盘开合时抽屉 `bottom` 直接跳变（可在 `motion-safe` 下加 200ms 过渡，真机看过再定）；电脑宽度「发起」面板离左栏触发按钮远（外壳行为）；横屏键盘弹起时抽屉滚动区接近 0 | `V1.3-6b` |
 | `reviews/code-v1.3-6a.md` L-1~L-4 | `formatCompactCount` 在 99,995,000 附近显示「10,000万」（进位后应升「亿」）；指标格文本含缩写 + sr-only 完整数，`admin.spec.ts:283` 正则在 ≥10 万时会失败；`useKeyboardInset` 一个 rAF 与分享卡首帧定时器卸载未清理（有守卫）；分享卡关闭后导出画布仍留 state | `V1.3-6b` |
 | `reviews/design-v1.3-4c.md` 中 8 | 漏斗「按分区」互动率 >100%（分区互动与点击口径不一）：界面已对 >100% 显示「—」，后端口径待核 | `V-AgentReviewer` 取数前 |
@@ -389,7 +407,7 @@
 
 ## 待用户后续决策
 
-- [ ] **`V1.4` 与 `V-AgentReviewer` 先后**：推荐 `V1.3-6b` → `V1.4-1`～`V1.4-6` → `V-AgentReviewer`（V1.4 是真机最痛点）。
+- [x] **`V1.4` 与 `V-AgentReviewer` 先后（2026-12-04 用户定）**：`V1.3-6b` → `V1.4-1`～`V1.4-6` → `V-AgentReviewer`。
 - [x] **`V1.4-5` 取消游客 D1～D4（2026-12-04 用户定，详见 [V1.4-UX-ITERATION.md §6](V1.4-UX-ITERATION.md)）**：D1 分享链接未登录可看单帖只读预览 +「登录查看更多」；D2 存量游客登录 / 注册时提示并入，未并入的 30 天后清理；D3 仅 `local` 构建登录页提供「本机演示账号」一键登录；D4 **邀请码取消，从 `V1.3-6b` 起开放注册**。
 - [ ] **`V1.4-4` 登录页视觉方向**：开工时由 frontend-engineer 出 2～3 个方向静态稿，用户选定。
 - [x] **后端性能节点拆分（`V1.2-5` / `V1.2-6`）**：已拍板采用 **C++20** 独立微服务（网关负责长连接与 Redis Pub/Sub 扇出；视频 Worker 负责异步去位置与转码，详见 `docs/ARCHITECTURE.md §6.1`）。

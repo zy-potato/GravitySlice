@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { clsx as cx } from 'clsx'
-import { Inbox } from 'lucide-react'
 import { Button } from '@/components/Button'
 import type { AdminAppealView, AdminClient } from '../client'
 import { ConfirmDialog } from '../components/ConfirmDialog'
@@ -13,6 +12,8 @@ import {
   shortId,
   validateTextLength,
 } from '../lib'
+import { AdminPageHeader } from '../components/AdminPageHeader'
+import { EmptyState, ListSkeleton } from '../components/AdminStates'
 
 export interface AppealPageProps {
   client: AdminClient
@@ -107,14 +108,9 @@ export function AppealPage({ client, onRefreshStats, onToast, onInspectUser }: A
   return (
     <div className="flex min-h-dvh flex-col lg:flex-row">
       <div className="min-w-0 flex-1 px-4 py-5 lg:px-6 lg:py-6">
-        <header className="mb-5">
-          <h1 ref={h1Ref} tabIndex={-1} className="text-xl font-semibold outline-none">
-            申诉处理
-          </h1>
-          <p className="mt-1 text-xs text-text-secondary">
-            审核被禁言或封禁用户的申诉请求；选择「通过」将在同一事务内自动解封原处罚。
-          </p>
-        </header>
+        <div className="mb-5">
+          <AdminPageHeader headingRef={h1Ref} title="申诉处理" description="审核被禁言或封禁用户的申诉请求；选择「通过」将在同一事务内自动解封原处罚。" />
+        </div>
 
         <div className="mb-4 flex gap-1.5" role="tablist" aria-label="申诉状态筛选">
           {([
@@ -141,24 +137,16 @@ export function AppealPage({ client, onRefreshStats, onToast, onInspectUser }: A
         </div>
 
         {loading ? (
-          <div className="rounded-card border border-line bg-surface p-6 text-sm text-text-secondary">
-            正在加载申诉列表…
-          </div>
+          <ListSkeleton label="正在加载申诉列表…" />
         ) : loadError ? (
-          <div role="alert" className="flex items-center justify-between rounded-card border border-line bg-surface p-4">
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface p-4">
             <p className="text-sm text-danger">{loadError}</p>
             <Button variant="secondary" onClick={() => setReloadTick((t) => t + 1)}>
               重试
             </Button>
           </div>
         ) : items.length === 0 ? (
-          <div
-            data-testid="appeal-empty"
-            className="flex flex-col items-center justify-center rounded-card border border-line bg-surface py-12 text-center"
-          >
-            <Inbox size={20} strokeWidth={1.5} className="text-text-secondary" aria-hidden />
-            <p className="mt-2 text-sm text-text-secondary">没有待处理的申诉</p>
-          </div>
+          <EmptyState testId="appeal-empty" title="没有待处理的申诉" />
         ) : (
           <ul
             data-testid="appeal-list"

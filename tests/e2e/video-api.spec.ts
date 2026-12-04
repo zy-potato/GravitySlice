@@ -7,7 +7,7 @@ import path from 'node:path'
 
 import type { Browser, BrowserContext, Page, TestInfo } from '@playwright/test'
 
-import { enter, expect, grantGeolocation, test } from './helpers'
+import { chooseAuthProvider, enter, expect, grantGeolocation, test } from './helpers'
 
 const MAILPIT = (process.env.MAILPIT_URL ?? 'http://127.0.0.1:8025').replace(/\/+$/, '')
 const CLIP = path.join(process.cwd(), 'tests', 'fixtures', 'plaza', 'clip-portrait-360x640.webm')
@@ -62,7 +62,7 @@ async function upgradeByEmail(page: Page, email: string, nickname: string): Prom
   await page.getByTestId('me-upgrade-trigger').click()
   const drawer = page.getByTestId('auth-drawer')
   await expect(drawer).toBeVisible()
-  await drawer.getByTestId('auth-tab-email').click()
+  await chooseAuthProvider(drawer, 'email')
   await drawer.getByTestId('auth-identifier-input').fill(email)
   await drawer.getByTestId('auth-send-code').click()
   await drawer.getByTestId('auth-code-input').fill(await otpFromMailpit(email))

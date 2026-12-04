@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { clsx as cx } from 'clsx'
-import { Inbox, ShieldAlert } from 'lucide-react'
+import { ShieldAlert } from 'lucide-react'
 import { Button } from '@/components/Button'
 import { POST_CATEGORIES } from '@/data/constants'
 import {
@@ -31,6 +31,8 @@ import {
   type PenaltyLevel,
   type ReportDecision,
 } from '../lib'
+import { AdminPageHeader } from '../components/AdminPageHeader'
+import { EmptyState, ListSkeleton } from '../components/AdminStates'
 
 export interface ReportQueuePageProps {
   client: AdminClient
@@ -501,14 +503,9 @@ export function ReportQueuePage({
   return (
     <div className="flex min-h-dvh flex-col lg:flex-row">
       <div className="min-w-0 flex-1 px-4 py-5 lg:px-6 lg:py-6">
-        <header className="mb-5">
-          <h1 ref={h1Ref} tabIndex={-1} className="text-xl font-semibold outline-none">
-            举报队列
-          </h1>
-          <p className="mt-1 text-xs text-text-secondary">
-            按被举报目标自动聚合，只处理未结案项；方向键 ↑↓ 切换行，回车打开详情。
-          </p>
-        </header>
+        <div className="mb-5">
+          <AdminPageHeader headingRef={h1Ref} title="举报队列" description="按被举报目标自动聚合，只处理未结案项；方向键 ↑↓ 切换行，回车打开详情。" />
+        </div>
 
         {/* 顶部四格统计 */}
         <section aria-label="后台概览指标" className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -558,9 +555,7 @@ export function ReportQueuePage({
 
         {/* 列表主体 */}
         {loading ? (
-          <div className="rounded-card border border-line bg-surface p-6 text-sm text-text-secondary">
-            正在加载举报队列…
-          </div>
+          <ListSkeleton label="正在加载举报队列…" />
         ) : loadError ? (
           <div
             role="alert"
@@ -573,13 +568,7 @@ export function ReportQueuePage({
             </Button>
           </div>
         ) : items.length === 0 ? (
-          <div
-            data-testid="report-empty"
-            className="flex flex-col items-center justify-center rounded-card border border-line bg-surface py-12 text-center"
-          >
-            <Inbox size={20} strokeWidth={1.5} className="text-text-secondary" aria-hidden />
-            <p className="mt-2 text-sm text-text-secondary">队列是空的</p>
-          </div>
+          <EmptyState testId="report-empty" title="队列是空的" hint="新举报进来后按被举报目标聚合在这里；换个类型筛选看看。" />
         ) : (
           <div className="space-y-3">
             <ul

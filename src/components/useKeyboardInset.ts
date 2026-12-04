@@ -25,22 +25,41 @@ import { useEffect } from 'react'
 const KEYBOARD_MIN_PX = 120
 /** 聚焦字段离滚动区上下边至少留这么多 */
 const REVEAL_MARGIN_PX = 16
+/**
+ * 抽屉 bottom / max-height 随键盘过渡的时长（index.css `--kb-settle`，V1.3-6b design-v1.3-6a L-1）；
+ * 过渡走完再对齐一次聚焦字段（第一次对齐时抽屉还在半路，滚动区高度不是最终值）
+ */
+const SETTLE_MS = 220
+/**
+ * 最后一处使用者撤下后，再留这么久才拆监听、清变量（V1.3-6b L-1）：抽屉在键盘未收时关闭，
+ * 若立刻清掉 --kb-overlap，抽屉会先掉到键盘后面再滑出。留住变量，退场动画（220ms）就从键盘上沿滑进键盘；
+ * 期间焦点一离开输入框（键盘开始收），监听照常清变量，bottom 有过渡跟着键盘下去。
+ */
+const TEARDOWN_DELAY_MS = 240
 
 let users = 0
 let uninstall: (() => void) | null = null
+let teardownTimer: ReturnType<typeof setTimeout> | null = null
 
 /** active 为真期间启用（抽屉打开、或带贴底输入条的页面挂着时）；多处同时启用只装一套监听 */
 export function useKeyboardInset(active: boolean): void {
   useEffect(() => {
     if (!active) return
     users += 1
-    if (users === 1) uninstall = install()
+    if (teardownTimer) {
+      clearTimeout(teardownTimer)
+      teardownTimer = null
+    }
+    if (!uninstall) uninstall = install()
     return () => {
       users -= 1
-      if (users === 0) {
+      if (users > 0) return
+      teardownTimer = setTimeout(() => {
+        teardownTimer = null
+        if (users > 0) return
         uninstall?.()
         uninstall = null
-      }
+      }, TEARDOWN_DELAY_MS)
     }
   }, [active])
 }
@@ -73,6 +92,15 @@ function install(): () => void {
   let open = false
   let lastFocus: Element | null = null
   let lastHeight = 0
+  // 对齐聚焦字段的两次排程（下一帧 + 过渡走完）；换字段、拆监听时一并取消（code-v1.3-6a L-3）
+  let revealFrame = 0
+  let revealTimer: ReturnType<typeof setTimeout> | null = null
+  const cancelReveal = () => {
+    if (revealFrame) cancelAnimationFrame(revealFrame)
+    if (revealTimer) clearTimeout(revealTimer)
+    revealFrame = 0
+    revealTimer = null
+  }
 
   const clear = () => {
     root.removeAttribute('data-keyboard')
@@ -86,6 +114,7 @@ function install(): () => void {
     const focused = isTextEntry(active) ? active : null
     // 双指放大时可视视口同样变矮，那不是键盘
     if (!focused || vv.scale >= 1.05 || window.innerHeight - vv.height <= KEYBOARD_MIN_PX) {
+      cancelReveal()
       if (open) clear()
       open = false
       lastFocus = null
@@ -100,7 +129,17 @@ function install(): () => void {
     open = true
     lastFocus = focused
     lastHeight = vv.height
-    if (needReveal) requestAnimationFrame(() => revealInSheet(focused))
+    if (needReveal) {
+      cancelReveal()
+      revealFrame = requestAnimationFrame(() => {
+        revealFrame = 0
+        revealInSheet(focused)
+      })
+      revealTimer = setTimeout(() => {
+        revealTimer = null
+        revealInSheet(focused)
+      }, SETTLE_MS)
+    }
   }
 
   const schedule = () => {
@@ -119,22 +158,26 @@ function install(): () => void {
     document.removeEventListener('focusin', schedule)
     document.removeEventListener('focusout', schedule)
     if (frame) cancelAnimationFrame(frame)
+    cancelReveal()
     clear()
   }
 }
 
-/** 把抽屉里聚焦的字段滚进它所在的滚动区（只改该容器 scrollTop）；字段在抽屉外或没有可滚容器时不动 */
+/**
+ * 把抽屉里聚焦的字段滚进它所在的滚动区（只改该容器 scrollTop）；字段在抽屉外或没有可滚容器时不动。
+ * 横屏键盘下整只抽屉自己滚（index.css「横屏键盘」），所以抽屉本身也算候选容器。
+ */
 function revealInSheet(el: HTMLElement): void {
-  if (!el.isConnected) return
+  if (!el.isConnected || document.activeElement !== el) return
   const sheet = el.closest('[data-vaul-drawer]')
   if (!sheet) return
-  let box = el.parentElement
-  while (box && box !== sheet) {
+  let box: HTMLElement | null = el.parentElement
+  while (box) {
     const oy = getComputedStyle(box).overflowY
     if ((oy === 'auto' || oy === 'scroll') && box.scrollHeight > box.clientHeight) break
-    box = box.parentElement
+    box = box === sheet ? null : box.parentElement
   }
-  if (!box || box === sheet) return
+  if (!box) return
   const rect = el.getBoundingClientRect()
   let top = rect.top
   // 连同紧挨在上方的标签一起露出来（「个人简介」这类标题不该被裁掉）

@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
+import { clsx as cx } from 'clsx'
+import { ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/Button'
 import { AdminApiError, type AdminClient, type AdminModerationTaskView } from '../client'
+import { AdminPageHeader } from '../components/AdminPageHeader'
+import { EmptyState, ListSkeleton } from '../components/AdminStates'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import { formatAdminTime } from '../lib'
 
 export function ModerationQueuePage({
@@ -16,6 +21,7 @@ export function ModerationQueuePage({
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [noteById, setNoteById] = useState<Record<string, string>>({})
+  const [rejectTarget, setRejectTarget] = useState<AdminModerationTaskView | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -63,42 +69,58 @@ export function ModerationQueuePage({
     }
   }
 
+  const filters = [
+    { key: 'pending', label: '待复审' },
+    { key: 'all', label: '全部记录' },
+  ] as const
+
   return (
-    <div className="mx-auto max-w-[920px] p-4 lg:p-6" data-testid="admin-moderation-page">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold">机审复审队列</h1>
-          <p className="mt-0.5 text-xs text-text-secondary">
-            当前待人工复审：<span className="font-medium text-text tnum">{pendingCount}</span> 条（高危优先）
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant={statusFilter === 'pending' ? 'primary' : 'secondary'}
-            onClick={() => setStatusFilter('pending')}
+    <div className="mx-auto max-w-[920px] space-y-5 px-4 py-5 lg:px-6 lg:py-6" data-testid="admin-moderation-page">
+      <AdminPageHeader
+        title="机审复审队列"
+        description={
+          <>
+            当前待人工复审 <span className="font-medium text-text tnum">{pendingCount}</span> 条，高危优先
+          </>
+        }
+      />
+
+      {/* 与申诉、举报同款筛选胶囊（选中 = 描边 + 表面色，不用强调色） */}
+      <div className="flex gap-1.5" role="tablist" aria-label="复审状态筛选">
+        {filters.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === t.key}
+            data-testid={`moderation-filter-${t.key}`}
+            onClick={() => {
+              if (statusFilter === t.key) return
+              setLoading(true)
+              setStatusFilter(t.key)
+            }}
+            className={cx(
+              'focus-ring inline-flex min-h-11 cursor-pointer items-center rounded-full px-3.5 text-xs transition-colors duration-micro',
+              statusFilter === t.key
+                ? 'border border-line-strong bg-surface font-medium text-text'
+                : 'bg-subtle text-text-secondary hover:text-text',
+            )}
           >
-            待复审
-          </Button>
-          <Button
-            variant={statusFilter === 'all' ? 'primary' : 'secondary'}
-            onClick={() => setStatusFilter('all')}
-          >
-            全部记录
-          </Button>
-        </div>
+            {t.label}
+          </button>
+        ))}
       </div>
 
       {loading ? (
-        <div className="mt-4 space-y-2">
-          <div className="h-24 animate-pulse rounded-card bg-subtle" />
-          <div className="h-24 animate-pulse rounded-card bg-subtle" />
-        </div>
+        <ListSkeleton label="正在加载机审队列…" rows={3} />
       ) : items.length === 0 ? (
-        <div className="mt-6 rounded-card border border-line bg-surface p-8 text-center text-sm text-text-secondary">
-          暂无{statusFilter === 'pending' ? '待复审' : ''}机审任务。
-        </div>
+        <EmptyState
+          icon={<ShieldCheck size={20} strokeWidth={1.5} aria-hidden />}
+          title={statusFilter === 'pending' ? '没有待复审的机审任务' : '还没有机审记录'}
+          hint={statusFilter === 'pending' ? '机审判为可疑的内容会先隐藏，再排到这里等人工确认。' : undefined}
+        />
       ) : (
-        <div className="mt-4 space-y-3">
+        <div className="space-y-3">
           {items.map((task) => (
             <article
               key={task.id}
@@ -107,13 +129,13 @@ export function ModerationQueuePage({
             >
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-full border border-line-strong bg-subtle px-2 py-0.5 font-medium text-text">
+                  <span className="rounded-full border border-line-strong bg-bg px-2.5 py-0.5 font-medium text-text">
                     {task.targetType}
                   </span>
                   <span className="tnum">风险 {task.riskLevel}</span>
                   <span>来源 {task.provider}</span>
                   {task.labels.map((l) => (
-                    <span key={l} className="rounded bg-subtle px-1.5 py-0.5 text-text">
+                    <span key={l} className="rounded-full bg-subtle px-2 py-0.5 text-text">
                       {l}
                     </span>
                   ))}
@@ -121,7 +143,7 @@ export function ModerationQueuePage({
                 <span className="tnum">{formatAdminTime(task.createdAt)}</span>
               </div>
 
-              <p className="mt-2 rounded-card bg-subtle px-3 py-2 text-sm text-text [overflow-wrap:anywhere]">
+              <p className="mt-3 rounded-card bg-subtle px-3 py-2 text-sm text-text [overflow-wrap:anywhere]">
                 {task.snippet || `目标 ID: ${task.targetId}`}
               </p>
 
@@ -132,28 +154,32 @@ export function ModerationQueuePage({
                     value={noteById[task.id] ?? ''}
                     onChange={(e) => setNoteById((prev) => ({ ...prev, [task.id]: e.target.value }))}
                     placeholder="可选复审备注（最多 200 字）"
-                    className="focus-ring min-h-11 flex-1 rounded-card border border-line bg-bg px-3 text-sm"
+                    aria-label="复审备注（可选）"
+                    maxLength={200}
+                    className="focus-ring min-h-11 min-w-0 flex-1 basis-56 rounded-card border border-line bg-bg px-3 text-sm"
                   />
-                  <Button
-                    variant="secondary"
-                    data-testid={`moderation-approve-${task.id}`}
-                    disabled={busyId === task.id}
-                    onClick={() => handleDecide(task.id, 'approve')}
-                  >
-                    放行恢复
-                  </Button>
-                  <Button
-                    variant="primary"
-                    data-testid={`moderation-reject-${task.id}`}
-                    disabled={busyId === task.id}
-                    onClick={() => handleDecide(task.id, 'reject')}
-                  >
-                    确认下架
-                  </Button>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="secondary"
+                      data-testid={`moderation-approve-${task.id}`}
+                      disabled={busyId === task.id}
+                      onClick={() => handleDecide(task.id, 'approve')}
+                    >
+                      放行恢复
+                    </Button>
+                    <Button
+                      variant="danger"
+                      data-testid={`moderation-reject-${task.id}`}
+                      disabled={busyId === task.id}
+                      onClick={() => setRejectTarget(task)}
+                    >
+                      下架
+                    </Button>
+                  </div>
                 </div>
               ) : (
-                <p className="mt-2 text-xs text-text-secondary">
-                  状态：{task.status === 'approved' ? '已放行' : '已下架'}
+                <p className="mt-3 text-xs text-text-secondary">
+                  状态：<span className="font-medium text-text">{task.status === 'approved' ? '已放行' : '已下架'}</span>
                   {task.decisionNote ? ` · 备注：${task.decisionNote}` : ''}
                 </p>
               )}
@@ -161,6 +187,26 @@ export function ModerationQueuePage({
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        open={rejectTarget !== null}
+        title="确认下架这条内容？"
+        description={
+          <>
+            <p>下架后内容对所有人不可见，处置会记入审计日志。</p>
+            {rejectTarget?.snippet ? (
+              <p className="line-clamp-2 rounded-card bg-subtle px-3 py-2 text-text [overflow-wrap:anywhere]">{rejectTarget.snippet}</p>
+            ) : null}
+          </>
+        }
+        confirmLabel="确认下架"
+        busy={rejectTarget !== null && busyId === rejectTarget.id}
+        onConfirm={() => {
+          if (!rejectTarget) return
+          void handleDecide(rejectTarget.id, 'reject').finally(() => setRejectTarget(null))
+        }}
+        onCancel={() => setRejectTarget(null)}
+      />
     </div>
   )
 }

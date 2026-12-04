@@ -9,7 +9,7 @@
  */
 import type { Browser, BrowserContext, Locator, Page, TestInfo } from '@playwright/test'
 
-import { enter, enterAsRegistered, expect, grantGeolocation, openEmitSignal, test } from './helpers'
+import { chooseAuthProvider, enter, enterAsRegistered, expect, grantGeolocation, openEmitSignal, test } from './helpers'
 
 const PUSH_MS = 3_000
 const POLL_FALLBACK_MS = 12_000
@@ -110,7 +110,7 @@ async function upgradeByEmail(page: Page, email: string, nickname: string): Prom
   await page.getByTestId('me-upgrade-trigger').click()
   const drawer = page.getByTestId('auth-drawer')
   await expect(drawer).toBeVisible()
-  await drawer.getByTestId('auth-tab-email').click()
+  await chooseAuthProvider(drawer, 'email')
   await drawer.getByTestId('auth-identifier-input').fill(email)
   await drawer.getByTestId('auth-send-code').click()
   await drawer.getByTestId('auth-code-input').fill(await otpFromMailpit(email))

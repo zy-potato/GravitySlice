@@ -390,6 +390,8 @@ function DesktopRail({ localOnly, inRoom }: { localOnly: boolean; inRoom: boolea
         onClick={openComposeMenu}
         {...composePreload}
         aria-haspopup="dialog"
+        // 「发起」面板在电脑宽度贴着这颗按钮弹出（ComposeActionSheet placeNearAnchor）
+        data-compose-anchor=""
         className={cx(
           'focus-ring mt-6 inline-flex h-12 cursor-pointer items-center justify-center gap-2 rounded-card bg-accent px-4 text-base font-medium text-on-accent select-none',
           press,

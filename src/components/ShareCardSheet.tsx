@@ -591,6 +591,15 @@ function paintCard(payload: ShareCardPayload, matrix: boolean[][], images: CardI
 
 /** 头像 / 封面最多等这么久再出第一版预览：同源图通常更快，等得到就只画一次，免得预览闪一下换图 */
 const FIRST_PAINT_WAIT_MS = 450
+/** 抽屉关上后等退场动画（220ms）走完再释放画布与预览图，免得退场途中预览先变回骨架 */
+const RELEASE_AFTER_CLOSE_MS = 300
+
+/** 把画布缩成 0×0：iOS Safari 对画布总内存有上限，靠 GC 回收不及时，主动清掉后备存储 */
+function releaseCanvas(render: CardRender | null | undefined): void {
+  if (!render) return
+  render.canvas.width = 0
+  render.canvas.height = 0
+}
 
 /**
  * 生成预览（= 导出图）：打开时画；有头像 / 封面时先等一小会儿，等不到先出无图版，图到了再换上；
@@ -605,13 +614,16 @@ function useCardRender(open: boolean, payloadOrNull: ShareCardPayload | null, ma
   useEffect(() => {
     if (!open || !payload || !matrix || doneKey.current === key) return
     let cancelled = false
+    let waitTimer: ReturnType<typeof setTimeout> | undefined
     const imageUrl = payload.kind === 'profile' ? payload.avatarUrl : payload.coverUrl
     const asImages = (img: HTMLImageElement): CardImages => (payload.kind === 'profile' ? { avatar: img } : { cover: img })
     const loading = imageUrl ? loadImage(imageUrl) : Promise.resolve(null)
     void (async () => {
       const early = await Promise.race([
         loading,
-        new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), FIRST_PAINT_WAIT_MS)),
+        new Promise<undefined>((resolve) => {
+          waitTimer = setTimeout(() => resolve(undefined), FIRST_PAINT_WAIT_MS)
+        }),
       ])
       if (cancelled) return
       if (early !== undefined) {
@@ -625,13 +637,29 @@ function useCardRender(open: boolean, payloadOrNull: ShareCardPayload | null, ma
       const img = await loading
       if (cancelled) return
       const full = img ? paintCard(payload, matrix, asImages(img)) : null
+      if (full) releaseCanvas(plain)
       doneKey.current = key
       setState({ key, render: full ?? plain, done: true })
     })()
     return () => {
       cancelled = true
+      // 被取消时首帧等待的计时器一并清掉（code-v1.3-6a L-3）；等待中的 Promise 不再有人用，随作用域回收
+      clearTimeout(waitTimer)
     }
   }, [open, key, payload, matrix])
+  // 关上抽屉后释放导出画布与 dataURL（code-v1.3-6a L-4）：组件是懒加载的、关了也不卸载，否则一直占着一张 1500 宽的 PNG；
+  // 下次打开按同一份内容重画（doneKey 清空）。退场动画期间保留预览；关上后立刻又打开则取消释放
+  useEffect(() => {
+    if (open) return
+    const timer = setTimeout(() => {
+      doneKey.current = ''
+      setState((prev) => {
+        releaseCanvas(prev?.render)
+        return null
+      })
+    }, RELEASE_AFTER_CLOSE_MS)
+    return () => clearTimeout(timer)
+  }, [open])
   const current = state?.key === key ? state : null
   return { render: current?.render ?? null, failed: Boolean(current?.done && !current.render) }
 }

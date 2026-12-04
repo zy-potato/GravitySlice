@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button'
 import type { AdminAnnouncementView, AdminClient } from '../client'
 import { formatAdminTime } from '../lib'
+import { AdminPageHeader } from '../components/AdminPageHeader'
 
 export interface AnnouncementPageProps {
   client: AdminClient
@@ -91,15 +92,8 @@ export function AnnouncementPage({ client, onToast }: AnnouncementPageProps) {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 px-4 py-5 lg:px-6 lg:py-6">
-      <header>
-        <h1 ref={h1Ref} tabIndex={-1} className="text-xl font-semibold outline-none">
-          公告横幅
-        </h1>
-        <p className="mt-1 text-xs text-text-secondary">
-          零扇出单条生效公告：发布后主站外壳顶部展示最新一条生效公告，用户关闭后仅记录在本机。
-        </p>
-      </header>
+    <div className="mx-auto max-w-[920px] space-y-6 px-4 py-5 lg:px-6 lg:py-6">
+      <AdminPageHeader headingRef={h1Ref} title="公告横幅" description="零扇出单条生效公告：发布后主站外壳顶部展示最新一条生效公告，用户关闭后仅记录在本机。" />
 
       <form
         onSubmit={(e) => void handleCreate(e)}

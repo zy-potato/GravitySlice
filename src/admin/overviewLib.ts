@@ -25,8 +25,18 @@ export function formatCompactCount(value: number | null | undefined): string {
   const n = Math.round(value)
   const abs = Math.abs(n)
   if (abs < 100_000) return n.toLocaleString('zh-CN')
-  const [unit, div] = abs >= 100_000_000 ? (['亿', 100_000_000] as const) : (['万', 10_000] as const)
-  return `${(n / div).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}${unit}`
+  // 先按一位小数取整再决定单位（code-v1.3-6a L-1）：99,999,500 在「万」下舍入成 10,000.0，此时要升到「亿」，不能显示「10,000万」
+  let unit: '万' | '亿' = abs >= 100_000_000 ? '亿' : '万'
+  let quotient = roundTenth(n / (unit === '亿' ? 100_000_000 : 10_000))
+  if (unit === '万' && Math.abs(quotient) >= 10_000) {
+    unit = '亿'
+    quotient = roundTenth(n / 100_000_000)
+  }
+  return `${quotient.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}${unit}`
+}
+
+function roundTenth(n: number): number {
+  return Math.round(n * 10) / 10
 }
 
 /** 比率（0..1）：分母为 0 时契约给 null，显示「—」 */
@@ -55,6 +65,23 @@ export function niceMax(max: number): number {
   return 10 * base
 }
 
+/**
+ * 趋势图纵轴上限（V1.3-6b）：比 niceMax 更贴数据，步进 1 / 1.2 / 1.6 / 2 / 3 / 4 / 5 / 6 / 8 / 10 × 10^k，
+ * 避免 560 被顶到 1,000 让折线压成一条平线；≥ 10 时上限总是偶数，中线刻度（上限 ÷ 2）仍是整数。
+ * 小于 10 的计数取不小于 max 的偶数（最小 2），全 0 时为 1。
+ */
+export function axisMax(max: number): number {
+  if (!Number.isFinite(max) || max <= 0) return 1
+  if (max <= 10) return Math.max(2, Math.ceil(max / 2) * 2)
+  const exp = Math.floor(Math.log10(max))
+  const base = 10 ** exp
+  for (const step of [1, 1.2, 1.6, 2, 3, 4, 5, 6, 8, 10]) {
+    const top = Math.round(step * base)
+    if (top >= max) return top
+  }
+  return 10 * base
+}
+
 export interface ChartPoint {
   index: number
   x: number
@@ -71,9 +98,11 @@ export function buildLineGeometry(
   width: number,
   height: number,
   max: number,
+  /** 纵轴上限；缺省按 niceMax(max)。页面传 axisMax(max)，与刻度、柱图同一口径 */
+  axisTop?: number,
 ): { segments: string[]; points: ChartPoint[]; isolated: ChartPoint[] } {
   const n = values.length
-  const top = niceMax(max)
+  const top = axisTop !== undefined && axisTop > 0 ? axisTop : niceMax(max)
   const xAt = (i: number) => (n <= 1 ? width / 2 : (i / (n - 1)) * width)
   const yAt = (v: number) => height - (Math.max(0, v) / top) * height
   const points: ChartPoint[] = []

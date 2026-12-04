@@ -326,6 +326,86 @@ html[data-keyboard] .kb-dock {
   bottom: calc(var(--kb-overlap) - var(--kb-dock-inset, calc(env(safe-area-inset-bottom) + var(--site-badge-reserve))));
 }
 
+/* 键盘开合时抽屉与贴底输入条不再跳位（V1.3-6b，design-v1.3-6a L-1）：bottom 与 max-height 同一时长、同一曲线过渡，
+   两者一起变，抽屉顶边单调移动、不先缩后涨。时长与 useKeyboardInset 的 SETTLE_MS 对齐（过渡走完再对齐一次聚焦字段）。
+   必须连同 vaul 自带的 transform 过渡一起写（它的拖拽回弹靠这条），否则会被这里整条覆盖；
+   拖拽后 vaul 会写行内 transition，那之后键盘开合退回直接跳位，可以接受。减弱动效下不加过渡 */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduce']) [data-vaul-drawer][data-vaul-drawer-direction='bottom'] {
+    transition:
+      transform 0.5s var(--ease-sheet),
+      bottom 220ms var(--ease-soft),
+      max-height 220ms var(--ease-soft);
+  }
+  :root:not([data-motion='reduce']) .kb-dock {
+    transition: bottom 220ms var(--ease-soft);
+  }
+}
+
+/* 「发起」双选面板在电脑宽度贴着左栏按钮弹出（V1.3-6b，design-v1.3-6a L-4；ComposeActionSheet placeNearAnchor 写位置变量）。
+   不再是对齐中栏的底部抽屉：12px 圆角四周描边 + 唯一一档浮层投影（遮罩透明，靠投影与描边和页面分层，DESIGN §3），
+   入场从按钮一侧 opacity 0 + scale(0.96) 展开 180ms，退场 140ms（快约 20%）。选择器要比 vaul 设动画名的那条
+   （[data-vaul-drawer][data-vaul-snap-points=false][data-vaul-drawer-direction=bottom][data-state]）更具体，它是运行时插在后面的 */
+@keyframes compose-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@keyframes compose-pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@media (min-width: 1024px) {
+  [data-vaul-drawer][data-vaul-drawer-direction='bottom'].compose-popover {
+    top: var(--compose-top, 96px);
+    bottom: auto;
+    left: var(--compose-left, calc(50% - 488px));
+    width: var(--compose-width, 360px);
+    max-height: calc(100dvh - 32px);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-card);
+    box-shadow: var(--float-shadow);
+    transform-origin: var(--compose-origin, top left);
+  }
+  [data-vaul-drawer][data-vaul-drawer-direction='bottom'].compose-popover::after {
+    content: none;
+  }
+  [data-vaul-drawer][data-vaul-snap-points='false'][data-vaul-drawer-direction='bottom'][data-state='open'].compose-popover {
+    animation-name: compose-pop-in;
+    animation-duration: 180ms;
+    animation-timing-function: var(--ease-soft);
+  }
+  [data-vaul-drawer][data-vaul-snap-points='false'][data-vaul-drawer-direction='bottom'][data-state='closed'].compose-popover {
+    animation-name: compose-pop-out;
+    animation-duration: 140ms;
+    animation-timing-function: var(--ease-soft);
+  }
+}
+
+/* 横屏键盘（V1.3-6b，design-v1.3-6a L-5）：手机横屏可视高只剩约 150px，标题加底栏就占满，抽屉内部滚动区被挤到 0。
+   这时改成整只抽屉一起滚：纵向 flex 子项不再收缩（保持内容高），抽屉本身 overflow 滚动，底栏随内容滚到最下面。
+   vaul 给抽屉设了 touch-action:none（拖拽关闭用），这里放开纵向平移，否则手指滚不动；横屏键盘下不能下拉关闭，可接受。
+   竖屏与电脑不受影响（布局视口高 > 480 不命中） */
+@media (max-height: 480px) {
+  html[data-keyboard] [data-vaul-drawer][data-vaul-drawer-direction='bottom'] {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+  }
+  /* vaul 在抽屉下方挂了一块 200% 高的同色 ::after（拖上去时补底）；抽屉变成滚动容器后它落进滚动内容里，
+     滚动时会盖住正文，这里去掉 */
+  html[data-keyboard] [data-vaul-drawer][data-vaul-drawer-direction='bottom']::after {
+    content: none;
+  }
+  html[data-keyboard] [data-vaul-drawer][data-vaul-drawer-direction='bottom'].flex-col > *,
+  html[data-keyboard] [data-vaul-drawer][data-vaul-drawer-direction='bottom'] .flex-col > * {
+    flex-shrink: 0;
+  }
+}
+
 /* 行内几何表情（V1.2-5，DESIGN §17）：1.25em 随所在文本字号；视觉上从基线下 0.25em 到基线上 1em，
    与中文字面中心对齐。上下各 -0.125em 外边距让它在行框里只占 1em，任何行高下都不把行撑高 */
 .gs-emoji {

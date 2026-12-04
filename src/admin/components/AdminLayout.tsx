@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { clsx as cx } from 'clsx'
 import { Activity, FileCheck2, Flag, Hash, LayoutDashboard, Layers, LogOut, Megaphone, ShieldAlert, Ticket, Users } from 'lucide-react'
 import type { AdminStatsView } from '../client'
@@ -52,8 +52,22 @@ function badgeCountFor(key: AdminModuleKey, stats: AdminStatsView | null): numbe
  * 后台主框架（plan-v1.2-7 §1.2 + DESIGN §4）：
  * ≥1024px 左侧 200px 实底导航栏 + 内容区；<1024px 顶部横向 Tab 栏。
  * 选中态使用 --subtle 底色 + 主文字色（不用强调色），首个可聚焦元素为跳到主要内容链接。
+ * V1.3-6b：手机横向导航切换后把当前项滚进可视区（从页面内跳转「查看用户」时当前项可能在屏外）。
  */
 export function AdminLayout({ active, stats, onSelect, onLock, children }: AdminLayoutProps) {
+  const mobileNavRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    const nav = mobileNavRef.current
+    const current = nav?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!nav || !current || nav.clientWidth === 0) return
+    // 只滚导航条自身，不用 scrollIntoView（会连带滚动整页）
+    const left = current.offsetLeft - nav.offsetLeft
+    const right = left + current.offsetWidth
+    if (left < nav.scrollLeft + 8) nav.scrollLeft = Math.max(0, left - 8)
+    else if (right > nav.scrollLeft + nav.clientWidth - 8) nav.scrollLeft = right - nav.clientWidth + 8
+  }, [active])
+
   return (
     <div className="min-h-dvh bg-bg text-text lg:flex">
       <a
@@ -70,7 +84,7 @@ export function AdminLayout({ active, stats, onSelect, onLock, children }: Admin
             <span className="inline-block h-2.5 w-2.5 rounded-full bg-accent" aria-hidden />
             <span className="text-base font-semibold tracking-tight">引力切片</span>
           </div>
-          <p className="mt-0.5 text-xs text-text-secondary">最小管理后台</p>
+          <p className="mt-0.5 text-xs text-text-secondary">管理后台</p>
         </div>
 
         <nav aria-label="后台导航" className="flex flex-1 flex-col gap-1">
@@ -134,7 +148,11 @@ export function AdminLayout({ active, stats, onSelect, onLock, children }: Admin
             <span>退出</span>
           </button>
         </div>
-        <nav aria-label="后台导航（移动端）" className="flex overflow-x-auto px-2 pb-1">
+        <nav
+          ref={mobileNavRef}
+          aria-label="后台导航（移动端）"
+          className="relative flex gap-1 overflow-x-auto px-2 pb-2 [scrollbar-width:none]"
+        >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon
             const selected = active === item.key
@@ -147,13 +165,17 @@ export function AdminLayout({ active, stats, onSelect, onLock, children }: Admin
                 aria-current={selected ? 'page' : undefined}
                 onClick={() => onSelect(item.key)}
                 className={cx(
-                  'focus-ring inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-card px-3 text-xs',
-                  selected ? 'bg-subtle font-medium text-text' : 'text-text-secondary',
+                  'focus-ring-inset inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-card px-3 text-xs transition-colors duration-micro',
+                  selected ? 'bg-subtle font-medium text-text' : 'text-text-secondary hover:text-text',
                 )}
               >
                 <Icon size={18} strokeWidth={1.5} aria-hidden />
                 <span>{item.label}</span>
-                {badge > 0 ? <span className="rounded-full bg-surface px-1.5 py-0.5 text-xs tnum">{badge}</span> : null}
+                {badge > 0 ? (
+                  <span className="rounded-full border border-line-strong bg-surface px-1.5 text-xs leading-5 font-medium text-text tnum">
+                    {badge}
+                  </span>
+                ) : null}
               </button>
             )
           })}

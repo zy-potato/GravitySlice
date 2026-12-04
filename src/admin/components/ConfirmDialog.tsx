@@ -32,18 +32,33 @@ export function ConfirmDialog({
   const descId = useId()
   const cancelRef = useRef<HTMLButtonElement>(null)
 
+  const onCancelRef = useRef(onCancel)
+  const busyRef = useRef(busy)
+  useEffect(() => {
+    onCancelRef.current = onCancel
+    busyRef.current = busy
+  })
+
+  // 打开时把焦点放到「取消」，关闭后还给打开前的元素；只跟 open 走——调用方每次渲染都传新的 onCancel，
+  // 放进依赖会在父组件重渲染时把焦点反复拽回「取消」（V1.3-6b）
   useEffect(() => {
     if (!open) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
     cancelRef.current?.focus()
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !busy) {
+      if (event.key === 'Escape' && !busyRef.current) {
         event.preventDefault()
-        onCancel()
+        onCancelRef.current()
       }
     }
     window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [open, busy, onCancel])
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      // 页面若已自行移动焦点（如处置后聚焦标题）就不抢；焦点随弹窗卸载掉回 body 时才还给触发按钮
+      const lost = document.activeElement === null || document.activeElement === document.body
+      if (lost && previous?.isConnected) previous.focus()
+    }
+  }, [open])
 
   if (!open) return null
 
@@ -61,7 +76,7 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descId}
-        className="relative z-10 w-full max-w-md rounded-card border border-line bg-surface p-5"
+        className="relative z-10 w-full max-w-md rounded-card border border-line bg-surface p-5 state-in"
       >
         <h2 id={titleId} className="text-base font-semibold text-text">
           {title}
@@ -69,7 +84,7 @@ export function ConfirmDialog({
         <div id={descId} className="mt-2 space-y-1.5 text-sm text-text-secondary">
           {description}
         </div>
-        <div className="mt-5 flex items-center justify-end gap-3">
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-3">
           <Button
             ref={cancelRef}
             type="button"

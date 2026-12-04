@@ -103,7 +103,12 @@ services:
       ALI_SMS_SCHEME_NAME: ${ALI_SMS_SCHEME_NAME:-}
       SMS_TIMEOUT_MS: ${SMS_TIMEOUT_MS:-10000}
       GS_SMS_IP_HOURLY_LIMIT: ${GS_SMS_IP_HOURLY_LIMIT:-10}
-      GS_SMS_DAILY_CAP: ${GS_SMS_DAILY_CAP:-500}
+      GS_SMS_DAILY_CAP: ${GS_SMS_DAILY_CAP:-200}
+      # V1.3-6b 邮箱发码 / 新注册防刷。本机栈只投 Mailpit，且 E2E 全部请求来自同一 Docker 网关 IP，
+      # 这里缺省放大以免整套 E2E 被单 IP 与日额度误伤；生产缺省值见 config.ts 与 docker-compose.prod.yml
+      GS_EMAIL_IP_HOURLY_LIMIT: ${GS_EMAIL_IP_HOURLY_LIMIT:-10000}
+      GS_EMAIL_DAILY_CAP: ${GS_EMAIL_DAILY_CAP:-100000}
+      GS_REGISTER_IP_DAILY_LIMIT: ${GS_REGISTER_IP_DAILY_LIMIT:-10000}
       S3_ENDPOINT: http://rustfs:9000
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://127.0.0.1:${GS_S3_PORT:-9000}}
       S3_BUCKET: ${S3_BUCKET:-gs-media}

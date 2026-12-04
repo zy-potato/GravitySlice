@@ -19,6 +19,7 @@ import {
   type PenaltyKind,
   type PenaltyLevel,
 } from '../lib'
+import { AdminPageHeader } from '../components/AdminPageHeader'
 
 export interface UserPageProps {
   client: AdminClient
@@ -209,15 +210,8 @@ export function UserPage({ client, initialLookup = '', onRefreshStats, onToast }
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 px-4 py-5 lg:px-6 lg:py-6">
-      <header>
-        <h1 ref={h1Ref} tabIndex={-1} className="text-xl font-semibold outline-none">
-          用户管理
-        </h1>
-        <p className="mt-1 text-xs text-text-secondary">
-          通过引力号或用户 ID 查询状态、执行阶梯禁言/封禁、解封或单独强制下线。
-        </p>
-      </header>
+    <div className="mx-auto max-w-[920px] space-y-6 px-4 py-5 lg:px-6 lg:py-6">
+      <AdminPageHeader headingRef={h1Ref} title="用户管理" description="通过引力号或用户 ID 查询状态、执行阶梯禁言/封禁、解封或单独强制下线。" />
 
       <UserPickerSearch
         initialQuery={initialLookup}

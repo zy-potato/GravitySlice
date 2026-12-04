@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button'
 import { AdminApiError, type AdminClient, type AdminCollectionView } from '../client'
+import { AdminPageHeader } from '../components/AdminPageHeader'
+import { EmptyState, ListSkeleton } from '../components/AdminStates'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import { FeaturePostById } from '../components/FeaturePostControl'
 
 export function CollectionAdminPage({
@@ -19,6 +22,7 @@ export function CollectionAdminPage({
   const [creating, setCreating] = useState(false)
   const [postIdsDraft, setPostIdsDraft] = useState<Record<string, string>>({})
   const [savingId, setSavingId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<AdminCollectionView | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -125,17 +129,23 @@ export function CollectionAdminPage({
   }
 
   return (
-    <div className="mx-auto max-w-[920px] p-4 lg:p-6" data-testid="admin-collections-page">
-      <h1 className="text-lg font-semibold">广场官方精选专题（P7）</h1>
-      <p className="mt-0.5 text-xs text-text-secondary">
-        上线后的专题会出现在广场「引力精选」频道顶部，也可通过 <code>/plaza/collections/:slug</code> 访问，零坐标且自动遵循拉黑/隐藏规则。
-      </p>
+    <div className="mx-auto max-w-[920px] px-4 py-5 lg:px-6 lg:py-6" data-testid="admin-collections-page">
+      <AdminPageHeader
+        title="广场官方精选专题（P7）"
+        description={
+          <>
+            上线后的专题会出现在广场「引力精选」频道顶部，也可通过 <code className="tnum">/plaza/collections/:slug</code>{' '}
+            访问，零坐标且自动遵循拉黑/隐藏规则。
+          </>
+        }
+      />
 
-      <div className="mt-4">
+      <div className="mt-5">
         <FeaturePostById client={client} onToast={onToast} />
       </div>
 
       <form onSubmit={handleCreate} className="mt-4 grid gap-3 rounded-card border border-line bg-surface p-4 sm:grid-cols-2">
+        <h2 className="text-sm font-semibold sm:col-span-2">新建专题</h2>
         <input
           type="text"
           required
@@ -143,6 +153,7 @@ export function CollectionAdminPage({
           value={slug}
           onChange={(e) => setSlug(e.target.value)}
           placeholder="标识 slug（如 weekend-sports）"
+          aria-label="专题标识 slug"
           className="focus-ring min-h-11 rounded-card border border-line bg-bg px-3 text-sm"
         />
         <input
@@ -152,6 +163,7 @@ export function CollectionAdminPage({
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="专题标题（如 周末球局实拍）"
+          aria-label="专题标题"
           className="focus-ring min-h-11 rounded-card border border-line bg-bg px-3 text-sm"
         />
         <input
@@ -159,11 +171,17 @@ export function CollectionAdminPage({
           value={subtitle}
           onChange={(e) => setSubtitle(e.target.value)}
           placeholder="简介（可选，≤120 字）"
+          aria-label="专题简介（可选）"
           className="focus-ring min-h-11 rounded-card border border-line bg-bg px-3 text-sm sm:col-span-2"
         />
         <div className="flex items-center justify-between sm:col-span-2">
-          <label className="flex items-center gap-2 text-xs text-text-secondary">
-            <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+          <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-text-secondary">
+            <input
+              type="checkbox"
+              checked={active}
+              onChange={(e) => setActive(e.target.checked)}
+              className="focus-ring size-4 cursor-pointer accent-[var(--text)]"
+            />
             创建后立即上线
           </label>
           <Button type="submit" data-testid="collection-create-btn" disabled={creating}>
@@ -173,28 +191,38 @@ export function CollectionAdminPage({
       </form>
 
       {loading ? (
-        <div className="mt-4 h-24 animate-pulse rounded-card bg-subtle" />
+        <div className="mt-4">
+          <ListSkeleton label="正在加载专题…" rows={2} />
+        </div>
       ) : items.length === 0 ? (
-        <div className="mt-4 rounded-card border border-line bg-surface p-6 text-center text-sm text-text-secondary">
-          尚未创建官方专题。
+        <div className="mt-4">
+          <EmptyState title="还没有官方专题" hint="在上面填好标识和标题，新建第一个专题。" />
         </div>
       ) : (
         <div className="mt-4 space-y-3">
           {items.map((col) => (
             <article key={col.id} className="rounded-card border border-line bg-surface p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="font-medium text-text">{col.title}</span>
-                  <span className="ml-2 text-xs text-text-secondary">/plaza/collections/{col.slug}</span>
-                  <span className="ml-2 rounded-full bg-subtle px-2 py-0.5 text-xs text-text-secondary">
-                    {col.active ? '已上线' : '已下线'} · {col.postCount} 帖
-                  </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="font-medium text-text">{col.title}</span>
+                    <span
+                      className={
+                        col.active
+                          ? 'rounded-full border border-line-strong bg-surface px-2 py-0.5 text-xs font-medium text-text tnum'
+                          : 'rounded-full bg-subtle px-2 py-0.5 text-xs text-text-secondary tnum'
+                      }
+                    >
+                      {col.active ? '已上线' : '已下线'} · {col.postCount} 帖
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-text-secondary [overflow-wrap:anywhere]">/plaza/collections/{col.slug}</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <Button variant="secondary" disabled={savingId === col.id} onClick={() => handleToggle(col)}>
                     {col.active ? '下线' : '上线'}
                   </Button>
-                  <Button variant="text" disabled={savingId === col.id} onClick={() => handleDelete(col)}>
+                  <Button variant="text" disabled={savingId === col.id} onClick={() => setDeleteTarget(col)}>
                     删除
                   </Button>
                 </div>
@@ -207,6 +235,7 @@ export function CollectionAdminPage({
                   value={postIdsDraft[col.id] ?? ''}
                   onChange={(e) => setPostIdsDraft((prev) => ({ ...prev, [col.id]: e.target.value }))}
                   placeholder="粘贴帖子 UUID（换行或逗号分隔，按顺序展示，最多 50 篇）"
+                  aria-label={`「${col.title}」收录的帖子 UUID`}
                   className="focus-ring flex-1 rounded-card border border-line bg-bg px-3 py-2 text-xs font-mono"
                 />
                 <Button variant="secondary" disabled={savingId === col.id} onClick={() => handleSavePosts(col)}>
@@ -217,6 +246,19 @@ export function CollectionAdminPage({
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title={deleteTarget ? `删除专题「${deleteTarget.title}」？` : '删除专题？'}
+        description={<p>专题会从广场「引力精选」频道撤下，收录的帖子本身不受影响。删除后不能恢复。</p>}
+        confirmLabel="删除专题"
+        busy={deleteTarget !== null && savingId === deleteTarget.id}
+        onConfirm={() => {
+          if (!deleteTarget) return
+          void handleDelete(deleteTarget).finally(() => setDeleteTarget(null))
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   )
 }

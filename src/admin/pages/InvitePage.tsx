@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button'
 import type { AdminClient, AdminInviteCodeView } from '../client'
 import { formatAdminTime } from '../lib'
+import { AdminPageHeader } from '../components/AdminPageHeader'
 
 export interface InvitePageProps {
   client: AdminClient
@@ -90,15 +91,8 @@ export function InvitePage({ client, onToast }: InvitePageProps) {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 px-4 py-5 lg:px-6 lg:py-6">
-      <header>
-        <h1 ref={h1Ref} tabIndex={-1} className="text-xl font-semibold outline-none">
-          内测邀请码
-        </h1>
-        <p className="mt-1 text-xs text-text-secondary">
-          支持单次个人码或多人种子群通用码（如 maxUses=50）；仅新注册与游客升级校验，老用户登录免填。
-        </p>
-      </header>
+    <div className="mx-auto max-w-[920px] space-y-6 px-4 py-5 lg:px-6 lg:py-6">
+      <AdminPageHeader headingRef={h1Ref} title="内测邀请码" description="支持单次个人码或多人种子群通用码（如 maxUses=50）；仅新注册与游客升级校验，老用户登录免填。" />
 
       <form
         onSubmit={(e) => void handleCreate(e)}

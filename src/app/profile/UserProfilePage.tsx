@@ -6,12 +6,8 @@ import {
   Copy,
   Images,
   Lock,
-  MessageCircle,
   MoreHorizontal,
   QrCode,
-  Share,
-  UserCheck,
-  UserPlus,
   UserX,
 } from 'lucide-react'
 import { clsx as cx } from 'clsx'
@@ -56,6 +52,8 @@ type ProfileState =
     }
 
 const SLOW_MS = 300
+/** 吸顶页头高（h-14） */
+const HEADER_PX = 56
 const press = 'transition-[transform,background-color,color] duration-press ease-soft active:scale-[0.97]'
 
 function relationNoteOf(relation: SocialRelation): string | null {
@@ -85,6 +83,7 @@ export function UserProfilePage() {
     switchAccountSession,
     isRegistered,
     requireRegistered,
+    openPostComposer,
   } = useShell()
   const navigate = useNavigate()
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
@@ -99,6 +98,24 @@ export function UserProfilePage() {
   const [editOpen, setEditOpen] = useState(false)
   const [qrOpen, setQrOpen] = useState(false)
   const titleRef = useRef<HTMLHeadingElement>(null)
+  /**
+   * 页头标题跟随名片（V1.3-6b）：名片里已有大号昵称，页头再写一遍是重复；名片昵称滚出页头下沿后，
+   * 页头标题再淡入。h1 始终在 DOM 里（换页焦点与读屏不受影响），只改透明度。
+   */
+  const [nameEl, setNameEl] = useState<HTMLElement | null>(null)
+  const [nameScrolledAway, setNameScrolledAway] = useState(false)
+  useEffect(() => {
+    if (!nameEl) return
+    const io = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1]
+        if (entry) setNameScrolledAway(!entry.isIntersecting && entry.boundingClientRect.top < HEADER_PX)
+      },
+      { rootMargin: `-${HEADER_PX}px 0px 0px 0px` },
+    )
+    io.observe(nameEl)
+    return () => io.disconnect()
+  }, [nameEl])
   const canonicalSkipRef = useRef<{
     toHandle: string
     visitorId: string
@@ -319,6 +336,7 @@ export function UserProfilePage() {
   const followsHandle = profile ? (profile.sliceId ?? profile.visitor.id) : ''
   const isSelfGuest = Boolean(profile && profile.isMe && !profile.sliceId)
   const canShowDm = Boolean(profile && !profile.isMe && !profile.isDemo && profile.sliceId)
+  const titleShown = !profile || nameScrolledAway
 
   return (
     <div data-testid="user-profile" aria-busy={state.status === 'loading'}>
@@ -335,7 +353,14 @@ export function UserProfilePage() {
         >
           <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
         </button>
-        <h1 ref={titleRef} tabIndex={-1} className="min-w-0 flex-1 truncate text-base font-semibold outline-none">
+        <h1
+          ref={titleRef}
+          tabIndex={-1}
+          className={cx(
+            'min-w-0 flex-1 truncate text-base font-semibold outline-none transition-opacity duration-micro ease-soft',
+            titleShown ? 'opacity-100' : 'opacity-0',
+          )}
+        >
           {profile ? profile.visitor.name : '个人主页'}
         </h1>
         {profile && !profile.isDemo ? (
@@ -414,56 +439,63 @@ export function UserProfilePage() {
       ) : (
         <div className="px-4 pt-4">
           <section aria-label="用户资料" className="overflow-hidden rounded-card bg-surface">
-            <div className="flex items-start gap-4 px-4 py-4">
-              <VisitorAvatar
-                seed={state.profile.visitor.avatarSeed}
-                avatarUrl={state.profile.visitor.avatarUrl}
-                size={56}
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <p data-testid="profile-name" className="min-w-0 text-lg font-semibold break-words">
-                    {state.profile.visitor.name}
-                  </p>
-                  <RelationBadges
-                    isBuddy={state.profile.relation.isBuddy}
-                    isMutual={state.profile.relation.isMutual}
-                  />
-                  {state.profile.isDemo ? <DemoBadge /> : null}
-                </div>
-
-                {state.profile.sliceId ? (
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <span data-testid="profile-slice-id" className="text-xs text-text-secondary tnum">
-                      引力号：{state.profile.sliceId}
-                    </span>
-                    <button
-                      type="button"
-                      data-testid="profile-copy-slice-id"
-                      aria-label={`复制引力号 ${state.profile.sliceId}`}
-                      onClick={() => void handleCopySliceId()}
-                      className="focus-ring -my-2 inline-flex min-h-11 min-w-11 scroll-mt-16 cursor-pointer items-center justify-center gap-1 rounded-card px-2 text-xs text-text-secondary transition-[color,transform] duration-press ease-soft hover:text-text active:scale-[0.97]"
+            <div className="p-4">
+              <div className="flex items-center gap-4">
+                <VisitorAvatar
+                  seed={state.profile.visitor.avatarSeed}
+                  avatarUrl={state.profile.visitor.avatarUrl}
+                  size={72}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <p
+                      ref={setNameEl}
+                      data-testid="profile-name"
+                      className="min-w-0 text-lg font-semibold break-words text-balance"
                     >
-                      <Copy size={14} strokeWidth={1.5} aria-hidden />
-                      复制
-                    </button>
+                      {state.profile.visitor.name}
+                    </p>
+                    <RelationBadges
+                      isBuddy={state.profile.relation.isBuddy}
+                      isMutual={state.profile.relation.isMutual}
+                    />
+                    {state.profile.isDemo ? <DemoBadge /> : null}
                   </div>
-                ) : (
-                  <p data-testid="profile-guest-hint" className="mt-1 text-xs text-text-secondary text-pretty">
-                    {state.profile.isDemo ? '演示体验账号，暂未分配专属引力号' : '暂未升级正式账号，暂无专属引力号'}
-                  </p>
-                )}
 
-                <p
-                  data-testid="profile-bio"
-                  className={cx(
-                    'mt-1.5 [overflow-wrap:anywhere]',
-                    state.profile.bio ? 'text-sm text-text' : 'text-xs text-text-secondary',
+                  {state.profile.sliceId ? (
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      <span data-testid="profile-slice-id" className="text-xs text-text-secondary tnum">
+                        引力号：{state.profile.sliceId}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="profile-copy-slice-id"
+                        aria-label={`复制引力号 ${state.profile.sliceId}`}
+                        onClick={() => void handleCopySliceId()}
+                        className="focus-ring -my-3 inline-flex min-h-11 min-w-11 scroll-mt-16 cursor-pointer items-center justify-center gap-1 rounded-card px-2 text-xs text-text-secondary transition-[color,transform] duration-press ease-soft hover:text-text active:scale-[0.97]"
+                      >
+                        <Copy size={14} strokeWidth={1.5} aria-hidden />
+                        复制
+                      </button>
+                    </div>
+                  ) : (
+                    <p data-testid="profile-guest-hint" className="mt-1 text-xs text-text-secondary text-pretty">
+                      {state.profile.isDemo ? '演示体验账号，暂未分配专属引力号' : '暂未升级正式账号，暂无专属引力号'}
+                    </p>
                   )}
-                >
-                  {state.profile.bio || '还没有写简介'}
-                </p>
+                </div>
               </div>
+
+              {/* 简介占满整宽（不缩在头像右侧那一窄列里），手机上一行能多放约 5 个字 */}
+              <p
+                data-testid="profile-bio"
+                className={cx(
+                  'mt-4 [overflow-wrap:anywhere]',
+                  state.profile.bio ? 'text-sm text-text' : 'text-xs text-text-secondary',
+                )}
+              >
+                {state.profile.bio || (state.profile.isMe ? '还没有写简介，点「编辑资料」写一句' : '还没有写简介')}
+              </p>
             </div>
 
             {state.profile.followListsHidden && !state.profile.isMe ? (
@@ -531,7 +563,7 @@ export function UserProfilePage() {
               </div>
             )}
 
-            <div className="border-t border-line px-4 py-3.5">
+            <div className="border-t border-line p-4">
               {state.profile.isMe ? (
                 <div className="flex items-center gap-2">
                   <Button
@@ -548,10 +580,9 @@ export function UserProfilePage() {
                     type="button"
                     variant="secondary"
                     data-testid="profile-share-btn"
-                    className="flex-1 scroll-mt-16 gap-1.5"
+                    className="flex-1 scroll-mt-16"
                     onClick={() => void handleShareProfile()}
                   >
-                    <Share size={18} strokeWidth={1.5} aria-hidden />
                     复制主页链接
                   </Button>
                 </div>
@@ -566,19 +597,15 @@ export function UserProfilePage() {
                       aria-disabled={followBusy || undefined}
                       aria-busy={followBusy || undefined}
                       onClick={() => void handleFollowToggle()}
-                      className="flex-1 scroll-mt-16 gap-1.5"
+                      className="flex-1 scroll-mt-16"
                     >
-                      {state.profile.relation.isFollowing ? (
-                        <>
-                          <UserCheck size={18} strokeWidth={1.5} aria-hidden />
-                          {state.profile.relation.isMutual ? '互相关注' : '已关注'}
-                        </>
-                      ) : (
-                        <>
-                          <UserPlus size={18} strokeWidth={1.5} aria-hidden />
-                          {state.profile.relation.isFollower ? '回关' : '关注'}
-                        </>
-                      )}
+                      {state.profile.relation.isFollowing
+                        ? state.profile.relation.isMutual
+                          ? '互相关注'
+                          : '已关注'
+                        : state.profile.relation.isFollower
+                          ? '回关'
+                          : '关注'}
                     </Button>
                     {canShowDm ? (
                       <Button
@@ -588,9 +615,8 @@ export function UserProfilePage() {
                         aria-disabled={dmBusy || undefined}
                         aria-busy={dmBusy || undefined}
                         onClick={() => void handleOpenDm()}
-                        className="flex-1 scroll-mt-16 gap-1.5"
+                        className="flex-1 scroll-mt-16"
                       >
-                        <MessageCircle size={18} strokeWidth={1.5} aria-hidden />
                         私信
                       </Button>
                     ) : null}
@@ -598,7 +624,7 @@ export function UserProfilePage() {
                   {relationNote ? (
                     <p
                       data-testid="profile-relation-note"
-                      className="mt-2.5 text-center text-xs text-text-secondary text-pretty"
+                      className="mt-3 text-center text-xs text-text-secondary text-pretty"
                     >
                       {relationNote}
                     </p>
@@ -609,26 +635,25 @@ export function UserProfilePage() {
           </section>
 
           <section aria-labelledby="profile-posts-heading" className="mt-6">
-            <div className="mb-2 flex items-baseline justify-between px-1">
-              <h2 id="profile-posts-heading" className="text-xs text-text-secondary">
-                公开帖子
-              </h2>
-              <p className="text-xs text-text-secondary tnum">
+            {/* 区头与「我的」分组列表同一写法（13px 次级色、左缩 16）；篇数紧跟标题，不再孤零零挂在右边 */}
+            <h2 id="profile-posts-heading" className="mb-2 flex items-baseline gap-2 px-4 text-xs text-text-secondary">
+              <span>公开帖子</span>
+              <span className="tnum">
                 <span data-testid="profile-post-count">{state.profile.postCount}</span>
                 <span className="sr-only"> 篇</span>
-              </p>
-            </div>
+              </span>
+            </h2>
 
             {state.posts.length === 0 ? (
               <div className="rounded-card bg-surface" data-testid="profile-posts-empty">
                 <EmptyState
                   icon={Images}
                   title="还没有公开帖子"
-                  description={state.profile.isMe ? '去广场发第一篇，说说现在在做什么。' : '对方还没有在广场发过帖子。'}
+                  description={state.profile.isMe ? '发第一篇，说说现在在做什么。' : '对方还没有在广场发过帖子。'}
                   action={
                     state.profile.isMe ? (
-                      <Button variant="secondary" className="px-6" onClick={() => navigate('/plaza')}>
-                        去广场发帖
+                      <Button variant="secondary" className="px-6" onClick={openPostComposer}>
+                        发第一篇帖子
                       </Button>
                     ) : undefined
                   }
@@ -752,13 +777,15 @@ function ProfileSkeleton() {
   return (
     <div role="status" aria-label="正在加载个人主页" data-testid="profile-skeleton" className="px-4 pt-4">
       <div className="motion-safe:animate-pulse overflow-hidden rounded-card bg-surface">
-        <div className="flex items-start gap-4 px-4 py-4">
-          <span className="size-14 shrink-0 rounded-full bg-subtle" />
-          <div className="flex flex-1 flex-col gap-2 pt-1">
-            <span className="h-5 w-28 rounded-full bg-subtle" />
-            <span className="h-3.5 w-36 rounded-full bg-subtle" />
-            <span className="h-3.5 w-48 rounded-full bg-subtle" />
+        <div className="p-4">
+          <div className="flex items-center gap-4">
+            <span className="size-18 shrink-0 rounded-full bg-subtle" />
+            <div className="flex flex-1 flex-col gap-2">
+              <span className="h-6 w-28 rounded-full bg-subtle" />
+              <span className="h-4 w-36 rounded-full bg-subtle" />
+            </div>
           </div>
+          <span className="mt-4 block h-4 w-4/5 rounded-full bg-subtle" />
         </div>
         <div className="grid grid-cols-3 border-t border-line py-3">
           {[0, 1, 2].map((i) => (
@@ -768,7 +795,7 @@ function ProfileSkeleton() {
             </div>
           ))}
         </div>
-        <div className="border-t border-line px-4 py-3.5">
+        <div className="border-t border-line p-4">
           <span className="block h-11 w-full rounded-card bg-subtle" />
         </div>
       </div>
