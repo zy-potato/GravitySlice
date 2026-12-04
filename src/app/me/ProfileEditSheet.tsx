@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Camera, ChevronLeft, Lock, RefreshCw } from 'lucide-react'
 import { Drawer } from 'vaul'
+import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import { BIO_MAX, DataError, data, type AccountView } from '@/data'
@@ -337,7 +338,7 @@ export function ProfileEditSheet({
   const quota = account?.nicknameQuota
 
   return (
-    <Drawer.Root open={open} onOpenChange={handleRequestClose} shouldScaleBackground={false} autoFocus>
+    <SheetRoot open={open} onOpenChange={handleRequestClose} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
@@ -667,6 +668,6 @@ export function ProfileEditSheet({
           )}
         </Drawer.Content>
       </Drawer.Portal>
-    </Drawer.Root>
+    </SheetRoot>
   )
 }

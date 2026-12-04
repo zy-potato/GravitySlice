@@ -132,7 +132,7 @@ export function ModerationQueuePage({
                     value={noteById[task.id] ?? ''}
                     onChange={(e) => setNoteById((prev) => ({ ...prev, [task.id]: e.target.value }))}
                     placeholder="可选复审备注（最多 200 字）"
-                    className="focus-ring min-h-10 flex-1 rounded-card border border-line bg-bg px-3 text-sm"
+                    className="focus-ring min-h-11 flex-1 rounded-card border border-line bg-bg px-3 text-sm"
                   />
                   <Button
                     variant="secondary"

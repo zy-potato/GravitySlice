@@ -143,7 +143,7 @@ export function CollectionAdminPage({
           value={slug}
           onChange={(e) => setSlug(e.target.value)}
           placeholder="标识 slug（如 weekend-sports）"
-          className="focus-ring min-h-10 rounded-card border border-line bg-bg px-3 text-sm"
+          className="focus-ring min-h-11 rounded-card border border-line bg-bg px-3 text-sm"
         />
         <input
           type="text"
@@ -152,14 +152,14 @@ export function CollectionAdminPage({
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="专题标题（如 周末球局实拍）"
-          className="focus-ring min-h-10 rounded-card border border-line bg-bg px-3 text-sm"
+          className="focus-ring min-h-11 rounded-card border border-line bg-bg px-3 text-sm"
         />
         <input
           type="text"
           value={subtitle}
           onChange={(e) => setSubtitle(e.target.value)}
           placeholder="简介（可选，≤120 字）"
-          className="focus-ring min-h-10 rounded-card border border-line bg-bg px-3 text-sm sm:col-span-2"
+          className="focus-ring min-h-11 rounded-card border border-line bg-bg px-3 text-sm sm:col-span-2"
         />
         <div className="flex items-center justify-between sm:col-span-2">
           <label className="flex items-center gap-2 text-xs text-text-secondary">

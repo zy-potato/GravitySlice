@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react'
-import { Copy, Download, Hash, QrCode, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Copy, Download, QrCode, X } from 'lucide-react'
 import { Drawer } from 'vaul'
+import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import { encode } from 'uqr'
-import { BrandMark } from '@/components/BrandMark'
 import { Button } from '@/components/Button'
 import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { useReturnFocus } from '@/components/useReturnFocus'
@@ -56,31 +56,81 @@ const CW = CARD_W - INNER * 2
 const FOOTER_H = 296
 const NOTCH_R = 20
 const QR_BOX = 228
+const QR_RADIUS = 18
+/** 画布按 2 倍绘制：750 宽版式导出 1500 宽 PNG，手机 3 倍屏上预览与发到微信后都不糊 */
+const EXPORT_SCALE = 2
 
 interface CardImages {
   avatar?: HTMLImageElement | null
   cover?: HTMLImageElement | null
 }
 
+/** 二维码白底框在版式（750 宽）坐标里的位置，预览叠矢量码用 */
+interface QrRect {
+  x: number
+  y: number
+  size: number
+}
+
+interface CardRender {
+  canvas: HTMLCanvasElement
+  /** 预览图就是导出画布本身（toDataURL），所见即所得（design-v1.3-4c M-7） */
+  src: string
+  height: number
+  qr: QrRect
+}
+
+/** 不能出现在行首的标点（避头）与不能留在行尾的开括号（避尾） */
+const NO_LINE_START = new Set([...'，。、！？；：,.!?;:）)」』】》〉〕’”…—～%·'])
+const NO_LINE_END = new Set([...'（(「『【《〈〔‘“'])
+/** 省略号前不留的标点 */
+const TRAILING_PUNCT = /[，、；：,;:\s]+$/u
+/**
+ * 断行单位：拉丁字母数字串（含常见连接符）整词不拆；「#话题」整体不拆；空白单独一组；其余（中文等）逐字。
+ * 单位本身比行还宽时再退回逐字。
+ */
+const UNIT_RE = /#[^\s#，。、！？；：,!?;:]{1,16}|[A-Za-z0-9@_\-.+/:']+|\s+|./gsu
+
 function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
-  const chars = [...text]
-  const lines: string[] = []
-  let current = ''
-  for (const ch of chars) {
-    const next = current + ch
-    if (ctx.measureText(next).width > maxWidth && current) {
-      lines.push(current)
-      if (lines.length >= maxLines) {
-        const last = lines[lines.length - 1]!
-        lines[lines.length - 1] = last.length > 1 ? `${last.slice(0, -1)}…` : `${last}…`
-        return lines
-      }
-      current = ch
-    } else {
-      current = next
-    }
+  const fits = (value: string) => ctx.measureText(value).width <= maxWidth
+  const units: string[] = []
+  for (const unit of text.match(UNIT_RE) ?? []) {
+    if (fits(unit)) units.push(unit)
+    else units.push(...unit)
   }
-  if (current) lines.push(current)
+  const lines: string[] = []
+  let line: string[] = []
+  let index = 0
+  while (index < units.length) {
+    const unit = units[index]!
+    if (line.length === 0 && /^\s+$/u.test(unit)) {
+      index += 1
+      continue
+    }
+    if (line.length === 0 || fits(line.join('') + unit)) {
+      line.push(unit)
+      index += 1
+      continue
+    }
+    // 放不下：先避头（下一单位以标点开头时把本行最后一个单位一起带下去），再避尾（本行以开括号结尾也带下去）
+    const carry: string[] = []
+    if (NO_LINE_START.has([...unit][0] ?? '') && line.length > 1) carry.unshift(line.pop()!)
+    while (line.length > 1 && NO_LINE_END.has([...line[line.length - 1]!].at(-1) ?? '')) carry.unshift(line.pop()!)
+    lines.push(line.join('').trimEnd())
+    if (lines.length >= maxLines) return withEllipsis(ctx, lines, maxWidth)
+    line = carry
+  }
+  if (line.length) lines.push(line.join('').trimEnd())
+  return lines
+}
+
+/** 超过行数：最后一行收尾处的逗号顿号去掉，补「…」并保证不越界 */
+function withEllipsis(ctx: CanvasRenderingContext2D, lines: string[], maxWidth: number): string[] {
+  let chars = [...lines[lines.length - 1]!.replace(TRAILING_PUNCT, '')]
+  while (chars.length > 1 && ctx.measureText(`${chars.join('')}…`).width > maxWidth) {
+    chars = [...chars.slice(0, -1).join('').replace(TRAILING_PUNCT, '')]
+  }
+  lines[lines.length - 1] = `${chars.join('')}…`
   return lines
 }
 
@@ -201,7 +251,11 @@ function quoteBlock(ctx: CanvasRenderingContext2D, lines: string[], y: number, s
  * 两段式绘制：先量版面（measureText 与画布尺寸无关）累积绘制指令并算出总高度，
  * 再按内容高度定画布尺寸后一次性执行——避免短简介留大片空白、长内容压住票根区。
  */
-function renderShareCard(payload: ShareCardPayload, matrix: boolean[][], images: CardImages): HTMLCanvasElement | null {
+function renderShareCard(
+  payload: ShareCardPayload,
+  matrix: boolean[][],
+  images: CardImages,
+): { canvas: HTMLCanvasElement; height: number; qr: QrRect } | null {
   const canvas = document.createElement('canvas')
   canvas.width = W
   canvas.height = 10
@@ -394,9 +448,10 @@ function renderShareCard(payload: ShareCardPayload, matrix: boolean[][], images:
   const cardH = footerTop - cardY + FOOTER_H
   const H = cardH + PAD * 2
 
-  // 改尺寸会重置画布状态；之后所有指令自行设置样式
-  canvas.width = W
-  canvas.height = H
+  // 改尺寸会重置画布状态；之后所有指令自行设置样式。按 EXPORT_SCALE 放大，版式仍用 750 宽坐标
+  canvas.width = W * EXPORT_SCALE
+  canvas.height = H * EXPORT_SCALE
+  ctx.setTransform(EXPORT_SCALE, 0, 0, EXPORT_SCALE, 0, 0)
 
   // —— 底色 + 卡片 ——
   ctx.fillStyle = C.bg
@@ -447,7 +502,7 @@ function renderShareCard(payload: ShareCardPayload, matrix: boolean[][], images:
   ctx.strokeStyle = C.lineStrong
   ctx.lineWidth = 1.5
   ctx.beginPath()
-  ctx.roundRect(qrX, qrY, QR_BOX, QR_BOX, 18)
+  ctx.roundRect(qrX, qrY, QR_BOX, QR_BOX, QR_RADIUS)
   ctx.fill()
   ctx.stroke()
   const count = matrix.length
@@ -490,7 +545,7 @@ function renderShareCard(payload: ShareCardPayload, matrix: boolean[][], images:
   ctx.font = font(500, 20, MONO)
   ctx.fillText('gravityslice.cn', CX, footerTop + FOOTER_H - 42)
 
-  return canvas
+  return { canvas, height: H, qr: { x: qrX, y: qrY, size: QR_BOX } }
 }
 
 function loadImage(url: string, timeoutMs = 4000): Promise<HTMLImageElement | null> {
@@ -523,89 +578,62 @@ function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
   })
 }
 
-async function exportShareCard(payload: ShareCardPayload, matrix: boolean[][]): Promise<Blob | null> {
-  const imageUrl = payload.kind === 'profile' ? payload.avatarUrl : payload.coverUrl
-  const img = imageUrl ? await loadImage(imageUrl) : null
-  const images: CardImages = payload.kind === 'profile' ? { avatar: img } : { cover: img }
-  const canvas = renderShareCard(payload, matrix, images)
-  if (!canvas) return null
-  const blob = await canvasToBlob(canvas)
-  if (blob || !img) return blob
-  // 跨域污染或编码失败：降级为无图版式重绘，绝不把错误抛给用户
-  const plain = renderShareCard(payload, matrix, {})
-  return plain ? canvasToBlob(plain) : null
+/** 画一版并编码成预览图；画布被跨域图片污染（toDataURL 抛 SecurityError）或不支持 Canvas 时返回 null */
+function paintCard(payload: ShareCardPayload, matrix: boolean[][], images: CardImages): CardRender | null {
+  const out = renderShareCard(payload, matrix, images)
+  if (!out) return null
+  try {
+    return { ...out, src: out.canvas.toDataURL('image/png') }
+  } catch {
+    return null
+  }
 }
 
-/** 预览用的同心轨道底纹（与导出图同一几何，跟随深浅色令牌） */
-function OrbitTexture() {
-  return (
-    <svg
-      aria-hidden
-      focusable="false"
-      viewBox="0 0 240 240"
-      className="pointer-events-none absolute -top-16 -right-20 size-72 text-text opacity-[0.06]"
-    >
-      {[38, 62, 86, 110].map((r) => (
-        <circle key={r} cx={120} cy={120} r={r} fill="none" stroke="currentColor" strokeWidth={0.8} />
-      ))}
-    </svg>
-  )
-}
+/** 头像 / 封面最多等这么久再出第一版预览：同源图通常更快，等得到就只画一次，免得预览闪一下换图 */
+const FIRST_PAINT_WAIT_MS = 450
 
-function PreviewAvatar({ url, initial }: { url: string | null; initial: string }) {
-  const [failed, setFailed] = useState(false)
-  return (
-    <span className="relative inline-flex size-16 shrink-0 items-center justify-center">
-      <span aria-hidden className="absolute -inset-1.5 rounded-full border border-line-strong" />
-      <span
-        aria-hidden
-        className="absolute top-0 right-0 size-2.5 rounded-full bg-accent ring-2 ring-surface"
-      />
-      {url && !failed ? (
-        <img
-          src={url}
-          alt=""
-          className="size-16 rounded-full bg-paper object-cover"
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <span aria-hidden className="flex size-16 items-center justify-center rounded-full bg-paper text-xl font-semibold text-text">
-          {initial}
-        </span>
-      )}
-    </span>
-  )
-}
-
-function PreviewCover({ url }: { url: string }) {
-  const [failed, setFailed] = useState(false)
-  if (failed) return null
-  return (
-    <img
-      src={url}
-      alt=""
-      className="mt-3 aspect-[16/10] w-full rounded-card bg-paper object-cover"
-      onError={() => setFailed(true)}
-    />
-  )
-}
-
-function QuoteBlock({ text, lines = 3 }: { text: string; lines?: 3 | 4 }) {
-  if (!text) return null
-  return (
-    <div className="relative mt-4 rounded-card bg-paper py-3 pr-3 pl-6">
-      <span aria-hidden className="absolute top-3.5 bottom-3.5 left-3 w-0.5 rounded-full bg-accent" />
-      {/* 截断放内层：外层内边距不参与 line-clamp，避免露出半行（design-v1.3-4c H-3） */}
-      <p
-        className={cx(
-          'text-sm leading-relaxed text-text text-pretty',
-          lines === 4 ? 'line-clamp-4' : 'line-clamp-3',
-        )}
-      >
-        {text}
-      </p>
-    </div>
-  )
+/**
+ * 生成预览（= 导出图）：打开时画；有头像 / 封面时先等一小会儿，等不到先出无图版，图到了再换上；
+ * 图片失败或污染画布一律降级无图版式，绝不把错误抛给用户。同一份内容只画一次。
+ */
+function useCardRender(open: boolean, payloadOrNull: ShareCardPayload | null, matrix: boolean[][] | null) {
+  const [state, setState] = useState<{ key: string; render: CardRender | null; done: boolean } | null>(null)
+  const doneKey = useRef('')
+  const key = payloadOrNull ? JSON.stringify(payloadOrNull) : ''
+  // 父组件每次渲染都会新建 payload 对象（帖子详情每秒刷新时间），按内容取稳定引用，免得画到一半被重启
+  const payload = useMemo(() => (key ? (JSON.parse(key) as ShareCardPayload) : null), [key])
+  useEffect(() => {
+    if (!open || !payload || !matrix || doneKey.current === key) return
+    let cancelled = false
+    const imageUrl = payload.kind === 'profile' ? payload.avatarUrl : payload.coverUrl
+    const asImages = (img: HTMLImageElement): CardImages => (payload.kind === 'profile' ? { avatar: img } : { cover: img })
+    const loading = imageUrl ? loadImage(imageUrl) : Promise.resolve(null)
+    void (async () => {
+      const early = await Promise.race([
+        loading,
+        new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), FIRST_PAINT_WAIT_MS)),
+      ])
+      if (cancelled) return
+      if (early !== undefined) {
+        const render = (early && paintCard(payload, matrix, asImages(early))) || paintCard(payload, matrix, {})
+        doneKey.current = key
+        setState({ key, render, done: true })
+        return
+      }
+      const plain = paintCard(payload, matrix, {})
+      setState({ key, render: plain, done: false })
+      const img = await loading
+      if (cancelled) return
+      const full = img ? paintCard(payload, matrix, asImages(img)) : null
+      doneKey.current = key
+      setState({ key, render: full ?? plain, done: true })
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [open, key, payload, matrix])
+  const current = state?.key === key ? state : null
+  return { render: current?.render ?? null, failed: Boolean(current?.done && !current.render) }
 }
 
 /**
@@ -620,6 +648,7 @@ export function ShareCardSheet({ open, onOpenChange, payload }: ShareCardSheetPr
 
   const url = payload?.url ?? null
   const qrMatrix = useMemo(() => (url ? encode(url, { ecc: SHARE_CARD_QR_ECC, border: 0 }).data : null), [url])
+  const { render, failed } = useCardRender(open, payload, qrMatrix)
 
   async function handleCopyLink() {
     if (!payload) return
@@ -629,10 +658,15 @@ export function ShareCardSheet({ open, onOpenChange, payload }: ShareCardSheetPr
   }
 
   async function handleDownloadPng() {
-    if (!payload || !qrMatrix || saving) return
+    if (!payload || saving) return
+    if (!render) {
+      toast.error('当前浏览器暂不支持导出图片，可截图或复制链接', { id: 'share-card-save' })
+      return
+    }
     setSaving(true)
     try {
-      const blob = await exportShareCard(payload, qrMatrix)
+      // 保存的就是预览这张画布
+      const blob = await canvasToBlob(render.canvas)
       if (!blob) {
         toast.error('当前浏览器暂不支持导出图片，可截图或复制链接', { id: 'share-card-save' })
         return
@@ -652,11 +686,10 @@ export function ShareCardSheet({ open, onOpenChange, payload }: ShareCardSheetPr
     }
   }
 
-  const qrSize = qrMatrix ? qrMatrix.length + SHARE_CARD_QR_QUIET_MODULES * 2 : 0
-  const markR = qrMatrix ? shareCardQrMarkRadius(qrMatrix.length) : 0
+  const generating = Boolean(payload && qrMatrix && !render && !failed)
 
   return (
-    <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
+    <SheetRoot open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
@@ -665,7 +698,7 @@ export function ShareCardSheet({ open, onOpenChange, payload }: ShareCardSheetPr
           className={cx(SHEET_POSITION, SHEET_SURFACE)}
         >
           <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
-          <header className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3 pb-2">
+          <header className="flex shrink-0 items-center justify-between gap-2 pt-1 pr-2 pl-4">
             <div className="flex items-center gap-2">
               <QrCode size={18} strokeWidth={1.5} className="text-text-secondary" aria-hidden />
               <Drawer.Title asChild>
@@ -676,148 +709,66 @@ export function ShareCardSheet({ open, onOpenChange, payload }: ShareCardSheetPr
               type="button"
               aria-label="关闭分享卡片"
               onClick={() => onOpenChange(false)}
-              className="focus-ring -mr-1 flex size-10 cursor-pointer items-center justify-center rounded-card text-text-secondary hover:text-text"
+              className="focus-ring flex size-11 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-[color,transform] duration-press ease-soft hover:text-text active:scale-[0.97]"
             >
               <X size={18} strokeWidth={1.5} />
             </button>
           </header>
-          <Drawer.Description className="px-4 pb-3 text-xs text-text-secondary">
+          <Drawer.Description className="px-4 pb-3 text-xs text-text-secondary text-pretty">
             保存图片发给朋友或微信群，扫码直达；卡片不含任何精确位置信息。
           </Drawer.Description>
 
           {payload && qrMatrix ? (
             <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-              <div
+              <figure
                 data-testid="share-card-preview"
-                className="relative overflow-hidden rounded-card border border-line bg-surface"
+                aria-busy={generating || undefined}
+                className="relative mx-auto w-full max-w-[360px]"
+                style={{ aspectRatio: `${W} / ${render?.height ?? 1040}` }}
               >
-                <OrbitTexture />
-                <div className="relative p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <BrandMark size={22} className="text-text" />
-                      <span className="flex flex-col">
-                        <span className="text-xs leading-4 font-semibold tracking-tight">引力切片</span>
-                        <span lang="en" className="text-xs leading-4 text-text-secondary">
-                          GravitySlice
-                        </span>
-                      </span>
-                    </div>
-                    <span className="rounded-full border border-line-strong px-2.5 py-0.5 text-xs text-text-secondary">
-                      {payload.kind === 'profile' ? '个人名片' : '广场切片'}
-                    </span>
+                {render ? (
+                  <>
+                    {/* 手机上长按这张图可直接存相册（微信内置浏览器不支持下载时也能用）；alt 留空，读屏只读 figure 的 sr-only figcaption，不连读两遍 */}
+                    <img
+                      src={render.src}
+                      alt=""
+                      className="fade-in block size-full rounded-card select-none"
+                    />
+                    <QrOverlay matrix={qrMatrix} qr={render.qr} height={render.height} />
+                  </>
+                ) : failed ? (
+                  <div className="flex size-full flex-col items-center justify-center gap-1 rounded-card bg-subtle px-6 text-center">
+                    <p className="text-sm font-medium">这台设备生成不了卡片图片</p>
+                    <p className="text-xs text-text-secondary text-pretty">可以先复制链接发给朋友，打开就是同一个页面。</p>
                   </div>
-
+                ) : (
+                  <div aria-hidden className="size-full animate-pulse rounded-card bg-subtle motion-reduce:animate-none" />
+                )}
+                <figcaption className="sr-only">
                   {payload.kind === 'profile' ? (
                     <>
-                      <div className="mt-5 flex items-center gap-4">
-                        <PreviewAvatar url={payload.avatarUrl} initial={[...payload.title][0] ?? '引'} />
-                        <div className="min-w-0">
-                          <h3 className="text-lg leading-snug font-semibold text-pretty">{payload.title}</h3>
-                          {payload.sliceId ? (
-                            <p
-                              data-testid="share-card-slice-id"
-                              className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-subtle px-2.5 py-0.5 font-mono text-xs font-medium text-text tnum"
-                            >
-                              <Hash size={12} strokeWidth={1.75} aria-hidden />
-                              引力号 · {payload.sliceId}
-                            </p>
-                          ) : null}
-                        </div>
-                      </div>
-                      <QuoteBlock text={payload.subtitle} />
+                      <span>{payload.title}，</span>
+                      {payload.sliceId ? <span data-testid="share-card-slice-id">引力号 · {payload.sliceId}，</span> : null}
+                      <span>{payload.subtitle}。</span>
                     </>
                   ) : (
                     <>
-                      <span
-                        data-testid="share-card-category"
-                        className="mt-4 inline-flex rounded-full bg-subtle px-2.5 py-0.5 text-xs font-medium text-text"
-                      >
-                        # {payload.categoryLabel}
-                      </span>
-                      {payload.coverUrl ? <PreviewCover url={payload.coverUrl} /> : null}
-                      <h3 className="mt-3 text-lg leading-snug font-semibold text-pretty">{payload.title}</h3>
-                      {payload.coverUrl ? (
-                        payload.excerpt ? (
-                          <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-text-secondary text-pretty">
-                            {payload.excerpt}
-                          </p>
-                        ) : null
-                      ) : (
-                        <QuoteBlock text={payload.excerpt} lines={4} />
-                      )}
-                      <div className="mt-3 flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-semibold text-text">{payload.authorName}</span>
-                        {payload.sliceId ? (
-                          <span
-                            data-testid="share-card-slice-id"
-                            className="inline-flex items-center gap-1 rounded-full bg-subtle px-2 py-0.5 font-mono text-xs text-text-secondary tnum"
-                          >
-                            <Hash size={12} strokeWidth={1.75} aria-hidden />
-                            {payload.sliceId}
-                          </span>
-                        ) : null}
-                      </div>
+                      <span data-testid="share-card-category"># {payload.categoryLabel}，</span>
+                      <span>{payload.title}，</span>
+                      {payload.excerpt ? <span>{payload.excerpt}，</span> : null}
+                      <span>{payload.authorName}</span>
+                      {payload.sliceId ? <span data-testid="share-card-slice-id">，引力号 · {payload.sliceId}</span> : null}
+                      <span>。</span>
                     </>
                   )}
-                </div>
-
-                {/* 票根：左右半圆缺口（同抽屉底色）+ 细虚线 */}
-                <div aria-hidden className="relative h-0 border-t border-dashed border-line-strong mx-4">
-                  <span className="absolute -top-2.5 -left-[26px] size-5 rounded-full border border-line bg-bg" />
-                  <span className="absolute -top-2.5 -right-[26px] size-5 rounded-full border border-line bg-bg" />
-                </div>
-
-                <div className="relative flex items-center justify-between gap-4 p-5">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-text">微信扫码打开</p>
-                    <p className="mt-1 text-xs leading-relaxed text-text-secondary text-pretty">{payload.hint}</p>
-                    <p className="mt-2 font-mono text-xs text-text-secondary">gravityslice.cn</p>
-                  </div>
-                  <div
-                    data-testid="share-card-qr"
-                    className="shrink-0 rounded-[10px] border border-line-strong bg-white"
-                    aria-label="分享链接二维码"
-                  >
-                    <svg
-                      width={104}
-                      height={104}
-                      viewBox={`${-SHARE_CARD_QR_QUIET_MODULES} ${-SHARE_CARD_QR_QUIET_MODULES} ${qrSize} ${qrSize}`}
-                      shapeRendering="crispEdges"
-                      role="img"
-                      aria-label="二维码"
-                      className="rounded-[10px]"
-                    >
-                      <rect
-                        x={-SHARE_CARD_QR_QUIET_MODULES}
-                        y={-SHARE_CARD_QR_QUIET_MODULES}
-                        width={qrSize}
-                        height={qrSize}
-                        fill="#ffffff"
-                      />
-                      {qrMatrix.map((row, r) =>
-                        row.map((dark, c) =>
-                          dark ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#111111" /> : null,
-                        ),
-                      )}
-                      <circle
-                        cx={qrMatrix.length / 2}
-                        cy={qrMatrix.length / 2}
-                        r={markR}
-                        fill="#ffffff"
-                        shapeRendering="geometricPrecision"
-                      />
-                      <circle
-                        cx={qrMatrix.length / 2}
-                        cy={qrMatrix.length / 2}
-                        r={markR * 0.6}
-                        fill="#C2410C"
-                        shapeRendering="geometricPrecision"
-                      />
-                    </svg>
-                  </div>
-                </div>
-              </div>
+                  <span>{payload.hint}</span>
+                </figcaption>
+              </figure>
+              {render ? (
+                <p className="mt-2 hidden text-center text-xs text-text-secondary pointer-coarse:block">
+                  也可以长按卡片保存到相册
+                </p>
+              ) : null}
             </div>
           ) : null}
 
@@ -837,15 +788,63 @@ export function ShareCardSheet({ open, onOpenChange, payload }: ShareCardSheetPr
               variant="primary"
               data-testid="share-card-save-png"
               className="flex-1 gap-1.5"
-              disabled={saving}
+              disabled={saving || generating || failed}
               onClick={() => void handleDownloadPng()}
             >
               <Download size={16} strokeWidth={1.5} aria-hidden />
-              {saving ? '生成中…' : '保存图片'}
+              {saving || generating ? '生成中…' : '保存图片'}
             </Button>
           </div>
         </Drawer.Content>
       </Drawer.Portal>
-    </Drawer.Root>
+    </SheetRoot>
+  )
+}
+
+/**
+ * 预览图上二维码那一块再叠一层同一矩阵的矢量码：位置、静区、中心圆点与画布逐一对应（看起来和导出图一样），
+ * 任何缩放下模块边缘都锐利，电脑屏幕上直接用手机扫也稳。只盖住白底框内部，画布上的细边框照常露出。
+ * 不接收指针事件：长按仍落在下面的图片上。
+ */
+function QrOverlay({ matrix, qr, height }: { matrix: boolean[][]; qr: QrRect; height: number }) {
+  const inset = 0.75
+  const quiet = SHARE_CARD_QR_QUIET_MODULES
+  const total = matrix.length + quiet * 2
+  const markR = shareCardQrMarkRadius(matrix.length)
+  const pct = (value: number, of: number) => `${(value / of) * 100}%`
+  return (
+    <div
+      data-testid="share-card-qr"
+      role="img"
+      aria-label="分享链接二维码"
+      className="pointer-events-none absolute overflow-hidden bg-white"
+      style={{
+        left: pct(qr.x + inset, W),
+        top: pct(qr.y + inset, height),
+        width: pct(qr.size - inset * 2, W),
+        height: pct(qr.size - inset * 2, height),
+        borderRadius: pct(QR_RADIUS - inset, qr.size - inset * 2),
+      }}
+    >
+      <svg
+        viewBox={`${-quiet} ${-quiet} ${total} ${total}`}
+        shapeRendering="crispEdges"
+        role="img"
+        aria-label="二维码"
+        className="block size-full"
+      >
+        {matrix.map((row, r) =>
+          row.map((dark, c) => (dark ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#111111" /> : null)),
+        )}
+        <circle cx={matrix.length / 2} cy={matrix.length / 2} r={markR} fill="#ffffff" shapeRendering="geometricPrecision" />
+        <circle
+          cx={matrix.length / 2}
+          cy={matrix.length / 2}
+          r={markR * 0.6}
+          fill={C.accent}
+          shapeRendering="geometricPrecision"
+        />
+      </svg>
+    </div>
   )
 }

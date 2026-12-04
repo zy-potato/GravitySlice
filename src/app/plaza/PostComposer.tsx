@@ -15,6 +15,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Drawer } from 'vaul'
+import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import {
@@ -1228,7 +1229,7 @@ export function PostComposer({
       : null
 
   return (
-    <Drawer.Root open={open} onOpenChange={handleOpenChange} shouldScaleBackground={false} autoFocus>
+    <SheetRoot open={open} onOpenChange={handleOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
@@ -1249,7 +1250,7 @@ export function PostComposer({
               returnFocus(event)
             }
           }}
-          className={cx(SHEET_POSITION, SHEET_SURFACE, 'h-[85dvh] md:h-[min(85dvh,720px)]')}
+          className={cx(SHEET_POSITION, SHEET_SURFACE, 'kb-sheet-inset-max h-[85dvh] md:h-[min(85dvh,720px)]')}
         >
           <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
 
@@ -2199,7 +2200,7 @@ export function PostComposer({
           )}
         </Drawer.Content>
       </Drawer.Portal>
-    </Drawer.Root>
+    </SheetRoot>
   )
 }
 

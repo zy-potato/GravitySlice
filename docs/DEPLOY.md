@@ -56,7 +56,7 @@ bash scripts/build-push-prod.sh --latest
 
 ```bash
 TAG="$(git rev-parse --short HEAD)"
-rsync -avz --delete dist/ gs-hk:/opt/gravityslice/dist/
+rsync -rvz --no-times dist/ gs-hk:/opt/gravityslice/dist/   # 不带 --delete，旧分块隔一版再清（见 §8）；--no-times 让远端 mtime=同步时间
 rsync -avz docker-compose.prod.yml gs-hk:/opt/gravityslice/
 rsync -avz deploy/Caddyfile gs-hk:/opt/gravityslice/deploy/
 rsync -avz server/scripts/backup.sh gs-hk:/opt/gravityslice/scripts/
@@ -220,7 +220,7 @@ ssh gs-hk 'cd /opt/gravityslice \
    - `GS_SLOW_REQUEST_MS=500`
    - `GS_RT_INTERNAL_METRICS_URL=http://realtime:8788/metrics`
    - `GS_LLM_BASE_URL=https://api.deepseek.com`、`GS_LLM_MODEL=deepseek-flash`、`GS_LLM_TIMEOUT_MS=6000`、`GS_LLM_API_KEY=`（**先留空**，第 14 步再由用户填写）
-8. **同步文件**（本机执行）：`rsync docker-compose.prod.yml`、`deploy/Caddyfile`、`server/scripts/backup.sh`；`rsync -avz dist/ gs-hk:/opt/gravityslice/dist/`（这次先不带 `--delete`，见 L-5）。
+8. **同步文件**（本机执行）：`rsync docker-compose.prod.yml`、`deploy/Caddyfile`、`server/scripts/backup.sh`；`rsync -rvz --no-times dist/ gs-hk:/opt/gravityslice/dist/`（一律不带 `--delete`；`--no-times` 让远端 mtime 为同步时间，否则 `-a` 保留本机构建时间、同步旧构建会被下方 `find` 误删，`code-v1.3-6a` M-2，防仍停在旧页面的用户懒加载旧分块 404；同步后 `ssh gs-hk "find /opt/gravityslice/dist/assets -type f -mtime +7 -delete"` 隔一版清旧分块，`code-v1.3-4c` L-5）。构建前工作树须已提交，`build-push-prod.sh` 遇构建相关路径有未提交改动会拒绝（`--allow-dirty` 仅调试用，L-1）。
 9. **前置校验**：`docker compose -f docker-compose.prod.yml config --services | grep -qx rustfs || echo ABORT`；`docker compose -f docker-compose.prod.yml config >/dev/null`（确认变量都能展开）。
 10. 修改 `GS_IMAGE_TAG=<TAG>`，执行 `docker compose -f docker-compose.prod.yml pull api realtime video-worker`（**不拉 rustfs 和 caddy**，避免顺带升级）。
 11. **停写、迁移**：`docker compose -f docker-compose.prod.yml stop api video-worker`；执行 `docker compose -f docker-compose.prod.yml run --rm --no-deps api node server/dist/migrate.mjs`，期望输出 `[migrate] done (3 applied)`（0009、0010、0011）。如果失败，**不要 up**，在旧 TAG 下执行 `up -d` 恢复服务，再排查；必要时用第 5 步的备份 `pg_restore`（§4.3）。

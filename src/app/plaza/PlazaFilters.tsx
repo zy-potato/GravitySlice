@@ -347,6 +347,8 @@ export function CategoryChips({
       label={label}
       testId={testId}
       wrap={wrap}
+      // 筛选行（「全部」+ 6 个分区）在 ≥768 排成等宽格：600 宽一行放下，464 宽 4 + 3 两行，不再剩一个孤零零换到第二行
+      grid={wrap && withAll}
       dataAttr="data-category"
       render={(option) => (option ? categoryLabel(option) : '全部')}
     />
@@ -365,6 +367,7 @@ function ChipRadioGroup<T extends string>({
   label,
   testId,
   wrap,
+  grid = false,
   dataAttr,
   render,
 }: {
@@ -374,6 +377,8 @@ function ChipRadioGroup<T extends string>({
   label: string
   testId: string
   wrap: boolean
+  /** ≥768 等宽格（中栏 568 宽 7 列、1024–1279 的 432 宽 4 列）；手机仍横滑 */
+  grid?: boolean
   dataAttr: 'data-slice' | 'data-category'
   render: (option: T | null) => ReactNode
 }) {
@@ -414,7 +419,9 @@ function ChipRadioGroup<T extends string>({
       onKeyDown={handleKeyDown}
       className={cx(
         '-mx-4 flex gap-2 overflow-x-auto px-4 py-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
-        wrap && 'md:mx-0 md:flex-wrap md:overflow-visible md:px-0',
+        grid
+          ? 'md:mx-0 md:grid md:grid-cols-7 md:gap-1.5 md:overflow-visible md:px-0 lg:grid-cols-4 lg:gap-2 xl:grid-cols-7 xl:gap-1.5'
+          : wrap && 'md:mx-0 md:flex-wrap md:overflow-visible md:px-0',
       )}
     >
       {options.map((option, i) => {
@@ -428,6 +435,7 @@ function ChipRadioGroup<T extends string>({
             }}
             active={i === selected}
             focusable={i === index}
+            fill={grid}
             onClick={() => onChange(option)}
             data={{ [dataAttr]: key }}
           >
@@ -442,6 +450,7 @@ function ChipRadioGroup<T extends string>({
 function Chip({
   active,
   focusable,
+  fill = false,
   onClick,
   buttonRef,
   data,
@@ -449,6 +458,8 @@ function Chip({
 }: {
   active: boolean
   focusable: boolean
+  /** 等宽格里：撑满格宽、字居中（四字分区 62px 宽，格宽 ≥ 76） */
+  fill?: boolean
   onClick: () => void
   buttonRef: (node: HTMLButtonElement | null) => void
   data: Record<string, string>
@@ -467,6 +478,7 @@ function Chip({
         'focus-ring inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-4 text-sm whitespace-nowrap',
         'transition-[transform,background-color,border-color] duration-press ease-soft active:scale-[0.97]',
         active ? 'border-line-strong bg-surface font-medium text-text' : 'border-transparent bg-subtle text-text',
+        fill && 'md:min-w-0 md:justify-center md:px-1',
       )}
     >
       {children}

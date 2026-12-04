@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 import { Link } from 'react-router-dom'
 import { Check, ChevronLeft, Hash, X } from 'lucide-react'
 import { Drawer } from 'vaul'
+import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import {
@@ -607,7 +608,7 @@ export function AuthDrawer({
   const showReservedChip = Boolean(reservedSliceId) && (mode === 'upgrade' || mode === 'login')
 
   return (
-    <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
+    <SheetRoot open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
@@ -1111,6 +1112,6 @@ export function AuthDrawer({
           )}
         </Drawer.Content>
       </Drawer.Portal>
-    </Drawer.Root>
+    </SheetRoot>
   )
 }

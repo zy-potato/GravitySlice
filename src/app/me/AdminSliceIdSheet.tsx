@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Check, Hash } from 'lucide-react'
 import { Drawer } from 'vaul'
+import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import {
@@ -137,7 +138,7 @@ export function AdminSliceIdSheet({
   }
 
   return (
-    <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
+    <SheetRoot open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
@@ -306,6 +307,6 @@ export function AdminSliceIdSheet({
           </form>
         </Drawer.Content>
       </Drawer.Portal>
-    </Drawer.Root>
+    </SheetRoot>
   )
 }

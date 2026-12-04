@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ChevronRight, LockKeyhole } from 'lucide-react'
 import { Drawer } from 'vaul'
+import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import { DataError, PASSWORD_MAX, PASSWORD_MIN, data, validatePassword, type AccountView } from '@/data'
@@ -223,7 +224,7 @@ function PasswordSheet({
   }
 
   return (
-    <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
+    <SheetRoot open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content onCloseAutoFocus={returnFocus} data-testid="password-sheet" className={cx(SHEET_POSITION, SHEET_SURFACE)}>
@@ -349,6 +350,6 @@ function PasswordSheet({
           </form>
         </Drawer.Content>
       </Drawer.Portal>
-    </Drawer.Root>
+    </SheetRoot>
   )
 }

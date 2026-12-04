@@ -3,11 +3,13 @@ import { clsx as cx } from 'clsx'
 import { RefreshCw } from 'lucide-react'
 import { POST_CATEGORIES, SLICES, type PostCategory, type SliceKey } from '@/data/constants'
 import { AdminApiError, type AdminClient, type AdminMetricsOverview, type AdminMetricsRange } from '../client'
+import { RangeSwitch } from '../components/RangeSwitch'
 import {
   barSlot,
   buildLineGeometry,
   describeSeries,
   ERROR_RATE_WARN,
+  formatCompactCount,
   formatCount,
   formatRate,
   niceMax,
@@ -86,7 +88,7 @@ export function OverviewPage({ client }: { client: AdminClient }) {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <RangeSwitch value={range} onChange={reload} />
+          <RangeSwitch options={OVERVIEW_RANGES} value={range} onChange={reload} testIdPrefix="admin-overview-range" />
           <button
             type="button"
             data-testid="admin-overview-refresh"
@@ -162,66 +164,24 @@ export function OverviewPage({ client }: { client: AdminClient }) {
   )
 }
 
-function RangeSwitch({ value, onChange }: { value: AdminMetricsRange; onChange: (v: AdminMetricsRange) => void }) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label="统计区间"
-      className="inline-flex rounded-card border border-line bg-surface p-0.5"
-      onKeyDown={(e) => {
-        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
-        e.preventDefault()
-        const idx = OVERVIEW_RANGES.findIndex((o) => o.key === value)
-        const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1
-        const next = OVERVIEW_RANGES[(idx + step + OVERVIEW_RANGES.length) % OVERVIEW_RANGES.length]!
-        onChange(next.key)
-        e.currentTarget.querySelector<HTMLButtonElement>(`[data-testid="admin-overview-range-${next.key}"]`)?.focus()
-      }}
-    >
-      {OVERVIEW_RANGES.map((opt) => {
-        const selected = value === opt.key
-        return (
-          <button
-            key={opt.key}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            tabIndex={selected ? 0 : -1}
-            data-testid={`admin-overview-range-${opt.key}`}
-            onClick={() => {
-              if (!selected) onChange(opt.key)
-            }}
-            className={cx(
-              'focus-ring min-h-11 cursor-pointer rounded-[calc(var(--radius-card)-2px)] px-3 text-xs transition-colors duration-micro',
-              selected ? 'bg-subtle font-medium text-text' : 'text-text-secondary hover:text-text',
-            )}
-          >
-            {opt.label}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
 function MetricCards({ data }: { data: AdminMetricsOverview }) {
   const { cards } = data
   const scope = data.range === 'today' ? '今天' : data.range === '7d' ? '近 7 天' : '近 30 天'
   return (
     <div className="grid gap-3 lg:grid-cols-[2fr_3fr]">
       <CardGroup title="用户">
-        <Metric label="今日活跃" value={formatCount(cards.dau)} testId="admin-overview-card-dau" />
-        <Metric label="近 7 天活跃" value={formatCount(cards.wau)} />
-        <Metric label="近 30 天活跃" value={formatCount(cards.mau)} />
-        <Metric label="正式账号累计" value={formatCount(cards.registeredTotal)} />
-        <Metric label={`${scope}新注册`} value={formatCount(cards.newRegistered)} />
+        <Metric label="今日活跃" value={formatCompactCount(cards.dau)} exact={formatCount(cards.dau)} testId="admin-overview-card-dau" />
+        <Metric label="近 7 天活跃" value={formatCompactCount(cards.wau)} exact={formatCount(cards.wau)} />
+        <Metric label="近 30 天活跃" value={formatCompactCount(cards.mau)} exact={formatCount(cards.mau)} />
+        <Metric label="正式账号累计" value={formatCompactCount(cards.registeredTotal)} exact={formatCount(cards.registeredTotal)} />
+        <Metric label={`${scope}新注册`} value={formatCompactCount(cards.newRegistered)} exact={formatCount(cards.newRegistered)} />
         <Metric label="邀请码核销率" value={formatRate(cards.inviteRedeemRate)} hint="核销次数 ÷ 区间内新建名额" />
       </CardGroup>
       <CardGroup title={`内容与约局 · ${scope}`}>
-        <Metric label="发起信号" value={formatCount(cards.signalsCreated)} testId="admin-overview-card-signals" />
+        <Metric label="发起信号" value={formatCompactCount(cards.signalsCreated)} exact={formatCount(cards.signalsCreated)} testId="admin-overview-card-signals" />
         <Metric label="信号成局率" value={formatRate(cards.signalMatchRate)} hint="有回应被同意 ÷ 发起" />
-        <Metric label="广场发帖" value={formatCount(cards.postsCreated)} />
-        <Metric label="帖子转信号" value={formatCount(cards.postToSignal)} />
+        <Metric label="广场发帖" value={formatCompactCount(cards.postsCreated)} exact={formatCount(cards.postsCreated)} />
+        <Metric label="帖子转信号" value={formatCompactCount(cards.postToSignal)} exact={formatCount(cards.postToSignal)} />
       </CardGroup>
     </div>
   )
@@ -236,14 +196,39 @@ function CardGroup({ title, children }: { title: string; children: ReactNode }) 
   )
 }
 
-function Metric({ label, value, hint, testId }: { label: string; value: string; hint?: string; testId?: string }) {
+function Metric({
+  label,
+  value,
+  hint,
+  exact,
+  testId,
+}: {
+  label: string
+  value: string
+  hint?: string
+  /** 缩写成「万 / 亿」时的完整数：悬停可见，读屏念完整数 */
+  exact?: string
+  testId?: string
+}) {
+  const abbreviated = exact !== undefined && exact !== value
   return (
     <div className="min-w-0">
       <dt className="truncate text-xs text-text-secondary" title={hint}>
         {label}
       </dt>
-      <dd className="mt-1 text-lg font-semibold tracking-tight text-text tnum" data-testid={testId}>
-        {value}
+      <dd
+        className="mt-1 truncate text-lg font-semibold tracking-tight text-text tnum"
+        data-testid={testId}
+        title={abbreviated ? exact : undefined}
+      >
+        {abbreviated ? (
+          <>
+            <span aria-hidden>{value}</span>
+            <span className="sr-only">{exact}</span>
+          </>
+        ) : (
+          value
+        )}
       </dd>
     </div>
   )

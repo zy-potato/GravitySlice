@@ -2,8 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { gsEmojiToPlain } from '@/components/gsEmojiText'
 import { useReduceMotion } from '@/components/motionPreference'
+import { useKeyboardInset } from '@/components/useKeyboardInset'
 import { ChevronLeft, CloudOff, DoorClosed, MoreHorizontal } from 'lucide-react'
 import { Drawer } from 'vaul'
+import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import { DataError, data, type ChatMessageAttachmentInput, type MeetMessage, type MeetRoomView, type VisitorPublic } from '@/data'
@@ -611,9 +613,11 @@ function ComposerArea({
   const note =
     !readOnly && room.readOnlyAt !== null ? `信号已结束，${formatClock(room.readOnlyAt)} 后这里只能查看` : null
   const showBuddyPrompt = !room.isGroup || (room.members?.length ?? 0) === 1
+  // 手机键盘弹起时输入条贴住键盘上沿（V1.3-6a T1，样式见 index.css .kb-dock）
+  useKeyboardInset(true)
 
   return (
-    <div className="sticky bottom-0 z-20 border-t border-line bg-bg px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
+    <div className="kb-dock sticky bottom-0 z-20 border-t border-line bg-bg px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
       {room.met ? (
         <div className="mb-2 flex justify-end">
           <button
@@ -905,7 +909,7 @@ function GroupRoomSheet({
   const canLeave = room.role === 'responder' && room.signalStatus === 'active'
 
   return (
-    <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
+    <SheetRoot open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
@@ -1010,6 +1014,6 @@ function GroupRoomSheet({
           </div>
         </Drawer.Content>
       </Drawer.Portal>
-    </Drawer.Root>
+    </SheetRoot>
   )
 }

@@ -410,7 +410,7 @@ export function PlazaPage() {
               >
                 <span>{col.title}</span>
                 {col.postCount > 0 ? (
-                  <span className="text-[11px] text-text-secondary tnum">{col.postCount}</span>
+                  <span className="text-xs font-normal text-text-secondary tnum">{col.postCount}</span>
                 ) : null}
               </Link>
             ))}

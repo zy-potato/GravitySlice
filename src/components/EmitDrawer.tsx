@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { Check, ChevronLeft, ChevronRight, Images, MapPin, Minus, Plus } from 'lucide-react'
 import { useReduceMotion } from '@/components/motionPreference'
 import { Drawer } from 'vaul'
+import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import { TTL_MINUTES, type PlaceHit, type PostSignalSuggestion, type SliceKey, type TtlMinutes } from '@/data'
 import { containsSensitive } from '@/lib/sensitive'
@@ -107,22 +108,6 @@ const inputBase =
   'focus-ring w-full rounded-card bg-subtle px-3 text-base placeholder:text-text-secondary outline-none transition-[box-shadow] duration-micro'
 // 出错时焦点环也换成危险色，免得橙环 + 红框两道线（design A-1）
 const inputInvalid = 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!'
-
-/**
- * 手机键盘弹起后，vaul 只把抽屉整体收高，不管内部滚动区；聚焦的输入框可能落在底栏下面。
- * 等可视视口变化（键盘弹起）后把它滚进可见区；没有 visualViewport 的浏览器直接滚一次。
- */
-function revealAboveKeyboard(event: FocusEvent<HTMLElement>) {
-  const el = event.currentTarget
-  const reveal = () => el.scrollIntoView({ block: 'center' })
-  const vv = window.visualViewport
-  if (!vv) {
-    reveal()
-    return
-  }
-  vv.addEventListener('resize', reveal, { once: true })
-  setTimeout(() => vv.removeEventListener('resize', reveal), 800)
-}
 
 /**
  * 发起抽屉（DATA §11.3、PRODUCT §5「发起」）：三步，发起到上墙不超过 3 步。
@@ -375,7 +360,7 @@ export function EmitDrawer({
   }
 
   return (
-    <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
+    <SheetRoot open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
@@ -400,7 +385,7 @@ export function EmitDrawer({
           }}
           // 进出场动画由 vaul 提供，时长在 index.css 按 DESIGN §6 改写；实底、对齐中栏见 sheet.ts。
           // 三步与选位置视图统一固定高度（与选位置抽屉一致），内容区滚动，换步时外框不跳（design C-1）
-          className={cx(SHEET_POSITION, SHEET_SURFACE, 'h-[85dvh] md:h-[min(85dvh,720px)]')}
+          className={cx(SHEET_POSITION, SHEET_SURFACE, 'kb-sheet-inset-max h-[85dvh] md:h-[min(85dvh,720px)]')}
         >
           <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
 
@@ -548,7 +533,6 @@ export function EmitDrawer({
                           setNote(event.target.value)
                           if (errors.note) setErrors((prev) => ({ ...prev, note: undefined }))
                         }}
-                        onFocus={revealAboveKeyboard}
                         rows={2}
                         placeholder="想约什么，说一句就好"
                         aria-invalid={errors.note ? true : undefined}
@@ -588,7 +572,6 @@ export function EmitDrawer({
                             nextFromText()
                           }
                         }}
-                        onFocus={revealAboveKeyboard}
                         enterKeyHint="next"
                         autoComplete="off"
                         placeholder={EMIT_PLACE_EXAMPLES[slice]}
@@ -762,7 +745,7 @@ export function EmitDrawer({
           )}
         </Drawer.Content>
       </Drawer.Portal>
-    </Drawer.Root>
+    </SheetRoot>
   )
 }
 

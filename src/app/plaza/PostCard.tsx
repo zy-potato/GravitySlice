@@ -180,12 +180,13 @@ export const PostCard = memo(function PostCard({
           ) : null}
           <span className={cx('flex flex-col', grid ? 'mt-auto pt-2' : 'mt-2')}>
             {post.tags && post.tags.length > 0 ? (
-              <span aria-hidden className="mb-1.5 flex flex-wrap gap-1" data-testid="post-card-tags">
+              // 话题只是一行 13px 次级色文字（DESIGN §8.2：卡片不加底色、角标花样；字号只用五档）
+              <span aria-hidden className="mb-1.5 flex min-w-0 gap-x-2 overflow-hidden" data-testid="post-card-tags">
                 {post.tags.slice(0, 2).map((tag) => (
                   <span
                     key={tag}
                     data-testid="post-card-tag"
-                    className="inline-flex max-w-full items-center truncate rounded-full bg-subtle px-2 py-0.5 text-[11px] leading-tight text-text-secondary"
+                    className="min-w-0 shrink truncate text-xs text-text-secondary"
                   >
                     #{tag}
                   </span>

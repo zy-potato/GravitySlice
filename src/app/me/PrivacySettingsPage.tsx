@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { useNavigate } from 'react-router-dom'
 import { Check, ChevronLeft, CloudOff, Shield, ShieldCheck } from 'lucide-react'
 import { Drawer } from 'vaul'
+import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import {
@@ -126,6 +127,8 @@ export function PrivacySettingsPage() {
   const privacyRef = useRef<PrivacySettings>(DEFAULT_PRIVACY)
 
   const [authOpen, setAuthOpen] = useState(false)
+  /** 登录抽屉的说明跟着触发入口走（design-v1.3-4c 低）：私信请求入口说私信，主页与搜索隐私的开关说隐私 */
+  const [authTopic, setAuthTopic] = useState<'dm' | 'visibility'>('dm')
   const [unblockTarget, setUnblockTarget] = useState<BlockedUserView | null>(null)
   const blacklistHeadingRef = useRef<HTMLHeadingElement>(null)
   const policyNoteId = useId()
@@ -208,11 +211,13 @@ export function PrivacySettingsPage() {
   /** 私信请求单选组下方是否有说明块（游客 / 冷静期 / 站点模式）：有时末项不是卡片的最后一行 */
   const hasPolicyFooter = isSite || !isRegistered || isCooling
   /** 游客登录引导：说明块按钮与点置灰开关共用（design-v1.3-4b 中：点置灰开关不再毫无反馈） */
-  const openGuestLogin = () => {
+  const openGuestLogin = (topic: 'dm' | 'visibility' = 'visibility') => {
     toast.dismiss()
+    setAuthTopic(topic)
     setAuthOpen(true)
   }
-  const guestPress = !isSite && !isRegistered ? openGuestLogin : undefined
+  const guestPress = !isSite && !isRegistered ? () => openGuestLogin('visibility') : undefined
+  const guestDmPress = !isSite && !isRegistered ? () => openGuestLogin('dm') : undefined
 
   const selectPolicy = useCallback(
     async (next: DmRequestPolicy) => {
@@ -426,7 +431,7 @@ export function PrivacySettingsPage() {
                         data-testid={opt.testId}
                         onClick={() => {
                           if (!disabled) void selectPolicy(opt.value)
-                          else guestPress?.()
+                          else guestDmPress?.()
                         }}
                         className={cx(
                           'focus-ring-inset flex min-h-12 w-full items-center gap-3 px-4 py-3 text-left transition-[background-color] duration-micro',
@@ -467,10 +472,7 @@ export function PrivacySettingsPage() {
                         type="button"
                         variant="secondary"
                         data-testid="privacy-upgrade-trigger"
-                        onClick={() => {
-                          toast.dismiss()
-                          setAuthOpen(true)
-                        }}
+                        onClick={() => openGuestLogin('dm')}
                       >
                         升级正式账号
                       </Button>
@@ -542,7 +544,7 @@ export function PrivacySettingsPage() {
                       type="button"
                       variant="secondary"
                       data-testid="privacy-visibility-login"
-                      onClick={openGuestLogin}
+                      onClick={() => openGuestLogin('visibility')}
                     >
                       登录正式账号
                     </Button>
@@ -702,7 +704,11 @@ export function PrivacySettingsPage() {
           target={{ mode: 'upgrade' }}
           visitorId={visitorId}
           currentName={me.name}
-          descriptionHint="升级正式账号并获得引力号后，可设置谁能给你发消息请求。"
+          descriptionHint={
+            authTopic === 'dm'
+              ? '升级正式账号并获得引力号后，可设置谁能给你发消息请求。'
+              : '升级正式账号并获得引力号后，可调整主页与搜索隐私。'
+          }
           onAccountUpdated={(next) => {
             applyAccount(next)
             setSettingsReloadTick((t) => t + 1)
@@ -759,7 +765,7 @@ function UnblockConfirmSheet({
   const name = displayTarget?.user.name ?? ''
 
   return (
-    <Drawer.Root
+    <SheetRoot
       open={open}
       onOpenChange={(nextOpen) => {
         if (!nextOpen && !busy) onClose()
@@ -807,7 +813,7 @@ function UnblockConfirmSheet({
           </div>
         </Drawer.Content>
       </Drawer.Portal>
-    </Drawer.Root>
+    </SheetRoot>
   )
 }
 

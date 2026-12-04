@@ -13,6 +13,7 @@ import {
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { GsEmojiText, gsEmojiToPlain } from '@/components/gsEmojiText'
 import { useReduceMotion } from '@/components/motionPreference'
+import { useKeyboardInset } from '@/components/useKeyboardInset'
 import { useGsEmojiPicker } from '@/components/useGsEmojiPicker'
 import { ChevronLeft, CloudOff, Flag, MessageCircleOff, MoreHorizontal } from 'lucide-react'
 import { clsx as cx } from 'clsx'
@@ -895,8 +896,10 @@ function DmComposerArea({
   onSend: (text: string, attachment?: ChatMessageAttachmentInput) => Promise<{ ok: true } | { ok: false; error: string }>
   onOpenUpgrade: () => void
 }) {
+  // 手机键盘弹起时输入条贴住键盘上沿（V1.3-6a T1，样式见 index.css .kb-dock）
+  useKeyboardInset(true)
   return (
-    <div className="sticky bottom-0 z-20 border-t border-line bg-bg px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
+    <div className="kb-dock sticky bottom-0 z-20 border-t border-line bg-bg px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
       {peerState.mode === 'pending_sent' ? (
         <p
           role="status"

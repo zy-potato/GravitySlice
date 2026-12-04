@@ -40,6 +40,8 @@ function SectionTitle({ id, icon: Icon, children }: { id: string; icon: typeof C
   )
 }
 
+const TRENDING_SKELETON = ['w-3/5', 'w-4/5', 'w-1/2', 'w-2/3', 'w-3/5'] as const
+
 /** 广场热榜 + 同城信号风向 */
 export function TrendingBoard({
   state,
@@ -60,11 +62,26 @@ export function TrendingBoard({
     )
   }
   if (state.status === 'loading') {
+    // 骨架与真实榜单同结构：区头一行 + 带名次与两行字的列表行，不再是一整块空卡片
     return (
-      <div className="mt-6 flex flex-col gap-2" aria-busy data-testid="search-trending-loading">
+      <div className="mt-6" aria-busy data-testid="search-trending-loading">
         <span className="sr-only">正在加载热榜</span>
-        <div className="h-4 w-24 rounded bg-subtle" aria-hidden />
-        <div className="h-40 rounded-card bg-surface" aria-hidden />
+        <div aria-hidden className="motion-safe:animate-pulse">
+          <div className="flex min-h-11 items-center px-4">
+            <span className="h-3 w-32 rounded-full bg-subtle" />
+          </div>
+          <div className="divide-y divide-line overflow-hidden rounded-card bg-surface">
+            {TRENDING_SKELETON.map((width, i) => (
+              <div key={i} className="flex min-h-14 items-center gap-3 px-4 py-2.5">
+                <span className="h-3.5 w-5 shrink-0 rounded-full bg-subtle" />
+                <span className="flex min-w-0 flex-1 flex-col gap-2">
+                  <span className={cx('h-3.5 rounded-full bg-subtle', width)} />
+                  <span className="h-3 w-16 rounded-full bg-subtle" />
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     )
   }
@@ -116,7 +133,11 @@ export function TrendingBoard({
                     >
                       <span
                         aria-hidden
-                        className={cx('w-5 shrink-0 text-center text-sm font-medium tnum', index < 3 ? 'text-text' : 'text-text-secondary')}
+                        // 前三名靠字重与主文字色拉开层级，不用强调色
+                        className={cx(
+                          'w-5 shrink-0 text-center text-sm tnum',
+                          index < 3 ? 'font-semibold text-text' : 'font-medium text-text-secondary',
+                        )}
                       >
                         {index + 1}
                       </span>
@@ -157,7 +178,14 @@ export function TrendingBoard({
                 >
                   <SliceIcon slice={item.slice} size={18} />
                   <span className="min-w-0 flex-1 truncate text-sm text-text">{sliceMeta(item.slice).name}</span>
-                  <span className={cx('text-xs', item.trend === 'rising' ? 'font-medium text-text' : 'text-text-secondary')}>
+                  <span
+                    className={cx(
+                      'flex shrink-0 items-center gap-1 text-xs',
+                      item.trend === 'rising' ? 'font-medium text-text' : 'text-text-secondary',
+                    )}
+                  >
+                    {/* 升温靠图形 + 字重区分，不只靠颜色深浅 */}
+                    {item.trend === 'rising' ? <TrendingUp size={14} strokeWidth={1.5} aria-hidden /> : null}
                     {item.trend === 'rising' ? '升温中' : '有人在约'}
                   </span>
                 </button>
@@ -208,8 +236,10 @@ export function SearchSuggestions({
               data-testid="search-suggestion"
               data-kind={item.kind}
               className={cx(
-                'flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left text-sm text-text transition-colors duration-micro hover:bg-subtle',
-                active && 'bg-subtle shadow-[inset_2px_0_0_var(--text)]',
+                'relative flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left text-sm text-text transition-colors duration-micro hover:bg-subtle',
+                // 键盘高亮：铺底色 + 左侧一条收进行内的短竖条（贴边的整高描边会被卡片圆角裁成弯括号）
+                active &&
+                  'bg-subtle before:absolute before:inset-y-2.5 before:left-1.5 before:w-0.5 before:rounded-full before:bg-text',
               )}
             >
               {item.kind === 'history' ? (

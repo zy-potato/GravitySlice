@@ -304,6 +304,28 @@ section.rounded-card > div:last-child > .focus-ring-inset {
   animation-duration: 160ms;
 }
 
+/* 手机软键盘弹起（V1.3-6a T1，useKeyboardInset 在 <html> 挂 data-keyboard / --kb-overlap / --vv-height）：
+   抽屉底边贴住可视视口底边（即键盘上沿），高度封顶到可视区、顶部离状态栏至少 12px，超出部分在抽屉内部滚动；
+   底部安全区与站点标识留白此时没有意义，让它们落到键盘后面，底栏只留自身的 12px（或更多）垫距贴着键盘。贴底输入条（.kb-dock）同理。
+   --kb-sheet-inset：抽屉底部留白里「藏到键盘后面」的那部分，bottom 下移与 max-height 加回都用它，两处必须一致。
+   缺省 = 安全区 + 站点标识，对应底栏写成 calc(12px + safe + badge) 的抽屉；底栏写成 max(Npx, safe) 的抽屉在 Drawer.Content 上挂 .kb-sheet-inset-max。 */
+html[data-keyboard] [data-vaul-drawer][data-vaul-drawer-direction='bottom'] {
+  bottom: calc(var(--kb-overlap) - var(--kb-sheet-inset, calc(env(safe-area-inset-bottom) + var(--site-badge-reserve))));
+  max-height: calc(
+    var(--vv-height) - max(env(safe-area-inset-top), 12px) +
+      var(--kb-sheet-inset, calc(env(safe-area-inset-bottom) + var(--site-badge-reserve)))
+  );
+}
+/* 底栏 padding-bottom 为 max(Npx, safe)（N >= 12，不含站点标识）的抽屉：只藏起安全区超出 12px 的部分，
+   键盘弹起时主按钮离键盘上沿恒为 max(N, safe) - max(0, safe - 12) >= 12px；键盘未弹起时不生效，外观不变 */
+.kb-sheet-inset-max {
+  --kb-sheet-inset: max(0px, calc(env(safe-area-inset-bottom) - 12px));
+}
+html[data-keyboard] .kb-dock {
+  /* --kb-dock-inset：这条输入条底部留白里安全区 + 站点标识那部分；某宽度下不留安全区的输入条自行改小 */
+  bottom: calc(var(--kb-overlap) - var(--kb-dock-inset, calc(env(safe-area-inset-bottom) + var(--site-badge-reserve))));
+}
+
 /* 行内几何表情（V1.2-5，DESIGN §17）：1.25em 随所在文本字号；视觉上从基线下 0.25em 到基线上 1em，
    与中文字面中心对齐。上下各 -0.125em 外边距让它在行框里只占 1em，任何行高下都不把行撑高 */
 .gs-emoji {

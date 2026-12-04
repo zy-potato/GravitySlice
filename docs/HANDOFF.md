@@ -1,37 +1,36 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**无**。`V1.3-5` 手机号短信登录**代码完成并已发版香港 `3793dd7`**（线上仍仅邮箱）。
-> **唯一待办：用户本人在服务器 `.env` 填阿里云短信配置并置 `GS_AUTH_EMAIL_ONLY=false`，然后由负责人重启 api 开放手机号入口并冒烟（见 §二）。** 之后下一棒 `V1.3-6` 前端 UI 分批精修与 V1.3 上线收口；Agent 单列 `V-AgentReviewer`。
+> 当前接棒：**Claude Code（负责人）**。`V1.3-6a` **代码、门禁、双审已完成并本地提交**；**唯一未做：T7 香港发版（等用户明确同意 + iPhone 真机走查）**。另：`V1.3-5` 开放手机号仍待用户填服务器 `.env`（见 §三），须在本次发版（带上热修 `ac49b19`）之后进行。
 
-## 一、`V1.3-5` 已完成（Claude Code，2026-12-03）
+## 一、`V1.3-6a` 已完成（2026-12-03 开发，2026-12-04 收尾）
 
-- **灰度联动**：`/api/config/public` 手机号入口 = `!GS_AUTH_EMAIL_ONLY && 短信通道已就绪`（`SMS_MODE=off` 不再露出手机号页签）；`local_code` 时下发 `smsSignName`，登录抽屉发码前提示「验证码短信署名为「X」（短信服务商的通用签名）」——签名来自服务器 `ALI_SMS_SIGN_NAME`，不写死在前端；api 模式读不到配置回退仅邮箱；服务端兜底文案「后续版本开通」→「手机号验证暂未开放」。
-- **外发失败**（`unavailable`）：前端同步 60 秒倒计时、保留验证码输入框、提示「已收到可直接填写 / 稍后重新获取 / 改用邮箱」，「改用邮箱」切页签并聚焦。
-- **短信防轰炸**：同号码 Lua（原有）+ 收件号码 HMAC 窗口 60 秒 1 条 / 1 小时 10 条（统一在唯一外发出口，修 `code-v1.3-5` H-1：经登录 / 按号找回 / 按引力号找回三入口可 3 倍绕过）+ 单 IP 手机号发码 `GS_SMS_IP_HOURLY_LIMIT`=10（先于冲突检查，找回密码在通道开放时无条件消耗）+ 全站 24 小时熔断 `GS_SMS_DAILY_CAP`=500。
-- **`resetPassword`**：单 IP 30 次/小时，先于账号查找（收口 `code-v1.3-4a` M-1 余项 IP 部分）。
-- **mock 边界**：`SMS_MODE=mock` 在 `NODE_ENV=production` 下仅当 `GS_ALLOWED_ORIGINS` 全为回环来源时放行（本机 Docker 栈可跑 mock E2E，线上域名拒绝启动）。
-- **审查**：`code-reviewer` 初审 1 高（H-1）一轮关闭 + M-3（冲突提示可无限探测号码）/ M-4（mock 在本机栈被拒）顺手修，复审 APPROVE；余 2 中 3 低记入 STATUS 遗留小项。界面改动小，未派 design-reviewer。
-- **门禁**（[reports/test-v1.3-5.md](../reports/test-v1.3-5.md)）：`typecheck`/`lint` 0 错；`test` 1,213；`test:api` 89；`test:e2e` 本机全量 617 过；`test:e2e:api` 21/21（含 mock 真码注册）；`smoke` 62/62；本机 api 日志完整手机号 0 处。
-- **发版（`DEPLOY.md` §8，无新迁移）**：只重建 api 镜像 + 前端；realtime / video-worker 以 `imagetools create` 把 `50aee2a` 重标为 `3793dd7`（内容不变）；`backup.sh` `restore_check ok`（`gs-20261203T132056Z.dump`）+ `dist-50aee2a` 保留；`GS_IMAGE_TAG` `50aee2a`→`3793dd7`，`up -d --wait` 全部 healthy，rustfs digest 未变；冒烟：health ok、public config `["email"]`、6 页面 200、媒体 403、新 `AuthDrawer` 分块 200、api 日志零错误零 PII。
-- **构建环境备忘**：本机 Docker 构建从 `registry.npmjs.org` 下载 pnpm 自身二进制会超时（900s），构建时用 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com` / `GS_NPM_REGISTRY=https://registry.npmmirror.com`；`build-push-prod.sh` dist 密钥扫描新增 `ALIBABA_CLOUD|LTAI…`。
-- **清理**：`phone` 分支（0 未合入提交）与 worktree `../GravitySlice-phone` 已删除；worktree 里一份未提交的 9 行草稿（写死「恒创联众」的签名提示）已被本轮配置化实现取代，补丁备份在会话 scratchpad。
+- **T1 抽屉键盘适配**：`src/components/SheetRoot.tsx` + `useKeyboardInset.ts` 替代 vaul `repositionInputs`（成因：vaul 不看 `vv.offsetTop`，iOS 聚焦平移致抽屉被抬两次），全站 15 个文件 16 处 Root 迁移；页面级输入条 `.kb-dock`；键盘弹起时底栏留白走 `--kb-sheet-inset`（R1 M-1）。
+- **T2/T3/T4 精修**：分享卡预览 = 导出画布、`wrapLines` 避头尾、关闭键 44；「发起」面板键盘导航与副标题「最长 2 小时自动消失」；广场分区等宽格、卡片话题、搜索话题胶囊 / 无结果 / 联想高亮 / 热榜骨架；后台 `formatCompactCount`「万/亿」、`RangeSwitch` 共用；隐私页登录抽屉文案按入口。详见 `reports/dev-v1.3-6a-{A,B}.md`。
+- **T6 发版脚本**：脏树拒绝构建（R2 M-1 补 `admin`、`pnpm-workspace.yaml`、`.dockerignore`）；dist 同步改 `rsync -rvz --no-times`、不带 `--delete`，仅构建了 web 时打印 dist 同步与 `find -mtime +7` 清旧分块（R2 M-2）。
+- **审查**：R1 `design-v1.3-6a` 通过（中 1 低 2 已修）；R2 `code-v1.3-6a` 通过（中 2 已修，低 4 + design 低 3 记入 STATUS 遗留 → 6b）。
+- **门禁**（`reports/test-v1.3-6a.md`）：typecheck / lint 0 错；`test` 1,216；`test:e2e` 本机全量 622/622；`test:api` 89；`test:e2e:api` 21/21；首包 146.68KB。
 
-## 二、开放手机号（用户 → 负责人，按顺序）
+## 二、下一步（按顺序）
 
-1. **用户本人** `ssh gs-hk` 编辑 `/opt/gravityslice/.env`（负责人不经手密钥）：
-   - `SMS_MODE=local_code`
-   - `ALIBABA_CLOUD_ACCESS_KEY_ID=` / `ALIBABA_CLOUD_ACCESS_KEY_SECRET=`（RAM 子账号）
-   - `ALI_SMS_SIGN_NAME=恒创联众`、`ALI_SMS_TEMPLATE_CODE=100001`（以控制台为准）
-   - `ALI_SMS_CODE_PARAM_NAME=code`、`ALI_SMS_MIN_PARAM_NAME=min`（真机验证记录的模板变量）
-   - `GS_AUTH_EMAIL_ONLY=false`
-   - 可选：`GS_SMS_IP_HOURLY_LIMIT`（默认 10）、`GS_SMS_DAILY_CAP`（默认 500）
-2. **负责人**：`ssh gs-hk "cd /opt/gravityslice && docker compose -f docker-compose.prod.yml up -d --no-deps --wait api"`；`local_code` 缺项时 api 会启动失败并列出缺项名（此时 `.env` 改回 `SMS_MODE=off` 再 `up` 即恢复）。
-3. **冒烟**：`curl -s https://gravityslice.cn/api/config/public` 应为 `{"authProviders":["phone","email"],"inviteRequired":true,"smsSignName":"恒创联众"}`；用户用本人手机号走一次注册 / 登录（新号需邀请码）；`docker compose logs api --since 10m` 无完整手机号、验证码、AccessKey。
-4. 回滚手机号：`.env` 改回 `GS_AUTH_EMAIL_ONLY=true`（或 `SMS_MODE=off`）再 `up -d --no-deps --wait api`；整版回滚：`GS_IMAGE_TAG=50aee2a` + `rm -rf dist && mv dist-50aee2a dist` + `up -d --wait`（schema 未变）。
+1. **用户 iPhone 真机走查**（R1 前提）：「编辑资料 → 聚焦昵称 / 简介」「发起 → 第 2 步输入」，看抽屉顶部不越屏、按钮贴键盘上沿约 12px、无大片空白；横屏顺便看一眼。可先本机 `pnpm dev --host` 用手机访问，或发版后线上看。
+2. **用户明确同意后 T7 发版**（`DEPLOY.md` §8，无迁移）：
+   - 构建：`GS_NPM_REGISTRY=https://registry.npmmirror.com bash scripts/build-push-prod.sh --only api` 与 `--only web`（或 `--only all`；realtime / video-worker 内容未变，可用 `imagetools create` 把 `3793dd7` 重标为新 TAG）。工作树已提交才能过脏树守卫（外部工具文件不拦）。
+   - 发版前 `backup.sh` + `restore_check`，保留 `dist-3793dd7`；按脚本打印的命令 `rsync -rvz --no-times dist/` → `find … -mtime +7 -delete` → `GS_IMAGE_TAG` 改新 TAG → `up -d --wait`。
+   - 冒烟：health、`/api/config/public` 仍 `["email"]`、6 页面 200、媒体 403、新 `SheetRoot` 分块 200、api 日志零错误零 PII。
+   - 回滚：`GS_IMAGE_TAG=3793dd7` + 恢复 `dist-3793dd7`。
+3. 发版后 STATUS 里 T7 与 `V1.3-6a` 标完成、提交；然后再开放手机号（§三）。
+4. 下一棒 `V1.3-6b`（第③④批 + V1.3 收口 + 遗留低项）。
 
-## 三、未决与提醒
+## 三、开放手机号（`V1.3-5` 余项，须在带热修的 api 上线后）
 
-1. 人工冒烟清单（`V1.3-4c` 留）仍待用户走一遍：注册登录、带图帖子、分享卡扫码、广场四频道、`/search`、`/admin/` 数据总览与加精、`other` 切片、密码直登与忘记密码。
-2. 开放手机号后观察：`sms_daily_cap_reached` / `sms_recipient_rate_limited` 告警、阿里云服务包余量；共享 NAT 用户若反馈「太频繁」再调 `GS_SMS_IP_HOURLY_LIMIT`。
-3. 本机 Docker api 当前以 `SMS_MODE=mock` 运行（只影响本机）；恢复默认：`docker compose up -d --wait api`（不带 `SMS_MODE`）。
-4. 工作区外部工具生成物（`.claude/settings.json`、`.mcp.json`、`AGENTS.md` 的既有改动及 `.claude/CLAUDE.md`、`.codex/`、`.cursor/`、`.vscode/`）保持隔离未提交。严禁读取或提交 `.env`。仅本地 `git commit`，未 `git push`。
+1. 用户本人 `ssh gs-hk` 编辑 `/opt/gravityslice/.env`：`SMS_MODE=local_code`、阿里云 RAM 子账号 Key、`ALI_SMS_SIGN_NAME`、`ALI_SMS_TEMPLATE_CODE`、`ALI_SMS_CODE_PARAM_NAME=code`、`ALI_SMS_MIN_PARAM_NAME=min`、`GS_AUTH_EMAIL_ONLY=false`（负责人不经手密钥）。
+2. 负责人 `up -d --no-deps --wait api`；冒烟 `/api/config/public` 应为 `{"authProviders":["phone","email"],…,"smsSignName":"…"}`；用户本人手机号注册 / 登录一次；api 日志无完整手机号 / 验证码 / AccessKey。
+3. 回滚：`.env` 改回 `GS_AUTH_EMAIL_ONLY=true` 再 `up -d --no-deps --wait api`。
+
+## 四、未决与提醒
+
+1. **⚠ 会话 shell 环境导出了 `SMS_MODE=local_code` 与阿里云短信 Key**（来源未明，可能是 profile / direnv）。`test:api` 进程内服务与本机 `docker compose up` 都会读到。2026-12-04 收尾时 `test:api` 曾以此配置运行 3 次，可能向测试号 `13800138000` 发起过真实外发（返回 `unavailable`，未能确认是否计费）——请用户在阿里云控制台发送记录核对。今后：`env -u ALIBABA_CLOUD_ACCESS_KEY_ID -u ALIBABA_CLOUD_ACCESS_KEY_SECRET -u ALI_SMS_SIGN_NAME -u ALI_SMS_TEMPLATE_CODE SMS_MODE=off pnpm test:api`；本机 api `SMS_MODE=off docker compose up -d --wait api`（当前即为 off）。
+2. `pnpm test:e2e` 默认只跑本机 mobile/desktop，api 档须另跑 `pnpm test:e2e:api`；`video-api` 若预检 403 先重启本机 api 让桶 CORS 重写。
+3. 本机 Docker api 镜像仍为热修前旧版（不影响 `off`）。
+4. 人工冒烟清单（`V1.3-4c` 留）仍待用户走一遍。
+5. 外部工具生成物（`.claude/settings.json`、`.mcp.json`、`AGENTS.md` 改动及 `.claude/CLAUDE.md`、`.codex/`、`.cursor/`、`.vscode/`）保持隔离未提交。严禁读取或提交 `.env`。仅本地 `git commit`，未 `git push`。

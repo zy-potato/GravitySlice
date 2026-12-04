@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type KeyboardEvent } from 'react'
 import { ImagePlus, Radio, type LucideIcon } from 'lucide-react'
 import { Drawer } from 'vaul'
+import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import { Button } from '@/components/Button'
 import { prefersReducedMotion } from '@/components/motionPreference'
@@ -49,8 +50,21 @@ export function ComposeActionSheet({
     )
   }
 
+  /** 两项之间 ↑↓ 移动焦点（Home / End 到首尾），键盘用户不必 Tab 过一遍；Tab 顺序不变 */
+  function onListKeyDown(event: KeyboardEvent<HTMLUListElement>) {
+    const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End']
+    if (!keys.includes(event.key)) return
+    const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button'))
+    const at = rows.indexOf(document.activeElement as HTMLButtonElement)
+    const last = rows.length - 1
+    const next =
+      event.key === 'Home' ? 0 : event.key === 'End' ? last : event.key === 'ArrowDown' ? Math.min(at + 1, last) : Math.max(at - 1, 0)
+    event.preventDefault()
+    rows[next]?.focus()
+  }
+
   return (
-    <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
+    <SheetRoot open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
@@ -64,13 +78,14 @@ export function ComposeActionSheet({
             <Drawer.Description className="sr-only">选择发起一条引力信号，或在广场发一篇帖子</Drawer.Description>
           </header>
           <div className="px-4 pb-[calc(16px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
-            <ul className="overflow-hidden rounded-card bg-surface">
+            <ul className="overflow-hidden rounded-card bg-surface" onKeyDown={onListKeyDown}>
               <ActionRow
                 testId="compose-action-signal"
                 icon={Radio}
                 accent
                 title="发起信号"
-                subtitle="此刻下楼约个局 · 1–3 小时自动消失"
+                // 有效期只有 15 / 30 / 60 / 120 分钟（DATA TTL_MINUTES），原「1–3 小时」与实际不符
+                subtitle="此刻下楼约个局 · 最长 2 小时自动消失"
                 onClick={() => pick(onSignal)}
               />
               <ActionRow
@@ -88,7 +103,7 @@ export function ComposeActionSheet({
           </div>
         </Drawer.Content>
       </Drawer.Portal>
-    </Drawer.Root>
+    </SheetRoot>
   )
 }
 
@@ -115,7 +130,7 @@ function ActionRow({
         type="button"
         data-testid={testId}
         onClick={onClick}
-        className="focus-ring-inset flex min-h-16 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.99]"
+        className="focus-ring-inset flex min-h-16 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-[transform,background-color] duration-press ease-soft hover:bg-subtle active:scale-[0.99] active:bg-subtle"
       >
         <span
           aria-hidden

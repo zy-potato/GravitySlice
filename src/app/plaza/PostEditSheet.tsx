@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { MapPin, Pencil, Play } from 'lucide-react'
 import { Drawer } from 'vaul'
+import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import {
@@ -67,7 +68,7 @@ export function OwnPostMoreSheet({
 }) {
   const returnFocus = useReturnFocus(open)
   return (
-    <Drawer.Root open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
+    <SheetRoot open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
@@ -104,7 +105,7 @@ export function OwnPostMoreSheet({
           </div>
         </Drawer.Content>
       </Drawer.Portal>
-    </Drawer.Root>
+    </SheetRoot>
   )
 }
 
@@ -244,7 +245,7 @@ export function PostEditSheet({
   }
 
   return (
-    <Drawer.Root open={open} onOpenChange={(next) => !saving && onOpenChange(next)} shouldScaleBackground={false} autoFocus>
+    <SheetRoot open={open} onOpenChange={(next) => !saving && onOpenChange(next)} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
@@ -257,7 +258,7 @@ export function PostEditSheet({
             }
           }}
           onCloseAutoFocus={returnFocus}
-          className={cx(SHEET_POSITION, SHEET_SURFACE, 'h-[85dvh] md:h-[min(85dvh,720px)]')}
+          className={cx(SHEET_POSITION, SHEET_SURFACE, 'kb-sheet-inset-max h-[85dvh] md:h-[min(85dvh,720px)]')}
         >
           <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
           <header className="shrink-0 px-4 pt-4 pb-3">
@@ -475,7 +476,7 @@ export function PostEditSheet({
           </div>
         </Drawer.Content>
       </Drawer.Portal>
-    </Drawer.Root>
+    </SheetRoot>
   )
 }
 

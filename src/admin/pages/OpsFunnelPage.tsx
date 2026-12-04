@@ -7,6 +7,13 @@ import {
   type AdminFunnelSummaryView,
   type AdminOpsHealthSnapshot,
 } from '../client'
+import { RangeSwitch } from '../components/RangeSwitch'
+
+const FUNNEL_RANGES = [
+  { key: 7, label: '近 7 天' },
+  { key: 14, label: '近 14 天' },
+  { key: 30, label: '近 30 天' },
+] as const
 
 /** 比率 >100% 说明分子分母口径不同（如分区互动可来自非曝光入口），显示「—」不误导（design-v1.3-4c M-8） */
 function pct(v: number): string {
@@ -115,13 +122,8 @@ export function OpsFunnelPage({
       <section className="rounded-card border border-line bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">R4 推荐转化漏斗（曝光 → 点击 → 互动 → 转信号 → 成局）</h2>
-          <div className="flex items-center gap-1.5">
-            {([7, 14, 30] as const).map((d) => (
-              <Button key={d} variant={days === d ? 'primary' : 'secondary'} onClick={() => setDays(d)}>
-                近 {d} 天
-              </Button>
-            ))}
-          </div>
+          {/* 与数据总览同款区间切换（design-v1.3-4c 低）：选中只铺 subtle 底，强调色不给筛选控件 */}
+          <RangeSwitch options={FUNNEL_RANGES} value={days} onChange={setDays} testIdPrefix="admin-funnel-range" />
         </div>
 
         {funnel ? (

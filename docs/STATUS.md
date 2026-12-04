@@ -61,7 +61,8 @@
 | **V1.3-4b 首包腾挪、广场四频道与分区、`/search` 探索页（主站界面）** | 同契约 §1.1/§2/§4.5/§7.3/§7.4：先腾挪首包（`code-v1.3-3` M-4 / `code-v1.3-4a` M-6，余量 ≥3KB）；广场四频道 + 6 分区胶囊条、「引力精选」频道顶部复用 P7 专题条、发帖选分区、精选角标、接头「发篇返图」预填 `meetup`；探索页（历史/热榜/同城风向/本机联想，收口 `code-v1.2-4b` M-1）；游客设置页登录引导；顺手 `design-v1.3-3` 中 4、低 1~3 | 本机 + Docker | design（+ code 复核前端数据流） | **已完成（2026-12-03）**：api 首包 149.2→146.5KB；code 0 High、design 3 High 一轮关闭；`test` 1,183 过、全量 `test:e2e:local` 617 过、`test:e2e:api` 17/17、`smoke` 62/62（[reports/test-v1.3-4b.md](../reports/test-v1.3-4b.md)） |
 | **V1.3-4c `/admin/` 数据总览与分享卡精修（界面）** | 同契约 §5.4/§6：`/admin/` 默认首页「数据总览」（指标卡 + `today/7d/30d` + 自绘 SVG + 三个分布 + 健康条）、漏斗「按分区」、帖子加精 / 取消加精（独占包 `<60KB`，`bundle-budget` 补守卫）；分享卡 Canvas 重绘（`ShareCardPayload` 改 `categoryLabel` / `coverUrl` / `avatarUrl`，二维码纠错 Q）；顺手 `code-v1.3-4b` 低 1~5 与 `design-v1.3-4b` 中/低 4 项；DeepSeek 真 Key 接通（本机 `docker-compose.yml` 透传 `GS_LLM_*` + 香港线上配置，用户 2026-12-03 同意） | 本机 + Docker | design（+ code 复核） | **已完成（2026-12-03）**：design 4 High、code 2 High 一轮关闭；`test` 1,201、`test:api` 80、`test:e2e` 本机全量（环境抖动 8 例复跑全过）、`test:e2e:api` 17/17、`smoke` 62/62；**香港已整体发版 `a18de08`→`50aee2a`**（迁移 0009–0011，冒烟通过）；线上 DeepSeek Key 待用户填写后冒烟（[reports/test-v1.3-4c.md](../reports/test-v1.3-4c.md)） |
 | **V1.3-5 手机号短信登录（阿里云号码认证 · 方案 B）** | 契约 [v1.3-5-sms-login.md](data/v1.3-5-sms-login.md)：后端 `SmsSender`（`SMS_MODE=off|mock|local_code`，项目生成验证码经阿里云下发、本地哈希核验与 Redis Lua 风控复用，日志零手机号零验证码零 AccessKey）**已在 Antigravity `phone` 分支完成并真机验证、2026-12-03 合入 main**；**待做**：前端登录抽屉手机号入口适配（去掉「后续版本开通」、`unavailable` 提示、`authProviders` 与 `GS_AUTH_EMAIL_ONLY` 灰度联动）、`test:e2e:api` + `smoke`、`code-reviewer`（凭证与隐私，高风险必审）、香港发版（服务器 `.env` 由用户填阿里云 AccessKey 与签名模板） | 本机 + Docker + 服务器 | code + design | **代码完成并已发版香港（`3793dd7`，2026-12-03，线上仍仅邮箱）；待用户在服务器 `.env` 填阿里云配置并置 `GS_AUTH_EMAIL_ONLY=false` 后由负责人重启 api 开放手机号**（门禁见 [test-v1.3-5.md](../reports/test-v1.3-5.md)，审查 [code-v1.3-5.md](../reviews/code-v1.3-5.md) 复审 APPROVE） |
-| **V1.3-6 前端 UI 分批精修与 V1.3 上线收口** | 按 [V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) §9 使用 Opus 按页逐批打磨视觉与交互（不改契约与 `data-testid`，守 `<150KB` 首包）；收尾把本轮界面精修增量发布到香港，并收口 `code-v1.3-4a` M-1 余项（若 4c 上线终审未判为阻塞） | 本机 + 服务器 | design（发版加 code 终审） | 未开始（`V1.3-5` 完成后开工） |
+| **V1.3-6a 手机键盘适配 + UI 精修第①②批 + 香港发版** | 全站底部抽屉 iOS 键盘弹起错位修复（2026-12-03 用户真机截图：编辑资料抽屉顶部被顶出屏幕、按钮与键盘间大片空白）；按 [V1.3-PRODUCT-ITERATION.md](V1.3-PRODUCT-ITERATION.md) §9.4 第①批（分享卡 + 统一「发起」面板）与第②批（广场四频道与卡片 + 搜索页）精修；收口 `design-v1.3-4c` 中低遗留与 `code-v1.3-4c` L-1/L-5；不改契约与 `data-testid`，守 `<150KB` 首包；收尾发版香港 | 本机 + 服务器 | design（发版加 code 终审） | 进行中（2026-12-03 开工） |
+| **V1.3-6b UI 精修第③④批与 V1.3 上线收口** | §9.4 第③批（登录 / 改密抽屉 + 个人主页）与第④批（`/admin/` 大屏）；V1.3 上线收口 | 本机 + 服务器 | design（发版加 code 终审） | 未开始（`V1.3-6a` 完成后） |
 
 ### 第三段半 · V-AgentReviewer 独立 Agent 项目（2026-12-03 用户定：从 V1.3 单列，V1.3 收口后启动）
 
@@ -84,6 +85,21 @@
 | --- | --- | --- | --- | --- |
 | **VX 国内企业主体备案迁移、国内短信与微信公众号登录** | 企业主体资质、ICP 备案与公安联网备案；同一套 Docker 镜像迁回国内云节点；接入国内短信验证码适配器（阿里云/腾讯云短信）；微信公众号/开放平台扫码登录（企业认证后）；实名与未成年人合规 | 企业资质 + 备案 + 服务器 | code + design | 待资质就绪后启动 |
 
+
+#### V1.3-6a 任务表（档位：**常规偏高**——纯界面 + 全局抽屉底座 + 香港发版；`design-reviewer` 必审，发版前 `code-reviewer` 终审；收尾跑完整全量 `pnpm test:e2e`；后端遗留安全小项本轮不并入（2026-12-03 用户定））
+
+| 编号 | 负责 | 目录 | 产出 | 验收命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T0 | 主会话 | `docs/**` | V1.3-6 拆 6a/6b、本表、`DECISIONS.md` | — | 已完成 |
+| T1 | frontend-engineer（Opus）A | `src/components/**`（抽屉底座）、各抽屉所在 `src/app/**` | 全站底部抽屉手机键盘适配：键盘弹起时抽屉贴合可视区（标题与首个输入框可见、底栏紧贴键盘、无空白），聚焦字段滚入内部滚动区 | `pnpm typecheck && pnpm lint && pnpm test` + 受影响 E2E | 已完成（`SheetRoot` + `useKeyboardInset` 替代 vaul `repositionInputs`，全站 15 处 Root 迁移；页面级输入条 `.kb-dock`；见 `reports/dev-v1.3-6a-A.md`） |
+| T2 | frontend-engineer（Opus）A | `src/components/ShareCardSheet.tsx`、`src/lib/shareCard.ts`（负责人授权：仅绘制代码，不碰数据）、`src/app/shell/**` | 第①批：分享卡精修（深色预览与导出一致、`wrapLines` 避头尾、关闭键 44px 与 `aria-label`）+ 统一「发起」双选面板 | 同上 + `VITE_DATA_MODE=api pnpm build` | 已完成（`shareCard.ts` 未改，绘制在 `ShareCardSheet.tsx`；「发起」副标题改「最长 2 小时自动消失」负责人确认） |
+| T3 | frontend-engineer（Opus）B | `src/app/plaza/**`、`src/app/search/**` | 第②批：广场四频道与卡片 + 搜索探索页精修 | 同上 | 已完成（见 `reports/dev-v1.3-6a-B.md`） |
+| T4 | frontend-engineer（Opus）B | `src/admin/**`、`src/app/me/PrivacySettingsPage.tsx`、`docs/DESIGN.md` | `design-v1.3-4c` 中 3/7/6 余项与低项（指标卡「万」缩写、漏斗区间按钮选中态、DESIGN §1.2 后台图表例外、隐私页登录抽屉文案通用） | 同上 | 已完成（首包 146.68KB gzip） |
+| T5 | qa-engineer（Sonnet） | `tests/**`、`reports/test-v1.3-6a.md` | 抽屉键盘适配回归（模拟 `visualViewport` 收缩）+ 1 条主流程 E2E | 受影响 spec | 已完成（`sheet-keyboard.spec.ts` 5 过：资料编辑 / 发起 / 评论条 `.kb-dock` / 阈值 / 桌面不回归） |
+| T6 | 主会话 | `scripts/**` | `build-push-prod.sh` 脏工作树拒绝构建（`--allow-dirty`）、`rsync --delete dist/` 隔一版清旧分块 | `bash -n` | 已完成（只拦构建相关路径的未提交改动，外部工具生成物不拦；DEPLOY §2.2/§8 同步） |
+| R1 | design-reviewer（Opus） | `reviews/design-v1.3-6a.md` | 观感 / 键盘交互 / 无障碍 / 375 与 1280 | — | **通过**（无高项）；中 M-1（Home 条 iPhone 上键盘弹起时抽屉主按钮零间距贴键盘）与低 L-2/L-3 本轮顺手修；L-1/L-4/L-5 记入遗留小项 |
+| R2 | code-reviewer（Opus） | `reviews/code-v1.3-6a.md` | 发版终审：契约零变化、首包、发版脚本（连带已提交未发版热修 `ac49b19`） | — | **通过**（无高项）；M-1（脏树守卫漏 `admin`/`pnpm-workspace.yaml`/`.dockerignore`）与 M-2（dist rsync 改 `--no-times` 且仅 web 构建时打印，防 `find -mtime +7` 误删在用分块）负责人顺手修；L-1~L-4 记入遗留小项 |
+| T7 | 主会话 | 服务器 | 香港发版（`DEPLOY.md` §8，前端 + 脚本 + 重建 api 镜像带上热修 `ac49b19`，无迁移） | 冒烟 | 待用户同意发版（2026-12-04 用户确认推荐：连带重建 api） |
 
 #### V1.3-5 任务表（档位：**高风险**——凭证、防枚举、短信轰炸频控、日志脱敏 + 香港发版；`code-reviewer` 必审；界面改动小（一条提示 + 一行签名），不派 `design-reviewer`）
 
@@ -340,10 +356,12 @@
 | `V1.3-4a` 负责人备忘 | 游客在隐私 / 通知 / 私信请求设置页点开关会先乐观切换再被 403 拒绝 → 4b 设置页对游客改为登录引导；部署 0011 前先停旧 api 容器再迁移（`code-v1.3-4a` M-5，回填条件与注释已于 4a 修正） | 游客设置页登录引导 **已收口（V1.3-4b）**；部署 0011 先停旧 api 容器 → `V1.3-5` 部署 |
 | `reviews/code-v1.3-4b.md` 低 1~5 | 带 `?q=` 进入也请求热榜（可按 `showHistory` 才取）；热榜过期重取失败覆盖旧值（应保留旧值）；带 `?q=` 恢复时联想短暂闪现（加 `draft !== urlQuery`）；P7 专题仍在进入广场即请求（首次切精选再取）；置顶卡片 Suspense 占位 `h-36` 与真实高度不一致 | **已收口（V1.3-4c）**；置顶卡占位 4b 已修，`postPath` 重复定义为守首包刻意保留 |
 | `reviews/design-v1.3-4b.md` 中/低 4 项 | 隐私页游客「登录」按钮孤立换行且点置灰开关无反馈；热榜「新」标记区分度低；编辑抽屉分区下缺提示行；联想列表缺读屏语义（listbox/combobox） | **已收口（V1.3-4c）**；置顶卡占位 4b 已修，`postPath` 重复定义为守首包刻意保留 |
-| `reviews/design-v1.3-4c.md` 中 3/7 | 指标卡千万级数字贴边（`formatCount` ≥10 万缩写「万」）；深色下分享卡预览为深色而导出恒浅色（预览改用导出画布 `toDataURL()`） | `V1.3-6` |
-| `reviews/design-v1.3-4c.md` 中 6 余项 / 低 | `wrapLines` 补避头尾；分享卡关闭键 40→44 与外层无 role 的 `aria-label`；漏斗页区间按钮改用数据总览同款选中态，图表强调色在 DESIGN §1.2 补「后台图表转化系列」例外；隐私页由「隐藏关注列表」开关拉起的登录抽屉文案改通用 | `V1.3-6` |
+| `reviews/design-v1.3-4c.md` 中 3/7 | 指标卡千万级数字贴边（`formatCount` ≥10 万缩写「万」）；深色下分享卡预览为深色而导出恒浅色（预览改用导出画布 `toDataURL()`） | **已收口（V1.3-6a）** |
+| `reviews/design-v1.3-4c.md` 中 6 余项 / 低 | `wrapLines` 补避头尾；分享卡关闭键 40→44 与外层无 role 的 `aria-label`；漏斗页区间按钮改用数据总览同款选中态，图表强调色在 DESIGN §1.2 补「后台图表转化系列」例外；隐私页由「隐藏关注列表」开关拉起的登录抽屉文案改通用 | **已收口（V1.3-6a）** |
+| `reviews/design-v1.3-6a.md` L-1/L-4/L-5 | 键盘开合时抽屉 `bottom` 直接跳变（可在 `motion-safe` 下加 200ms 过渡，真机看过再定）；电脑宽度「发起」面板离左栏触发按钮远（外壳行为）；横屏键盘弹起时抽屉滚动区接近 0 | `V1.3-6b` |
+| `reviews/code-v1.3-6a.md` L-1~L-4 | `formatCompactCount` 在 99,995,000 附近显示「10,000万」（进位后应升「亿」）；指标格文本含缩写 + sr-only 完整数，`admin.spec.ts:283` 正则在 ≥10 万时会失败；`useKeyboardInset` 一个 rAF 与分享卡首帧定时器卸载未清理（有守卫）；分享卡关闭后导出画布仍留 state | `V1.3-6b` |
 | `reviews/design-v1.3-4c.md` 中 8 | 漏斗「按分区」互动率 >100%（分区互动与点击口径不一）：界面已对 >100% 显示「—」，后端口径待核 | `V-AgentReviewer` 取数前 |
-| `reviews/code-v1.3-4c.md` L-1/L-5 | `build-push-prod.sh` 脏工作树拒绝构建（`--allow-dirty` 逃生）；`rsync --delete dist/` 改为隔一版再清旧分块 | `V1.3-6` 发版前 |
+| `reviews/code-v1.3-4c.md` L-1/L-5 | `build-push-prod.sh` 脏工作树拒绝构建（`--allow-dirty` 逃生）；`rsync --delete dist/` 改为隔一版再清旧分块 | **已收口（V1.3-6a）** |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

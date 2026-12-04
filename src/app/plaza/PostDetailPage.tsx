@@ -59,6 +59,7 @@ import { categoryLabel } from '@/app/plaza/categories'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { scrollBehavior } from '@/components/motionPreference'
+import { afterKeyboardSettles, useKeyboardInset } from '@/components/useKeyboardInset'
 import { OwnPostMoreSheet, PostEditSheet, SafetyDrawer, ShareCardSheet } from '@/app/lazySheets'
 import { buildPostShareCard } from '@/lib/shareCard'
 import { LazySheet } from '@/components/LazySheet'
@@ -331,6 +332,8 @@ function PostBody({
   const onDevice = mode === 'local'
   const { visitorId, blockTick, socialTick, notifySocialChanged, isRegistered, requireRegistered } = useShell()
   const { toggleLike, toggleFavorite } = usePostToggles(visitorId, onPatch)
+  // 手机键盘弹起时贴底的评论输入条贴住键盘上沿（V1.3-6a T1，样式见 index.css .kb-dock）
+  useKeyboardInset(true)
   const [safetyOpen, setSafetyOpen] = useState(false)
   /** 作者自己的「更多」→「编辑」（DATA §38.5）：仅 editableUntil 不为 null 时有入口 */
   const [ownMoreOpen, setOwnMoreOpen] = useState(false)
@@ -538,7 +541,7 @@ function PostBody({
       setComposing(true)
     })
     textareaRef.current?.focus({ preventScroll: true })
-    if (reveal) revealAboveKeyboard(reveal.el, reveal.block)
+    if (reveal) afterKeyboardSettles(() => reveal.el.scrollIntoView({ block: reveal.block, behavior: smoothScroll() }))
   }
 
   // 游客（V1.3-3 §2）：评论与回复都要正式账号。续接只调 openComposerNow（不再判 isRegistered）：
@@ -1137,8 +1140,8 @@ function PostBody({
         className={cx(
           // 贴底一条，实底 + 顶部分隔线，底部让出安全区与站点标识，第一个图标与正文左边对齐（手机 8 + 8，≥640 4 + 12）。
           // sticky 的范围是 article：≥768 只贴在中间这一栏里，滚到底回到元信息下面，不盖正文末尾
-          'sticky bottom-0 z-20 mt-4 border-t border-line bg-bg px-2 pt-1 pb-[calc(4px+env(safe-area-inset-bottom)+var(--site-badge-reserve))] sm:px-1',
-          'md:pb-[calc(4px+var(--site-badge-reserve))]',
+          'kb-dock sticky bottom-0 z-20 mt-4 border-t border-line bg-bg px-2 pt-1 pb-[calc(4px+env(safe-area-inset-bottom)+var(--site-badge-reserve))] sm:px-1',
+          'md:pb-[calc(4px+var(--site-badge-reserve))] md:[--kb-dock-inset:var(--site-badge-reserve)]',
           // 写评论时底距 6：没有安全区（桌面窄窗、模拟器）时输入框的焦点环（偏移 2 + 宽 2）不顶到视口下沿
           'data-composing:pb-[calc(6px+env(safe-area-inset-bottom)+var(--site-badge-reserve))] md:data-composing:pb-[calc(6px+var(--site-badge-reserve))]',
         )}
@@ -1247,19 +1250,6 @@ function PostBody({
 
 function smoothScroll(): ScrollBehavior {
   return scrollBehavior()
-}
-
-/**
- * 手机键盘弹起后可视视口变小：等它变完再把目标滚进可见区（沿用发起抽屉的做法）；没有 visualViewport 的直接滚一次。
- * 先滚一次：电脑与平板上没有软键盘，不用等。
- */
-function revealAboveKeyboard(el: HTMLElement, block: ScrollLogicalPosition) {
-  const reveal = () => el.scrollIntoView({ block, behavior: smoothScroll() })
-  reveal()
-  const vv = window.visualViewport
-  if (!vv) return
-  vv.addEventListener('resize', reveal, { once: true })
-  setTimeout(() => vv.removeEventListener('resize', reveal), 800)
 }
 
 /** 剪贴板用不了（不安全的上下文、浏览器拒绝）：把地址放进只读输入框，聚焦即全选，手动复制 */

@@ -5,6 +5,7 @@
 #   GS_ACR_REGISTRY=registry.cn-hongkong.aliyuncs.com/<ns> bash scripts/build-push-prod.sh
 #   GS_ACR_REGISTRY=registry.cn-hongkong.aliyuncs.com/<ns> bash scripts/build-push-prod.sh --tag v1.3.0-rc1 --only api
 #   GS_ACR_REGISTRY=registry.cn-hongkong.aliyuncs.com/<ns> bash scripts/build-push-prod.sh --only web
+#   bash scripts/build-push-prod.sh --only web --allow-dirty   # 仅调试：允许构建相关路径有未提交改动
 #
 # 约束：
 # - 仅在本机执行构建、前端编译与镜像推送；不自动 SSH 修改线上服务器，结束后打印可直接复制的上线与回滚命令。
@@ -19,6 +20,7 @@ REGISTRY="${GS_ACR_REGISTRY:-}"
 TAG="${GS_IMAGE_TAG:-$(git rev-parse --short HEAD 2>/dev/null || date -u +%Y%m%d%H%M)}"
 ONLY="all"
 ALSO_LATEST="false"
+ALLOW_DIRTY="false"
 APT_MIRROR="${GS_APT_MIRROR:-}"
 NPM_REGISTRY="${GS_NPM_REGISTRY:-https://registry.npmjs.org}"
 
@@ -36,6 +38,10 @@ while [ $# -gt 0 ]; do
       ALSO_LATEST="true"
       shift
       ;;
+    --allow-dirty)
+      ALLOW_DIRTY="true"
+      shift
+      ;;
     -h|--help)
       sed -n '2,15p' "$0"
       exit 0
@@ -46,6 +52,19 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+# 脏工作树守卫（code-v1.3-4c L-1）：TAG 取自 HEAD 提交号，构建相关路径有未提交改动时
+# 镜像 / dist 内容与标签对不上，回滚会回到「另一份代码」。只看会进入产物的路径，
+# 外部工具生成物（.claude/、.mcp.json、AGENTS.md 等）不影响构建，不拦。
+BUILD_PATHS=(src server public admin index.html package.json pnpm-lock.yaml pnpm-workspace.yaml .dockerignore vite.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json docker-compose.prod.yml deploy)
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  DIRTY="$(git status --porcelain -- "${BUILD_PATHS[@]}" 2>/dev/null || true)"
+  if [ -n "$DIRTY" ] && [ "$ALLOW_DIRTY" != "true" ]; then
+    echo "[build-push] ERROR: 构建相关路径有未提交改动，TAG=${TAG} 与产物内容会对不上；先 git commit，或调试时加 --allow-dirty：" >&2
+    echo "$DIRTY" >&2
+    exit 1
+  fi
+fi
 
 case "$ONLY" in
   all|api|realtime|video-worker|web) ;;
@@ -149,14 +168,27 @@ if [ "$ONLY" = "all" ] || [ "$ONLY" = "video-worker" ]; then
     --build-arg "APT_MIRROR=${APT_MIRROR}"
 fi
 
+# 前端产物同步只在本次确实构建了 dist/ 时打印（code-v1.3-6a M-2）：
+# rsync 用 --no-times 让远端 mtime = 同步时间，否则 -a 保留本机构建时间，
+# 同步一份 7 天前构建的 dist/ 后 find -mtime +7 会把在用分块全删、线上白屏。
+WEB_HINT=""
+DIST_CMDS=""
+if [ "$ONLY" = "all" ] || [ "$ONLY" = "web" ]; then
+  WEB_HINT="与前端静态产物"
+  DIST_CMDS='     rsync -rvz --no-times dist/ gs-hk:/opt/gravityslice/dist/
+     # 不带 --delete（code-v1.3-4c L-5）：旧页面上的用户懒加载旧 hash 分块不会 404；
+     # 隔一版再清理 7 天前的旧分块（--no-times 使本次同步的文件 mtime 为当前时间）：
+     ssh gs-hk "find /opt/gravityslice/dist/assets -type f -mtime +7 -delete"
+'
+fi
+
 cat <<EOF
 
 [build-push] DONE (tag=${TAG}, scope=${ONLY})
 
 下一步（在确认线上 .env 已就绪后手动执行）：
-  1) 同步编排、Caddyfile、备份脚本与前端静态产物到 gs-hk：
-     rsync -avz --delete dist/ gs-hk:/opt/gravityslice/dist/
-     rsync -avz docker-compose.prod.yml gs-hk:/opt/gravityslice/
+  1) 同步编排、Caddyfile、备份脚本${WEB_HINT}到 gs-hk：
+${DIST_CMDS}     rsync -avz docker-compose.prod.yml gs-hk:/opt/gravityslice/
      rsync -avz deploy/Caddyfile gs-hk:/opt/gravityslice/deploy/
      rsync -avz server/scripts/backup.sh gs-hk:/opt/gravityslice/scripts/
 

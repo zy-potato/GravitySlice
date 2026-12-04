@@ -1073,26 +1073,29 @@ function PostsPanel({
   return (
     <div className="flex flex-col gap-3">
       <CategoryChips value={category} onChange={onCategory} label="内容分区" testId="search-post-categories" wrap />
-      {tag ? (
-        <div className="flex items-center gap-2 px-1" data-testid="search-active-tag">
-          <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-2.5 py-1 text-xs text-text">
-            <span>#{tag}</span>
-            <button
-              type="button"
-              onClick={onClearTag}
-              aria-label={`取消标签 #${tag} 筛选`}
-              data-testid="search-clear-tag"
-              className="focus-ring inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:text-text"
-            >
-              <X size={12} strokeWidth={1.5} aria-hidden />
-            </button>
-          </span>
-        </div>
-      ) : null}
       <div className="flex items-center justify-between gap-3">
-        <p className="min-w-0 pl-4 text-xs text-text-secondary tnum" aria-hidden>
-          {count === null ? '' : count === 0 ? '' : posts.status === 'ready' && posts.data.nextCursor ? `已显示 ${count} 篇` : `共 ${count} 篇`}
-        </p>
+        <div className={cx('flex min-w-0 items-center gap-2', !tag && 'pl-4')}>
+          {tag ? (
+            // 话题筛选与排序同一行：整颗胶囊就是「取消」按钮，命中区 44 高（原来只有 16px 的叉）
+            <div className="min-w-0" data-testid="search-active-tag">
+              <button
+                type="button"
+                onClick={onClearTag}
+                aria-label={`取消标签 #${tag} 筛选`}
+                data-testid="search-clear-tag"
+                className={cx('group flex h-11 max-w-full min-w-0 cursor-pointer items-center outline-none', press)}
+              >
+                <span className="inline-flex h-8 min-w-0 items-center gap-1 rounded-full border border-line-strong bg-surface pr-2 pl-3 text-xs font-medium text-text transition-colors duration-micro group-hover:bg-subtle group-focus-visible:ring-2 group-focus-visible:ring-focus-ring group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-bg">
+                  <span className="truncate">#{tag}</span>
+                  <X size={14} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+                </span>
+              </button>
+            </div>
+          ) : null}
+          <p className="shrink-0 text-xs text-text-secondary tnum" aria-hidden>
+            {count === null ? '' : count === 0 ? '' : posts.status === 'ready' && posts.data.nextCursor ? `已显示 ${count} 篇` : `共 ${count} 篇`}
+          </p>
+        </div>
         <SegmentedRadio options={SORT_OPTIONS} value={sort} label="排序" testId="search-post-sort" onChange={onSort} />
       </div>
       <div>
@@ -1105,15 +1108,34 @@ function PostsPanel({
             <EmptyState
               icon={SearchX}
               titleClassName="break-keep wrap-anywhere"
-              title={category ? `「${categoryLabel(category)}」里没有找到相关帖子` : '没有找到相关帖子'}
+              title={
+                category
+                  ? `「${categoryLabel(category)}」里没有找到相关帖子`
+                  : tag
+                    ? `还没有带 #${tag} 的帖子`
+                    : '没有找到相关帖子'
+              }
               description={
-                category ? '看看全部分区，或者换个关键词。' : '换个关键词试试，或者把想做的事直接发起一个。'
+                category
+                  ? '看看全部分区，或者换个关键词。'
+                  : tag
+                    ? '去掉话题按关键词再搜，或者直接发起一个。'
+                    : '换个关键词试试，或者把想做的事直接发起一个。'
               }
               action={
                 category ? (
                   <Button variant="secondary" className="px-6" onClick={() => onCategory(null)}>
                     看全部分区
                   </Button>
+                ) : tag ? (
+                  <div className="flex flex-col items-center gap-2">
+                    <Button variant="secondary" className="px-6" onClick={onClearTag}>
+                      去掉话题再搜
+                    </Button>
+                    <Button variant="text" className="px-6" onClick={onCompose}>
+                      发起一个
+                    </Button>
+                  </div>
                 ) : (
                   <Button variant="secondary" className="px-6" onClick={onCompose}>
                     发起一个

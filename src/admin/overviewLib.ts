@@ -16,6 +16,19 @@ export function formatCount(value: number | null | undefined): string {
   return Math.round(value).toLocaleString('zh-CN')
 }
 
+/**
+ * 指标卡用的计数（design-v1.3-4c M-3）：< 10 万照常千分位；≥ 10 万缩写成「万」、≥ 1 亿缩写成「亿」，
+ * 保留一位小数并去掉「.0」（123,456 → 12.3万，12,345,678 → 1,234.6万）。千万级数字不再顶到卡片边线。
+ */
+export function formatCompactCount(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
+  const n = Math.round(value)
+  const abs = Math.abs(n)
+  if (abs < 100_000) return n.toLocaleString('zh-CN')
+  const [unit, div] = abs >= 100_000_000 ? (['亿', 100_000_000] as const) : (['万', 10_000] as const)
+  return `${(n / div).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}${unit}`
+}
+
 /** 比率（0..1）：分母为 0 时契约给 null，显示「—」 */
 export function formatRate(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
