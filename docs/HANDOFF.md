@@ -1,24 +1,26 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**无**。`V1.3-6b` **本机验收已完成**（2026-12-04：T1 个人主页 / T2 后台大屏 / B1 开放注册防刷 / T3 测试全部完成；R1 防刷复审、R2 design、R3 发版终审均无高项；门禁全绿见 `reports/test-v1.3-6b.md`），**唯一剩余 T4：香港发版 + 关闭邀请码，须用户同意**。之后 **`V1.4` 移动端体验与账号入口重构**（方案 `docs/V1.4-UX-ITERATION.md`，任务见 STATUS「第三段¾」），再 `V-AgentReviewer`。
+> 当前接棒：**无**。`V1.3-6b` **已完成并发版香港**（`e3f9282`，2026-12-04，用户「统一发版」）：注册已开放（邀请码关闭）、开放注册防刷限额生效，V1.3 上线收口。下一棒：**`V1.4-1` 输入底座与账号编辑**（方案 `docs/V1.4-UX-ITERATION.md`，任务见 STATUS「第三段¾」），V1.4 全部完成后再 `V-AgentReviewer`。
 
-## 一、线上现状（2026-12-04 核实）
+## 一、线上现状（2026-12-04 发版后核实）
 
-- 镜像：api / realtime / video-worker = `ac49b19`（含阿里云 SDK ESM 热修）；rustfs digest 未变；caddy / postgres / redis 未动。
-- 前端：`ac09cb9`（V1.3-6a）；备份 `dist-ac49b19`（本次回滚目标）、`dist-50aee2a`、`dist-a18de08`（后两份已过时，可经用户同意后清理）。
-- `/api/config/public` = `{"authProviders":["phone","email"],"inviteRequired":true,"smsSignName":"恒创联众"}`；api 12 小时内零 `SMS OTP dispatch failed`，日志零完整手机号 / 邮箱 / AccessKey。
-- 前端回滚：`ssh gs-hk "cd /opt/gravityslice && rm -rf dist && cp -a dist-ac49b19 dist"`（无需动镜像）。
+- 镜像：api / realtime / video-worker = `e3f9282`；rustfs digest 未变（`69bd3c4d8d79`）；caddy / postgres / redis 未动；无新迁移（仍 11 条）。
+- 前端：`e3f9282`；备份 `dist-pre-e3f9282`（= `ac09cb9`，本次回滚目标）、`dist-ac49b19`、`dist-50aee2a`、`dist-a18de08`（后三份已过时，可经用户同意后清理）；编排备份 `docker-compose.prod.yml.bak-ac49b19`；库备份 `backups/gs-20261204T075831Z.dump`（`restore_check ok`）。
+- `/api/config/public` = `{"authProviders":["phone","email"],"inviteRequired":false,"smsSignName":"恒创联众"}`；api 日志零 error、零手机号 / 邮箱 / Token / 坐标。
+- 生效限额（compose 缺省，线上 `.env` 未覆盖）：邮箱单 IP 20 封/时、邮件日帽 90、单 IP 每日注册 10、短信日帽 200；过 80% 打 `*_daily_budget_80pct`。
+- 回滚：`ssh gs-hk "cd /opt/gravityslice && sed -i 's/^GS_IMAGE_TAG=.*/GS_IMAGE_TAG=ac49b19/' .env && cp docker-compose.prod.yml.bak-ac49b19 docker-compose.prod.yml && rm -rf dist && cp -a dist-pre-e3f9282 dist && docker compose -f docker-compose.prod.yml up -d --wait"`。
+- SSH 到 `gs-hk` 偶发 `Connection closed`（本次 2 次）；长命令用服务器端 `nohup … > /tmp/*.log` 再轮询，避免断线中途打断。
 
-## 二、`V1.3-6a` 结论
+## 二、`V1.3-6b` 结论
 
-- 全站抽屉键盘适配（`SheetRoot` + `useKeyboardInset`）、第①②批精修、后台小项、发版脚本守卫（脏树、`--no-times`、仅 web 构建打印 dist 同步）。详见 `reports/dev-v1.3-6a-{A,B}.md`、`reports/test-v1.3-6a.md`、`reviews/{design,code}-v1.3-6a.md`。
-- 遗留（→ 6b）：design L-1/L-4/L-5、code L-1~L-4，见 STATUS「遗留小项」。
+- 个人主页第③批 + `/admin/` 大屏第④批精修、电脑宽度「发起」锚定左栏、开放注册防刷（B1）、邀请码关闭。详见 `reports/dev-v1.3-6b-{A,B,B1}.md`、`reports/test-v1.3-6b.md`、`reviews/{code-v1.3-6b-register,code-v1.3-6b,design-v1.3-6b}.md`。
+- 遗留：design 低 1～8、code L-1～L-4、register M-4/L-1/L-2/复审低、仅邮箱时登录 Tab 闪一帧 → 见 STATUS「遗留小项」（`V1.4-1` / `V1.4-4` / `V1.4-5`）。
 
 ## 三、下一步（按顺序）
 
-1. **T4 香港发版（须用户同意）**：本轮有 `server/` 改动（B1 防刷），需按 `DEPLOY.md` §8 重建 api 镜像 + 前端；无新迁移。发版前**请用户本人核对服务器 `.env`**（负责人不读 `.env`）：若显式写了 `GS_INVITE_REQUIRED=true` 或 `GS_SMS_DAILY_CAP=500` 须删掉或改值，否则会覆盖 compose 新缺省；新增键 `GS_EMAIL_IP_HOURLY_LIMIT` / `GS_EMAIL_DAILY_CAP` / `GS_REGISTER_IP_DAILY_LIMIT` 生产 compose 已带缺省值。验收：`/api/config/public` 返回 `inviteRequired:false`、冒烟、api 日志零 PII。发版后更新 STATUS T4 与本文件。
-2. 开放注册后观察 api 日志 `email_daily_budget_80pct` / `email_daily_cap_reached` / `sms_daily_budget_80pct` 告警、Resend 免费层 100 封/日余量。
-3. `V1.4-1`～`V1.4-6` 按 STATUS 顺序；6b 遗留低项（design 低 1～8、code L-1～L-4）在 `V1.4-1` 顺手修。
+1. 开放注册后观察 24 小时：api 日志 `email_daily_budget_80pct` / `email_daily_cap_reached` / `sms_daily_budget_80pct`、Resend 免费层 100 封/日余量、`docker stats` 常驻内存。
+2. `V1.4-1` 输入底座与账号编辑（全屏页 / 居中对话框底座、头像实时预览、密码实时校验；验收含用户真机矩阵），顺手修 6b design 低 1～8 与 code L-1～L-4。
+3. 其后 `V1.4-2`～`V1.4-6` 按 STATUS 顺序，再 `V-AgentReviewer`。
 
 ## 四、未决与提醒
 
