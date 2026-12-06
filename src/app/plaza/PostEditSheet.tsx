@@ -23,6 +23,7 @@ import { MediaBadge } from '@/app/plaza/PostCard'
 import { PostPicture } from '@/app/plaza/PostPicture'
 import { focalPosition, formatDuration } from '@/app/plaza/postLayout'
 import { Button } from '@/components/Button'
+import { FormModal } from '@/components/FormModal'
 import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { useGsEmojiPicker } from '@/components/useGsEmojiPicker'
 import { useReturnFocus } from '@/components/useReturnFocus'
@@ -135,10 +136,8 @@ export function PostEditSheet({
   /** 打开前的焦点元素已不在页面上（或打开时焦点在 body）时的兜底目标 */
   fallbackFocus?: () => HTMLElement | null
 }) {
-  const returnFocus = useReturnFocus(open, fallbackFocus)
   const ids = { title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), category: useId(), error: useId(), media: useId() }
   const titleInputRef = useRef<HTMLInputElement>(null)
-  const headingRef = useRef<HTMLHeadingElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
   const composing = useRef(false)
   const [title, setTitle] = useState(post.title ?? '')
@@ -170,7 +169,8 @@ export function PostEditSheet({
     if (open) toast.dismiss()
   }, [open])
 
-  const { titleLength, textLength } = normalizePostText({ title, text })
+  const normalized = normalizePostText({ title, text })
+  const { titleLength, textLength } = normalized
   const tooLong = textLength > POST_TEXT_MAX
   const emoji = useGsEmojiPicker({
     targetRef: textRef,
@@ -185,6 +185,13 @@ export function PostEditSheet({
     disabled: saving,
   })
   const hasMedia = post.images.length > 0 || post.video !== null
+  const hasChanges =
+    (normalized.title || null) !== post.title ||
+    normalized.text !== post.text ||
+    slice !== post.slice ||
+    category !== post.category
+  const emptyTextOnly = !normalized.title && !normalized.text && !hasMedia
+  const canSave = hasChanges && !tooLong && !emptyTextOnly
 
   function changeTitle(value: string) {
     if (saving) return
@@ -245,239 +252,228 @@ export function PostEditSheet({
   }
 
   return (
-    <SheetRoot open={open} onOpenChange={(next) => !saving && onOpenChange(next)} shouldScaleBackground={false} autoFocus>
-      <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
-        <Drawer.Content
-          data-testid="post-edit-sheet"
-          onOpenAutoFocus={(event) => {
-            // 与发帖抽屉一致：焦点先落在抽屉标题上，手机上不直接弹键盘
-            if (headingRef.current) {
+    <FormModal
+      open={open}
+      onClose={() => {
+        if (!saving) onOpenChange(false)
+      }}
+      title="编辑帖子"
+      description={`${editWindowNote(post)}。图片、视频和地点不能改，改动不会通知别人。`}
+      descriptionTestId="post-edit-note"
+      cancelLabel="取消"
+      cancelTestId="post-edit-cancel"
+      dirty={hasChanges}
+      busy={saving}
+      fallbackFocus={fallbackFocus}
+      testId="post-edit-sheet"
+      primaryAction={{
+        label: saving ? '正在保存…' : '保存',
+        onClick: () => void save(),
+        disabled: !canSave,
+        busy: saving,
+        testId: 'post-edit-save',
+      }}
+      footer={
+        <div className="border-t border-line bg-bg px-3 pt-1.5 pb-[max(8px,env(safe-area-inset-bottom))]">
+          {error ? (
+            <p id={ids.error} role="alert" data-testid="post-edit-error" className="px-1 pb-1.5 text-xs text-danger text-pretty">
+              {error}
+            </p>
+          ) : null}
+          {emoji.panel ? <div className="mb-1.5">{emoji.panel}</div> : null}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1">{emoji.button}</div>
+            {textLength > 0 ? (
+              <span className={cx('px-1 text-xs tnum', tooLong ? 'font-medium text-danger' : 'text-text-secondary')}>
+                <span aria-hidden>
+                  {textLength} / {POST_TEXT_MAX}
+                </span>
+                <span className="sr-only">
+                  已写 {textLength} 字，最多 {POST_TEXT_MAX} 字
+                </span>
+              </span>
+            ) : null}
+          </div>
+        </div>
+      }
+    >
+      <div
+        inert={saving}
+        aria-busy={saving || undefined}
+        className={cx('transition-opacity duration-micro ease-soft', saving && 'opacity-60')}
+      >
+        {hasMedia ? (
+          <>
+            <FieldLabel id={ids.media}>{post.video ? '视频（不能改）' : '图片（不能改）'}</FieldLabel>
+            <MediaStrip post={post} labelledBy={ids.media} />
+          </>
+        ) : null}
+
+        <FieldLabel
+          id={`${ids.title}-label`}
+          htmlFor={ids.title}
+          className={hasMedia ? 'mt-6' : undefined}
+          aside={
+            <span id={ids.titleCount} className={cx(titleLength >= POST_TITLE_MAX && 'font-medium text-text')}>
+              <span aria-hidden>
+                {titleLength} / {POST_TITLE_MAX}
+              </span>
+              <span className="sr-only">
+                已写 {titleLength} 字，最多 {POST_TITLE_MAX} 字
+              </span>
+            </span>
+          }
+        >
+          标题（选填）
+        </FieldLabel>
+        <input
+          ref={titleInputRef}
+          id={ids.title}
+          type="text"
+          data-testid="post-edit-title"
+          value={title}
+          readOnly={saving}
+          enterKeyHint="next"
+          autoComplete="off"
+          onCompositionStart={() => {
+            composing.current = true
+          }}
+          onCompositionEnd={(event) => {
+            composing.current = false
+            if (!saving) setTitle(clipTitle(event.currentTarget.value))
+          }}
+          onChange={(event) => changeTitle(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && !composing.current) {
               event.preventDefault()
-              headingRef.current.focus({ preventScroll: true })
+              textRef.current?.focus()
             }
           }}
-          onCloseAutoFocus={returnFocus}
-          className={cx(SHEET_POSITION, SHEET_SURFACE, 'kb-sheet-inset-max h-[85dvh] md:h-[min(85dvh,720px)]')}
-        >
-          <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
-          <header className="shrink-0 px-4 pt-4 pb-3">
-            <Drawer.Title ref={headingRef} tabIndex={-1} className="text-base font-semibold outline-none">
-              编辑帖子
-            </Drawer.Title>
-            <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty tnum" data-testid="post-edit-note">
-              {editWindowNote(post)}。图片、视频和地点不能改，改动不会通知别人。
-            </Drawer.Description>
-          </header>
+          placeholder="给这篇起个名字"
+          aria-invalid={fieldError?.field === 'title' || undefined}
+          aria-describedby={fieldError?.field === 'title' ? `${ids.titleCount} ${ids.title}-error` : ids.titleCount}
+          className={cx(
+            'focus-ring block h-11 w-full rounded-card bg-subtle px-3 text-base outline-none placeholder:text-text-secondary',
+            fieldError?.field === 'title' && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-text-secondary!',
+          )}
+        />
+        {fieldError?.field === 'title' ? (
+          <FieldError id={`${ids.title}-error`} testId="post-edit-title-error">
+            {fieldError.reason}
+          </FieldError>
+        ) : null}
 
-          <div
-            inert={saving}
-            aria-busy={saving || undefined}
-            className={cx(
-              'min-h-0 flex-1 overflow-y-auto px-4 pb-4 transition-opacity duration-micro ease-soft',
-              saving && 'opacity-60',
-            )}
-          >
-            {hasMedia ? (
-              <>
-                <FieldLabel id={ids.media}>{post.video ? '视频（不能改）' : '图片（不能改）'}</FieldLabel>
-                <MediaStrip post={post} labelledBy={ids.media} />
-              </>
-            ) : null}
-
-            <FieldLabel
-              id={`${ids.title}-label`}
-              htmlFor={ids.title}
-              className={hasMedia ? 'mt-6' : undefined}
-              aside={
-                <span id={ids.titleCount} className={cx(titleLength >= POST_TITLE_MAX && 'font-medium text-text')}>
-                  <span aria-hidden>
-                    {titleLength} / {POST_TITLE_MAX}
-                  </span>
-                  <span className="sr-only">
-                    已写 {titleLength} 字，最多 {POST_TITLE_MAX} 字
-                  </span>
+        <FieldLabel
+          id={ids.textCount}
+          htmlFor={ids.text}
+          className="mt-6"
+          aside={
+            textLength > 0 ? (
+              <span className={cx('tnum', tooLong && 'text-danger')}>
+                <span aria-hidden>
+                  {textLength} / {POST_TEXT_MAX}
                 </span>
-              }
+                <span className="sr-only">
+                  已写 {textLength} 字，最多 {POST_TEXT_MAX} 字
+                </span>
+              </span>
+            ) : null
+          }
+        >
+          说点什么
+        </FieldLabel>
+        <textarea
+          ref={textRef}
+          id={ids.text}
+          data-testid="post-edit-text"
+          value={text}
+          rows={5}
+          enterKeyHint="enter"
+          readOnly={saving}
+          onChange={(event) => {
+            if (saving) return
+            setText(event.target.value)
+            if (error) setError(null)
+            if (fieldError?.field === 'text') setFieldError(null)
+          }}
+          placeholder="现在在做什么？在哪、和谁、感觉怎么样"
+          aria-invalid={tooLong || fieldError?.field === 'text' || undefined}
+          aria-describedby={fieldError?.field === 'text' ? `${ids.text}-error` : error ? ids.error : undefined}
+          className={cx(
+            'focus-ring block w-full resize-none rounded-card bg-subtle px-3 py-2.5 text-base outline-none placeholder:text-text-secondary',
+            (tooLong || fieldError?.field === 'text') &&
+              'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-text-secondary!',
+          )}
+        />
+        {fieldError?.field === 'text' ? (
+          <FieldError id={`${ids.text}-error`} testId="post-edit-text-error">
+            {fieldError.reason}
+          </FieldError>
+        ) : null}
+
+        <FieldLabel id={ids.category} className="mt-6">
+          内容分区
+        </FieldLabel>
+        <div ref={categoryRef}>
+          <CategoryChips
+            value={category}
+            onChange={(next) => {
+              if (saving || next === null) return
+              setCategory(next)
+              if (fieldError?.field === 'category') setFieldError(null)
+            }}
+            withAll={false}
+            label="内容分区"
+            wrap
+            testId="post-edit-categories"
+          />
+        </div>
+        {fieldError?.field === 'category' ? (
+          <FieldError id={`${ids.category}-error`} testId="post-edit-category-error">
+            {fieldError.reason}
+          </FieldError>
+        ) : (
+          // 与发帖抽屉同一口径的门槛提示（design-v1.3-4b 低）：选约局返图 / 精选视频时先说清楚，不等保存才知道
+          <p className="mt-1 text-xs text-text-secondary text-pretty" data-testid="post-edit-category-hint">
+            {category === 'meetup'
+              ? '约局返图需要你近 30 天有过一次线下碰面。'
+              : category === 'video'
+                ? '精选视频需要附一段视频。'
+                : '换分区不影响谁能看到这篇。'}
+          </p>
+        )}
+
+        <FieldLabel id={ids.slice} className="mt-6">
+          信号切片（选填）
+        </FieldLabel>
+        <SliceChips
+          value={slice}
+          onChange={(next) => {
+            if (!saving) setSlice(next)
+          }}
+          allLabel="不选"
+          label="信号切片（选填）"
+          withIcons
+          wrap
+          testId="post-edit-slices"
+        />
+
+        {post.placeLabel ? (
+          <>
+            <FieldLabel id={`${ids.media}-place`} className="mt-6">
+              地点（不能改）
+            </FieldLabel>
+            <p
+              aria-labelledby={`${ids.media}-place`}
+              className="flex min-h-11 items-center gap-2 rounded-card border border-line px-3 text-sm text-text-secondary"
             >
-              标题（选填）
-            </FieldLabel>
-            <input
-              ref={titleInputRef}
-              id={ids.title}
-              type="text"
-              data-testid="post-edit-title"
-              value={title}
-              readOnly={saving}
-              enterKeyHint="next"
-              autoComplete="off"
-              onCompositionStart={() => {
-                composing.current = true
-              }}
-              onCompositionEnd={(event) => {
-                composing.current = false
-                if (!saving) setTitle(clipTitle(event.currentTarget.value))
-              }}
-              onChange={(event) => changeTitle(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing && !composing.current) {
-                  event.preventDefault()
-                  textRef.current?.focus()
-                }
-              }}
-              placeholder="给这篇起个名字"
-              aria-invalid={fieldError?.field === 'title' || undefined}
-              aria-describedby={fieldError?.field === 'title' ? `${ids.titleCount} ${ids.title}-error` : ids.titleCount}
-              className={cx(
-                'focus-ring block h-11 w-full rounded-card bg-subtle px-2.5 text-[16px] outline-none placeholder:text-text-secondary md:px-3 md:text-base',
-                fieldError?.field === 'title' && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-text-secondary!',
-              )}
-            />
-            {fieldError?.field === 'title' ? (
-              <FieldError id={`${ids.title}-error`} testId="post-edit-title-error">
-                {fieldError.reason}
-              </FieldError>
-            ) : null}
-
-            <FieldLabel
-              id={ids.textCount}
-              htmlFor={ids.text}
-              className="mt-6"
-              aside={
-                textLength > 0 ? (
-                  <span className={cx('tnum', tooLong && 'text-danger')}>
-                    <span aria-hidden>
-                      {textLength} / {POST_TEXT_MAX}
-                    </span>
-                    <span className="sr-only">
-                      已写 {textLength} 字，最多 {POST_TEXT_MAX} 字
-                    </span>
-                  </span>
-                ) : null
-              }
-            >
-              说点什么
-            </FieldLabel>
-            <textarea
-              ref={textRef}
-              id={ids.text}
-              data-testid="post-edit-text"
-              value={text}
-              rows={5}
-              enterKeyHint="enter"
-              readOnly={saving}
-              onChange={(event) => {
-                if (saving) return
-                setText(event.target.value)
-                if (error) setError(null)
-                if (fieldError?.field === 'text') setFieldError(null)
-              }}
-              placeholder="现在在做什么？在哪、和谁、感觉怎么样"
-              aria-invalid={tooLong || fieldError?.field === 'text' || undefined}
-              aria-describedby={fieldError?.field === 'text' ? `${ids.text}-error` : error ? ids.error : undefined}
-              className={cx(
-                'focus-ring block w-full resize-none rounded-card bg-subtle px-3 py-2.5 text-base outline-none placeholder:text-text-secondary',
-                (tooLong || fieldError?.field === 'text') &&
-                  'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-text-secondary!',
-              )}
-            />
-            {fieldError?.field === 'text' ? (
-              <FieldError id={`${ids.text}-error`} testId="post-edit-text-error">
-                {fieldError.reason}
-              </FieldError>
-            ) : null}
-            <div className="-mr-1.5 mt-1 flex flex-col items-end gap-1">
-              {emoji.button}
-              {emoji.panel}
-            </div>
-
-            <FieldLabel id={ids.category} className="mt-6">
-              内容分区
-            </FieldLabel>
-            <div ref={categoryRef}>
-              <CategoryChips
-                value={category}
-                onChange={(next) => {
-                  if (saving || next === null) return
-                  setCategory(next)
-                  if (fieldError?.field === 'category') setFieldError(null)
-                }}
-                withAll={false}
-                label="内容分区"
-                wrap
-                testId="post-edit-categories"
-              />
-            </div>
-            {fieldError?.field === 'category' ? (
-              <FieldError id={`${ids.category}-error`} testId="post-edit-category-error">
-                {fieldError.reason}
-              </FieldError>
-            ) : (
-              // 与发帖抽屉同一口径的门槛提示（design-v1.3-4b 低）：选约局返图 / 精选视频时先说清楚，不等保存才知道
-              <p className="mt-1 text-xs text-text-secondary text-pretty" data-testid="post-edit-category-hint">
-                {category === 'meetup'
-                  ? '约局返图需要你近 30 天有过一次线下碰面。'
-                  : category === 'video'
-                    ? '精选视频需要附一段视频。'
-                    : '换分区不影响谁能看到这篇。'}
-              </p>
-            )}
-
-            <FieldLabel id={ids.slice} className="mt-6">
-              信号切片（选填）
-            </FieldLabel>
-            <SliceChips
-              value={slice}
-              onChange={(next) => {
-                if (!saving) setSlice(next)
-              }}
-              allLabel="不选"
-              label="信号切片（选填）"
-              withIcons
-              wrap
-              testId="post-edit-slices"
-            />
-
-            {post.placeLabel ? (
-              <>
-                <FieldLabel id={`${ids.media}-place`} className="mt-6">
-                  地点（不能改）
-                </FieldLabel>
-                <p
-                  aria-labelledby={`${ids.media}-place`}
-                  className="flex min-h-11 items-center gap-2 rounded-card border border-line px-3 text-sm text-text-secondary"
-                >
-                  <MapPin size={16} strokeWidth={1.5} className="shrink-0" aria-hidden />
-                  <span className="min-w-0 break-words">{post.placeLabel}</span>
-                </p>
-              </>
-            ) : null}
-          </div>
-
-          <div className="shrink-0 border-t border-line">
-            {error ? (
-              <p id={ids.error} role="alert" data-testid="post-edit-error" className="px-5 pt-2 text-xs text-danger text-pretty">
-                {error}
-              </p>
-            ) : null}
-            <footer className="flex items-center justify-between gap-3 px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
-              <Button variant="text" data-testid="post-edit-cancel" onClick={() => onOpenChange(false)}>
-                取消
-              </Button>
-              <Button
-                className="px-6"
-                data-testid="post-edit-save"
-                aria-disabled={saving || undefined}
-                aria-busy={saving || undefined}
-                onClick={() => void save()}
-              >
-                {saving ? '正在保存…' : '保存'}
-              </Button>
-            </footer>
-          </div>
-        </Drawer.Content>
-      </Drawer.Portal>
-    </SheetRoot>
+              <MapPin size={16} strokeWidth={1.5} className="shrink-0" aria-hidden />
+              <span className="min-w-0 break-words">{post.placeLabel}</span>
+            </p>
+          </>
+        ) : null}
+      </div>
+    </FormModal>
   )
 }
 

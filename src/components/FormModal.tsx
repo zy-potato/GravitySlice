@@ -14,6 +14,7 @@ import { createPortal } from 'react-dom'
 import { ChevronLeft } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { Button } from '@/components/Button'
+import { lockBodyScroll } from '@/components/bodyScrollLock'
 import { prefersReducedMotion } from '@/components/motionPreference'
 
 /**
@@ -47,10 +48,13 @@ export interface FormModalProps {
   onClose: () => void
   title: string
   description?: ReactNode
+  descriptionTestId?: string
   cancelLabel?: string
   cancelAsBack?: boolean
   cancelTestId?: string
-  /** 子步骤返回拦截：返回 true 表示已自行回退子步骤（如裁剪→表单、忘记密码→登录），不触发关闭 */
+  /** 顶栏左侧按钮点击覆盖（例如发起信号第 2/3 步「上一步」回退一步，而 Esc / 遮罩仍直接收起保留草稿） */
+  onCancelClick?: () => void
+  /** 子步骤返回拦截：返回 true 表示已自行回退子步骤（如裁剪→表单、选地点→表单、忘记密码→登录），不触发关闭 */
   onBackStep?: () => boolean
   primaryAction?: FormModalPrimaryAction | null
   dirty?: boolean
@@ -58,12 +62,18 @@ export interface FormModalProps {
   discardConfirm?: FormModalDiscardConfirm
   /** 进场动画结束后自动聚焦的元素；缺省聚焦标题 */
   initialFocusRef?: RefObject<HTMLElement | null>
+  /** 可选暴露顶栏标题元素引用，供多步骤表单在切换视图或删除兜底时归还焦点 */
+  titleRef?: RefObject<HTMLHeadingElement | null>
   /** 视图切换键：同弹窗内切换子步骤时重新聚焦 */
   focusKey?: string
   /** 关闭时的兜底焦点目标 */
   fallbackFocus?: () => HTMLElement | null
-  /** 关闭时是否优先聚焦 fallbackFocus（如注销成功后聚焦冷静期横幅；支持函数以便关闭当下即时读取 ref） */
+  /** 关闭时是否优先聚焦 fallbackFocus（如注销成功后聚焦冷静期横幅、发出信号后聚焦置顶卡；支持函数以便关闭当下即时读取 ref） */
   preferFallbackFocus?: boolean | (() => boolean)
+  /** 内容区布局：scroll（默认，普通滚动表单）或 flex（固定顶搜索条 + 内部滚动列表，如选地点） */
+  bodyLayout?: 'scroll' | 'flex'
+  /** 可选底部工具条（如发帖快捷插图/表情条、裁剪子视图删除键；主操作按钮永远留在固定顶栏） */
+  footer?: ReactNode
   testId?: string
   panelProps?: Record<string, string | undefined>
   children: ReactNode
@@ -136,29 +146,6 @@ function scheduleProgrammaticBack(): void {
   window.history.back()
 }
 
-/* ---------- 引用计数滚动锁 ---------- */
-
-let bodyLockCount = 0
-let savedBodyOverflow = ''
-
-function lockBodyScroll(): () => void {
-  if (typeof document === 'undefined') return () => undefined
-  if (bodyLockCount === 0) {
-    savedBodyOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-  }
-  bodyLockCount += 1
-  let released = false
-  return () => {
-    if (released) return
-    released = true
-    bodyLockCount = Math.max(0, bodyLockCount - 1)
-    if (bodyLockCount === 0) {
-      document.body.style.overflow = savedBodyOverflow
-    }
-  }
-}
-
 /* ---------- 焦点循环辅助 ---------- */
 
 const FOCUSABLE_SELECTOR = [
@@ -208,18 +195,23 @@ export function FormModal({
   onClose,
   title,
   description,
+  descriptionTestId,
   cancelLabel = '取消',
   cancelAsBack = false,
   cancelTestId,
+  onCancelClick,
   onBackStep,
   primaryAction,
   dirty = false,
   busy = false,
   discardConfirm,
   initialFocusRef,
+  titleRef: externalTitleRef,
   focusKey = 'default',
   fallbackFocus,
   preferFallbackFocus = false,
+  bodyLayout = 'scroll',
+  footer,
   testId,
   panelProps,
   children,
@@ -230,7 +222,8 @@ export function FormModal({
   const discardDescId = useId()
 
   const panelRef = useRef<HTMLDivElement>(null)
-  const titleRef = useRef<HTMLHeadingElement>(null)
+  const internalTitleRef = useRef<HTMLHeadingElement>(null)
+  const titleRef = externalTitleRef ?? internalTitleRef
   const discardDialogRef = useRef<HTMLDivElement>(null)
   const discardStayRef = useRef<HTMLButtonElement>(null)
 
@@ -238,6 +231,7 @@ export function FormModal({
 
   // 最新值同步到 ref，供全局事件监听与卸载清理读取
   const onCloseRef = useRef(onClose)
+  const onCancelClickRef = useRef(onCancelClick)
   const onBackStepRef = useRef(onBackStep)
   const dirtyRef = useRef(dirty)
   const busyRef = useRef(busy)
@@ -247,6 +241,7 @@ export function FormModal({
   const preferFallbackRef = useRef(preferFallbackFocus)
   useLayoutEffect(() => {
     onCloseRef.current = onClose
+    onCancelClickRef.current = onCancelClick
     onBackStepRef.current = onBackStep
     dirtyRef.current = dirty
     busyRef.current = busy
@@ -334,7 +329,7 @@ export function FormModal({
     }
     const target = initialFocusRefHolder.current?.current ?? titleRef.current
     target?.focus({ preventScroll: true })
-  }, [])
+  }, [titleRef])
 
   const prevOpenForFocusRef = useRef(false)
   useEffect(() => {
@@ -438,6 +433,15 @@ export function FormModal({
     onCloseRef.current()
   }, [])
 
+  const handleTopLeftClick = useCallback(() => {
+    if (busyRef.current) return
+    if (onCancelClickRef.current) {
+      onCancelClickRef.current()
+      return
+    }
+    handleCancelAttempt()
+  }, [handleCancelAttempt])
+
   // Esc 键关闭（先关未保存确认弹窗，再走取消流程）
   useEffect(() => {
     if (!open) return
@@ -453,7 +457,7 @@ export function FormModal({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, handleCancelAttempt])
+  }, [open, handleCancelAttempt, titleRef])
 
   if (!open || typeof document === 'undefined') return null
 
@@ -487,7 +491,8 @@ export function FormModal({
         }}
         className={cx(
           'form-modal-panel relative z-10 flex h-full w-full flex-col bg-bg pt-[env(safe-area-inset-top)] outline-none',
-          'md:h-auto md:max-h-[min(86dvh,720px)] md:w-full md:max-w-[520px] md:overflow-hidden md:rounded-card md:border md:border-line md:pt-0 md:shadow-float',
+          bodyLayout === 'flex' ? 'md:h-[min(86dvh,680px)]' : 'md:h-auto md:max-h-[min(86dvh,720px)]',
+          'md:w-full md:max-w-[520px] md:overflow-hidden md:rounded-card md:border md:border-line md:pt-0 md:shadow-float',
         )}
       >
         {/* 固定顶栏：左取消 / 中标题 / 右主操作（与正文 px-4 对齐，底部不放固定按钮） */}
@@ -499,7 +504,7 @@ export function FormModal({
                 aria-label={cancelLabel}
                 data-testid={cancelTestId}
                 disabled={busy}
-                onClick={handleCancelAttempt}
+                onClick={handleTopLeftClick}
                 className="focus-ring -ml-2.5 flex size-11 cursor-pointer items-center justify-center rounded-card text-text transition-transform duration-press ease-soft hover:bg-subtle active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40"
               >
                 <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
@@ -509,7 +514,7 @@ export function FormModal({
                 type="button"
                 data-testid={cancelTestId}
                 disabled={busy}
-                onClick={handleCancelAttempt}
+                onClick={handleTopLeftClick}
                 className="focus-ring -ml-2.5 inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-card px-2.5 text-sm text-text-secondary transition-[color,background-color,transform] duration-press ease-soft hover:bg-subtle hover:text-text active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40"
               >
                 {cancelLabel}
@@ -546,19 +551,43 @@ export function FormModal({
           </div>
         </header>
 
-        {/* 正常文档流内容区：聚焦时由浏览器原生滚入可视区 */}
-        <div
-          data-form-modal-body=""
-          data-scroll-root=""
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-[calc(32px+env(safe-area-inset-bottom))]"
-        >
-          {description ? (
-            <p id={descId} className="mb-4 text-xs text-text-secondary text-pretty tnum">
-              {description}
-            </p>
-          ) : null}
-          {children}
-        </div>
+        {/* 内容区：scroll 模式正常文档流滚入可见区；flex 模式供顶置搜索框 + 内部列表使用 */}
+        {bodyLayout === 'flex' ? (
+          <div data-form-modal-body="" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {description ? (
+              <p
+                id={descId}
+                data-testid={descriptionTestId}
+                className="shrink-0 px-4 pt-3 pb-2 text-xs text-text-secondary text-pretty tnum"
+              >
+                {description}
+              </p>
+            ) : null}
+            {children}
+          </div>
+        ) : (
+          <div
+            data-form-modal-body=""
+            data-scroll-root=""
+            className={cx(
+              'min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4',
+              footer ? 'pb-4' : 'pb-[calc(32px+env(safe-area-inset-bottom))]',
+            )}
+          >
+            {description ? (
+              <p
+                id={descId}
+                data-testid={descriptionTestId}
+                className="mb-4 text-xs text-text-secondary text-pretty tnum"
+              >
+                {description}
+              </p>
+            ) : null}
+            {children}
+          </div>
+        )}
+
+        {footer ? <div className="shrink-0">{footer}</div> : null}
 
         {/* 未保存修改二次确认弹窗 */}
         {confirmingDiscard ? (

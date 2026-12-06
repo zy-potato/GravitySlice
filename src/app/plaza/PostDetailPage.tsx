@@ -14,7 +14,7 @@ import { clsx as cx } from 'clsx'
 import { COMMENT_MENTIONS_MAX, DataError, data, type CommentView, type PostView, type SocialRelation, type VisitorPublic } from '@/data'
 import { useDataMode } from '@/app/dataMode'
 import { storage } from '@/app/storage'
-import { CommentComposer } from '@/app/plaza/CommentComposer'
+import { CommentComposer, CommentInputOverlay } from '@/app/plaza/CommentComposer'
 import {
   persistComments,
   persistPostConversions,
@@ -59,7 +59,7 @@ import { categoryLabel } from '@/app/plaza/categories'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { scrollBehavior } from '@/components/motionPreference'
-import { afterKeyboardSettles, useKeyboardInset } from '@/components/useKeyboardInset'
+import { afterViewportSettles } from '@/components/useVisualViewport'
 import { OwnPostMoreSheet, PostEditSheet, SafetyDrawer, ShareCardSheet } from '@/app/lazySheets'
 import { buildPostShareCard } from '@/lib/shareCard'
 import { LazySheet } from '@/components/LazySheet'
@@ -332,8 +332,6 @@ function PostBody({
   const onDevice = mode === 'local'
   const { visitorId, blockTick, socialTick, notifySocialChanged, isRegistered, requireRegistered } = useShell()
   const { toggleLike, toggleFavorite } = usePostToggles(visitorId, onPatch)
-  // 手机键盘弹起时贴底的评论输入条贴住键盘上沿（V1.3-6a T1，样式见 index.css .kb-dock）
-  useKeyboardInset(true)
   const [safetyOpen, setSafetyOpen] = useState(false)
   /** 作者自己的「更多」→「编辑」（DATA §38.5）：仅 editableUntil 不为 null 时有入口 */
   const [ownMoreOpen, setOwnMoreOpen] = useState(false)
@@ -487,42 +485,20 @@ function PostBody({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  /** 打开输入区的那个按钮：Esc 收起时焦点还给它。'entry' = 区头下的入口，'bar' = 底部操作条「评论」（写评论时都会被换掉，收起后重查） */
+  /** 打开输入区的那个按钮：Esc / 遮罩收起时焦点还给它。'entry' = 区头下的入口，'bar' = 底部操作条「评论」 */
   const openerRef = useRef<HTMLElement | 'entry' | 'bar' | null>(null)
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const sendingRef = useRef(false)
   /** 一条评论被删掉或举报后，焦点交给它的下一条（没有就上一条，再没有给区头） */
   const fallbackRef = useRef<HTMLElement | null>(null)
-
-  useEffect(
-    () => () => {
-      if (closeTimer.current) clearTimeout(closeTimer.current)
-    },
-    [],
-  )
 
   /** 同一句话连着播两次也要念：交替补一个零宽字符 */
   function announce(message: string) {
     setAnnouncement((prev) => (prev === message ? `${message}\u200b` : message))
   }
 
-  function cancelClose() {
-    if (closeTimer.current) clearTimeout(closeTimer.current)
-    closeTimer.current = null
-  }
-
-  /** 焦点离开底部输入区：稍等一下再收（点「回复」等按钮会立刻把焦点交回来，不闪一下操作条）；草稿留着 */
-  function scheduleClose() {
-    cancelClose()
-    closeTimer.current = setTimeout(() => {
-      closeTimer.current = null
-      if (!sendingRef.current) setComposing(false)
-    }, 150)
-  }
-
   /**
-   * 打开输入区并聚焦。手机上 iOS 只在用户点按的同一调用栈里 focus() 才弹键盘：
-   * 所以先 flushSync 把输入区换上来，再同步聚焦。reveal：键盘弹起（可视视口变小）后把它滚进可见区。
+   * 打开输入浮层并聚焦。手机上 iOS 只在用户点按的同一调用栈里 focus() 才弹键盘：
+   * 所以先 flushSync 挂载遮罩 + 贴键盘输入条，再同步聚焦。reveal：键盘弹起（可视视口变小）后把它滚进可见区。
    */
   function openComposerNow(
     reply: CommentView | null | undefined,
@@ -530,7 +506,6 @@ function PostBody({
     reveal: { el: HTMLElement; block: ScrollLogicalPosition } | null,
   ) {
     openerRef.current = opener
-    cancelClose()
     if (inRail) {
       if (reply !== undefined) setReplyTo(reply)
       textareaRef.current?.focus()
@@ -541,7 +516,7 @@ function PostBody({
       setComposing(true)
     })
     textareaRef.current?.focus({ preventScroll: true })
-    if (reveal) afterKeyboardSettles(() => reveal.el.scrollIntoView({ block: reveal.block, behavior: smoothScroll() }))
+    if (reveal) afterViewportSettles(() => reveal.el.scrollIntoView({ block: reveal.block, behavior: smoothScroll() }))
   }
 
   // 游客（V1.3-3 §2）：评论与回复都要正式账号。续接只调 openComposerNow（不再判 isRegistered）：
@@ -565,8 +540,8 @@ function PostBody({
   }
 
   function closeDock() {
-    cancelClose()
     setComposing(false)
+    setMentionPickerOpen(false)
     const opener = openerRef.current
     requestAnimationFrame(() => {
       const back =
@@ -650,9 +625,8 @@ function PostBody({
       setMentionPickerOpen(false)
       setFreshId(created.id)
       announce(created.parentId ? '回复已发出' : '评论已发出')
-      // 手机：与清空草稿同一批次收起输入区（不能挂在 rAF 的 getElementById 之后，WebKit 高负载下 rAF 可能先于新评论 DOM 提交触发导致输入区不收）
+      // 手机：与清空草稿同一批次收起输入浮层（不能挂在 rAF 的 getElementById 之后，WebKit 高负载下 rAF 可能先于新评论 DOM 提交触发导致浮层不收）
       if (!inRail) {
-        cancelClose()
         setComposing(false)
       }
       revealComment(created.id, created.parentId === null, (el) => {
@@ -1125,25 +1099,11 @@ function PostBody({
         }
         shareRef={shareRef}
         moreRef={moreRef}
-        composer={
-          composing && !inRail ? (
-            <div
-              onFocus={cancelClose}
-              onBlur={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) scheduleClose()
-              }}
-            >
-              {composer}
-            </div>
-          ) : undefined
-        }
         className={cx(
           // 贴底一条，实底 + 顶部分隔线，底部让出安全区与站点标识，第一个图标与正文左边对齐（手机 8 + 8，≥640 4 + 12）。
-          // sticky 的范围是 article：≥768 只贴在中间这一栏里，滚到底回到元信息下面，不盖正文末尾
-          'kb-dock sticky bottom-0 z-20 mt-4 border-t border-line bg-bg px-2 pt-1 pb-[calc(4px+env(safe-area-inset-bottom)+var(--site-badge-reserve))] sm:px-1',
-          'md:pb-[calc(4px+var(--site-badge-reserve))] md:[--kb-dock-inset:var(--site-badge-reserve)]',
-          // 写评论时底距 6：没有安全区（桌面窄窗、模拟器）时输入框的焦点环（偏移 2 + 宽 2）不顶到视口下沿
-          'data-composing:pb-[calc(6px+env(safe-area-inset-bottom)+var(--site-badge-reserve))] md:data-composing:pb-[calc(6px+var(--site-badge-reserve))]',
+          // V1.4-2：评论输入改为独立「遮罩 + 贴键盘输入条」，操作条本身始终停留在页底，不再被替换或随键盘跳动
+          'sticky bottom-0 z-20 mt-4 border-t border-line bg-bg px-2 pt-1 pb-[calc(4px+env(safe-area-inset-bottom)+var(--site-badge-reserve))] sm:px-1',
+          'md:pb-[calc(4px+var(--site-badge-reserve))]',
         )}
       >
         {manualUrl ? (
@@ -1157,6 +1117,14 @@ function PostBody({
           />
         ) : null}
       </PostActionBar>
+
+      <CommentInputOverlay
+        open={composing && !inRail}
+        replyName={replyTo?.author.name ?? null}
+        onClose={closeDock}
+      >
+        {composer}
+      </CommentInputOverlay>
 
       <LazySheet open={commentSafetyOpen}>
         <SafetyDrawer

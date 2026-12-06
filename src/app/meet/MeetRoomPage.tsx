@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { gsEmojiToPlain } from '@/components/gsEmojiText'
 import { useReduceMotion } from '@/components/motionPreference'
-import { useKeyboardInset } from '@/components/useKeyboardInset'
+import { useVisualViewport } from '@/components/useVisualViewport'
 import { ChevronLeft, CloudOff, DoorClosed, MoreHorizontal } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { SheetRoot } from '@/components/SheetRoot'
@@ -320,9 +320,21 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
     if (roomSignalId) toast.dismiss(`join-accepted-${roomSignalId}`)
   }, [roomSignalId])
 
+  // V1.4-2 三分法：整页高度绑定可视视口，消息区内部滚动，输入条自然位于 flex 列末尾（不用 fixed / .kb-dock）
+  const vv = useVisualViewport(true)
+
   // 各状态共用同一个头部与 h1（换页时外壳把焦点交给 h1，加载完成后不能换掉这个元素）
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div
+      className="relative flex h-dvh flex-col overflow-hidden"
+      style={
+        vv.active
+          ? { height: `${vv.height}px`, top: vv.offsetTop > 0 ? `${vv.offsetTop}px` : undefined }
+          : undefined
+      }
+      data-vv-active={vv.active ? 'true' : undefined}
+      data-testid="meet-room"
+    >
       <RoomHeader>
         {room ? (
           isGroup ? (
@@ -498,9 +510,11 @@ function MeetRoomPage({ roomId }: { roomId: string }) {
               state: { recapFromMeet: { slice: state.room.slice, cityId: location.origin?.city?.id ?? null } },
             })
           }
+          keyboardOpen={vv.active}
+          viewportHeight={vv.height}
         />
       ) : (
-        <div className="flex-1 px-4 pt-4" aria-busy={state.status === 'loading'}>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4" aria-busy={state.status === 'loading'}>
           {state.status === 'loading' ? (
             <MessagesSkeleton />
           ) : state.status === 'missing' ? (
@@ -537,6 +551,8 @@ interface RoomBodyProps {
   wishing: boolean
   onWish: () => void
   onRecap: () => void
+  keyboardOpen: boolean
+  viewportHeight: number
 }
 
 /** 消息区 + 底部输入区 */
@@ -552,11 +568,14 @@ function RoomBody({
   wishing,
   onWish,
   onRecap,
+  keyboardOpen,
+  viewportHeight,
 }: RoomBodyProps) {
   const sliceName = sliceMeta(room.slice).name
   const isGroup = Boolean(room.isGroup)
   const count = room.memberCount ?? (room.members ? room.members.length + 1 : 2)
-  useStickToBottom(messages, myId)
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  useStickToBottom(scrollerRef, messages, myId, viewportHeight)
   const announcement = usePeerAnnouncement(messages, myId, (msg) =>
     msg.sender?.name ?? membersById.get(msg.senderId)?.name ?? room.peer.name,
   )
@@ -567,7 +586,11 @@ function RoomBody({
       <p role="status" data-testid="meet-announce" className="sr-only">
         {announcement}
       </p>
-      <div className="flex-1 px-4 pt-4 pb-6">
+      <div
+        ref={scrollerRef}
+        data-testid="meet-scroller"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-6"
+      >
         <p className="mx-auto max-w-[22rem] pb-2 text-center text-xs text-text-secondary text-pretty">
           {isGroup
             ? `你们约了「${sliceName}」，在「${room.placeLabel}」碰头。这里仅本次同行成员（${count}人）可见，信号结束 2 小时后只能查看。`
@@ -589,13 +612,22 @@ function RoomBody({
           </p>
         )}
       </div>
-      <ComposerArea myId={myId} room={room} sending={sending} onSend={onSend} wishing={wishing} onWish={onWish} onRecap={onRecap} />
+      <ComposerArea
+        myId={myId}
+        room={room}
+        sending={sending}
+        onSend={onSend}
+        wishing={wishing}
+        onWish={onWish}
+        onRecap={onRecap}
+        keyboardOpen={keyboardOpen}
+      />
     </>
   )
 }
 
 /**
- * 底部输入区：贴底（sticky），手机留安全区与站点标识预留。只读时换成一行说明。
+ * 底部输入区：自然位于 flex 列末尾（V1.4-2），手机留安全区与站点标识预留，键盘弹起时收起多余安全区。只读时换成一行说明。
  * 碰过面之后最上面多一行「下次还约」（只读房间也有）。
  * 订阅共享时钟：本机时间一过 readOnlyAt 就切到只读，不等轮询。
  */
@@ -607,17 +639,22 @@ function ComposerArea({
   wishing,
   onWish,
   onRecap,
-}: Pick<RoomBodyProps, 'myId' | 'room' | 'sending' | 'onSend' | 'wishing' | 'onWish' | 'onRecap'>) {
+  keyboardOpen,
+}: Pick<RoomBodyProps, 'myId' | 'room' | 'sending' | 'onSend' | 'wishing' | 'onWish' | 'onRecap' | 'keyboardOpen'>) {
   const now = useNow()
   const readOnly = isReadOnly(room, now)
   const note =
     !readOnly && room.readOnlyAt !== null ? `信号已结束，${formatClock(room.readOnlyAt)} 后这里只能查看` : null
   const showBuddyPrompt = !room.isGroup || (room.members?.length ?? 0) === 1
-  // 手机键盘弹起时输入条贴住键盘上沿（V1.3-6a T1，样式见 index.css .kb-dock）
-  useKeyboardInset(true)
 
   return (
-    <div className="kb-dock sticky bottom-0 z-20 border-t border-line bg-bg px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
+    <div
+      data-testid="meet-composer-area"
+      className={cx(
+        'shrink-0 border-t border-line bg-bg px-4 pt-3',
+        keyboardOpen ? 'pb-3' : 'pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]',
+      )}
+    >
       {room.met ? (
         <div className="mb-2 flex justify-end">
           <button
@@ -655,14 +692,14 @@ function ComposerArea({
   )
 }
 
-/** 头部：返回 + 内容，吸顶实底（毛玻璃只许切片栏一处，DESIGN §4） */
+/** 头部：返回 + 内容，固定在 flex 列顶（实底，毛玻璃只许切片栏一处，DESIGN §4） */
 function RoomHeader({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const location = useLocation()
   // 站内点进来的回上一页；直接打开链接（没有站内上一页）的回「消息」
   const back = () => (location.key === 'default' ? navigate('/messages?tab=rooms') : navigate(-1))
   return (
-    <header className="sticky top-0 z-20 flex min-h-16 items-center gap-2 border-b border-line bg-bg py-2 pr-4 pl-1 md:pt-4">
+    <header className="z-20 flex min-h-16 shrink-0 items-center gap-2 border-b border-line bg-bg py-2 pr-4 pl-1 md:pt-4">
       <button
         type="button"
         onClick={back}
@@ -708,32 +745,45 @@ function MessagesSkeleton() {
 
 /**
  * 新消息出现时滚到底：首次加载直接到底；之后自己发的总是跟到底，对方发的只在本来就看着底部时才跟（往上翻旧消息时不打断）。
- * 页面本身滚动（不是内部滚动区），手机地址栏收放、键盘弹起都由浏览器处理。
+ * 内部消息区独立滚动（V1.4-2），整页高度绑定可视视口，软键盘弹起时自动保持最新消息在视野内。
  */
-function useStickToBottom(messages: MeetMessage[], myId: string) {
+function useStickToBottom(
+  scrollerRef: RefObject<HTMLDivElement | null>,
+  messages: MeetMessage[],
+  myId: string,
+  viewportHeight: number,
+) {
   const reduceMotion = useReduceMotion()
   const nearBottom = useRef(true)
   const lastId = useRef<string | null | undefined>(undefined)
 
   useEffect(() => {
+    const el = scrollerRef.current
+    if (!el) return
     const onScroll = () => {
-      const root = document.documentElement
-      nearBottom.current = window.innerHeight + window.scrollY >= root.scrollHeight - NEAR_BOTTOM_PX
+      nearBottom.current = el.clientHeight + el.scrollTop >= el.scrollHeight - NEAR_BOTTOM_PX
     }
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
-  }, [])
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [scrollerRef])
 
   useLayoutEffect(() => {
+    const el = scrollerRef.current
+    if (!el) return
     const last = messages.at(-1)
     const id = last?.id ?? null
     const first = lastId.current === undefined
     if (lastId.current === id) return
     lastId.current = id
     if (!first && !nearBottom.current && last?.senderId !== myId) return
-    const top = document.documentElement.scrollHeight
-    window.scrollTo({ top, behavior: first || reduceMotion ? 'auto' : 'smooth' })
-  }, [messages, myId, reduceMotion])
+    el.scrollTo({ top: el.scrollHeight, behavior: first || reduceMotion ? 'auto' : 'smooth' })
+  }, [scrollerRef, messages, myId, reduceMotion])
+
+  useLayoutEffect(() => {
+    const el = scrollerRef.current
+    if (!el || viewportHeight <= 0 || !nearBottom.current) return
+    el.scrollTop = el.scrollHeight
+  }, [scrollerRef, viewportHeight])
 }
 
 /**

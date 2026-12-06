@@ -540,7 +540,7 @@ test('C14b. 满 200 字：计数「200 / 200」显示，201 字时红色计数�
   await expect(page.getByTestId('comment-thread')).toHaveCount(1)
 })
 
-test('C15. 手机：输入区替换贴底操作条，失焦后约 150ms 换回；桌面：右栏输入区常驻，无入口按钮', async ({ page }) => {
+test('C15. 手机：占位条触发「遮罩 + 贴键盘输入条」，点遮罩/Esc 收起并保留草稿、操作条不动；桌面：右栏输入区常驻，无入口按钮', async ({ page }) => {
   await openPost(page, HOT)
   if (wide(page)) {
     await expect(page.getByTestId('rail-comments')).toBeVisible()
@@ -558,14 +558,17 @@ test('C15. 手机：输入区替换贴底操作条，失焦后约 150ms 换回�
   await expect(page.getByTestId('rail-comments')).toBeHidden()
   await expect(dock(page)).toHaveCount(0)
   await page.getByTestId('post-comment').click()
+  await expect(page.getByTestId('comment-overlay')).toBeVisible()
+  await expect(page.getByTestId('comment-overlay-backdrop')).toBeVisible()
   await expect(dock(page)).toBeVisible()
   await expect(input(page)).toBeFocused()
-  await expect(page.getByTestId('post-actions')).toHaveAttribute('data-composing', /.*/)
-  for (const id of ['post-like', 'post-share', 'post-favorite']) await expect(page.getByTestId(id)).toHaveCount(0)
-  // 草稿在失焦后保留，操作条换回
+  // 底部帖子操作条保持原地不动，不再被替换为输入区（V1.4-2 三分法）
+  await expect(page.getByTestId('post-like')).toBeVisible()
+  // 草稿在点遮罩收起后保留
   await input(page).fill('没写完')
-  await page.getByTestId('comments-title').click()
+  await page.getByTestId('comment-overlay-backdrop').click({ position: { x: 20, y: 120 } })
   await expect(dock(page)).toHaveCount(0, { timeout: 3_000 })
+  await expect(page.getByTestId('comment-overlay')).toHaveCount(0)
   await expect(page.getByTestId('post-like')).toBeVisible()
   await expect(page.getByTestId('comment-entry')).toContainText('没写完')
   // 点入口回来草稿还在；Esc 收起
@@ -630,8 +633,8 @@ test.describe('减弱动效', () => {
   })
 })
 
-test('C19. 手机：写评论时 comment-entry 不在 DOM，换成不可点的 comment-entry-composing（高 44）；收起后入口回来；回复时说明改成「正在回复 某代号」', async ({ page }, testInfo) => {
-  test.skip(wide(page), '只在 <1024 的手机布局下有入口与贴底输入区')
+test('C19. 手机：写评论时 comment-entry 换成 comment-entry-composing（高 44）并弹出独立输入浮层；收起后入口回来；回复时说明改成「正在回复 某代号」', async ({ page }, testInfo) => {
+  test.skip(wide(page), '只在 <1024 的手机布局下有入口与独立输入浮层')
   await openPost(page, HOT)
   const entry = page.getByTestId('comment-entry')
   const composing = page.getByTestId('comment-entry-composing')
@@ -641,6 +644,7 @@ test('C19. 手机：写评论时 comment-entry 不在 DOM，换成不可点的 c
 
   await entry.click()
   await expect(dock(page)).toBeVisible()
+  await expect(page.getByTestId('comment-overlay-dock')).toBeVisible()
   await expect(entry).toHaveCount(0)
   await expect(composing).toBeVisible()
   await expect(composing).toHaveText('正在写评论，在下方输入')
@@ -648,13 +652,11 @@ test('C19. 手机：写评论时 comment-entry 不在 DOM，换成不可点的 c
   // 不是按钮、没有可聚焦的东西
   await expect(composing.locator('button, a, [tabindex]')).toHaveCount(0)
   expect(await composing.evaluate((el) => el.tagName)).toBe('P')
-  // 贴底操作条换成输入区后，操作条容器单行高 55
-  const bar = page.getByTestId('post-actions')
-  await expect(bar).toHaveAttribute('data-composing', 'true')
+  // 独立浮层输入条单行高度紧凑，不替换底层操作条
   await input(page).fill('x')
-  const barBox = (await bar.boundingBox())!
-  expect(barBox.height).toBeGreaterThanOrEqual(54)
-  expect(barBox.height).toBeLessThanOrEqual(56)
+  const dockBox = (await page.getByTestId('comment-overlay-dock').boundingBox())!
+  expect(dockBox.height).toBeGreaterThanOrEqual(56)
+  expect(dockBox.height).toBeLessThanOrEqual(72)
   await page.screenshot({ path: testInfo.outputPath(`comments-composing-${testInfo.project.name}.png`) })
 
   // 收起（Esc）：入口回来，说明消失
@@ -687,7 +689,11 @@ test('C20. 回复自己的一条后删掉被回复那条：草稿保留、出现
   await top.getByTestId('comment').getByTestId('comment-reply-button').click()
   await expect(page.getByTestId('comment-reply-hint')).toBeVisible()
   await input(page).fill('这条回复的对象马上没了')
-  // 删被回复的那条（手机上点它会让输入区失焦收起，草稿与回复对象都留着）
+  // 手机上先点遮罩收起独立输入浮层（草稿与回复对象保留），再删被回复的那条
+  if (!wide(page)) {
+    await page.getByTestId('comment-overlay-backdrop').click({ position: { x: 20, y: 120 } })
+    await expect(dock(page)).toHaveCount(0)
+  }
   const row = top.getByTestId('comment')
   await row.getByTestId('comment-delete').click()
   await row.getByTestId('comment-delete-confirm').click()
@@ -722,6 +728,9 @@ test('C20b. 回复的演示评论被举报：同样提示「你回复的那条�
   const row = thread.getByTestId('comment')
   await row.getByTestId('comment-reply-button').click()
   await input(page).fill('回复这条后它被我举报')
+  // 先点遮罩收起独立输入浮层（草稿与回复对象保留），再点该评论的「更多」举报
+  await page.getByTestId('comment-overlay-backdrop').click({ position: { x: 20, y: 120 } })
+  await expect(dock(page)).toHaveCount(0)
   await row.getByTestId('comment-more').click()
   await page.getByTestId('safety-report').click()
   await page.getByTestId('safety-reason').first().click()

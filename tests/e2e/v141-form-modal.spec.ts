@@ -43,9 +43,10 @@ test.describe('V1.4-1 全屏编辑外壳与账号表单', () => {
       expect(Math.abs(box!.height - vp.height)).toBeLessThanOrEqual(2)
     }
 
-    // 未改动时顶栏保存置灰；直接点浏览器返回键立刻关闭，不弹未保存确认且 URL 不变
+    // 未改动时顶栏保存置灰；等入场动画与轻提示退场后再截图（design-v1.4-1 低 1）
     const saveBtn = modal.getByTestId('profile-save-button')
     await expect(saveBtn).toBeDisabled()
+    await page.waitForTimeout(260)
     await shot(page, testInfo, 'v1.4-1-profile-edit-modal')
     await page.goBack()
     await expect(modal).toHaveCount(0)
@@ -171,6 +172,7 @@ test.describe('V1.4-1 全屏编辑外壳与账号表单', () => {
     await expect(codeInput).toHaveAttribute('autocomplete', 'one-time-code')
     await expect(codeInput).toHaveAttribute('inputmode', 'numeric')
     await expect(codeInput).toHaveAttribute('enterkeyhint', 'done')
+    await page.waitForTimeout(260)
     await shot(page, testInfo, 'v1.4-1-password-realtime')
 
     await noOverflow(page)

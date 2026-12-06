@@ -60,8 +60,9 @@ export function PasswordLogin({
   const [notice, setNotice] = useState<string | null>(null)
 
   const isGuestLogin = context === 'guest' && Boolean(visitorId)
-  const canSubmit = Boolean(sliceId.trim() && password && !submitting)
-  const dirty = Boolean(password || (sliceId.trim() && !notice))
+  const hasSliceId = Boolean(sliceId.trim())
+  const canSubmit = Boolean(hasSliceId && password && !submitting)
+  const dirty = Boolean(password || (hasSliceId && !notice))
 
   useLayoutEffect(() => {
     if (view !== 'login') return
@@ -80,9 +81,9 @@ export function PasswordLogin({
       dirty,
       busy: submitting,
       focusKey: notice ? 'password-reset-done' : 'password-login',
-      initialFocusRef: notice && sliceId.trim() ? passwordRef : sliceIdRef,
+      initialFocusRef: notice && hasSliceId ? passwordRef : sliceIdRef,
     })
-  }, [view, onModalConfig, formId, canSubmit, submitting, dirty, notice, sliceId])
+  }, [view, onModalConfig, formId, canSubmit, submitting, dirty, notice, hasSliceId])
 
   function clearErrors() {
     setSliceIdError(null)

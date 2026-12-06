@@ -1,9 +1,12 @@
-import { useId, useLayoutEffect, type FormEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, type FormEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { COMMENT_TEXT_MAX, normalizeCommentText } from '@/data'
 import { Button } from '@/components/Button'
+import { lockBodyScroll } from '@/components/bodyScrollLock'
 import { useGsEmojiPicker } from '@/components/useGsEmojiPicker'
+import { useVisualViewport } from '@/components/useVisualViewport'
 
 /** 写到这么多字才显示「n / 200」（接近上限才出现，DATA §26.3） */
 const COUNT_FROM = COMMENT_TEXT_MAX - 20
@@ -177,6 +180,7 @@ export function CommentComposer({
             type="button"
             aria-label={`取消回复${replyName}`}
             data-testid="comment-reply-cancel"
+            onMouseDown={(event) => event.preventDefault()}
             onClick={onCancelReply}
             className={cx(
               'focus-ring relative -mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:text-text',
@@ -228,5 +232,64 @@ export function CommentComposer({
         </p>
       </div>
     </div>
+  )
+}
+
+/**
+ * 移动端 / 平板帖子评论「遮罩 + 贴键盘输入条」（V1.4-2 三分法，DESIGN §18）：
+ * 点击占位条 / 评论钮 / 回复后以独立浮层弹出，半透明遮罩覆盖页面，输入条贴在可视视口底边（键盘上沿）；
+ * 页面本体与底部操作条不移动、不跳动；点遮罩、按 Esc 或发送成功立即收起（取消时保留草稿）。
+ */
+export function CommentInputOverlay({
+  open,
+  replyName,
+  onClose,
+  children,
+}: {
+  open: boolean
+  replyName: string | null
+  onClose: () => void
+  children: ReactNode
+}) {
+  const vv = useVisualViewport(open)
+
+  // 遮罩打开期间用引用计数锁住底层页面滚动，避免 iOS / WebKit 点击 Portal 按钮时触发页面滚动并吞掉 click
+  useEffect(() => {
+    if (!open) return
+    return lockBodyScroll()
+  }, [open])
+
+  if (!open || typeof document === 'undefined') return null
+
+  return createPortal(
+    <div data-testid="comment-overlay" className="fixed inset-0 z-40">
+      <div
+        aria-hidden
+        data-testid="comment-overlay-backdrop"
+        onClick={onClose}
+        className="form-modal-backdrop absolute inset-0 bg-overlay touch-none"
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={replyName ? `回复${replyName}` : '写评论'}
+        data-testid="comment-overlay-dock"
+        style={{ bottom: `${vv.bottomGap}px` }}
+        onKeyDown={(event) => {
+          // 表情面板先消费 Escape 时（defaultPrevented / stopPropagation），不关闭整条评论浮层
+          if (event.key === 'Escape' && !event.defaultPrevented) {
+            event.preventDefault()
+            onClose()
+          }
+        }}
+        className={cx(
+          'absolute inset-x-0 z-10 border-t border-line bg-bg pt-2 md:pl-20',
+          vv.active ? 'pb-2' : 'pb-[calc(8px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]',
+        )}
+      >
+        <div className="mx-auto w-full max-w-[600px]">{children}</div>
+      </div>
+    </div>,
+    document.body,
   )
 }

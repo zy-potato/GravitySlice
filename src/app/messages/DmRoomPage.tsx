@@ -13,7 +13,7 @@ import {
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { GsEmojiText, gsEmojiToPlain } from '@/components/gsEmojiText'
 import { useReduceMotion } from '@/components/motionPreference'
-import { useKeyboardInset } from '@/components/useKeyboardInset'
+import { useVisualViewport } from '@/components/useVisualViewport'
 import { useGsEmojiPicker } from '@/components/useGsEmojiPicker'
 import { ChevronLeft, CloudOff, Flag, MessageCircleOff, MoreHorizontal } from 'lucide-react'
 import { clsx as cx } from 'clsx'
@@ -526,9 +526,21 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
     else navigate('/messages?tab=dm')
   }
 
+  // V1.4-2 三分法：整页高度绑定可视视口，消息区内部滚动，输入条自然位于 flex 列末尾（不用 fixed / .kb-dock）
+  const vv = useVisualViewport(true)
+
   return (
-    <div className="flex min-h-dvh flex-col" data-testid="dm-room">
-      <header className="sticky top-0 z-20 flex min-h-16 items-center gap-2 border-b border-line bg-bg py-2 pr-2 pl-1 md:pt-4">
+    <div
+      className="relative flex h-dvh flex-col overflow-hidden"
+      style={
+        vv.active
+          ? { height: `${vv.height}px`, top: vv.offsetTop > 0 ? `${vv.offsetTop}px` : undefined }
+          : undefined
+      }
+      data-vv-active={vv.active ? 'true' : undefined}
+      data-testid="dm-room"
+    >
+      <header className="z-20 flex min-h-16 shrink-0 items-center gap-2 border-b border-line bg-bg py-2 pr-2 pl-1 md:pt-4">
         <button
           type="button"
           onClick={goBack}
@@ -617,7 +629,7 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
           {isIncomingRequest ? (
             <div
               data-testid="dm-request-banner"
-              className="border-b border-line bg-surface px-4 py-3"
+              className="shrink-0 border-b border-line bg-surface px-4 py-3"
             >
               <p className="text-xs text-text-secondary text-pretty">
                 消息请求 · 回复后即可开始正常私信
@@ -684,10 +696,12 @@ function DmRoomPage({ conversationId, targetId }: { conversationId: string | nul
               setAuthOpen(true)
             }}
             ignoreStickRef={ignoreOlderStickRef}
+            keyboardOpen={vv.active}
+            viewportHeight={vv.height}
           />
         </>
       ) : (
-        <div className="flex-1 px-4 pt-4" aria-busy={state.status === 'loading'}>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4" aria-busy={state.status === 'loading'}>
           {state.status === 'loading' ? (
             <DmMessagesSkeleton />
           ) : state.status === 'missing' ? (
@@ -738,6 +752,8 @@ function DmRoomBody({
   onReportMessage,
   onOpenUpgrade,
   ignoreStickRef,
+  keyboardOpen,
+  viewportHeight,
 }: {
   peer: VisitorPublic
   peerState: DirectPeerState
@@ -752,8 +768,11 @@ function DmRoomBody({
   onReportMessage: (message: DirectMessageView) => void
   onOpenUpgrade: () => void
   ignoreStickRef: RefObject<boolean>
+  keyboardOpen: boolean
+  viewportHeight: number
 }) {
-  useStickToBottom(messages, myId, ignoreStickRef)
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  useStickToBottom(scrollerRef, messages, myId, ignoreStickRef, viewportHeight)
   const announcement = usePeerAnnouncement(messages, myId, peer.name)
 
   return (
@@ -761,7 +780,11 @@ function DmRoomBody({
       <p role="status" data-testid="dm-announce" className="sr-only">
         {announcement}
       </p>
-      <div className="flex-1 px-4 pt-4 pb-6">
+      <div
+        ref={scrollerRef}
+        data-testid="dm-scroller"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-6"
+      >
         {nextCursor ? (
           <div className="mb-3 text-center">
             {olderError ? (
@@ -800,6 +823,7 @@ function DmRoomBody({
         sending={sending}
         onSend={onSend}
         onOpenUpgrade={onOpenUpgrade}
+        keyboardOpen={keyboardOpen}
       />
     </>
   )
@@ -889,17 +913,23 @@ function DmComposerArea({
   sending,
   onSend,
   onOpenUpgrade,
+  keyboardOpen,
 }: {
   visitorId: string
   peerState: DirectPeerState
   sending: boolean
   onSend: (text: string, attachment?: ChatMessageAttachmentInput) => Promise<{ ok: true } | { ok: false; error: string }>
   onOpenUpgrade: () => void
+  keyboardOpen: boolean
 }) {
-  // 手机键盘弹起时输入条贴住键盘上沿（V1.3-6a T1，样式见 index.css .kb-dock）
-  useKeyboardInset(true)
   return (
-    <div className="kb-dock sticky bottom-0 z-20 border-t border-line bg-bg px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
+    <div
+      data-testid="dm-composer-area"
+      className={cx(
+        'shrink-0 border-t border-line bg-bg px-4 pt-3',
+        keyboardOpen ? 'pb-3' : 'pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]',
+      )}
+    >
       {peerState.mode === 'pending_sent' ? (
         <p
           role="status"
@@ -1154,24 +1184,29 @@ function DmMessagesSkeleton() {
 }
 
 function useStickToBottom(
+  scrollerRef: RefObject<HTMLDivElement | null>,
   messages: DirectMessageView[],
   myId: string,
   ignoreNextRef: RefObject<boolean>,
+  viewportHeight: number,
 ) {
   const reduceMotion = useReduceMotion()
   const nearBottom = useRef(true)
   const lastId = useRef<string | null | undefined>(undefined)
 
   useEffect(() => {
+    const el = scrollerRef.current
+    if (!el) return
     const onScroll = () => {
-      const root = document.documentElement
-      nearBottom.current = window.innerHeight + window.scrollY >= root.scrollHeight - NEAR_BOTTOM_PX
+      nearBottom.current = el.clientHeight + el.scrollTop >= el.scrollHeight - NEAR_BOTTOM_PX
     }
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
-  }, [])
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [scrollerRef])
 
   useLayoutEffect(() => {
+    const el = scrollerRef.current
+    if (!el) return
     if (ignoreNextRef.current) {
       ignoreNextRef.current = false
       lastId.current = messages.at(-1)?.id ?? null
@@ -1183,9 +1218,15 @@ function useStickToBottom(
     if (lastId.current === id) return
     lastId.current = id
     if (!first && !nearBottom.current && last?.senderId !== myId) return
-    const top = document.documentElement.scrollHeight
-    window.scrollTo({ top, behavior: first || reduceMotion ? 'auto' : 'smooth' })
-  }, [messages, myId, reduceMotion, ignoreNextRef])
+    el.scrollTo({ top: el.scrollHeight, behavior: first || reduceMotion ? 'auto' : 'smooth' })
+  }, [scrollerRef, messages, myId, reduceMotion, ignoreNextRef])
+
+  // 软键盘弹起使可视高度收缩时，若用户原本看着底部则保持紧跟最新一条消息
+  useLayoutEffect(() => {
+    const el = scrollerRef.current
+    if (!el || viewportHeight <= 0 || !nearBottom.current) return
+    el.scrollTop = el.scrollHeight
+  }, [scrollerRef, viewportHeight])
 }
 
 function usePeerAnnouncement(messages: DirectMessageView[], myId: string, peerName: string): string {

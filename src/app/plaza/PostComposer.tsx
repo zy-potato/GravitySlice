@@ -8,14 +8,13 @@ import {
   ImageOff,
   ImagePlus,
   LoaderCircle,
+  MapPin,
   Play,
   Search,
   Video,
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { Drawer } from 'vaul'
-import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
 import {
@@ -75,13 +74,12 @@ import { PosterSlider, VideoFrameEditor } from '@/app/plaza/VideoEditor'
 import { MediaBadge } from '@/app/plaza/PostCard'
 import { CategoryChips, SliceChips } from '@/app/plaza/PlazaFilters'
 import { Button } from '@/components/Button'
+import { FormModal } from '@/components/FormModal'
 import { PlacePickerBody } from '@/components/PlacePickerDrawer'
-import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { SliceIcon } from '@/components/SliceIcon'
 import { sliceMeta } from '@/components/slices'
 import { SwitchRow } from '@/components/SwitchRow'
 import { useGsEmojiPicker } from '@/components/useGsEmojiPicker'
-import { useReturnFocus } from '@/components/useReturnFocus'
 import { scrollBehavior } from '@/components/motionPreference'
 
 /**
@@ -220,7 +218,6 @@ export function PostComposer({
   recapFromMeet?: { slice: SliceKey; cityId: string | null } | null
   onRecapApplied?: () => void
 }) {
-  const returnFocus = useReturnFocus(open)
   /** site 模式（DATA §29.5）：没有视频入口、图片压小并逐张上传、地点可以搜索；api 为独立后端远端模式（V1.2-3 开放 RustFS 图片直传与高德地点搜索）；fallback 按本机走 */
   const mode = useDataMode()
   const remoteMode = mode === 'api'
@@ -228,6 +225,7 @@ export function PostComposer({
   const ids = { images: useId(), imageFile: useId(), videoFile: useId(), mediaNote: useId(), title: useId(), titleCount: useId(), text: useId(), textCount: useId(), slice: useId(), category: useId(), error: useId(), place: useId(), placeNote: useId() }
   const titleRef = useRef<HTMLHeadingElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
+  const placeSectionRef = useRef<HTMLDivElement>(null)
   /** 输入法组字中：不截断，组字结束后再裁到上限（DATA §22.3） */
   const composingTitle = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -1228,980 +1226,959 @@ export function PostComposer({
         })()
       : null
 
-  return (
-    <SheetRoot open={open} onOpenChange={handleOpenChange} shouldScaleBackground={false} autoFocus>
-      <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
-        <Drawer.Content
-          data-testid="post-composer"
-          onOpenAutoFocus={(event) => {
-            // 焦点给标题，不直接弹手机键盘
-            if (titleRef.current) {
-              event.preventDefault()
-              titleRef.current.focus({ preventScroll: true })
-            }
-          }}
-          onCloseAutoFocus={(event) => {
-            const target = closeFocusTarget?.()
-            if (target) {
-              event.preventDefault()
-              target.focus({ preventScroll: true })
-            } else {
-              returnFocus(event)
-            }
-          }}
-          className={cx(SHEET_POSITION, SHEET_SURFACE, 'kb-sheet-inset-max h-[85dvh] md:h-[min(85dvh,720px)]')}
+  const modalTitle = placeSearch
+    ? '选地点'
+    : draftList
+      ? '草稿'
+      : viewedVideo
+        ? '视频'
+        : viewed && viewed.status === 'ready'
+          ? `第 ${viewIndex + 1} / ${images.length} 张`
+          : draftId && resumedDraft
+            ? '发帖 · 续写草稿'
+            : '发帖'
+
+  const modalDescription = placeSearch
+    ? `${PLACE_PUBLIC_WARNING}。`
+    : draftList
+      ? `点一篇接着写。${composerHasContent ? '现在写的这篇会先自动存起来。' : ''}`
+      : viewedVideo
+        ? canPanVideo(viewedVideo.width, viewedVideo.height, aspect)
+          ? '拖动画面，框里的部分就是卡片上的样子。下面选一帧做封面。'
+          : '画面正好放下。下面选一帧做封面。'
+        : viewed && viewed.status === 'ready'
+          ? `${viewIndex === 0 ? '这张是封面。' : ''}拖动调整位置，双指或滚轮缩放。框里的部分就是发出去的样子。`
+          : note
+
+  const isSubView = Boolean(placeSearch || draftList || viewedVideo || (viewed && viewed.status === 'ready'))
+  const bodyLayout: 'scroll' | 'flex' = placeSearch || viewedVideo || (viewed && viewed.status === 'ready') ? 'flex' : 'scroll'
+
+  const handleBackStep = (): boolean => {
+    if (placeSearch) {
+      closePlaceSearch()
+      return true
+    }
+    if (draftList) {
+      setDraftList(false)
+      requestAnimationFrame(() => (draftEntryRef.current ?? titleRef.current)?.focus())
+      return true
+    }
+    if (viewedVideo) {
+      closeViewer(viewedVideo.key)
+      void refreshVideoThumb()
+      return true
+    }
+    if (viewed && viewed.status === 'ready') {
+      closeViewer(viewed.key)
+      return true
+    }
+    return false
+  }
+
+  const primaryAction = placeSearch || draftList
+    ? null
+    : viewedVideo
+      ? {
+          label: '完成',
+          testId: 'composer-video-done',
+          onClick: () => {
+            closeViewer(viewedVideo.key)
+            void refreshVideoThumb()
+          },
+        }
+      : viewed && viewed.status === 'ready'
+        ? {
+            label: '完成',
+            onClick: () => closeViewer(viewed.key),
+          }
+        : {
+            label: upload.phase === 'uploading' ? '正在上传…' : (renderProgress ?? (submitting ? '正在发布…' : '发布')),
+            testId: 'composer-publish',
+            busy: submitting,
+            onClick: () => void publish(),
+          }
+
+  const composerFooter = viewedVideo ? (
+    <div className="flex items-center justify-start border-t border-line bg-bg px-4 pt-2 pb-[max(10px,env(safe-area-inset-bottom))]">
+      <Button
+        variant="text"
+        data-testid="composer-video-remove"
+        className="text-danger!"
+        onClick={() => {
+          removeVideo()
+          closeViewer(null)
+        }}
+      >
+        删除这段视频
+      </Button>
+    </div>
+  ) : viewed && viewed.status === 'ready' ? (
+    <div className="flex items-center justify-start border-t border-line bg-bg px-4 pt-2 pb-[max(10px,env(safe-area-inset-bottom))]">
+      <Button
+        variant="text"
+        data-testid="composer-remove"
+        className="text-danger!"
+        onClick={() => {
+          const neighbor = images[viewIndex + 1]?.key ?? images[viewIndex - 1]?.key ?? null
+          removeImage(viewed.key)
+          closeViewer(neighbor)
+        }}
+      >
+        删除这张
+      </Button>
+    </div>
+  ) : !isSubView ? (
+    <div
+      data-testid="composer-toolbar"
+      className="border-t border-line bg-bg px-3 pt-1.5 pb-[max(8px,env(safe-area-inset-bottom))]"
+    >
+      {error ? (
+        <p
+          id={ids.error}
+          role="alert"
+          data-testid="composer-error"
+          className="px-1 pb-1.5 text-xs text-danger text-pretty"
         >
-          <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
+          {error}
+        </p>
+      ) : null}
 
-          {placeSearch ? (
-            <>
-              <header className="flex shrink-0 items-start gap-1 px-2 pt-2 pb-3">
-                <button
-                  type="button"
-                  onClick={closePlaceSearch}
-                  aria-label="返回发帖"
-                  className={cx(
-                    'focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary',
-                    press,
-                  )}
-                >
-                  <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
-                </button>
-                <div className="min-w-0 pt-2.5 pr-2">
-                  <Drawer.Title ref={titleRef} tabIndex={-1} className="text-base font-semibold outline-none">
-                    选地点
-                  </Drawer.Title>
-                  <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty">
-                    {PLACE_PUBLIC_WARNING}。
-                  </Drawer.Description>
-                </div>
-              </header>
-              {/* 复用选位置的主体（DATA §29.5）：内置地点边输边筛，「搜索更多地点」点了或回车才查高德；发帖用不上定位 */}
-              <div data-testid="composer-place-search-view" className="flex min-h-0 flex-1 flex-col">
-                <PlacePickerBody
-                  currentPlaceId={searched ? null : placeId}
-                  currentCityId={cityId}
-                  recentPlaceIds={[]}
-                  onPick={pickBuiltinPlace}
-                  searchMore={(query) => {
-                    const cityName = cityId ? findCity(cityId)?.name : undefined
-                    return data.searchPlaces(visitorId, query, cityName ? { city: cityName } : undefined)
-                  }}
-                  onPickHit={pickSearchedPlace}
-                  currentSearchedLabel={searched ? searchedLabel(searched) : undefined}
-                />
-              </div>
-            </>
-          ) : draftList ? (
-            <>
-              <header className="flex shrink-0 items-start gap-1 px-2 pt-2 pb-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraftList(false)
-                    requestAnimationFrame(() => (draftEntryRef.current ?? titleRef.current)?.focus())
-                  }}
-                  aria-label="返回发帖"
-                  data-testid="composer-drafts-back"
-                  className={cx(
-                    'focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary',
-                    press,
-                  )}
-                >
-                  <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
-                </button>
-                <div className="min-w-0 pt-2.5 pr-2">
-                  <Drawer.Title ref={titleRef} tabIndex={-1} className="text-base font-semibold outline-none">
-                    草稿
-                  </Drawer.Title>
-                  <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty">
-                    点一篇接着写。{composerHasContent ? '现在写的这篇会先自动存起来。' : ''}
-                  </Drawer.Description>
-                </div>
-              </header>
-              <div data-testid="composer-drafts-view" className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-[max(16px,env(safe-area-inset-bottom))]">
-                <DraftList
-                  visitorId={visitorId}
-                  busyId={openingDraft}
-                  onPick={(id) => void continueDraft(id)}
-                  onDeleted={onDraftDeleted}
-                  emptyHint="写到一半关掉发帖抽屉，会自动存在这里。"
-                />
-              </div>
-            </>
-          ) : viewedVideo ? (
-            <>
-              <header className="flex shrink-0 items-start gap-1 px-2 pt-2 pb-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    closeViewer(viewedVideo.key)
-                    void refreshVideoThumb()
-                  }}
-                  aria-label="返回发帖"
-                  className={cx(
-                    'focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary',
-                    press,
-                  )}
-                >
-                  <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
-                </button>
-                <div className="min-w-0 pt-2.5 pr-2">
-                  <Drawer.Title ref={titleRef} tabIndex={-1} className="text-base font-semibold outline-none">
-                    视频
-                  </Drawer.Title>
-                  <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty">
-                    {canPanVideo(viewedVideo.width, viewedVideo.height, aspect)
-                      ? '拖动画面，框里的部分就是卡片上的样子。下面选一帧做封面。'
-                      : '画面正好放下。下面选一帧做封面。'}
-                  </Drawer.Description>
-                </div>
-              </header>
-              <div data-scroll-root="" data-testid="composer-video-scroll" className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4">
-                <div
-                  className="flex items-center justify-center"
-                  style={{ height: 'min(43dvh, 400px, calc((100vw - 32px) * 4 / 3))' }}
-                >
-                  <VideoFrameEditor
-                    key={viewedVideo.key}
-                    src={viewedVideo.url}
-                    videoWidth={viewedVideo.width}
-                    videoHeight={viewedVideo.height}
-                    aspect={aspect}
-                    focal={viewedVideo.focal}
-                    posterMs={viewedVideo.posterMs}
-                    onChange={changeFocal}
-                    label="视频的展示框"
-                  />
-                </div>
-                <div className="mt-3 flex items-center justify-between gap-3">
-                  <AspectSwitch value={aspect} onChange={changeAspect} label="画面比例" />
-                  <Button
-                    variant="text"
-                    data-testid="composer-video-reset"
-                    aria-disabled={
-                      (viewedVideo.focal.x === FOCAL_CENTER.x && viewedVideo.focal.y === FOCAL_CENTER.y) || undefined
-                    }
-                    className="aria-disabled:opacity-40"
-                    onClick={() => changeFocal(FOCAL_CENTER)}
-                  >
-                    复位
-                  </Button>
-                </div>
-                <div className="mt-3">
-                  <PosterSlider
-                    value={viewedVideo.posterMs}
-                    max={posterMaxMs(viewedVideo.durationMs)}
-                    onChange={changePoster}
-                  />
-                </div>
-              </div>
-              <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
-                <Button
-                  variant="text"
-                  data-testid="composer-video-remove"
-                  className="text-danger!"
-                  onClick={() => {
-                    removeVideo()
-                    closeViewer(null)
-                  }}
-                >
-                  删除这段视频
-                </Button>
-                <Button
-                  className="px-6"
-                  data-testid="composer-video-done"
-                  onClick={() => {
-                    closeViewer(viewedVideo.key)
-                    void refreshVideoThumb()
-                  }}
-                >
-                  完成
-                </Button>
-              </footer>
-            </>
-          ) : viewed && viewed.status === 'ready' ? (
-            <>
-              <header className="flex shrink-0 items-start gap-1 px-2 pt-2 pb-3">
-                <button
-                  type="button"
-                  onClick={() => closeViewer(viewed.key)}
-                  aria-label="返回发帖"
-                  className={cx(
-                    'focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary',
-                    press,
-                  )}
-                >
-                  <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
-                </button>
-                <div className="min-w-0 pt-2.5 pr-2">
-                  <Drawer.Title ref={titleRef} tabIndex={-1} className="text-base font-semibold outline-none tnum">
-                    第 {viewIndex + 1} / {images.length} 张
-                  </Drawer.Title>
-                  <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty">
-                    {viewIndex === 0 ? '这张是封面。' : ''}拖动调整位置，双指或滚轮缩放。框里的部分就是发出去的样子。
-                  </Drawer.Description>
-                </div>
-              </header>
-              {/* pt-1：给裁剪框的键盘焦点环（2px 偏移 + 2px 环）留出上边，不被滚动容器裁掉 */}
-              <div data-scroll-root="" data-testid="composer-single-scroll" className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4">
-                <div
-                  className="flex items-center justify-center"
-                  style={{ height: 'min(44dvh, 400px, calc((100vw - 32px) * 4 / 3))' }}
-                >
-                  <CropEditor
-                    key={viewed.key}
-                    src={viewed.url}
-                    imageWidth={viewed.width}
-                    imageHeight={viewed.height}
-                    aspect={aspect}
-                    crop={cropOf(viewed.key)}
-                    onChange={(crop) => commitCrop(viewed.key, crop)}
-                    label={`第 ${viewIndex + 1} 张图的裁剪`}
-                  />
-                </div>
-                <div className="mt-3 flex items-center justify-between gap-3">
-                  <AspectSwitch value={aspect} onChange={changeAspect} />
-                  <Button
-                    variant="text"
-                    data-testid="composer-crop-reset"
-                    aria-disabled={isDefaultCrop(cropOf(viewed.key), viewed.width, viewed.height, aspect) || undefined}
-                    className="aria-disabled:opacity-40"
-                    onClick={() => commitCrop(viewed.key, CROP_DEFAULT)}
-                  >
-                    复位
-                  </Button>
-                </div>
-                {/* 挪动与设为封面排成一行：375×812、1280×800 下不用滚动就看得到 */}
-                <div className={cx('mt-4 grid gap-2', viewIndex > 0 ? 'grid-cols-3' : 'grid-cols-2')}>
-                  <Button
-                    variant="secondary"
-                    aria-disabled={viewIndex === 0}
-                    data-testid="composer-move-prev"
-                    className="gap-1 px-2! aria-disabled:opacity-40"
-                    onClick={() => viewIndex > 0 && moveImage(viewed.key, viewIndex - 1)}
-                  >
-                    <ChevronLeft size={18} strokeWidth={1.5} aria-hidden />
-                    往前挪
-                  </Button>
-                  <Button
-                    ref={moveNextRef}
-                    variant="secondary"
-                    aria-disabled={viewIndex === images.length - 1}
-                    data-testid="composer-move-next"
-                    className="gap-1 px-2! aria-disabled:opacity-40"
-                    onClick={() => viewIndex < images.length - 1 && moveImage(viewed.key, viewIndex + 1)}
-                  >
-                    往后挪
-                    <ChevronRight size={18} strokeWidth={1.5} aria-hidden />
-                  </Button>
-                  {viewIndex > 0 ? (
-                    <Button
-                      variant="secondary"
-                      data-testid="composer-set-cover"
-                      className="px-2!"
-                      onClick={() => {
-                        // 这个按钮在第一张时不显示，焦点先交给相邻的「往后挪」
-                        moveImage(viewed.key, 0)
-                        requestAnimationFrame(() => moveNextRef.current?.focus())
-                      }}
-                    >
-                      设为封面
-                    </Button>
-                  ) : null}
-                </div>
-                <p role="status" className="sr-only">
-                  {moveNote}
-                </p>
-              </div>
-              <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
-                <Button
-                  variant="text"
-                  data-testid="composer-remove"
-                  className="text-danger!"
-                  onClick={() => {
-                    const neighbor = images[viewIndex + 1]?.key ?? images[viewIndex - 1]?.key ?? null
-                    removeImage(viewed.key)
-                    closeViewer(neighbor)
-                  }}
-                >
-                  删除这张
-                </Button>
-                <Button className="px-6" onClick={() => closeViewer(viewed.key)}>
-                  完成
-                </Button>
-              </footer>
-            </>
-          ) : (
-            <>
-              <header className="shrink-0 px-4 pt-4 pb-3">
-                <div className="flex min-h-6 items-center gap-2">
-                  <Drawer.Title ref={titleRef} tabIndex={-1} className="min-w-0 flex-1 text-base font-semibold outline-none">
-                    {draftId && resumedDraft ? '发帖 · 续写草稿' : '发帖'}
-                  </Drawer.Title>
-                  {/* 「清空」先静默存草稿再清；「草稿 N」N > 0 才出现（DATA §38.4）。两个都是 44 高的命中区，视觉上是一行小字 */}
-                  {composerHasContent && !submitting ? (
-                    <Button
-                      variant="text"
-                      className="-my-2.5 px-3 text-xs!"
-                      data-testid="composer-clear"
-                      aria-disabled={clearing || undefined}
-                      onClick={() => void clearComposer()}
-                    >
-                      清空
-                    </Button>
-                  ) : null}
-                  {drafts.available && drafts.count > 0 ? (
-                    <Button
-                      ref={draftEntryRef}
-                      variant="secondary"
-                      className="relative -my-1.5 h-9! gap-1 rounded-full! px-3 text-xs! after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']"
-                      data-testid="composer-drafts"
-                      aria-label={`草稿，${drafts.count} 篇`}
-                      onClick={() => {
-                        if (submitting) return
-                        setDraftList(true)
-                      }}
-                    >
-                      <FilePen size={14} strokeWidth={1.5} aria-hidden />
-                      草稿 <span className="tnum">{drafts.count}</span>
-                    </Button>
-                  ) : null}
-                </div>
-                <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty" data-testid="composer-note">
-                  {note}
-                </Drawer.Description>
-              </header>
+      {/* site / api 上传的进度（DATA §29.5 / V1.2-6） */}
+      {videoUploadLabel ? (
+        <div
+          role="status"
+          data-testid="composer-video-upload-progress"
+          className="flex items-center justify-between gap-2 px-1 pb-1.5 text-xs text-text-secondary"
+        >
+          <span className="flex items-center gap-2">
+            <LoaderCircle size={14} strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" aria-hidden />
+            {videoUploadLabel}
+          </span>
+          <button
+            type="button"
+            onClick={() => apiVideoAbortRef.current?.abort()}
+            className="focus-ring cursor-pointer rounded-card px-2 py-1 text-xs text-text-secondary hover:text-text"
+          >
+            取消
+          </button>
+        </div>
+      ) : null}
+      {upload.phase === 'uploading' ? (
+        <p
+          role="status"
+          data-testid="composer-upload-progress"
+          className="flex items-center gap-2 px-1 pb-1.5 text-xs text-text-secondary tnum"
+        >
+          <LoaderCircle size={14} strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" aria-hidden />
+          正在上传第 {upload.index + 1}/共 {upload.total} 张
+        </p>
+      ) : null}
+      {uploadFailure ? (
+        <UploadFailedNotice
+          title={uploadFailure.spaceFull ? '图片传不上去' : `第 ${uploadFailure.index + 1} 张没传上去`}
+          reason={uploadFailure.reason}
+          network={uploadFailure.retryable || uploadFailure.spaceFull}
+          onRetry={uploadFailure.retryable ? () => void publish() : undefined}
+          onDrop={
+            !uploadFailure.spaceFull
+              ? { label: '去掉这张', run: () => dropFailedImage(uploadFailure.key) }
+              : hasWords
+                ? { label: '去掉图片，只发文字', run: dropAllImagesAndPublish }
+                : // 没有字可发：不先丢图，焦点给正文框去写几句，写了按钮就换成「去掉图片，只发文字」
+                  { label: '先写几句话', run: () => textRef.current?.focus() }
+          }
+        />
+      ) : null}
 
-              {/* 发布中整张表单上锁：删图、换比例、加图、进单张视图、打字都不行，发出去的就是点「发布」那一刻看到的 */}
-              <div
-                inert={submitting}
-                aria-busy={submitting || undefined}
-                data-testid="composer-form"
-                className={cx(
-                  'min-h-0 flex-1 overflow-y-auto px-4 pb-4 transition-opacity duration-micro ease-soft',
-                  submitting && 'opacity-60',
-                )}
+      {emoji.panel ? <div className="mb-1.5">{emoji.panel}</div> : null}
+
+      {/* 创作工具条：快捷加图/视频/表情/地点 + 清空与草稿箱（主按钮「发布」固定在顶栏右上） */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            data-testid="composer-tool-image"
+            aria-label="添加图片"
+            disabled={submitting || video !== null || images.length >= POST_IMAGES_MAX}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (!submitting) inputRef.current?.click()
+            }}
+            className="focus-ring flex size-11 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-[color,background-color,transform] duration-press ease-soft hover:bg-subtle hover:text-text active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40"
+          >
+            <ImagePlus size={20} strokeWidth={1.5} aria-hidden />
+          </button>
+          {videoDisabled ? null : (
+            <button
+              type="button"
+              data-testid="composer-tool-video"
+              aria-label="添加视频"
+              disabled={submitting || images.length > 0 || video !== null}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                if (!submitting) videoInputRef.current?.click()
+              }}
+              className="focus-ring flex size-11 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-[color,background-color,transform] duration-press ease-soft hover:bg-subtle hover:text-text active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40"
+            >
+              <Video size={20} strokeWidth={1.5} aria-hidden />
+            </button>
+          )}
+          {emoji.button}
+          <button
+            type="button"
+            data-testid="composer-tool-place"
+            aria-label="选择地点"
+            disabled={submitting}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (submitting) return
+              if (remoteMode) openPlaceSearch()
+              else placeSectionRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() })
+            }}
+            className="focus-ring flex size-11 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-[color,background-color,transform] duration-press ease-soft hover:bg-subtle hover:text-text active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40"
+          >
+            <MapPin size={20} strokeWidth={1.5} aria-hidden />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {composerHasContent && !submitting ? (
+            <Button
+              variant="text"
+              className="px-3 text-xs!"
+              data-testid="composer-clear"
+              aria-disabled={clearing || undefined}
+              onClick={() => void clearComposer()}
+            >
+              清空
+            </Button>
+          ) : null}
+          {drafts.available && drafts.count > 0 ? (
+            <Button
+              ref={draftEntryRef}
+              variant="secondary"
+              className="relative h-9! gap-1 rounded-full! px-3 text-xs! after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']"
+              data-testid="composer-drafts"
+              aria-label={`草稿，${drafts.count} 篇`}
+              onClick={() => {
+                if (submitting) return
+                setDraftList(true)
+              }}
+            >
+              <FilePen size={14} strokeWidth={1.5} aria-hidden />
+              草稿 <span className="tnum">{drafts.count}</span>
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  ) : undefined
+
+  return (
+    <FormModal
+      open={open}
+      onClose={() => handleOpenChange(false)}
+      title={modalTitle}
+      description={modalDescription}
+      descriptionTestId={!isSubView ? 'composer-note' : undefined}
+      titleRef={titleRef}
+      cancelLabel={isSubView ? '返回发帖' : '收起'}
+      cancelAsBack={isSubView}
+      cancelTestId={draftList ? 'composer-drafts-back' : !isSubView ? 'composer-close' : undefined}
+      onBackStep={isSubView ? handleBackStep : undefined}
+      primaryAction={primaryAction}
+      busy={submitting}
+      bodyLayout={bodyLayout}
+      footer={composerFooter}
+      fallbackFocus={closeFocusTarget}
+      preferFallbackFocus={Boolean(closeFocusTarget)}
+      focusKey="composer"
+      testId="post-composer"
+    >
+      {placeSearch ? (
+        /* 复用选位置的主体（DATA §29.5）：内置地点边输边筛，「搜索更多地点」点了或回车才查高德；发帖用不上定位 */
+        <div data-testid="composer-place-search-view" className="flex min-h-0 flex-1 flex-col">
+          <PlacePickerBody
+            currentPlaceId={searched ? null : placeId}
+            currentCityId={cityId}
+            recentPlaceIds={[]}
+            onPick={pickBuiltinPlace}
+            searchMore={(query) => {
+              const cityName = cityId ? findCity(cityId)?.name : undefined
+              return data.searchPlaces(visitorId, query, cityName ? { city: cityName } : undefined)
+            }}
+            onPickHit={pickSearchedPlace}
+            currentSearchedLabel={searched ? searchedLabel(searched) : undefined}
+          />
+        </div>
+      ) : draftList ? (
+        <div data-testid="composer-drafts-view">
+          <DraftList
+            visitorId={visitorId}
+            busyId={openingDraft}
+            onPick={(id) => void continueDraft(id)}
+            onDeleted={onDraftDeleted}
+            emptyHint="写到一半关掉发帖页面，会自动存在这里。"
+          />
+        </div>
+      ) : viewedVideo ? (
+        <div data-scroll-root="" data-testid="composer-video-scroll" className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4">
+          <div
+            className="flex items-center justify-center"
+            style={{ height: 'min(43dvh, 400px, calc((100vw - 32px) * 4 / 3))' }}
+          >
+            <VideoFrameEditor
+              key={viewedVideo.key}
+              src={viewedVideo.url}
+              videoWidth={viewedVideo.width}
+              videoHeight={viewedVideo.height}
+              aspect={aspect}
+              focal={viewedVideo.focal}
+              posterMs={viewedVideo.posterMs}
+              onChange={changeFocal}
+              label="视频的展示框"
+            />
+          </div>
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <AspectSwitch value={aspect} onChange={changeAspect} label="画面比例" />
+            <Button
+              variant="text"
+              data-testid="composer-video-reset"
+              aria-disabled={
+                (viewedVideo.focal.x === FOCAL_CENTER.x && viewedVideo.focal.y === FOCAL_CENTER.y) || undefined
+              }
+              className="aria-disabled:opacity-40"
+              onClick={() => changeFocal(FOCAL_CENTER)}
+            >
+              复位
+            </Button>
+          </div>
+          <div className="mt-3">
+            <PosterSlider
+              value={viewedVideo.posterMs}
+              max={posterMaxMs(viewedVideo.durationMs)}
+              onChange={changePoster}
+            />
+          </div>
+        </div>
+      ) : viewed && viewed.status === 'ready' ? (
+        /* pt-1：给裁剪框的键盘焦点环（2px 偏移 + 2px 环）留出上边，不被滚动容器裁掉 */
+        <div data-scroll-root="" data-testid="composer-single-scroll" className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4">
+          <div
+            className="flex items-center justify-center"
+            style={{ height: 'min(44dvh, 400px, calc((100vw - 32px) * 4 / 3))' }}
+          >
+            <CropEditor
+              key={viewed.key}
+              src={viewed.url}
+              imageWidth={viewed.width}
+              imageHeight={viewed.height}
+              aspect={aspect}
+              crop={cropOf(viewed.key)}
+              onChange={(crop) => commitCrop(viewed.key, crop)}
+              label={`第 ${viewIndex + 1} 张图的裁剪`}
+            />
+          </div>
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <AspectSwitch value={aspect} onChange={changeAspect} />
+            <Button
+              variant="text"
+              data-testid="composer-crop-reset"
+              aria-disabled={isDefaultCrop(cropOf(viewed.key), viewed.width, viewed.height, aspect) || undefined}
+              className="aria-disabled:opacity-40"
+              onClick={() => commitCrop(viewed.key, CROP_DEFAULT)}
+            >
+              复位
+            </Button>
+          </div>
+          {/* 挪动与设为封面排成一行：375×812、1280×800 下不用滚动就看得到 */}
+          <div className={cx('mt-4 grid gap-2', viewIndex > 0 ? 'grid-cols-3' : 'grid-cols-2')}>
+            <Button
+              variant="secondary"
+              aria-disabled={viewIndex === 0}
+              data-testid="composer-move-prev"
+              className="gap-1 px-2! aria-disabled:opacity-40"
+              onClick={() => viewIndex > 0 && moveImage(viewed.key, viewIndex - 1)}
+            >
+              <ChevronLeft size={18} strokeWidth={1.5} aria-hidden />
+              往前挪
+            </Button>
+            <Button
+              ref={moveNextRef}
+              variant="secondary"
+              aria-disabled={viewIndex === images.length - 1}
+              data-testid="composer-move-next"
+              className="gap-1 px-2! aria-disabled:opacity-40"
+              onClick={() => viewIndex < images.length - 1 && moveImage(viewed.key, viewIndex + 1)}
+            >
+              往后挪
+              <ChevronRight size={18} strokeWidth={1.5} aria-hidden />
+            </Button>
+            {viewIndex > 0 ? (
+              <Button
+                variant="secondary"
+                data-testid="composer-set-cover"
+                className="px-2!"
+                onClick={() => {
+                  // 这个按钮在第一张时不显示，焦点先交给相邻的「往后挪」
+                  moveImage(viewed.key, 0)
+                  requestAnimationFrame(() => moveNextRef.current?.focus())
+                }}
               >
-                <FieldLabel id={ids.images} aside={images.length > 0 ? `${images.length} / ${POST_IMAGES_MAX}` : null}>
-                  {videoDisabled ? '图片' : '图片或视频'}
-                </FieldLabel>
-                <ul aria-labelledby={ids.images} data-testid="composer-images" className="grid grid-cols-4 gap-2 md:grid-cols-6">
-                  {images.map((image, index) => (
-                    <li
-                      key={image.key}
-                      data-upload-failed={failedKey === image.key || undefined}
-                      className={cx(
-                        'relative rounded-card',
-                        // 没传上去的那张：危险色描边，和下面的失败提示对应
-                        failedKey === image.key && 'ring-2 ring-danger ring-offset-2 ring-offset-bg',
-                      )}
-                      style={{ aspectRatio: ASPECT_CSS[aspect] }}
-                    >
-                      {image.status === 'processing' ? (
-                        <span
-                          role="img"
-                          aria-label={`第 ${index + 1} 张正在处理`}
-                          className="flex size-full items-center justify-center rounded-card bg-subtle text-text-secondary"
-                        >
-                          <LoaderCircle size={20} strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" aria-hidden />
-                        </span>
-                      ) : (
-                        <>
-                          <button
-                            ref={(node) => {
-                              if (node) thumbRefs.current.set(image.key, node)
-                              else thumbRefs.current.delete(image.key)
-                            }}
-                            type="button"
-                            data-testid="composer-thumb"
-                            onClick={() => {
-                              if (submitting) return
-                              setMoveNote('')
-                              setViewing(image.key)
-                            }}
-                            aria-label={`第 ${index + 1} 张${index === 0 ? '（封面）' : ''}${failedKey === image.key ? '，没传上去' : ''}，裁剪、调整顺序或删除`}
-                            // scroll-my-2：上传失败滚进可见区时，危险色描边不被滚动容器裁掉
-                            className={cx('focus-ring relative block size-full scroll-my-2 cursor-pointer overflow-hidden rounded-card bg-subtle', press)}
-                          >
-                            <CroppedImage
-                              src={image.thumbUrl}
-                              imageWidth={image.width}
-                              imageHeight={image.height}
-                              aspect={aspect}
-                              crop={cropOf(image.key)}
-                            />
-                            {index === 0 ? <MediaBadge className="absolute bottom-1.5 left-1.5">封面</MediaBadge> : null}
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="composer-thumb-remove"
-                            aria-label={`删除第 ${index + 1} 张`}
-                            onClick={() => {
-                              // 满 9 张时「加图」格还没出来，等重新渲染后再交焦点；没有就给相邻的缩略图
-                              const neighbor = images[index + 1]?.key ?? images[index - 1]?.key ?? null
-                              removeImage(image.key)
-                              requestAnimationFrame(() => {
-                                const target = addRef.current ?? (neighbor ? thumbRefs.current.get(neighbor) : null) ?? titleRef.current
-                                target?.focus()
-                              })
-                            }}
-                            // 视觉 24px，::after 四周扩到 44px 命中区
-                            className="focus-ring absolute top-1 right-1 flex size-6 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white after:absolute after:-inset-2.5 after:content-['']"
-                          >
-                            <X size={14} strokeWidth={2} aria-hidden />
-                          </button>
-                        </>
-                      )}
-                    </li>
-                  ))}
-                  {video ? (
-                    <li className="relative" style={{ aspectRatio: ASPECT_CSS[aspect] }}>
-                      {video.status === 'processing' ? (
-                        <span
-                          role="img"
-                          aria-label="视频正在处理"
-                          data-testid="composer-video-processing"
-                          className="flex size-full items-center justify-center rounded-card bg-subtle text-text-secondary"
-                        >
-                          <LoaderCircle size={20} strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" aria-hidden />
-                        </span>
-                      ) : (
-                        <>
-                          <button
-                            ref={(node) => {
-                              if (node) thumbRefs.current.set(video.key, node)
-                              else thumbRefs.current.delete(video.key)
-                            }}
-                            type="button"
-                            data-testid="composer-video-thumb"
-                            onClick={() => {
-                              if (submitting) return
-                              setViewing(video.key)
-                            }}
-                            aria-label={`视频，${spokenDuration(video.durationMs)}，调整画面、选封面或删除`}
-                            className={cx('focus-ring relative block size-full cursor-pointer overflow-hidden rounded-card bg-subtle', press)}
-                          >
-                            <img
-                              src={video.thumb.url}
-                              alt=""
-                              draggable={false}
-                              className="absolute inset-0 size-full object-cover select-none"
-                              style={{ objectPosition: focalPosition(video.focal.x, video.focal.y) }}
-                            />
-                            <MediaBadge className="absolute bottom-1.5 left-1.5 gap-1 pl-1.5 tnum">
-                              <Play size={10} strokeWidth={0} fill="currentColor" aria-hidden />
-                              {formatDuration(video.durationMs)}
-                            </MediaBadge>
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="composer-video-thumb-remove"
-                            aria-label="删除视频"
-                            onClick={() => {
-                              removeVideo()
-                              requestAnimationFrame(() => (addRef.current ?? titleRef.current)?.focus())
-                            }}
-                            // 视觉 24px，::after 四周扩到 44px 命中区
-                            className="focus-ring absolute top-1 right-1 flex size-6 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white after:absolute after:-inset-2.5 after:content-['']"
-                          >
-                            <X size={14} strokeWidth={2} aria-hidden />
-                          </button>
-                        </>
-                      )}
-                    </li>
-                  ) : null}
-                  {images.length < POST_IMAGES_MAX ? (
-                    <li style={{ aspectRatio: ASPECT_CSS[aspect] }}>
-                      <EntryTile
-                        ref={addRef}
-                        testId="composer-add-image"
-                        icon={ImagePlus}
-                        label="加图"
-                        disabled={video !== null}
-                        describedBy={video ? ids.mediaNote : undefined}
-                        onClick={() => {
-                          if (!submitting) inputRef.current?.click()
-                        }}
-                      />
-                    </li>
-                  ) : null}
-                  {/* site 模式不开放视频入口；local 与 api 模式开放（DATA §29.5 / V1.2-6） */}
-                  {video || videoDisabled ? null : (
-                    <li style={{ aspectRatio: ASPECT_CSS[aspect] }}>
-                      <EntryTile
-                        testId="composer-add-video"
-                        icon={Video}
-                        label="加视频"
-                        disabled={images.length > 0}
-                        describedBy={images.length > 0 ? ids.mediaNote : undefined}
-                        onClick={() => {
-                          if (!submitting) videoInputRef.current?.click()
-                        }}
-                      />
-                    </li>
-                  )}
-                </ul>
-                {videoDisabled ? null : (
-                  <input
-                    ref={videoInputRef}
-                    id={ids.videoFile}
-                    name="post-video"
-                    type="file"
-                    accept={VIDEO_ACCEPT}
-                    tabIndex={-1}
-                    aria-hidden
-                    data-testid="composer-video-file"
-                    onChange={onPickVideo}
-                    className="sr-only"
-                  />
+                设为封面
+              </Button>
+            ) : null}
+          </div>
+          <p role="status" className="sr-only">
+            {moveNote}
+          </p>
+        </div>
+      ) : (
+        /* 发布中整张表单上锁：删图、换比例、加图、进单张视图、打字都不行，发出去的就是点「发布」那一刻看到的 */
+        <div
+          inert={submitting}
+          aria-busy={submitting || undefined}
+          data-testid="composer-form"
+          className={cx('transition-opacity duration-micro ease-soft', submitting && 'opacity-60')}
+        >
+          <FieldLabel id={ids.images} aside={images.length > 0 ? `${images.length} / ${POST_IMAGES_MAX}` : null}>
+            {videoDisabled ? '图片' : '图片或视频'}
+          </FieldLabel>
+          <ul aria-labelledby={ids.images} data-testid="composer-images" className="grid grid-cols-4 gap-2 md:grid-cols-5">
+            {images.map((image, index) => (
+              <li
+                key={image.key}
+                data-upload-failed={failedKey === image.key || undefined}
+                className={cx(
+                  'relative rounded-card',
+                  // 没传上去的那张：危险色描边，和下面的失败提示对应
+                  failedKey === image.key && 'ring-2 ring-danger ring-offset-2 ring-offset-bg',
                 )}
-                <input
-                  ref={inputRef}
-                  id={ids.imageFile}
-                  name="post-images"
-                  type="file"
-                  accept={IMAGE_ACCEPT}
-                  multiple
-                  tabIndex={-1}
-                  aria-hidden
-                  data-testid="composer-file"
-                  onChange={onPick}
-                  className="sr-only"
-                />
-                {mediaLocked && !videoDisabled ? (
-                  <p id={ids.mediaNote} data-testid="composer-media-note" className="mt-2 px-1 text-xs text-text-secondary text-pretty">
-                    图片和视频只能选一种
-                  </p>
-                ) : null}
-                {firstReady || readyVideo ? (
-                  <div className="mt-3 flex items-center justify-between gap-3">
-                    <AspectSwitch value={aspect} onChange={changeAspect} label={readyVideo ? '画面比例' : undefined} />
-                    <p className="min-w-0 text-xs text-text-secondary text-pretty">
-                      {readyVideo ? '点视频可以调画面、选封面' : '点图片可以裁剪、排序'}
-                    </p>
-                  </div>
-                ) : null}
-                {pickNote ? (
-                  <p role="status" data-testid="composer-pick-note" className="mt-2 px-1 text-xs text-text-secondary text-pretty">
-                    {pickNote}
-                  </p>
-                ) : null}
-
-                <FieldLabel
-                  id={`${ids.title}-label`}
-                  htmlFor={ids.title}
-                  className="mt-6"
-                  aside={
-                    <span
-                      id={ids.titleCount}
-                      data-testid="composer-title-count"
-                      // 满了：计数变主文字色并加粗（不算错误，不用危险色）
-                      className={cx(titleLength >= POST_TITLE_MAX && 'font-medium text-text')}
-                    >
-                      <span aria-hidden>
-                        {titleLength} / {POST_TITLE_MAX}
-                      </span>
-                      <span className="sr-only">
-                        已写 {titleLength} 字，最多 {POST_TITLE_MAX} 字
-                      </span>
-                    </span>
-                  }
-                >
-                  标题（选填）
-                </FieldLabel>
-                <input
-                  ref={titleInputRef}
-                  id={ids.title}
-                  type="text"
-                  data-testid="composer-title"
-                  value={postTitle}
-                  readOnly={submitting}
-                  enterKeyHint="next"
-                  autoComplete="off"
-                  onCompositionStart={() => {
-                    composingTitle.current = true
-                  }}
-                  onCompositionEnd={(event) => {
-                    composingTitle.current = false
-                    // 有的浏览器组字结束后不再补发 input，这里自己裁一次
-                    if (!submitting) setPostTitle(clipTitle(event.currentTarget.value))
-                  }}
-                  onChange={(event) => changeTitle(event.target.value)}
-                  onKeyDown={(event) => {
-                    // 单行：回车（不在组字中）跳到正文
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && !composingTitle.current) {
-                      event.preventDefault()
-                      textRef.current?.focus()
-                    }
-                  }}
-                  placeholder="给这篇起个名字"
-                  aria-invalid={fieldError?.field === 'title' || undefined}
-                  aria-describedby={
-                    fieldError?.field === 'title'
-                      ? `${ids.titleCount} ${ids.title}-error`
-                      : error
-                        ? `${ids.titleCount} ${ids.error}`
-                        : ids.titleCount
-                  }
-                  className={cx(
-                    'focus-ring block h-11 w-full rounded-card bg-subtle px-2.5 text-[16px] outline-none placeholder:text-text-secondary md:px-3 md:text-base',
-                    fieldError?.field === 'title' && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
-                  )}
-                />
-                {fieldError?.field === 'title' ? (
-                  <FieldError id={`${ids.title}-error`} testId="composer-title-error">
-                    {fieldError.reason}
-                  </FieldError>
-                ) : null}
-                {/* 到上限时给读屏播报一次；之后再打字内容不变，不重复播报 */}
-                <span className="sr-only" aria-live="polite" data-testid="composer-title-limit">
-                  {titleLength >= POST_TITLE_MAX ? `标题最多 ${POST_TITLE_MAX} 字` : ''}
-                </span>
-
-                <FieldLabel
-                  id={ids.textCount}
-                  htmlFor={ids.text}
-                  className="mt-6"
-                  aside={
-                    length > 0 ? (
-                      <span className={cx('tnum', tooLong && 'text-danger')}>
-                        <span aria-hidden>
-                          {length} / {POST_TEXT_MAX}
-                        </span>
-                        <span className="sr-only">
-                          已写 {length} 字，最多 {POST_TEXT_MAX} 字
-                        </span>
-                      </span>
-                    ) : null
-                  }
-                >
-                  说点什么
-                </FieldLabel>
-                <textarea
-                  ref={textRef}
-                  id={ids.text}
-                  data-testid="composer-text"
-                  value={text}
-                  rows={5}
-                  enterKeyHint="enter"
-                  readOnly={submitting}
-                  onChange={(event) => {
-                    if (submitting) return
-                    setText(event.target.value)
-                    if (error) setError(null)
-                    if (fieldError?.field === 'text') setFieldError(null)
-                  }}
-                  placeholder="现在在做什么？在哪、和谁、感觉怎么样"
-                  aria-invalid={tooLong || fieldError?.field === 'text' || undefined}
-                  aria-describedby={fieldError?.field === 'text' ? `${ids.text}-error` : error ? ids.error : undefined}
-                  className={cx(
-                    'focus-ring block w-full resize-none rounded-card bg-subtle px-3 py-2.5 text-base outline-none placeholder:text-text-secondary',
-                    (tooLong || fieldError?.field === 'text') &&
-                      'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
-                  )}
-                />
-                {fieldError?.field === 'text' ? (
-                  <FieldError id={`${ids.text}-error`} testId="composer-text-error">
-                    {fieldError.reason}
-                  </FieldError>
-                ) : null}
-                <div className="-mr-1.5 mt-1 flex flex-col items-end gap-1">
-                  {emoji.button}
-                  {emoji.panel}
-                </div>
-
-                <FieldLabel id={ids.category} className="mt-6">
-                  内容分区
-                </FieldLabel>
-                <div ref={categoryRef}>
-                  <CategoryChips
-                    value={effectiveCategory}
-                    onChange={(next) => {
-                      setCategory(next)
-                      if (fieldError?.field === 'category') setFieldError(null)
-                    }}
-                    withAll={false}
-                    label="内容分区"
-                    wrap
-                    testId="composer-categories"
-                  />
-                </div>
-                {fieldError?.field === 'category' ? (
-                  <FieldError id={`${ids.category}-error`} testId="composer-category-error">
-                    {fieldError.reason}
-                  </FieldError>
-                ) : (
-                  <p className="mt-1 text-xs text-text-secondary text-pretty" data-testid="composer-category-hint">
-                    {category === null
-                      ? '按内容自动归类，可以改。'
-                      : effectiveCategory === 'meetup'
-                        ? '约局返图需要你近 30 天有过一次线下碰面。'
-                        : effectiveCategory === 'video'
-                          ? '精选视频需要附一段视频。'
-                          : '换分区不影响谁能看到这篇。'}
-                  </p>
-                )}
-
-                <FieldLabel id={ids.slice} className="mt-6">
-                  信号切片（选填）
-                </FieldLabel>
-                <SliceChips
-                  value={slice}
-                  onChange={setSlice}
-                  allLabel="不选"
-                  label="信号切片（选填）"
-                  withIcons
-                  wrap
-                  testId="composer-slices"
-                />
-
-                <FieldLabel id={ids.place} className="mt-6">
-                  地点（选填）
-                </FieldLabel>
-                {searched ? (
-                  // 搜到的地点（site 模式）：一行名字 + 地址，「换一个」回到搜索，叉号不用它（回到城市与内置地点）
-                  <div
-                    role="group"
-                    aria-labelledby={ids.place}
-                    aria-describedby={ids.placeNote}
-                    data-testid="composer-place-searched"
-                    className={cx(
-                      'state-in flex items-center gap-1 rounded-card bg-subtle py-1 pl-3',
-                      fieldError?.field === 'place' && 'shadow-[inset_0_0_0_1.5px_var(--danger)]',
-                    )}
+                style={{ aspectRatio: ASPECT_CSS[aspect] }}
+              >
+                {image.status === 'processing' ? (
+                  <span
+                    role="img"
+                    aria-label={`第 ${index + 1} 张正在处理`}
+                    className="flex size-full items-center justify-center rounded-card bg-subtle text-text-secondary"
                   >
-                    <div className="min-w-0 flex-1 py-1.5">
-                      {/* 店名可能很长：最多两行，超出省略（design 审查） */}
-                      <p className="line-clamp-2 text-sm break-words text-pretty">{searchedLabel(searched)}</p>
-                      {searched.detail ? (
-                        <p className="mt-0.5 truncate text-xs text-text-secondary">{searched.detail}</p>
-                      ) : null}
-                    </div>
-                    <Button
-                      ref={placeEntryRef}
-                      variant="plain"
-                      className="shrink-0 px-3"
-                      data-testid="composer-place-change"
-                      onClick={openPlaceSearch}
-                    >
-                      换一个
-                    </Button>
-                    <button
-                      type="button"
-                      aria-label="不用这个地点"
-                      data-testid="composer-place-clear"
-                      onClick={clearSearchedPlace}
-                      className={cx(
-                        'focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary',
-                        press,
-                      )}
-                    >
-                      <X size={18} strokeWidth={1.5} aria-hidden />
-                    </button>
-                  </div>
+                    <LoaderCircle size={20} strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" aria-hidden />
+                  </span>
                 ) : (
                   <>
-                    <div role="group" aria-labelledby={ids.place} className="grid grid-cols-2 gap-2">
-                      <SelectField
-                        label="城市"
-                        testId="composer-city"
-                        value={cityId ?? ''}
-                        display={cityId ? (findCity(cityId)?.name ?? '不附地点') : '不附地点'}
-                        onChange={(value) => setPlaceChoice({ cityId: value || null, placeId: null })}
-                      >
-                        <option value="">不附地点</option>
-                        {CITIES.map((city) => (
-                          <option key={city.id} value={city.id}>
-                            {city.name}
-                          </option>
-                        ))}
-                      </SelectField>
-                      <SelectField
-                        label="具体地点"
-                        testId="composer-place"
-                        value={placeId ?? ''}
-                        disabled={!cityId}
-                        display={
-                          placeId && cityId
-                            ? (placesInCity(cityId).find((place) => place.id === placeId)?.name ?? '只写城市')
-                            : '只写城市'
-                        }
-                        onChange={(value) => setPlaceChoice({ cityId, placeId: value || null })}
-                      >
-                        <option value="">只写城市</option>
-                        {cityId
-                          ? KINDS.map((kind) => {
-                              const places = placesInCity(cityId).filter((place) => place.kind === kind)
-                              return places.length > 0 ? (
-                                <optgroup key={kind} label={KIND_LABEL[kind]}>
-                                  {places.map((place) => (
-                                    <option key={place.id} value={place.id}>
-                                      {place.name}
-                                    </option>
-                                  ))}
-                                </optgroup>
-                              ) : null
-                            })
-                          : null}
-                      </SelectField>
-                    </div>
-                    {remoteMode ? (
-                      // 内置城市与地点之外（DATA §29.5、v1.2-3）：site 与 api 模式进「选地点」视图搜高德；发帖只存名称与城市、零坐标
-                      <button
-                        ref={placeEntryRef}
-                        type="button"
-                        data-testid="composer-place-search"
-                        onClick={openPlaceSearch}
-                        className={cx(
-                          'focus-ring mt-2 flex h-11 w-full cursor-pointer items-center gap-3 rounded-card bg-subtle px-3 text-left text-sm',
-                          press,
-                        )}
-                      >
-                        <Search size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
-                        <span className="shrink-0">搜索更多地点</span>
-                        <span className="min-w-0 flex-1 truncate text-right text-xs text-text-secondary">任意城市、店名都能搜</span>
-                      </button>
-                    ) : null}
-                  </>
-                )}
-                {fieldError?.field === 'place' ? (
-                  <FieldError id={`${ids.place}-error`} testId="composer-place-error">
-                    {fieldError.reason}
-                  </FieldError>
-                ) : null}
-                {/* 选中搜到的地点时换成提醒（DATA §29.5）；role=status 让读屏在切换时念一遍 */}
-                <p
-                  id={ids.placeNote}
-                  role="status"
-                  data-testid="composer-place-note"
-                  className="mt-2 px-1 text-xs text-text-secondary text-pretty"
-                >
-                  {searched ? (
-                    <span data-testid="composer-place-warning" className="font-medium text-text">
-                      {PLACE_PUBLIC_WARNING}。
-                    </span>
-                  ) : (
-                    '别人只看到城市和地点的名字，不显示距离和位置。'
-                  )}
-                </p>
-
-                <div className="mt-6 overflow-hidden rounded-card bg-surface">
-                  <SwitchRow
-                    label="同时发起信号"
-                    testId="composer-signal"
-                    checked={signalOn}
-                    disabled={signalBlock !== null}
-                    onChange={(next) => {
-                      if (!submitting) setWithSignal(next)
-                    }}
-                    hint={
-                      signalBlock ? (
-                        <span data-testid="composer-signal-blocked">{signalBlock}</span>
-                      ) : signalSummary && slice ? (
-                        // 开着：一行摘要，发出去就是这样（切片 · 一句话 · 地点 · 缺 1 人 · 30 分钟）
-                        <span
-                          data-testid="composer-signal-summary"
-                          className="fade-in -ml-4 flex flex-wrap items-center text-text [clip-path:inset(0_0_0_16px)]"
-                        >
-                          <span className="meta-item inline-flex items-center gap-1">
-                            <SliceIcon slice={slice} size={16} />
-                            {signalSummary[0]}
-                          </span>
-                          {signalSummary.slice(1).map((item, i) => (
-                            <span key={i} className="meta-item [overflow-wrap:anywhere]">
-                              {item}
-                            </span>
-                          ))}
-                        </span>
-                      ) : (
-                        '发帖后按这篇发一条信号，附近想做同一件事的人能看到'
-                      )
-                    }
-                  />
-                </div>
-              </div>
-
-              <div className="shrink-0 border-t border-line">
-                {error ? (
-                  <p
-                    id={ids.error}
-                    role="alert"
-                    data-testid="composer-error"
-                    className="px-5 pt-2 text-xs text-danger text-pretty"
-                  >
-                    {error}
-                  </p>
-                ) : null}
-
-                {/* site / api 上传的进度（DATA §29.5 / V1.2-6） */}
-                {videoUploadLabel ? (
-                  <div
-                    role="status"
-                    data-testid="composer-video-upload-progress"
-                    className="flex items-center justify-between gap-2 px-5 pt-2 text-xs text-text-secondary"
-                  >
-                    <span className="flex items-center gap-2">
-                      <LoaderCircle size={14} strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" aria-hidden />
-                      {videoUploadLabel}
-                    </span>
+                    <button
+                      ref={(node) => {
+                        if (node) thumbRefs.current.set(image.key, node)
+                        else thumbRefs.current.delete(image.key)
+                      }}
+                      type="button"
+                      data-testid="composer-thumb"
+                      onClick={() => {
+                        if (submitting) return
+                        setMoveNote('')
+                        setViewing(image.key)
+                      }}
+                      aria-label={`第 ${index + 1} 张${index === 0 ? '（封面）' : ''}${failedKey === image.key ? '，没传上去' : ''}，裁剪、调整顺序或删除`}
+                      // scroll-my-2：上传失败滚进可见区时，危险色描边不被滚动容器裁掉
+                      className={cx('focus-ring relative block size-full scroll-my-2 cursor-pointer overflow-hidden rounded-card bg-subtle', press)}
+                    >
+                      <CroppedImage
+                        src={image.thumbUrl}
+                        imageWidth={image.width}
+                        imageHeight={image.height}
+                        aspect={aspect}
+                        crop={cropOf(image.key)}
+                      />
+                      {index === 0 ? <MediaBadge className="absolute bottom-1.5 left-1.5">封面</MediaBadge> : null}
+                    </button>
                     <button
                       type="button"
-                      onClick={() => apiVideoAbortRef.current?.abort()}
-                      className="focus-ring cursor-pointer rounded-card px-2 py-1 text-xs text-text-secondary hover:text-text"
+                      data-testid="composer-thumb-remove"
+                      aria-label={`删除第 ${index + 1} 张`}
+                      onClick={() => {
+                        // 满 9 张时「加图」格还没出来，等重新渲染后再交焦点；没有就给相邻的缩略图
+                        const neighbor = images[index + 1]?.key ?? images[index - 1]?.key ?? null
+                        removeImage(image.key)
+                        requestAnimationFrame(() => {
+                          const target = addRef.current ?? (neighbor ? thumbRefs.current.get(neighbor) : null) ?? titleRef.current
+                          target?.focus()
+                        })
+                      }}
+                      // 视觉 24px，::after 四周扩到 44px 命中区
+                      className="focus-ring absolute top-1 right-1 flex size-6 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white after:absolute after:-inset-2.5 after:content-['']"
                     >
-                      取消
+                      <X size={14} strokeWidth={2} aria-hidden />
                     </button>
-                  </div>
-                ) : null}
-                {upload.phase === 'uploading' ? (
-                  <p
-                    role="status"
-                    data-testid="composer-upload-progress"
-                    className="flex items-center gap-2 px-5 pt-2 text-xs text-text-secondary tnum"
+                  </>
+                )}
+              </li>
+            ))}
+            {video ? (
+              <li className="relative" style={{ aspectRatio: ASPECT_CSS[aspect] }}>
+                {video.status === 'processing' ? (
+                  <span
+                    role="img"
+                    aria-label="视频正在处理"
+                    data-testid="composer-video-processing"
+                    className="flex size-full items-center justify-center rounded-card bg-subtle text-text-secondary"
                   >
-                    <LoaderCircle size={14} strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" aria-hidden />
-                    正在上传第 {upload.index + 1}/共 {upload.total} 张
-                  </p>
-                ) : null}
-                {uploadFailure ? (
-                  <UploadFailedNotice
-                    title={uploadFailure.spaceFull ? '图片传不上去' : `第 ${uploadFailure.index + 1} 张没传上去`}
-                    reason={uploadFailure.reason}
-                    network={uploadFailure.retryable || uploadFailure.spaceFull}
-                    onRetry={uploadFailure.retryable ? () => void publish() : undefined}
-                    onDrop={
-                      !uploadFailure.spaceFull
-                        ? { label: '去掉这张', run: () => dropFailedImage(uploadFailure.key) }
-                        : hasWords
-                          ? { label: '去掉图片，只发文字', run: dropAllImagesAndPublish }
-                          : // 没有字可发：不先丢图，焦点给正文框去写几句，写了按钮就换成「去掉图片，只发文字」
-                            { label: '先写几句话', run: () => textRef.current?.focus() }
-                    }
-                  />
-                ) : null}
-
-                <footer className="flex items-center justify-between gap-3 px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
-                  <Button variant="text" data-testid="composer-close" onClick={() => handleOpenChange(false)}>
-                    收起
-                  </Button>
-                  <Button
-                    className="px-6 tnum"
-                    data-testid="composer-publish"
-                    aria-disabled={submitting || undefined}
-                    aria-busy={submitting || undefined}
-                    onClick={() => void publish()}
-                  >
-                    {upload.phase === 'uploading' ? '正在上传…' : (renderProgress ?? (submitting ? '正在发布…' : '发布'))}
-                  </Button>
-                </footer>
-              </div>
-            </>
+                    <LoaderCircle size={20} strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" aria-hidden />
+                  </span>
+                ) : (
+                  <>
+                    <button
+                      ref={(node) => {
+                        if (node) thumbRefs.current.set(video.key, node)
+                        else thumbRefs.current.delete(video.key)
+                      }}
+                      type="button"
+                      data-testid="composer-video-thumb"
+                      onClick={() => {
+                        if (submitting) return
+                        setViewing(video.key)
+                      }}
+                      aria-label={`视频，${spokenDuration(video.durationMs)}，调整画面、选封面或删除`}
+                      className={cx('focus-ring relative block size-full cursor-pointer overflow-hidden rounded-card bg-subtle', press)}
+                    >
+                      <img
+                        src={video.thumb.url}
+                        alt=""
+                        draggable={false}
+                        className="absolute inset-0 size-full object-cover select-none"
+                        style={{ objectPosition: focalPosition(video.focal.x, video.focal.y) }}
+                      />
+                      <MediaBadge className="absolute bottom-1.5 left-1.5 gap-1 pl-1.5 tnum">
+                        <Play size={10} strokeWidth={0} fill="currentColor" aria-hidden />
+                        {formatDuration(video.durationMs)}
+                      </MediaBadge>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="composer-video-thumb-remove"
+                      aria-label="删除视频"
+                      onClick={() => {
+                        removeVideo()
+                        requestAnimationFrame(() => (addRef.current ?? titleRef.current)?.focus())
+                      }}
+                      // 视觉 24px，::after 四周扩到 44px 命中区
+                      className="focus-ring absolute top-1 right-1 flex size-6 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white after:absolute after:-inset-2.5 after:content-['']"
+                    >
+                      <X size={14} strokeWidth={2} aria-hidden />
+                    </button>
+                  </>
+                )}
+              </li>
+            ) : null}
+            {images.length < POST_IMAGES_MAX ? (
+              <li style={{ aspectRatio: ASPECT_CSS[aspect] }}>
+                <EntryTile
+                  ref={addRef}
+                  testId="composer-add-image"
+                  icon={ImagePlus}
+                  label="加图"
+                  disabled={video !== null}
+                  describedBy={video ? ids.mediaNote : undefined}
+                  onClick={() => {
+                    if (!submitting) inputRef.current?.click()
+                  }}
+                />
+              </li>
+            ) : null}
+            {/* site 模式不开放视频入口；local 与 api 模式开放（DATA §29.5 / V1.2-6） */}
+            {video || videoDisabled ? null : (
+              <li style={{ aspectRatio: ASPECT_CSS[aspect] }}>
+                <EntryTile
+                  testId="composer-add-video"
+                  icon={Video}
+                  label="加视频"
+                  disabled={images.length > 0}
+                  describedBy={images.length > 0 ? ids.mediaNote : undefined}
+                  onClick={() => {
+                    if (!submitting) videoInputRef.current?.click()
+                  }}
+                />
+              </li>
+            )}
+          </ul>
+          {videoDisabled ? null : (
+            <input
+              ref={videoInputRef}
+              id={ids.videoFile}
+              name="post-video"
+              type="file"
+              accept={VIDEO_ACCEPT}
+              tabIndex={-1}
+              aria-hidden
+              data-testid="composer-video-file"
+              onChange={onPickVideo}
+              className="sr-only"
+            />
           )}
-        </Drawer.Content>
-      </Drawer.Portal>
-    </SheetRoot>
+          <input
+            ref={inputRef}
+            id={ids.imageFile}
+            name="post-images"
+            type="file"
+            accept={IMAGE_ACCEPT}
+            multiple
+            tabIndex={-1}
+            aria-hidden
+            data-testid="composer-file"
+            onChange={onPick}
+            className="sr-only"
+          />
+          {mediaLocked && !videoDisabled ? (
+            <p id={ids.mediaNote} data-testid="composer-media-note" className="mt-2 px-1 text-xs text-text-secondary text-pretty">
+              图片和视频只能选一种
+            </p>
+          ) : null}
+          {firstReady || readyVideo ? (
+            <div className="mt-3 flex items-center justify-between gap-3">
+              <AspectSwitch value={aspect} onChange={changeAspect} label={readyVideo ? '画面比例' : undefined} />
+              <p className="min-w-0 text-xs text-text-secondary text-pretty">
+                {readyVideo ? '点视频可以调画面、选封面' : '点图片可以裁剪、排序'}
+              </p>
+            </div>
+          ) : null}
+          {pickNote ? (
+            <p role="status" data-testid="composer-pick-note" className="mt-2 px-1 text-xs text-text-secondary text-pretty">
+              {pickNote}
+            </p>
+          ) : null}
+
+          <FieldLabel
+            id={`${ids.title}-label`}
+            htmlFor={ids.title}
+            className="mt-6"
+            aside={
+              <span
+                id={ids.titleCount}
+                data-testid="composer-title-count"
+                // 满了：计数变主文字色并加粗（不算错误，不用危险色）
+                className={cx(titleLength >= POST_TITLE_MAX && 'font-medium text-text')}
+              >
+                <span aria-hidden>
+                  {titleLength} / {POST_TITLE_MAX}
+                </span>
+                <span className="sr-only">
+                  已写 {titleLength} 字，最多 {POST_TITLE_MAX} 字
+                </span>
+              </span>
+            }
+          >
+            标题（选填）
+          </FieldLabel>
+          <input
+            ref={titleInputRef}
+            id={ids.title}
+            type="text"
+            data-testid="composer-title"
+            value={postTitle}
+            readOnly={submitting}
+            enterKeyHint="next"
+            autoComplete="off"
+            onCompositionStart={() => {
+              composingTitle.current = true
+            }}
+            onCompositionEnd={(event) => {
+              composingTitle.current = false
+              // 有的浏览器组字结束后不再补发 input，这里自己裁一次
+              if (!submitting) setPostTitle(clipTitle(event.currentTarget.value))
+            }}
+            onChange={(event) => changeTitle(event.target.value)}
+            onKeyDown={(event) => {
+              // 单行：回车（不在组字中）跳到正文
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing && !composingTitle.current) {
+                event.preventDefault()
+                textRef.current?.focus()
+              }
+            }}
+            placeholder="给这篇起个名字"
+            aria-invalid={fieldError?.field === 'title' || undefined}
+            aria-describedby={
+              fieldError?.field === 'title'
+                ? `${ids.titleCount} ${ids.title}-error`
+                : error
+                  ? `${ids.titleCount} ${ids.error}`
+                  : ids.titleCount
+            }
+            className={cx(
+              'focus-ring block h-11 w-full rounded-card bg-subtle px-3 text-base outline-none placeholder:text-text-secondary',
+              fieldError?.field === 'title' && 'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
+            )}
+          />
+          {fieldError?.field === 'title' ? (
+            <FieldError id={`${ids.title}-error`} testId="composer-title-error">
+              {fieldError.reason}
+            </FieldError>
+          ) : null}
+          {/* 到上限时给读屏播报一次；之后再打字内容不变，不重复播报 */}
+          <span className="sr-only" aria-live="polite" data-testid="composer-title-limit">
+            {titleLength >= POST_TITLE_MAX ? `标题最多 ${POST_TITLE_MAX} 字` : ''}
+          </span>
+
+          <FieldLabel
+            id={ids.textCount}
+            htmlFor={ids.text}
+            className="mt-6"
+            aside={
+              length > 0 ? (
+                <span className={cx('tnum', tooLong && 'text-danger')}>
+                  <span aria-hidden>
+                    {length} / {POST_TEXT_MAX}
+                  </span>
+                  <span className="sr-only">
+                    已写 {length} 字，最多 {POST_TEXT_MAX} 字
+                  </span>
+                </span>
+              ) : null
+            }
+          >
+            说点什么
+          </FieldLabel>
+          <textarea
+            ref={textRef}
+            id={ids.text}
+            data-testid="composer-text"
+            value={text}
+            rows={5}
+            enterKeyHint="enter"
+            readOnly={submitting}
+            onChange={(event) => {
+              if (submitting) return
+              setText(event.target.value)
+              if (error) setError(null)
+              if (fieldError?.field === 'text') setFieldError(null)
+            }}
+            placeholder="现在在做什么？在哪、和谁、感觉怎么样"
+            aria-invalid={tooLong || fieldError?.field === 'text' || undefined}
+            aria-describedby={fieldError?.field === 'text' ? `${ids.text}-error` : error ? ids.error : undefined}
+            className={cx(
+              'focus-ring block w-full resize-none rounded-card bg-subtle px-3 py-2.5 text-base outline-none placeholder:text-text-secondary',
+              (tooLong || fieldError?.field === 'text') &&
+                'shadow-[inset_0_0_0_1.5px_var(--danger)] focus-visible:ring-danger!',
+            )}
+          />
+          {fieldError?.field === 'text' ? (
+            <FieldError id={`${ids.text}-error`} testId="composer-text-error">
+              {fieldError.reason}
+            </FieldError>
+          ) : null}
+
+          <FieldLabel id={ids.category} className="mt-6">
+            内容分区
+          </FieldLabel>
+          <div ref={categoryRef}>
+            <CategoryChips
+              value={effectiveCategory}
+              onChange={(next) => {
+                setCategory(next)
+                if (fieldError?.field === 'category') setFieldError(null)
+              }}
+              withAll={false}
+              label="内容分区"
+              wrap
+              testId="composer-categories"
+            />
+          </div>
+          {fieldError?.field === 'category' ? (
+            <FieldError id={`${ids.category}-error`} testId="composer-category-error">
+              {fieldError.reason}
+            </FieldError>
+          ) : (
+            <p className="mt-1 text-xs text-text-secondary text-pretty" data-testid="composer-category-hint">
+              {category === null
+                ? '按内容自动归类，可以改。'
+                : effectiveCategory === 'meetup'
+                  ? '约局返图需要你近 30 天有过一次线下碰面。'
+                  : effectiveCategory === 'video'
+                    ? '精选视频需要附一段视频。'
+                    : '换分区不影响谁能看到这篇。'}
+            </p>
+          )}
+
+          <FieldLabel id={ids.slice} className="mt-6">
+            信号切片（选填）
+          </FieldLabel>
+          <SliceChips
+            value={slice}
+            onChange={setSlice}
+            allLabel="不选"
+            label="信号切片（选填）"
+            withIcons
+            wrap
+            testId="composer-slices"
+          />
+
+          <div ref={placeSectionRef}>
+            <FieldLabel id={ids.place} className="mt-6">
+              地点（选填）
+            </FieldLabel>
+            {searched ? (
+              // 搜到的地点（site 模式）：一行名字 + 地址，「换一个」回到搜索，叉号不用它（回到城市与内置地点）
+              <div
+                role="group"
+                aria-labelledby={ids.place}
+                aria-describedby={ids.placeNote}
+                data-testid="composer-place-searched"
+                className={cx(
+                  'state-in flex items-center gap-1 rounded-card bg-subtle py-1 pl-3',
+                  fieldError?.field === 'place' && 'shadow-[inset_0_0_0_1.5px_var(--danger)]',
+                )}
+              >
+                <div className="min-w-0 flex-1 py-1.5">
+                  {/* 店名可能很长：最多两行，超出省略（design 审查） */}
+                  <p className="line-clamp-2 text-sm break-words text-pretty">{searchedLabel(searched)}</p>
+                  {searched.detail ? (
+                    <p className="mt-0.5 truncate text-xs text-text-secondary">{searched.detail}</p>
+                  ) : null}
+                </div>
+                <Button
+                  ref={placeEntryRef}
+                  variant="plain"
+                  className="shrink-0 px-3"
+                  data-testid="composer-place-change"
+                  onClick={openPlaceSearch}
+                >
+                  换一个
+                </Button>
+                <button
+                  type="button"
+                  aria-label="不用这个地点"
+                  data-testid="composer-place-clear"
+                  onClick={clearSearchedPlace}
+                  className={cx(
+                    'focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary',
+                    press,
+                  )}
+                >
+                  <X size={18} strokeWidth={1.5} aria-hidden />
+                </button>
+              </div>
+            ) : (
+              <>
+                <div role="group" aria-labelledby={ids.place} className="grid grid-cols-2 gap-2">
+                  <SelectField
+                    label="城市"
+                    testId="composer-city"
+                    value={cityId ?? ''}
+                    display={cityId ? (findCity(cityId)?.name ?? '不附地点') : '不附地点'}
+                    onChange={(value) => setPlaceChoice({ cityId: value || null, placeId: null })}
+                  >
+                    <option value="">不附地点</option>
+                    {CITIES.map((city) => (
+                      <option key={city.id} value={city.id}>
+                        {city.name}
+                      </option>
+                    ))}
+                  </SelectField>
+                  <SelectField
+                    label="具体地点"
+                    testId="composer-place"
+                    value={placeId ?? ''}
+                    disabled={!cityId}
+                    display={
+                      placeId && cityId
+                        ? (placesInCity(cityId).find((place) => place.id === placeId)?.name ?? '只写城市')
+                        : '只写城市'
+                    }
+                    onChange={(value) => setPlaceChoice({ cityId, placeId: value || null })}
+                  >
+                    <option value="">只写城市</option>
+                    {cityId
+                      ? KINDS.map((kind) => {
+                          const places = placesInCity(cityId).filter((place) => place.kind === kind)
+                          return places.length > 0 ? (
+                            <optgroup key={kind} label={KIND_LABEL[kind]}>
+                              {places.map((place) => (
+                                <option key={place.id} value={place.id}>
+                                  {place.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ) : null
+                        })
+                      : null}
+                  </SelectField>
+                </div>
+                {remoteMode ? (
+                  // 内置城市与地点之外（DATA §29.5、v1.2-3）：site 与 api 模式进「选地点」视图搜高德；发帖只存名称与城市、零坐标
+                  <button
+                    ref={placeEntryRef}
+                    type="button"
+                    data-testid="composer-place-search"
+                    onClick={openPlaceSearch}
+                    className={cx(
+                      'focus-ring mt-2 flex h-11 w-full cursor-pointer items-center gap-3 rounded-card bg-subtle px-3 text-left text-sm',
+                      press,
+                    )}
+                  >
+                    <Search size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+                    <span className="shrink-0">搜索更多地点</span>
+                    <span className="min-w-0 flex-1 truncate text-right text-xs text-text-secondary">任意城市、店名都能搜</span>
+                  </button>
+                ) : null}
+              </>
+            )}
+            {fieldError?.field === 'place' ? (
+              <FieldError id={`${ids.place}-error`} testId="composer-place-error">
+                {fieldError.reason}
+              </FieldError>
+            ) : null}
+            {/* 选中搜到的地点时换成提醒（DATA §29.5）；role=status 让读屏在切换时念一遍 */}
+            <p
+              id={ids.placeNote}
+              role="status"
+              data-testid="composer-place-note"
+              className="mt-2 px-1 text-xs text-text-secondary text-pretty"
+            >
+              {searched ? (
+                <span data-testid="composer-place-warning" className="font-medium text-text">
+                  {PLACE_PUBLIC_WARNING}。
+                </span>
+              ) : (
+                '别人只看到城市和地点的名字，不显示距离和位置。'
+              )}
+            </p>
+          </div>
+
+          <div className="mt-6 overflow-hidden rounded-card bg-surface">
+            <SwitchRow
+              label="同时发起信号"
+              testId="composer-signal"
+              checked={signalOn}
+              disabled={signalBlock !== null}
+              onChange={(next) => {
+                if (!submitting) setWithSignal(next)
+              }}
+              hint={
+                signalBlock ? (
+                  <span data-testid="composer-signal-blocked">{signalBlock}</span>
+                ) : signalSummary && slice ? (
+                  // 开着：一行摘要，发出去就是这样（切片 · 一句话 · 地点 · 缺 1 人 · 30 分钟）
+                  <span
+                    data-testid="composer-signal-summary"
+                    className="fade-in -ml-4 flex flex-wrap items-center text-text [clip-path:inset(0_0_0_16px)]"
+                  >
+                    <span className="meta-item inline-flex items-center gap-1">
+                      <SliceIcon slice={slice} size={16} />
+                      {signalSummary[0]}
+                    </span>
+                    {signalSummary.slice(1).map((item, i) => (
+                      <span key={i} className="meta-item [overflow-wrap:anywhere]">
+                        {item}
+                      </span>
+                    ))}
+                  </span>
+                ) : (
+                  '发帖后按这篇发一条信号，附近想做同一件事的人能看到'
+                )
+              }
+            />
+          </div>
+        </div>
+      )}
+    </FormModal>
   )
 }
 

@@ -1,7 +1,5 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
 import { Check, CloudOff, Loader, LocateFixed, Search, SearchX, X } from 'lucide-react'
-import { Drawer } from 'vaul'
-import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import {
   CITIES,
@@ -15,8 +13,7 @@ import {
 } from '@/lib/places'
 import { DataError, PLACE_QUERY_MAX, type PlaceHit } from '@/data'
 import { Button } from '@/components/Button'
-import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
-import { useReturnFocus } from '@/components/useReturnFocus'
+import { FormModal } from '@/components/FormModal'
 
 export interface PlacePickerDrawerProps {
   open: boolean
@@ -53,9 +50,9 @@ const rowClass =
   'focus-ring-inset flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm transition-[transform] duration-press ease-soft active:scale-[0.99]'
 
 /**
- * 选位置抽屉（DATA §10、DESIGN §8）：顶部搜索；不搜索时依次是 定位｜最近使用（当前地点总在首位）｜按城市推荐。
- * 任一内置地点最多 3 步：打开抽屉 → 点城市 → 点地点（或 打开 → 输入 → 点结果）。
- * 抽屉固定高度（手机 85dvh），内容区单独滚动，搜索框不随列表滚走；键盘弹出时由 vaul 收高。
+ * 选位置全屏搜索页（V1.4-2 迁入 FormModal；DATA §10、DESIGN §8 / §18）：
+ * 手机全屏页、电脑居中对话框；顶部固定搜索框，不搜索时依次是 定位｜最近使用（当前地点总在首位）｜按城市推荐。
+ * 任一内置地点最多 3 步：打开 → 点城市 → 点地点（或 打开 → 输入 → 点结果）。
  */
 export function PlacePickerDrawer({
   open,
@@ -71,8 +68,8 @@ export function PlacePickerDrawer({
   onPickHit,
   currentSearchedLabel,
 }: PlacePickerDrawerProps) {
-  const returnFocus = useReturnFocus(open)
   const locateRef = useRef<HTMLButtonElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   // 每次打开都从干净状态开始（清空搜索、城市回到当前原点所在城市）：打开时换一个 key 让主体重挂（渲染期调整，不用 effect）
   const [session, setSession] = useState(0)
   const [wasOpen, setWasOpen] = useState(false)
@@ -81,50 +78,38 @@ export function PlacePickerDrawer({
     if (open) setSession((n) => n + 1)
   }
 
-  function handleOpenAutoFocus(event: Event) {
-    // 触屏上不自动聚焦搜索框，免得一打开就弹出键盘挡住列表；改把焦点放在第一行。桌面直接聚焦搜索框
-    if (window.matchMedia('(pointer: coarse)').matches) {
-      event.preventDefault()
-      locateRef.current?.focus({ preventScroll: true })
-    }
-  }
+  // 触屏上不自动聚焦搜索框，免得一打开就弹出键盘挡住最近使用/城市列表；桌面直接聚焦搜索框
+  const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
 
   return (
-    <SheetRoot open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
-      <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
-        <Drawer.Content
-          onOpenAutoFocus={handleOpenAutoFocus}
-          onCloseAutoFocus={returnFocus}
-          // 进出场动画由 vaul 提供，时长在 index.css 按 DESIGN §6 改写（280ms / 220ms）；实底、对齐中栏见 sheet.ts
-          className={cx(SHEET_POSITION, SHEET_SURFACE, 'kb-sheet-inset-max h-[85dvh] md:h-[min(85dvh,720px)]')}
-        >
-          <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
-
-          <header className="shrink-0 px-4 pt-4 pb-3">
-            <Drawer.Title className="text-base font-semibold">看哪里的信号</Drawer.Title>
-            <Drawer.Description className="mt-1 text-xs text-text-secondary">
-              位置只用来找附近的信号，会先模糊到约 200 米，不会显示给任何人。
-            </Drawer.Description>
-          </header>
-
-          <PlacePickerBody
-            key={session}
-            currentPlaceId={currentPlaceId}
-            currentCityId={currentCityId}
-            recentPlaceIds={recentPlaceIds}
-            locating={locating}
-            locateSelected={locateSelected}
-            onPick={onPick}
-            onLocate={onLocate}
-            locateRef={locateRef}
-            searchMore={searchMore}
-            onPickHit={onPickHit}
-            currentSearchedLabel={currentSearchedLabel}
-          />
-        </Drawer.Content>
-      </Drawer.Portal>
-    </SheetRoot>
+    <FormModal
+      open={open}
+      onClose={() => onOpenChange(false)}
+      title="看哪里的信号"
+      description="位置只用来找附近的信号，会先模糊到约 200 米，不会显示给任何人。"
+      cancelLabel="取消"
+      primaryAction={null}
+      bodyLayout="flex"
+      initialFocusRef={coarse ? locateRef : searchInputRef}
+      focusKey={`place-${session}`}
+      testId="place-picker-modal"
+    >
+      <PlacePickerBody
+        key={session}
+        currentPlaceId={currentPlaceId}
+        currentCityId={currentCityId}
+        recentPlaceIds={recentPlaceIds}
+        locating={locating}
+        locateSelected={locateSelected}
+        onPick={onPick}
+        onLocate={onLocate}
+        locateRef={locateRef}
+        searchInputRef={searchInputRef}
+        searchMore={searchMore}
+        onPickHit={onPickHit}
+        currentSearchedLabel={currentSearchedLabel}
+      />
+    </FormModal>
   )
 }
 
@@ -138,6 +123,8 @@ export interface PlacePickerBodyProps {
   onLocate?: () => void
   /** 触屏打开时由外层把焦点放到「用我现在的位置」（不弹键盘） */
   locateRef?: Ref<HTMLButtonElement>
+  /** 桌面打开时由外层把焦点放到搜索框 */
+  searchInputRef?: RefObject<HTMLInputElement | null>
   /** 「用我现在的位置」是否为当前选中（缺省：没有选中内置地点且不在定位中） */
   locateSelected?: boolean
   /**
@@ -193,6 +180,7 @@ export function PlacePickerBody({
   onPick,
   onLocate,
   locateRef,
+  searchInputRef,
   locateSelected = !locating && currentPlaceId === null,
   searchMore,
   onPickHit,
@@ -347,6 +335,7 @@ export function PlacePickerBody({
         value={query}
         onChange={setQuery}
         onSubmit={handleSubmit}
+        inputRef={searchInputRef}
         placeholder={canSearchMore ? '搜地点、地址或城市' : '搜商圈、高校、地标或城市'}
       />
 
@@ -594,14 +583,17 @@ function SearchField({
   onChange,
   onSubmit,
   placeholder,
+  inputRef: externalRef,
 }: {
   value: string
   onChange: (value: string) => void
   onSubmit: () => void
   placeholder: string
+  inputRef?: RefObject<HTMLInputElement | null>
 }) {
   const inputId = useId()
-  const inputRef = useRef<HTMLInputElement>(null)
+  const localRef = useRef<HTMLInputElement>(null)
+  const inputRef = externalRef ?? localRef
   return (
     <form
       role="search"

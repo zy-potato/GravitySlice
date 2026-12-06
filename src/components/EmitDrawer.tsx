@@ -1,19 +1,16 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
-import { Check, ChevronLeft, ChevronRight, Images, MapPin, Minus, Plus } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
+import { Check, ChevronRight, Images, MapPin, Minus, Plus } from 'lucide-react'
 import { useReduceMotion } from '@/components/motionPreference'
-import { Drawer } from 'vaul'
-import { SheetRoot } from '@/components/SheetRoot'
 import { clsx as cx } from 'clsx'
 import { TTL_MINUTES, type PlaceHit, type PostSignalSuggestion, type SliceKey, type TtlMinutes } from '@/data'
 import { containsSensitive } from '@/lib/sensitive'
 import { Button } from '@/components/Button'
 import { EMIT_PHRASES, EMIT_PLACE_EXAMPLES, EMIT_PLACE_PHRASES } from '@/components/emit-phrases'
 import { hitToEmitPlace, placeToEmitPlace, type EmitPlace } from '@/components/emit-place'
+import { FormModal } from '@/components/FormModal'
 import { PlacePickerBody } from '@/components/PlacePickerDrawer'
-import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
 import { SliceIcon } from '@/components/SliceIcon'
 import { SLICES, sliceMeta } from '@/components/slices'
-import { useReturnFocus } from '@/components/useReturnFocus'
 
 export interface EmitDraft {
   slice: SliceKey
@@ -134,7 +131,6 @@ export function EmitDrawer({
   searchMore,
   onSuggestAi,
 }: EmitDrawerProps) {
-  const returnFocus = useReturnFocus(open)
   const reduceMotion = useReduceMotion()
   const ids = {
     note: useId(),
@@ -210,8 +206,9 @@ export function EmitDrawer({
     }
   }
 
-  // 换步、出错跳回时把焦点交给对应元素（读屏会念出新标题或错误）。只在用户操作后设置，打开时由 vaul 聚焦第一项
+  // 换步、出错跳回时把焦点交给对应元素（读屏会念出新标题或错误）。只在用户操作后设置，打开时由 FormModal 进场后聚焦
   const titleRef = useRef<HTMLHeadingElement>(null)
+  const selectedSliceRef = useRef<HTMLButtonElement>(null)
   const sliceHintRef = useRef<HTMLDivElement>(null)
   const noteRef = useRef<HTMLTextAreaElement>(null)
   const placeRef = useRef<HTMLInputElement>(null)
@@ -359,405 +356,362 @@ export function EmitDrawer({
     pendingFocus.current = 'title'
   }
 
+  const isPlaceView = view === 'place'
+  const modalTitle = isPlaceView
+    ? '从哪里发出'
+    : source && step === 2
+      ? '确认一下，就能发出'
+      : STEP_TITLES[step]
+  const modalDescription = isPlaceView
+    ? '这个位置附近的人会看到你的信号。位置会先模糊到约 200 米，别人只看到距离和你填的地标。'
+    : undefined
+  const primaryAction = isPlaceView
+    ? null
+    : step === 0
+      ? { label: '下一步', onClick: nextFromSlice }
+      : step === 1
+        ? { label: '下一步', onClick: nextFromText }
+        : {
+            label: submitting ? '正在发出…' : '发出信号',
+            busy: submitting,
+            onClick: () => void submit(),
+          }
+
   return (
-    <SheetRoot open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
-      <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
-        <Drawer.Content
-          onOpenAutoFocus={(event) => {
-            // 第 ① 步把焦点给当前选中的切片（vaul 缺省给第一行）；留着草稿回到 ②③ 步时给标题
-            const root = event.currentTarget as HTMLElement
-            const target =
-              step === 0 ? root.querySelector<HTMLElement>('[data-selected]') : titleRef.current
-            if (target) {
-              event.preventDefault()
-              target.focus({ preventScroll: true })
+    <FormModal
+      open={open}
+      onClose={() => onOpenChange(false)}
+      title={modalTitle}
+      description={modalDescription}
+      titleRef={titleRef}
+      cancelLabel={isPlaceView ? '返回，不换位置' : step > 0 ? '上一步' : '取消'}
+      cancelAsBack={isPlaceView}
+      onCancelClick={!isPlaceView && step > 0 ? () => goTo((step - 1) as Step) : undefined}
+      onBackStep={
+        isPlaceView
+          ? () => {
+              goTo(1)
+              return true
             }
-          }}
-          onCloseAutoFocus={(event) => {
-            const target = closeFocusTarget?.()
-            if (target) {
-              event.preventDefault()
-              target.focus({ preventScroll: true })
-            } else {
-              returnFocus(event)
-            }
-          }}
-          // 进出场动画由 vaul 提供，时长在 index.css 按 DESIGN §6 改写；实底、对齐中栏见 sheet.ts。
-          // 三步与选位置视图统一固定高度（与选位置抽屉一致），内容区滚动，换步时外框不跳（design C-1）
-          className={cx(SHEET_POSITION, SHEET_SURFACE, 'kb-sheet-inset-max h-[85dvh] md:h-[min(85dvh,720px)]')}
-        >
-          <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
-
-          {view === 'place' ? (
-            <>
-              <header className="flex shrink-0 items-start gap-1 px-2 pt-2 pb-3">
-                <button
-                  type="button"
-                  onClick={() => goTo(1)}
-                  aria-label="返回，不换位置"
-                  className="focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-[transform] duration-press ease-soft active:scale-[0.97]"
-                >
-                  <ChevronLeft size={20} strokeWidth={1.5} aria-hidden />
-                </button>
-                <div className="min-w-0 pt-2.5 pr-2">
-                  <Drawer.Title ref={titleRef} tabIndex={-1} className="text-base font-semibold outline-none">
-                    从哪里发出
-                  </Drawer.Title>
-                  <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty">
-                    这个位置附近的人会看到你的信号。位置会先模糊到约 200 米，别人只看到距离和你填的地标。
-                  </Drawer.Description>
-                  {locateError ? (
-                    <p role="alert" className="mt-2 text-xs text-danger">
-                      {locateError}
-                    </p>
-                  ) : null}
-                </div>
-              </header>
-              <PlacePickerBody
-                currentPlaceId={place.placeId}
-                currentCityId={place.cityId}
-                recentPlaceIds={recentPlaceIds}
-                locating={locating}
-                locateSelected={!locating && place.placeId === null && !place.searched}
-                currentSearchedLabel={place.searched ? place.label : undefined}
-                onPick={(picked) => {
-                  setPlace(placeToEmitPlace(picked))
-                  setErrors((prev) => ({ ...prev, place: undefined }))
-                  goTo(1)
-                }}
-                searchMore={searchMore}
-                onPickHit={(hit) => {
-                  setPlace(hitToEmitPlace(hit))
-                  setErrors((prev) => ({ ...prev, place: undefined }))
-                  goTo(1)
-                }}
-                onLocate={() => void locateHere()}
-              />
-            </>
-          ) : (
-            <>
-              <header className="shrink-0 px-4 pt-4 pb-3">
-                <p id={ids.stepMeta} className="flex items-center gap-2 text-xs text-text-secondary tnum">
-                  <span>第 {step + 1} / 3 步</span>
-                  {step > 0 ? (
-                    <>
-                      <span aria-hidden>·</span>
-                      <span className="inline-flex items-center gap-1">
-                        <SliceIcon slice={slice} size={16} />
-                        {sliceName}
-                      </span>
-                    </>
-                  ) : null}
-                </p>
-                {/* 换步时焦点落在标题上，读屏连带念出「第 n / 3 步 · 切片」 */}
-                <Drawer.Title
-                  ref={titleRef}
-                  tabIndex={-1}
-                  aria-describedby={ids.stepMeta}
-                  className="mt-1 text-base font-semibold outline-none"
-                >
-                  {/* 按帖子发起：第 ③ 步第一块是第 ② 步的摘要，标题说「确认」才对得上（design 审查 A-2） */}
-                  {source && step === 2 ? '确认一下，就能发出' : STEP_TITLES[step]}
-                </Drawer.Title>
-                {source ? (
-                  // 「转成信号」：看得出这条来自哪篇帖子（DATA §27.5）。只是说明，不可点
-                  <p
-                    data-testid="emit-source"
-                    className="mt-1 flex min-w-0 items-center gap-1 text-xs text-text-secondary"
-                  >
-                    <Images size={16} strokeWidth={1.5} className="shrink-0" aria-hidden />
-                    {/* 短名已截到 16 字，整句一个 span：引号与字之间不出现拆开排版的空隙 */}
-                    <span className="min-w-0 truncate">
-                      {source.label ? `来自帖子「${source.label}」` : '来自一篇帖子'}
-                    </span>
-                  </p>
-                ) : null}
-                <Drawer.Description className="sr-only">
-                  {source ? '按帖子发起信号，共 3 步' : '发起信号，共 3 步'}
-                </Drawer.Description>
-              </header>
-
-              {/* 换步淡入（CSS fade-in，不带 motion，DATA §40.4） */}
-              <div
-                key={step}
-                className={cx('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2', !reduceMotion && 'fade-in')}
+          : undefined
+      }
+      primaryAction={primaryAction}
+      busy={submitting || ending}
+      bodyLayout={isPlaceView ? 'flex' : 'scroll'}
+      initialFocusRef={!isPlaceView && step === 0 ? selectedSliceRef : titleRef}
+      focusKey="emit"
+      fallbackFocus={closeFocusTarget}
+      preferFallbackFocus={Boolean(closeFocusTarget)}
+      testId="emit-drawer"
+    >
+      {isPlaceView ? (
+        <>
+          {locateError ? (
+            <p role="alert" className="shrink-0 px-4 pb-2 text-xs text-danger">
+              {locateError}
+            </p>
+          ) : null}
+          <PlacePickerBody
+            currentPlaceId={place.placeId}
+            currentCityId={place.cityId}
+            recentPlaceIds={recentPlaceIds}
+            locating={locating}
+            locateSelected={!locating && place.placeId === null && !place.searched}
+            currentSearchedLabel={place.searched ? place.label : undefined}
+            onPick={(picked) => {
+              setPlace(placeToEmitPlace(picked))
+              setErrors((prev) => ({ ...prev, place: undefined }))
+              goTo(1)
+            }}
+            searchMore={searchMore}
+            onPickHit={(hit) => {
+              setPlace(hitToEmitPlace(hit))
+              setErrors((prev) => ({ ...prev, place: undefined }))
+              goTo(1)
+            }}
+            onLocate={() => void locateHere()}
+          />
+        </>
+      ) : (
+        <div key={step} className={cx(!reduceMotion && 'fade-in')}>
+          {/* 步骤与来源元信息条（顶栏显示步骤标题，此处呈现当前进度与切片） */}
+          <div className="mb-4">
+            <p id={ids.stepMeta} className="flex items-center gap-2 text-xs text-text-secondary tnum">
+              <span>第 {step + 1} / 3 步</span>
+              {step > 0 ? (
+                <>
+                  <span aria-hidden>·</span>
+                  <span className="inline-flex items-center gap-1">
+                    <SliceIcon slice={slice} size={16} />
+                    {sliceName}
+                  </span>
+                </>
+              ) : null}
+            </p>
+            {source ? (
+              // 「转成信号」：看得出这条来自哪篇帖子（DATA §27.5）。只是说明，不可点
+              <p
+                data-testid="emit-source"
+                className="mt-1 flex min-w-0 items-center gap-1 text-xs text-text-secondary"
               >
-                {step === 0 ? (
-                  <SliceStep
-                    value={slice}
-                    activeSlices={activeSlices}
-                    onChoose={chooseSlice}
-                    hint={
-                      sliceBlock ? (
-                        <div
-                          ref={sliceHintRef}
-                          id={ids.sliceHint}
-                          tabIndex={-1}
-                          role="status"
-                          className="mt-3 rounded-card bg-surface px-4 py-3 outline-none"
-                        >
-                          <p className="text-sm text-pretty">{sliceBlock}</p>
-                          <div className="mt-2 flex flex-wrap justify-end gap-2">
-                            {sliceActive && onEndSlice ? (
-                              <Button variant="secondary" disabled={ending} onClick={() => void endActiveSlice()}>
-                                {ending ? '正在结束…' : `结束「${sliceName}」那条`}
-                              </Button>
-                            ) : null}
-                            {!sliceActive && onManageSignals ? (
-                              <Button variant="secondary" onClick={onManageSignals}>
-                                去「我的」看看
-                              </Button>
-                            ) : null}
-                          </div>
-                        </div>
-                      ) : null
-                    }
-                  />
-                ) : null}
+                <Images size={16} strokeWidth={1.5} className="shrink-0" aria-hidden />
+                {/* 短名已截到 16 字，整句一个 span：引号与字之间不出现拆开排版的空隙 */}
+                <span className="min-w-0 truncate">
+                  {source.label ? `来自帖子「${source.label}」` : '来自一篇帖子'}
+                </span>
+              </p>
+            ) : null}
+          </div>
 
-                {step === 1 ? (
-                  <div className="flex flex-col gap-6">
-                    <div>
-                      <div className="mb-2 flex items-baseline justify-between px-1">
-                        <label htmlFor={ids.note} className="text-xs text-text-secondary">
-                          说一句（选填）
-                        </label>
-                        <Counter value={note} max={NOTE_MAX} />
-                      </div>
-                      <textarea
-                        ref={noteRef}
-                        id={ids.note}
-                        value={note}
-                        onChange={(event) => {
-                          setNote(event.target.value)
-                          if (errors.note) setErrors((prev) => ({ ...prev, note: undefined }))
-                        }}
-                        rows={2}
-                        enterKeyHint="enter"
-                        placeholder="想约什么，说一句就好"
-                        aria-invalid={errors.note ? true : undefined}
-                        aria-describedby={errors.note ? ids.noteHint : undefined}
-                        className={cx(inputBase, 'resize-none py-3', errors.note && inputInvalid)}
-                      />
-                      <FieldError id={ids.noteHint} message={errors.note} />
-                      <PhraseChips
-                        label="常用短语"
-                        phrases={EMIT_PHRASES[slice]}
-                        value={note.trim()}
-                        onPick={(phrase) => {
-                          setNote(phrase)
-                          setErrors((prev) => ({ ...prev, note: undefined }))
-                        }}
-                      />
-                    </div>
-
-                    <div>
-                      <div className="mb-2 flex items-baseline justify-between px-1">
-                        <label htmlFor={ids.place} className="text-xs text-text-secondary">
-                          约在哪（大概的地方，不写门牌号）
-                        </label>
-                        <Counter value={placeLabel} max={PLACE_LABEL_MAX} />
-                      </div>
-                      <input
-                        ref={placeRef}
-                        id={ids.place}
-                        value={placeLabel}
-                        onChange={(event) => {
-                          setPlaceLabel(event.target.value)
-                          if (errors.placeLabel) setErrors((prev) => ({ ...prev, placeLabel: undefined }))
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                            event.preventDefault()
-                            nextFromText()
-                          }
-                        }}
-                        enterKeyHint="next"
-                        autoComplete="off"
-                        placeholder={EMIT_PLACE_EXAMPLES[slice]}
-                        aria-invalid={errors.placeLabel ? true : undefined}
-                        aria-describedby={errors.placeLabel ? ids.placeHint : undefined}
-                        className={cx(inputBase, 'h-11', errors.placeLabel && inputInvalid)}
-                      />
-                      <FieldError id={ids.placeHint} message={errors.placeLabel} />
-                      <PhraseChips
-                        label="常用地标"
-                        phrases={EMIT_PLACE_PHRASES[slice]}
-                        value={placeLabel.trim()}
-                        onPick={(phrase) => {
-                          setPlaceLabel(phrase)
-                          setErrors((prev) => ({ ...prev, placeLabel: undefined }))
-                        }}
-                      />
-                    </div>
-
-                    <div>
-                      <p className="mb-2 px-1 text-xs text-text-secondary">从哪里发出</p>
-                      <button
-                        ref={placeButtonRef}
-                        type="button"
-                        onClick={() => {
-                          setLocateError(null)
-                          setView('place')
-                          pendingFocus.current = 'title'
-                        }}
-                        aria-label={`发出位置：${place.label}，点按更换`}
-                        aria-describedby={errors.place ? ids.placeError : undefined}
-                        className={cx(
-                          'focus-ring flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-card bg-surface px-4 py-3 text-left transition-[transform] duration-press ease-soft active:scale-[0.99]',
-                          errors.place && inputInvalid,
-                        )}
-                      >
-                        <MapPin size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
-                        <span className="min-w-0 flex-1 truncate text-sm">{place.label}</span>
-                        <span className="flex shrink-0 items-center text-xs text-text-secondary">
-                          换个地方
-                          <ChevronRight size={18} strokeWidth={1.5} aria-hidden />
-                        </span>
-                      </button>
-                      <FieldError id={ids.placeError} message={errors.place} />
-                      <p className="mt-2 px-1 text-xs text-text-secondary text-pretty">
-                        位置会先模糊到约 200 米，别人只看到距离和你填的地标。
-                      </p>
+          {step === 0 ? (
+            <SliceStep
+              value={slice}
+              activeSlices={activeSlices}
+              selectedRef={selectedSliceRef}
+              onChoose={chooseSlice}
+              hint={
+                sliceBlock ? (
+                  <div
+                    ref={sliceHintRef}
+                    id={ids.sliceHint}
+                    tabIndex={-1}
+                    role="status"
+                    className="mt-3 rounded-card bg-surface px-4 py-3 outline-none"
+                  >
+                    <p className="text-sm text-pretty">{sliceBlock}</p>
+                    <div className="mt-2 flex flex-wrap justify-end gap-2">
+                      {sliceActive && onEndSlice ? (
+                        <Button variant="secondary" disabled={ending} onClick={() => void endActiveSlice()}>
+                          {ending ? '正在结束…' : `结束「${sliceName}」那条`}
+                        </Button>
+                      ) : null}
+                      {!sliceActive && onManageSignals ? (
+                        <Button variant="secondary" onClick={onManageSignals}>
+                          去「我的」看看
+                        </Button>
+                      ) : null}
                     </div>
                   </div>
-                ) : null}
+                ) : null
+              }
+            />
+          ) : null}
 
-                {step === 2 ? (
-                  <div className="flex flex-col gap-6">
-                    {source ? (
-                      // 「转成信号」跳过了第 ② 步：把要发出去的一句话和地标摆出来，发之前看得到、改得了
-                      <div>
-                        <p className="mb-2 px-1 text-xs text-text-secondary">{STEP_TITLES[1]}</p>
-                        <div
-                          data-testid="emit-summary"
-                          className="flex items-center gap-2 rounded-card bg-surface py-3 pr-1 pl-4"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm [overflow-wrap:anywhere]" data-testid="emit-summary-note">
-                              {note.trim() || placeLabel.trim()}
-                            </p>
-                            {note.trim() ? (
-                              <p className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-text-secondary">
-                                <MapPin size={14} strokeWidth={1.5} className="shrink-0" aria-hidden />
-                                <span className="sr-only">约在</span>
-                                <span className="min-w-0 truncate">{placeLabel.trim()}</span>
-                              </p>
-                            ) : null}
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1">
-                            {onSuggestAi ? (
-                              <Button
-                                variant="text"
-                                data-testid="emit-ai-suggest"
-                                disabled={suggestingAi}
-                                onClick={async () => {
-                                  if (suggestingAi) return
-                                  setSuggestingAi(true)
-                                  setAiError(null)
-                                  try {
-                                    const s = await onSuggestAi()
-                                    if (!activeSlices.includes(s.slice)) setSlice(s.slice)
-                                    setNote(s.note)
-                                    setNeed(s.need)
-                                    setTtl(s.ttlMinutes)
-                                  } catch (err) {
-                                    setAiError(err instanceof Error ? err.message : '暂时没能生成建议')
-                                  } finally {
-                                    setSuggestingAi(false)
-                                  }
-                                }}
-                              >
-                                {suggestingAi ? '生成中…' : 'AI 帮写'}
-                              </Button>
-                            ) : null}
-                            <Button
-                              variant="text"
-                              data-testid="emit-summary-edit"
-                              aria-label="修改一句话和地标"
-                              onClick={() => goTo(1)}
-                            >
-                              修改
-                            </Button>
-                          </div>
-                        </div>
-                        {aiError ? <p className="mt-1.5 px-1 text-xs text-danger">{aiError}</p> : null}
-                      </div>
-                    ) : null}
-                    <div>
-                      <p id="emit-ttl-label" className="mb-2 px-1 text-xs text-text-secondary">
-                        多久后自动消失
-                      </p>
-                      <TtlSwitch ref={ttlRef} value={ttl} onChange={setTtl} labelledBy="emit-ttl-label" />
-                    </div>
-                    <div>
-                      <p id="emit-need-label" className="mb-2 px-1 text-xs text-text-secondary">
-                        还缺几个人
-                      </p>
-                      <NeedStepper ref={needRef} value={need} onChange={setNeed} labelledBy="emit-need-label" />
-                    </div>
-                    <p className="px-1 text-xs text-text-secondary text-pretty">
-                      {/* 地名本身以「附近」结尾时不再叠一个（design 审查 A-5） */}
-                      发在「{place.label}」{place.label.endsWith('附近') ? '' : '附近'}。到点自动消失，也可以随时手动结束。
-                      {localOnly ? '现在是本机演示，这条信号别人看不到。' : null}
-                    </p>
-                  </div>
-                ) : null}
+          {step === 1 ? (
+            <div className="flex flex-col gap-6">
+              <div>
+                <div className="mb-2 flex items-baseline justify-between px-1">
+                  <label htmlFor={ids.note} className="text-xs text-text-secondary">
+                    说一句（选填）
+                  </label>
+                  <Counter value={note} max={NOTE_MAX} />
+                </div>
+                <textarea
+                  ref={noteRef}
+                  id={ids.note}
+                  value={note}
+                  onChange={(event) => {
+                    setNote(event.target.value)
+                    if (errors.note) setErrors((prev) => ({ ...prev, note: undefined }))
+                  }}
+                  rows={2}
+                  enterKeyHint="enter"
+                  placeholder="想约什么，说一句就好"
+                  aria-invalid={errors.note ? true : undefined}
+                  aria-describedby={errors.note ? ids.noteHint : undefined}
+                  className={cx(inputBase, 'resize-none py-3', errors.note && inputInvalid)}
+                />
+                <FieldError id={ids.noteHint} message={errors.note} />
+                <PhraseChips
+                  label="常用短语"
+                  phrases={EMIT_PHRASES[slice]}
+                  value={note.trim()}
+                  onPick={(phrase) => {
+                    setNote(phrase)
+                    setErrors((prev) => ({ ...prev, note: undefined }))
+                  }}
+                />
               </div>
 
-              {step === 2 && (errors.form || errors.need || errors.ttl) ? (
+              <div>
+                <div className="mb-2 flex items-baseline justify-between px-1">
+                  <label htmlFor={ids.place} className="text-xs text-text-secondary">
+                    约在哪（大概的地方，不写门牌号）
+                  </label>
+                  <Counter value={placeLabel} max={PLACE_LABEL_MAX} />
+                </div>
+                <input
+                  ref={placeRef}
+                  id={ids.place}
+                  value={placeLabel}
+                  onChange={(event) => {
+                    setPlaceLabel(event.target.value)
+                    if (errors.placeLabel) setErrors((prev) => ({ ...prev, placeLabel: undefined }))
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                      event.preventDefault()
+                      nextFromText()
+                    }
+                  }}
+                  enterKeyHint="next"
+                  autoComplete="off"
+                  placeholder={EMIT_PLACE_EXAMPLES[slice]}
+                  aria-invalid={errors.placeLabel ? true : undefined}
+                  aria-describedby={errors.placeLabel ? ids.placeHint : undefined}
+                  className={cx(inputBase, 'h-11', errors.placeLabel && inputInvalid)}
+                />
+                <FieldError id={ids.placeHint} message={errors.placeLabel} />
+                <PhraseChips
+                  label="常用地标"
+                  phrases={EMIT_PLACE_PHRASES[slice]}
+                  value={placeLabel.trim()}
+                  onPick={(phrase) => {
+                    setPlaceLabel(phrase)
+                    setErrors((prev) => ({ ...prev, placeLabel: undefined }))
+                  }}
+                />
+              </div>
+
+              <div>
+                <p className="mb-2 px-1 text-xs text-text-secondary">从哪里发出</p>
+                <button
+                  ref={placeButtonRef}
+                  type="button"
+                  onClick={() => {
+                    setLocateError(null)
+                    setView('place')
+                    pendingFocus.current = 'title'
+                  }}
+                  aria-label={`发出位置：${place.label}，点按更换`}
+                  aria-describedby={errors.place ? ids.placeError : undefined}
+                  className={cx(
+                    'focus-ring flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-card bg-surface px-4 py-3 text-left transition-[transform] duration-press ease-soft active:scale-[0.99]',
+                    errors.place && inputInvalid,
+                  )}
+                >
+                  <MapPin size={18} strokeWidth={1.5} className="shrink-0 text-text-secondary" aria-hidden />
+                  <span className="min-w-0 flex-1 truncate text-sm">{place.label}</span>
+                  <span className="flex shrink-0 items-center text-xs text-text-secondary">
+                    换个地方
+                    <ChevronRight size={18} strokeWidth={1.5} aria-hidden />
+                  </span>
+                </button>
+                <FieldError id={ids.placeError} message={errors.place} />
+                <p className="mt-2 px-1 text-xs text-text-secondary text-pretty">
+                  位置会先模糊到约 200 米，别人只看到距离和你填的地标。
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          {step === 2 ? (
+            <div className="flex flex-col gap-6">
+              {source ? (
+                // 「转成信号」跳过了第 ② 步：把要发出去的一句话和地标摆出来，发之前看得到、改得了
+                <div>
+                  <p className="mb-2 px-1 text-xs text-text-secondary">{STEP_TITLES[1]}</p>
+                  <div
+                    data-testid="emit-summary"
+                    className="flex items-center gap-2 rounded-card bg-surface py-3 pr-1 pl-4"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm [overflow-wrap:anywhere]" data-testid="emit-summary-note">
+                        {note.trim() || placeLabel.trim()}
+                      </p>
+                      {note.trim() ? (
+                        <p className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-text-secondary">
+                          <MapPin size={14} strokeWidth={1.5} className="shrink-0" aria-hidden />
+                          <span className="sr-only">约在</span>
+                          <span className="min-w-0 truncate">{placeLabel.trim()}</span>
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {onSuggestAi ? (
+                        <Button
+                          variant="text"
+                          data-testid="emit-ai-suggest"
+                          disabled={suggestingAi}
+                          onClick={async () => {
+                            if (suggestingAi) return
+                            setSuggestingAi(true)
+                            setAiError(null)
+                            try {
+                              const s = await onSuggestAi()
+                              if (!activeSlices.includes(s.slice)) setSlice(s.slice)
+                              setNote(s.note)
+                              setNeed(s.need)
+                              setTtl(s.ttlMinutes)
+                            } catch (err) {
+                              setAiError(err instanceof Error ? err.message : '暂时没能生成建议')
+                            } finally {
+                              setSuggestingAi(false)
+                            }
+                          }}
+                        >
+                          {suggestingAi ? '生成中…' : 'AI 帮写'}
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant="text"
+                        data-testid="emit-summary-edit"
+                        aria-label="修改一句话和地标"
+                        onClick={() => goTo(1)}
+                      >
+                        修改
+                      </Button>
+                    </div>
+                  </div>
+                  {aiError ? <p className="mt-1.5 px-1 text-xs text-danger">{aiError}</p> : null}
+                </div>
+              ) : null}
+              <div>
+                <p id="emit-ttl-label" className="mb-2 px-1 text-xs text-text-secondary">
+                  多久后自动消失
+                </p>
+                <TtlSwitch ref={ttlRef} value={ttl} onChange={setTtl} labelledBy="emit-ttl-label" />
+              </div>
+              <div>
+                <p id="emit-need-label" className="mb-2 px-1 text-xs text-text-secondary">
+                  还缺几个人
+                </p>
+                <NeedStepper ref={needRef} value={need} onChange={setNeed} labelledBy="emit-need-label" />
+              </div>
+              <p className="px-1 text-xs text-text-secondary text-pretty">
+                {/* 地名本身以「附近」结尾时不再叠一个（design 审查 A-5） */}
+                发在「{place.label}」{place.label.endsWith('附近') ? '' : '附近'}。到点自动消失，也可以随时手动结束。
+                {localOnly ? '现在是本机演示，这条信号别人看不到。' : null}
+              </p>
+              {errors.form || errors.need || errors.ttl ? (
                 <p
                   ref={formErrorRef}
                   id={ids.formError}
                   tabIndex={-1}
                   role="alert"
-                  className="shrink-0 px-5 pt-2 text-xs text-danger outline-none text-pretty"
+                  className="px-1 text-xs text-danger outline-none text-pretty"
                 >
                   {errors.form ?? errors.need ?? errors.ttl}
                 </p>
               ) : null}
-
-              <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
-                {step > 0 ? (
-                  <Button variant="text" onClick={() => goTo((step - 1) as Step)}>
-                    上一步
-                  </Button>
-                ) : (
-                  <Button variant="text" onClick={() => onOpenChange(false)}>
-                    取消
-                  </Button>
-                )}
-                {step === 0 ? (
-                  <Button className="px-6" onClick={nextFromSlice}>
-                    下一步
-                  </Button>
-                ) : step === 1 ? (
-                  <Button className="px-6" onClick={nextFromText}>
-                    下一步
-                  </Button>
-                ) : (
-                  <Button className="px-6" disabled={submitting} onClick={() => void submit()}>
-                    {submitting ? '正在发出…' : '发出信号'}
-                  </Button>
-                )}
-              </footer>
-            </>
-          )}
-        </Drawer.Content>
-      </Drawer.Portal>
-    </SheetRoot>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </FormModal>
   )
 }
 
 function SliceStep({
   value,
   activeSlices,
+  selectedRef,
   onChoose,
   hint,
 }: {
   value: SliceKey
   activeSlices: readonly SliceKey[]
+  selectedRef: RefObject<HTMLButtonElement | null>
   onChoose: (slice: SliceKey) => void
   hint: ReactNode
 }) {
@@ -770,6 +724,7 @@ function SliceStep({
           return (
             <li key={slice.key}>
               <button
+                ref={selected ? selectedRef : undefined}
                 type="button"
                 aria-current={selected ? 'true' : undefined}
                 data-selected={selected || undefined}

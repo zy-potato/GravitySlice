@@ -304,44 +304,6 @@ section.rounded-card > div:last-child > .focus-ring-inset {
   animation-duration: 160ms;
 }
 
-/* 手机软键盘弹起（V1.3-6a T1，useKeyboardInset 在 <html> 挂 data-keyboard / --kb-overlap / --vv-height）：
-   抽屉底边贴住可视视口底边（即键盘上沿），高度封顶到可视区、顶部离状态栏至少 12px，超出部分在抽屉内部滚动；
-   底部安全区与站点标识留白此时没有意义，让它们落到键盘后面，底栏只留自身的 12px（或更多）垫距贴着键盘。贴底输入条（.kb-dock）同理。
-   --kb-sheet-inset：抽屉底部留白里「藏到键盘后面」的那部分，bottom 下移与 max-height 加回都用它，两处必须一致。
-   缺省 = 安全区 + 站点标识，对应底栏写成 calc(12px + safe + badge) 的抽屉；底栏写成 max(Npx, safe) 的抽屉在 Drawer.Content 上挂 .kb-sheet-inset-max。 */
-html[data-keyboard] [data-vaul-drawer][data-vaul-drawer-direction='bottom'] {
-  bottom: calc(var(--kb-overlap) - var(--kb-sheet-inset, calc(env(safe-area-inset-bottom) + var(--site-badge-reserve))));
-  max-height: calc(
-    var(--vv-height) - max(env(safe-area-inset-top), 12px) +
-      var(--kb-sheet-inset, calc(env(safe-area-inset-bottom) + var(--site-badge-reserve)))
-  );
-}
-/* 底栏 padding-bottom 为 max(Npx, safe)（N >= 12，不含站点标识）的抽屉：只藏起安全区超出 12px 的部分，
-   键盘弹起时主按钮离键盘上沿恒为 max(N, safe) - max(0, safe - 12) >= 12px；键盘未弹起时不生效，外观不变 */
-.kb-sheet-inset-max {
-  --kb-sheet-inset: max(0px, calc(env(safe-area-inset-bottom) - 12px));
-}
-html[data-keyboard] .kb-dock {
-  /* --kb-dock-inset：这条输入条底部留白里安全区 + 站点标识那部分；某宽度下不留安全区的输入条自行改小 */
-  bottom: calc(var(--kb-overlap) - var(--kb-dock-inset, calc(env(safe-area-inset-bottom) + var(--site-badge-reserve))));
-}
-
-/* 键盘开合时抽屉与贴底输入条不再跳位（V1.3-6b，design-v1.3-6a L-1）：bottom 与 max-height 同一时长、同一曲线过渡，
-   两者一起变，抽屉顶边单调移动、不先缩后涨。时长与 useKeyboardInset 的 SETTLE_MS 对齐（过渡走完再对齐一次聚焦字段）。
-   必须连同 vaul 自带的 transform 过渡一起写（它的拖拽回弹靠这条），否则会被这里整条覆盖；
-   拖拽后 vaul 会写行内 transition，那之后键盘开合退回直接跳位，可以接受。减弱动效下不加过渡 */
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion='reduce']) [data-vaul-drawer][data-vaul-drawer-direction='bottom'] {
-    transition:
-      transform 0.5s var(--ease-sheet),
-      bottom 220ms var(--ease-soft),
-      max-height 220ms var(--ease-soft);
-  }
-  :root:not([data-motion='reduce']) .kb-dock {
-    transition: bottom 220ms var(--ease-soft);
-  }
-}
-
 /* 「发起」双选面板在电脑宽度贴着左栏按钮非模态弹出（V1.3-6b / V1.4-1 ComposeActionSheet）：
    12px 圆角描边 + 唯一一档浮层投影，入场从按钮一侧 opacity 0 + scale(0.96) 展开 180ms */
 @keyframes compose-pop-in {
@@ -361,11 +323,18 @@ html[data-keyboard] .kb-dock {
   }
 }
 
-/* 全屏编辑外壳（V1.4-1 FormModal）：手机从下方轻抬入场 220ms，电脑居中轻缩放 180ms；减弱动效由下方全局规则归零 */
+/* 全屏编辑外壳（V1.4-1 FormModal；V1.4-2 design-v1.4-1 低 1：手机端前 40% 快速到位不透明，避免底层文字重影） */
 @keyframes form-modal-in-mobile {
-  from {
+  0% {
     opacity: 0;
     transform: translateY(20px);
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 @keyframes form-modal-in-desktop {
@@ -388,27 +357,6 @@ html[data-keyboard] .kb-dock {
 @media (min-width: 768px) {
   .form-modal-panel {
     animation: form-modal-in-desktop 180ms var(--ease-soft) both;
-  }
-}
-
-/* 横屏键盘（V1.3-6b，design-v1.3-6a L-5；V1.4-1 收窄作用域，design-v1.3-6b 低 7）：手机横屏可视高只剩约 150px，
-   标题加底栏就占满，抽屉内部滚动区被挤到 0。这时改成整只抽屉一起滚：只给抽屉直接子项与表单直接子项设 flex-shrink: 0，
-   不影响卡片内部其他 flex-col 布局。竖屏与电脑不受影响（布局视口高 > 480 不命中） */
-@media (max-height: 480px) {
-  html[data-keyboard] [data-vaul-drawer][data-vaul-drawer-direction='bottom'] {
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    touch-action: pan-y;
-  }
-  /* vaul 在抽屉下方挂了一块 200% 高的同色 ::after（拖上去时补底）；抽屉变成滚动容器后它落进滚动内容里，
-     滚动时会盖住正文，这里去掉 */
-  html[data-keyboard] [data-vaul-drawer][data-vaul-drawer-direction='bottom']::after {
-    content: none;
-  }
-  html[data-keyboard] [data-vaul-drawer][data-vaul-drawer-direction='bottom'] > *,
-  html[data-keyboard] [data-vaul-drawer][data-vaul-drawer-direction='bottom'] > form > *,
-  html[data-keyboard] [data-vaul-drawer][data-vaul-drawer-direction='bottom'] [data-sheet-scroll] {
-    flex-shrink: 0;
   }
 }
 

@@ -209,6 +209,16 @@ export function AuthDrawer({
       setAgeError(null)
       setFormError(null)
       setConflictCanLogin(false)
+    } else if (!open) {
+      // 关闭即清草稿与验证码状态（code-v1.4-1 L-2），不在内存保留手机号/邮箱/验证码
+      setPhoneValue('')
+      setEmailValue('')
+      setCode('')
+      setDemoCode(null)
+      setMaskedSentTo(null)
+      setIdentifierError(null)
+      setCodeError(null)
+      setFormError(null)
     }
   }
 

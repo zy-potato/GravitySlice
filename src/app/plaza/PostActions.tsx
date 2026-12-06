@@ -130,8 +130,6 @@ export interface PostActionBarProps {
   className?: string
   /** 放在按钮行上方的内容（复制不了时给出的地址） */
   children?: ReactNode
-  /** 有值时换掉按钮行（<1024 写评论时，输入区占操作条的位置，DESIGN §8 评论区） */
-  composer?: ReactNode
 }
 
 /**
@@ -153,12 +151,10 @@ export function PostActionBar({
   moreRef,
   className,
   children,
-  composer,
 }: PostActionBarProps) {
   return (
-    <div className={className} data-testid="post-actions" data-composing={composer ? true : undefined}>
+    <div className={className} data-testid="post-actions">
       {children}
-      {composer ?? (
       <div role="group" aria-label="帖子操作" className="flex items-center">
         <ActionButton
           icon={Heart}
@@ -206,7 +202,6 @@ export function PostActionBar({
           </button>
         ) : null}
       </div>
-      )}
     </div>
   )
 }

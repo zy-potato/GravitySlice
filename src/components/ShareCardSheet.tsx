@@ -578,13 +578,15 @@ function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
   })
 }
 
-/** 画一版并编码成预览图；画布被跨域图片污染（toDataURL 抛 SecurityError）或不支持 Canvas 时返回 null */
+/** 画一版并编码成预览图；画布被跨域图片污染（toDataURL 抛 SecurityError）或不支持 Canvas 时返回 null 并释放临时画布 */
 function paintCard(payload: ShareCardPayload, matrix: boolean[][], images: CardImages): CardRender | null {
   const out = renderShareCard(payload, matrix, images)
   if (!out) return null
   try {
     return { ...out, src: out.canvas.toDataURL('image/png') }
   } catch {
+    out.canvas.width = 0
+    out.canvas.height = 0
     return null
   }
 }
@@ -608,6 +610,17 @@ function releaseCanvas(render: CardRender | null | undefined): void {
 function useCardRender(open: boolean, payloadOrNull: ShareCardPayload | null, matrix: boolean[][] | null) {
   const [state, setState] = useState<{ key: string; render: CardRender | null; done: boolean } | null>(null)
   const doneKey = useRef('')
+  const latestRenderRef = useRef<CardRender | null>(null)
+  useEffect(() => {
+    latestRenderRef.current = state?.render ?? null
+  }, [state])
+  useEffect(
+    () => () => {
+      releaseCanvas(latestRenderRef.current)
+      latestRenderRef.current = null
+    },
+    [],
+  )
   const key = payloadOrNull ? JSON.stringify(payloadOrNull) : ''
   // 父组件每次渲染都会新建 payload 对象（帖子详情每秒刷新时间），按内容取稳定引用，免得画到一半被重启
   const payload = useMemo(() => (key ? (JSON.parse(key) as ShareCardPayload) : null), [key])

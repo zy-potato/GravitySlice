@@ -1,18 +1,16 @@
 /**
- * V1.3-6a T5：底部抽屉与贴底输入条的手机软键盘适配（useKeyboardInset / SheetRoot / index.css html[data-keyboard]）。
- * 模拟法：在实例上用 Object.defineProperty 改写 window.visualViewport 的 height / offsetTop / scale，再派发 resize / scroll。
- * 机制要点：文字输入框聚焦且 innerHeight - vv.height > 120 时 <html> 挂 data-keyboard；
- * 抽屉底边 = vv.offsetTop + vv.height，顶边 >= vv.offsetTop + 12，聚焦字段只滚抽屉内部滚动区。
- * 375×812 WebKit 为主；desktop（1280×800）只断言无键盘时不挂 data-keyboard、不回归。local 模式。
+ * V1.4-2 移动端输入三分法与可视视口适配回归（取代原 V1.3-6a 抽屉键盘补偿用例）：
+ * 1. 全站多字段/长文本表单（编辑资料、发起信号、发帖、选地点）均已迁入 FormModal，聚焦与键盘弹起时不再挂 html[data-keyboard]；
+ * 2. 帖子评论与回复（<1024）：「占位条 → 遮罩 + 贴键盘输入条」，在 offsetTop=0 与 offsetTop=KB 下均精确贴住可视视口底边，双指缩放/小幅变化不误触发；
+ * 3. 私信与接头房间：整页高度绑定可视视口（offsetTop=0 / KB 均贴合可视区），输入条位于 flex 列末尾（非 position:fixed）。
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { enterAsRegistered, expect, openEmitSignal, test } from './helpers'
+import { enterAsRegistered, expect, openComposePost, openEmitSignal, storeCall, test } from './helpers'
 import { narrow, openPlaza } from './plaza-helpers'
 
 const KB = 336
 const TOL = 2
-const TOP_GAP = 12
 
 /** 可视视口模拟：kb = 键盘高；offsetTop = iOS 聚焦后可视视口下移量（0 或 ≈ kb） */
 async function setViewport(page: Page, kb: number, offsetTop = 0, scale = 1): Promise<void> {
@@ -31,7 +29,6 @@ async function setViewport(page: Page, kb: number, offsetTop = 0, scale = 1): Pr
 }
 
 const html = (page: Page): Locator => page.locator('html')
-const sheet = (page: Page): Locator => page.locator('[data-vaul-drawer]')
 
 interface Box {
   top: number
@@ -50,17 +47,6 @@ async function vvBox(page: Page): Promise<Box> {
   })
 }
 
-/** 抽屉底边贴可视区底边（±2）、顶边离可视区顶 >= 12 */
-async function expectSheetFits(page: Page): Promise<void> {
-  await expect
-    .poll(async () => {
-      const s = await boxOf(sheet(page))
-      const v = await vvBox(page)
-      return Math.abs(s.bottom - v.bottom) <= TOL && s.top >= v.top + TOP_GAP - TOL
-    }, { message: '抽屉底边/顶边应贴合可视区', timeout: 5000 })
-    .toBe(true)
-}
-
 async function expectInView(page: Page, loc: Locator): Promise<void> {
   await expect
     .poll(async () => {
@@ -71,111 +57,113 @@ async function expectInView(page: Page, loc: Locator): Promise<void> {
     .toBe(true)
 }
 
-async function expectInsideScroller(loc: Locator): Promise<void> {
-  await expect
-    .poll(async () =>
-      loc.evaluate((el) => {
-        const box = el.closest('[data-vaul-drawer]')!
-        let p = el.parentElement
-        while (p && p !== box) {
-          const oy = getComputedStyle(p).overflowY
-          if ((oy === 'auto' || oy === 'scroll') && p.scrollHeight > p.clientHeight) break
-          p = p.parentElement
-        }
-        const area = (!p || p === box ? box : p).getBoundingClientRect()
-        const r = el.getBoundingClientRect()
-        return r.top >= area.top - 1 && r.bottom <= area.bottom + 1
-      }),
-    )
-    .toBe(true)
-}
-
-async function openProfileEdit(page: Page): Promise<Locator> {
-  await page.getByRole('navigation', { name: '主导航' }).first().getByRole('link', { name: /我的/ }).click()
-  await page.getByTestId('me-open-profile').click()
-  await expect(page.getByTestId('user-profile')).toBeVisible()
-  await page.getByTestId('profile-edit-btn').click()
-  const s = page.getByTestId('profile-edit-sheet')
-  await expect(s).toBeVisible()
-  return s
-}
-
-test.describe('抽屉键盘适配', () => {
+test.describe('V1.4-2 输入三分法与可视视口适配', () => {
   test.beforeEach(async ({ page }) => {
     await enterAsRegistered(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   })
 
-  test('编辑资料已迁入全屏编辑外壳（V1.4-1）：聚焦输入不挂 data-keyboard、不做键盘高度计算', async ({ page }) => {
+  test('发起信号与发帖已迁入 FormModal：聚焦输入不挂 data-keyboard、不做抽屉键盘补偿', async ({ page }) => {
     test.skip(!narrow(page), '手机视口')
-    const s = await openProfileEdit(page)
-    await expect(s).toHaveAttribute('data-form-modal', 'true')
-    await expect(html(page)).not.toHaveAttribute('data-keyboard', /.*/)
-
-    const name = page.getByTestId('profile-name-input')
-    await name.focus()
+    const d = await openEmitSignal(page)
+    await expect(d).toHaveAttribute('data-form-modal', 'true')
+    await d.getByRole('list', { name: '话题' }).getByRole('button').first().click()
+    const note = d.getByRole('textbox', { name: /^说一句/ })
+    await note.focus()
     await setViewport(page, KB, 0)
     await expect(html(page)).not.toHaveAttribute('data-keyboard', /.*/)
     await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--kb-overlap'))).toBe('')
     await setViewport(page, 0, 0)
-  })
+    await page.keyboard.press('Escape')
+    await expect(d).toHaveCount(0)
 
-  test('双指放大（scale>=1.05）或键盘高度不足阈值不算键盘', async ({ page }) => {
-    test.skip(!narrow(page), '手机视口')
-    const d = await openEmitSignal(page)
-    await d.getByRole('list', { name: '话题' }).getByRole('button').first().click()
-    await d.getByRole('textbox', { name: /^说一句/ }).focus()
-    await setViewport(page, KB, 0, 1.5)
+    const composer = await openComposePost(page)
+    await expect(composer).toHaveAttribute('data-form-modal', 'true')
+    await composer.getByTestId('composer-text').focus()
+    await setViewport(page, KB, 0)
     await expect(html(page)).not.toHaveAttribute('data-keyboard', /.*/)
-    await setViewport(page, 80, 0, 1)
-    await expect(html(page)).not.toHaveAttribute('data-keyboard', /.*/)
-  })
-
-  test('发起信号：一句话输入聚焦，抽屉贴键盘且顶边留白', async ({ page }) => {
-    test.skip(!narrow(page), '手机视口')
-    const d = await openEmitSignal(page)
-    await d.getByRole('list', { name: '话题' }).getByRole('button').first().click()
-    const note = d.getByRole('textbox', { name: /^说一句/ })
-    await note.focus()
-    for (const offsetTop of [0, KB]) {
-      await setViewport(page, KB, offsetTop)
-      await expect(html(page)).toHaveAttribute('data-keyboard', '')
-      await expectSheetFits(page)
-      await expectInView(page, note)
-      await expectInsideScroller(note)
-    }
-    await note.blur()
     await setViewport(page, 0, 0)
-    await expect(html(page)).not.toHaveAttribute('data-keyboard', /.*/)
-    await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--kb-overlap'))).toBe('')
   })
 
-  test('帖子详情评论条 .kb-dock 底边贴可视区底边', async ({ page }) => {
+  test('帖子评论「遮罩 + 贴键盘输入条」：offsetTop=0/KB 均贴合可视区底边；双指缩放或小幅变化不误触发', async ({ page }) => {
     test.skip(!narrow(page), '手机视口')
     await openPlaza(page)
     const card = page.locator('[data-testid="post-card"][data-post-id="demo-p-sh-2"]')
     await card.click()
     await expect(page.getByTestId('post-comments')).toBeVisible()
     await page.getByTestId('comment-entry').click()
-    const dock = page.locator('[data-testid="comment-composer"][data-variant="dock"]')
+    const dock = page.getByTestId('comment-overlay-dock')
     await expect(dock).toBeVisible()
     const input = page.getByTestId('comment-input')
     await input.focus()
+
+    // 双指缩放或 <120px 变化不误触底边距偏移
+    await setViewport(page, KB, 0, 1.5)
+    await expect.poll(() => dock.evaluate((el) => el.style.bottom)).toBe('0px')
+    await setViewport(page, 80, 0, 1)
+    await expect.poll(() => dock.evaluate((el) => el.style.bottom)).toBe('0px')
+
+    // 键盘弹起（含 iOS offsetTop 平移）：底边紧贴 vv.offsetTop + vv.height
     for (const offsetTop of [0, KB]) {
-      await setViewport(page, KB, offsetTop)
-      await expect(html(page)).toHaveAttribute('data-keyboard', '')
+      await setViewport(page, KB, offsetTop, 1)
+      await expect(html(page)).not.toHaveAttribute('data-keyboard', /.*/)
       await expect
         .poll(async () => {
-          const b = await boxOf(dock.locator('xpath=ancestor-or-self::*[contains(@class,"kb-dock")][1]'))
+          const b = await boxOf(dock)
           const v = await vvBox(page)
           return Math.abs(b.bottom - v.bottom) <= TOL
         }, { timeout: 5000 })
         .toBe(true)
       await expectInView(page, input)
     }
+
+    await setViewport(page, 0, 0, 1)
   })
 
-  test('桌面：无键盘模拟时聚焦输入框不挂 data-keyboard', async ({ page }) => {
+  test('私信页整页高度绑定可视视口，输入条在 flex 列末尾（非 position:fixed）', async ({ page }) => {
+    test.skip(!narrow(page), '手机视口')
+    const peerId = 'vv-dm-peer-1'
+    await storeCall(page, 'seed', {
+      visitors: [{ id: peerId, name: '视口搭子', avatarSeed: 'vv-peer' }],
+    })
+    await page.evaluate((to) => {
+      history.pushState({}, '', to)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }, `/dm/peer/${peerId}`)
+    const room = page.getByTestId('dm-room')
+    await expect(room).toBeVisible()
+    const composerArea = page.getByTestId('dm-composer-area')
+    await expect(composerArea).toBeVisible()
+
+    // 输入条在 flex 列末尾，不靠 position:fixed 叠在页面上
+    const pos = await composerArea.evaluate((el) => getComputedStyle(el).position)
+    expect(pos).not.toBe('fixed')
+
+    const input = page.getByTestId('dm-input')
+    await input.focus()
+    for (const offsetTop of [0, KB]) {
+      await setViewport(page, KB, offsetTop, 1)
+      await expect(room).toHaveAttribute('data-vv-active', 'true')
+      await expect
+        .poll(async () => {
+          const rb = await boxOf(room)
+          const cb = await boxOf(composerArea)
+          const v = await vvBox(page)
+          return (
+            Math.abs(rb.top - v.top) <= TOL &&
+            Math.abs(rb.bottom - v.bottom) <= TOL &&
+            Math.abs(cb.bottom - v.bottom) <= TOL
+          )
+        }, { timeout: 5000 })
+        .toBe(true)
+      await expectInView(page, input)
+    }
+
+    await setViewport(page, 0, 0, 1)
+    await expect(room).not.toHaveAttribute('data-vv-active', /.*/)
+  })
+
+  test('桌面：无键盘模拟时评论右栏正常且不挂 data-keyboard / data-vv-active', async ({ page }) => {
     test.skip(narrow(page), '桌面视口')
     await openPlaza(page)
     await page.locator('[data-testid="post-card"][data-post-id="demo-p-sh-2"]').click()
