@@ -106,45 +106,25 @@ test.describe('抽屉键盘适配', () => {
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   })
 
-  test('编辑资料：昵称/简介聚焦，键盘 336（offsetTop 0 与 336）下抽屉贴键盘，收起后复原', async ({ page }) => {
+  test('编辑资料已迁入全屏编辑外壳（V1.4-1）：聚焦输入不挂 data-keyboard、不做键盘高度计算', async ({ page }) => {
     test.skip(!narrow(page), '手机视口')
     const s = await openProfileEdit(page)
+    await expect(s).toHaveAttribute('data-form-modal', 'true')
     await expect(html(page)).not.toHaveAttribute('data-keyboard', /.*/)
 
     const name = page.getByTestId('profile-name-input')
-    const save = page.getByTestId('profile-save-button')
     await name.focus()
-
-    for (const offsetTop of [0, KB]) {
-      await setViewport(page, KB, offsetTop)
-      await expect(html(page)).toHaveAttribute('data-keyboard', '')
-      await expectSheetFits(page)
-      await expectInView(page, name)
-      await expectInView(page, save)
-      await expectInsideScroller(name)
-    }
-
-    // 聚焦简介：简介框与它的标签落在抽屉滚动区可见范围内
-    const bio = page.getByTestId('profile-bio-input')
-    await bio.focus()
     await setViewport(page, KB, 0)
-    await expectSheetFits(page)
-    await expectInView(page, bio)
-    await expectInsideScroller(bio)
-
-    // 失焦 + 恢复视口：属性与变量移除，抽屉回到未被键盘压缩的高度
-    await bio.blur()
-    await setViewport(page, 0, 0)
     await expect(html(page)).not.toHaveAttribute('data-keyboard', /.*/)
     await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--kb-overlap'))).toBe('')
-    const after = await boxOf(s)
-    expect(after.bottom).toBeLessThanOrEqual((await page.evaluate(() => window.innerHeight)) + TOL)
+    await setViewport(page, 0, 0)
   })
 
   test('双指放大（scale>=1.05）或键盘高度不足阈值不算键盘', async ({ page }) => {
     test.skip(!narrow(page), '手机视口')
-    await openProfileEdit(page)
-    await page.getByTestId('profile-name-input').focus()
+    const d = await openEmitSignal(page)
+    await d.getByRole('list', { name: '话题' }).getByRole('button').first().click()
+    await d.getByRole('textbox', { name: /^说一句/ }).focus()
     await setViewport(page, KB, 0, 1.5)
     await expect(html(page)).not.toHaveAttribute('data-keyboard', /.*/)
     await setViewport(page, 80, 0, 1)
@@ -162,10 +142,12 @@ test.describe('抽屉键盘适配', () => {
       await expect(html(page)).toHaveAttribute('data-keyboard', '')
       await expectSheetFits(page)
       await expectInView(page, note)
+      await expectInsideScroller(note)
     }
     await note.blur()
     await setViewport(page, 0, 0)
     await expect(html(page)).not.toHaveAttribute('data-keyboard', /.*/)
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--kb-overlap'))).toBe('')
   })
 
   test('帖子详情评论条 .kb-dock 底边贴可视区底边', async ({ page }) => {

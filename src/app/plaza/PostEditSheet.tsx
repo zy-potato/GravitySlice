@@ -364,6 +364,7 @@ export function PostEditSheet({
               data-testid="post-edit-text"
               value={text}
               rows={5}
+              enterKeyHint="enter"
               readOnly={saving}
               onChange={(event) => {
                 if (saving) return

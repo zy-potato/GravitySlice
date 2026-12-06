@@ -100,8 +100,10 @@ export function AppealPage() {
                   }}
                   placeholder="例如 GS12345678"
                   autoComplete="off"
+                  autoCapitalize="characters"
+                  enterKeyHint="next"
                   spellCheck={false}
-                  className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-sm text-text outline-none"
+                  className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base text-text outline-none"
                 />
               </div>
 
@@ -119,8 +121,9 @@ export function AppealPage() {
                     setReason(e.target.value)
                     if (error) setError(null)
                   }}
+                  enterKeyHint="enter"
                   placeholder="请客观描述经过及希望复核的原因（至少 10 个字）"
-                  className="focus-ring w-full resize-none rounded-card bg-subtle p-3 text-sm text-text outline-none"
+                  className="focus-ring w-full resize-none rounded-card bg-subtle p-3 text-base text-text outline-none"
                 />
               </div>
 

@@ -61,8 +61,8 @@ export function AdminLayout({ active, stats, onSelect, onLock, children }: Admin
     const nav = mobileNavRef.current
     const current = nav?.querySelector<HTMLElement>('[aria-current="page"]')
     if (!nav || !current || nav.clientWidth === 0) return
-    // 只滚导航条自身，不用 scrollIntoView（会连带滚动整页）
-    const left = current.offsetLeft - nav.offsetLeft
+    // 只滚导航条自身，不用 scrollIntoView（会连带滚动整页）；nav 已设 relative，offsetLeft 直接相对 nav（code-v1.3-6b L-2）
+    const left = current.offsetLeft
     const right = left + current.offsetWidth
     if (left < nav.scrollLeft + 8) nav.scrollLeft = Math.max(0, left - 8)
     else if (right > nav.scrollLeft + nav.clientWidth - 8) nav.scrollLeft = right - nav.clientWidth + 8

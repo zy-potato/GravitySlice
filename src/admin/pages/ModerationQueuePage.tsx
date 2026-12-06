@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { clsx as cx } from 'clsx'
 import { ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/Button'
@@ -22,6 +22,8 @@ export function ModerationQueuePage({
   const [busyId, setBusyId] = useState<string | null>(null)
   const [noteById, setNoteById] = useState<Record<string, string>>({})
   const [rejectTarget, setRejectTarget] = useState<AdminModerationTaskView | null>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const filterRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   const load = useCallback(async () => {
     try {
@@ -74,9 +76,28 @@ export function ModerationQueuePage({
     { key: 'all', label: '全部记录' },
   ] as const
 
+  function handleFilterKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const idx = filters.findIndex((f) => f.key === statusFilter)
+    let next = -1
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (idx + 1) % filters.length
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (idx - 1 + filters.length) % filters.length
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = filters.length - 1
+    if (next < 0) return
+    event.preventDefault()
+    const picked = filters[next]
+    if (!picked) return
+    if (picked.key !== statusFilter) {
+      setLoading(true)
+      setStatusFilter(picked.key)
+    }
+    filterRefs.current[next]?.focus()
+  }
+
   return (
     <div className="mx-auto max-w-[920px] space-y-5 px-4 py-5 lg:px-6 lg:py-6" data-testid="admin-moderation-page">
       <AdminPageHeader
+        headingRef={headingRef}
         title="机审复审队列"
         description={
           <>
@@ -85,14 +106,18 @@ export function ModerationQueuePage({
         }
       />
 
-      {/* 与申诉、举报同款筛选胶囊（选中 = 描边 + 表面色，不用强调色） */}
-      <div className="flex gap-1.5" role="tablist" aria-label="复审状态筛选">
-        {filters.map((t) => (
+      {/* 与申诉、举报同款筛选胶囊（选中 = 描边 + 表面色，不用强调色；design-v1.3-6b 低 8 补齐方向键与 roving tabindex） */}
+      <div className="flex gap-1.5" role="tablist" aria-label="复审状态筛选" onKeyDown={handleFilterKeyDown}>
+        {filters.map((t, index) => (
           <button
             key={t.key}
+            ref={(el) => {
+              filterRefs.current[index] = el
+            }}
             type="button"
             role="tab"
             aria-selected={statusFilter === t.key}
+            tabIndex={statusFilter === t.key ? 0 : -1}
             data-testid={`moderation-filter-${t.key}`}
             onClick={() => {
               if (statusFilter === t.key) return
@@ -155,8 +180,9 @@ export function ModerationQueuePage({
                     onChange={(e) => setNoteById((prev) => ({ ...prev, [task.id]: e.target.value }))}
                     placeholder="可选复审备注（最多 200 字）"
                     aria-label="复审备注（可选）"
+                    enterKeyHint="done"
                     maxLength={200}
-                    className="focus-ring min-h-11 min-w-0 flex-1 basis-56 rounded-card border border-line bg-bg px-3 text-sm"
+                    className="focus-ring min-h-11 min-w-0 flex-1 basis-56 rounded-card border border-line bg-bg px-3 text-base"
                   />
                   <div className="flex gap-2">
                     <Button
@@ -203,7 +229,11 @@ export function ModerationQueuePage({
         busy={rejectTarget !== null && busyId === rejectTarget.id}
         onConfirm={() => {
           if (!rejectTarget) return
-          void handleDecide(rejectTarget.id, 'reject').finally(() => setRejectTarget(null))
+          void handleDecide(rejectTarget.id, 'reject').finally(() => {
+            setRejectTarget(null)
+            // 下架后原行移除，把焦点移到页标题避免落回 body（code-v1.3-6b L-4）
+            requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }))
+          })
         }}
         onCancel={() => setRejectTarget(null)}
       />

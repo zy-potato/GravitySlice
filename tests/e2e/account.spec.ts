@@ -190,7 +190,10 @@ test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
     await sheet2.getByTestId('profile-save-button').click()
     await expect(sheet2.getByRole('alert')).toHaveText('昵称 30 天内最多修改 2 次，请稍后再试')
     await expect(sheet2.getByTestId('profile-name-input')).toHaveAttribute('aria-invalid', 'true')
+    // V1.4-1：已改动未保存时点取消弹二次确认，点「放弃」退出编辑页
     await sheet2.getByRole('button', { name: '取消' }).click()
+    await expect(sheet2.getByTestId('form-discard-dialog')).toBeVisible()
+    await sheet2.getByTestId('form-discard-confirm').click()
     await expect(sheet2).toHaveCount(0)
     await expect(page.getByTestId('profile-name')).toHaveText('第二次正式改名')
 

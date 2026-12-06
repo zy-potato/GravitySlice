@@ -186,6 +186,8 @@ export function SliceIdPage({ client, onToast }: SliceIdPageProps) {
                   type="text"
                   data-testid="slice-id-candidate-input"
                   autoComplete="off"
+                  autoCapitalize="characters"
+                  enterKeyHint="done"
                   spellCheck={false}
                   maxLength={12}
                   placeholder="例如 GS88888888"

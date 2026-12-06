@@ -1,21 +1,14 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ChevronRight, LockKeyhole } from 'lucide-react'
-import { Drawer } from 'vaul'
-import { SheetRoot } from '@/components/SheetRoot'
-import { clsx as cx } from 'clsx'
 import { toast } from 'sonner'
-import { DataError, PASSWORD_MAX, PASSWORD_MIN, data, validatePassword, type AccountView } from '@/data'
-import { useCodeCooldown } from '@/app/me/authCode'
-import { CodeField, IdentityPicker, PasswordField } from '@/app/me/authFields'
-import { Button } from '@/components/Button'
+import { DataError, data, validatePassword, type AccountView } from '@/data'
+import { evaluatePasswordRules, useCodeCooldown } from '@/app/me/authCode'
+import { CodeField, IdentityPicker, PasswordField, PasswordRulesChecklist } from '@/app/me/authFields'
+import { FormModal } from '@/components/FormModal'
 import { formatMeetDay } from '@/components/format'
-import { SHEET_POSITION, SHEET_SURFACE } from '@/components/sheet'
-import { useReturnFocus } from '@/components/useReturnFocus'
-
-const RULE_HINT = `${PASSWORD_MIN}–${PASSWORD_MAX} 位，同时包含字母和数字，可用英文符号，不能有空格，不能和引力号相同`
 
 /**
- * 设置 → 账号与安全 →「登录密码」（DATA §39.3 ①）：未设置 / 已设置 · 哪天更新 → 设置或修改抽屉。
+ * 设置 → 账号与安全 →「登录密码」（DATA §39.3 ①）：未设置 / 已设置 · 哪天更新 → 全屏设置或修改页。
  * 只有正式账号才显示这一行。
  */
 export function PasswordRow({ account, onUpdated }: { account: AccountView; onUpdated: (account: AccountView) => void }) {
@@ -50,12 +43,10 @@ export function PasswordRow({ account, onUpdated }: { account: AccountView; onUp
 }
 
 /**
- * 设置 / 修改登录密码抽屉（V1.3-3，docs/data/v1.3-3-auth-guest-slices.md §1.3）：
- * - 首次设置：新密码 + 确认 → 选已绑定方式发 set_password 验证码；
- * - 已设过（三步改密）：当前密码 → 新密码 + 确认 → 选已绑定方式发 change_password 验证码。
- *   服务端先核旧密码、错了不消耗验证码；旧密码错误精准聚焦到「当前密码」一栏。
- * 提交前先在本地按同一规则校验（含新旧不能相同），不浪费验证码；抽屉关掉即清空全部密码。
- * 隐藏的 username 字段让密码管理器把新密码记在引力号名下。
+ * 设置 / 修改登录密码（V1.4-1 F7，FormModal 全屏化 + 实时校验）：
+ * - 首次设置：新密码（规则实时打勾）→ 确认密码（即时比对）→ 本地全通过后解锁「获取验证码」→ 填码保存；
+ * - 已设过（三步改密）：当前密码 → 新密码（含不能与当前密码相同）→ 确认密码 → 验证保存。
+ * 关掉后立即清空全部密码状态；隐藏的 username 字段让密码管理器把新密码记在引力号名下。
  */
 function PasswordSheet({
   open,
@@ -68,7 +59,7 @@ function PasswordSheet({
   account: AccountView
   onUpdated: (account: AccountView) => void
 }) {
-  const returnFocus = useReturnFocus(open)
+  const formId = useId()
   const codeRef = useRef<HTMLInputElement>(null)
   const oldPasswordRef = useRef<HTMLInputElement>(null)
   const passwordRef = useRef<HTMLInputElement>(null)
@@ -82,7 +73,9 @@ function PasswordSheet({
   const [oldVisible, setOldVisible] = useState(false)
   const [oldPasswordError, setOldPasswordError] = useState<string | null>(null)
   const [password, setPassword] = useState('')
+  const [passwordTouched, setPasswordTouched] = useState(false)
   const [confirm, setConfirm] = useState('')
+  const [confirmBlurred, setConfirmBlurred] = useState(false)
   const [visible, setVisible] = useState(false)
   const [demoCode, setDemoCode] = useState<string | null>(null)
   const [maskedSentTo, setMaskedSentTo] = useState<string | null>(null)
@@ -93,7 +86,6 @@ function PasswordSheet({
   const [confirmError, setConfirmError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const formErrorRef = useRef<HTMLParagraphElement>(null)
-  // 长表单底部的整体错误在 375px 上可能落在折叠线下：出现时滚进视野（design-v1.3-3 低 3）
   useEffect(() => {
     if (formError) formErrorRef.current?.scrollIntoView({ block: 'nearest' })
   }, [formError])
@@ -109,7 +101,9 @@ function PasswordSheet({
     setOldVisible(false)
     setOldPasswordError(null)
     setPassword('')
+    setPasswordTouched(false)
     setConfirm('')
+    setConfirmBlurred(false)
     setVisible(false)
     setDemoCode(null)
     setMaskedSentTo(null)
@@ -128,6 +122,20 @@ function PasswordSheet({
 
   const identity = identities.find((item) => item.id === identityId) ?? identities[0] ?? null
 
+  // F7 实时校验：规则逐条打勾、确认框长度达到新密码或失焦时即比对、本地全通过前「获取验证码」置灰
+  const ruleEval = evaluatePasswordRules(password, {
+    sliceId: account.sliceId,
+    oldPassword,
+    requireDiffFromOld: editing,
+  })
+  const confirmReady = confirm.length > 0 && (confirm.length >= password.length || confirmBlurred)
+  const confirmMatches = password.length > 0 && confirm === password
+  const liveConfirmError = confirmError ?? (confirmReady && !confirmMatches ? '两次输入的密码不一致' : null)
+  const confirmSuccess = confirmMatches && !liveConfirmError ? '两次密码一致' : null
+  const localValid = (!editing || oldPassword.length > 0) && ruleEval.allPassed && confirmMatches
+  const canSubmit = Boolean(identity) && localValid && code.length === 6 && !submitting && !sending
+  const dirty = Boolean(oldPassword || password || confirm || code)
+
   function clearErrors() {
     setOldPasswordError(null)
     setCodeError(null)
@@ -137,7 +145,7 @@ function PasswordSheet({
   }
 
   async function handleSend() {
-    if (!identity || sending || submitting || cooldown.secondsLeft > 0) return
+    if (!identity || !localValid || sending || submitting || cooldown.secondsLeft > 0) return
     clearErrors()
     setSending(true)
     try {
@@ -163,7 +171,6 @@ function PasswordSheet({
     event.preventDefault()
     if (!identity || submitting || sending) return
     clearErrors()
-    // 先在本地按同一规则校验，错了不消耗验证码
     if (editing && !oldPassword) {
       setOldPasswordError('请输入当前密码')
       oldPasswordRef.current?.focus()
@@ -224,132 +231,155 @@ function PasswordSheet({
   }
 
   return (
-    <SheetRoot open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
-      <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
-        <Drawer.Content onCloseAutoFocus={returnFocus} data-testid="password-sheet" className={cx(SHEET_POSITION, SHEET_SURFACE)}>
-          <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
-          <header className="shrink-0 px-4 pt-3 pb-3">
-            <Drawer.Title className="text-base font-semibold">{editing ? '修改登录密码' : '设置登录密码'}</Drawer.Title>
-            <Drawer.Description className="mt-1 text-xs text-text-secondary text-pretty">
-              {editing
-                ? '先输入当前密码，再设新密码，最后用绑定的手机号或邮箱验证。修改后其他设备会退出登录。'
-                : '设置后可以直接用引力号 + 密码登录；设置时需要用绑定的手机号或邮箱验证一次。'}
-            </Drawer.Description>
-          </header>
+    <FormModal
+      open={open}
+      onClose={() => onOpenChange(false)}
+      title={editing ? '修改登录密码' : '设置登录密码'}
+      description={
+        editing
+          ? '先输入当前密码，再设新密码，校验通过后获取验证码完成修改。修改后其他设备会退出登录。'
+          : '设置后可以直接用引力号 + 密码登录；设置时需要用绑定的手机号或邮箱验证一次。'
+      }
+      primaryAction={{
+        label: submitting ? '正在保存…' : '保存密码',
+        formId,
+        disabled: !canSubmit,
+        busy: submitting,
+        testId: 'password-submit',
+      }}
+      dirty={dirty}
+      busy={submitting}
+      discardConfirm={{
+        title: '放弃未保存的密码设置？',
+        description: '离开后已输入的密码与验证码将被清空。',
+      }}
+      initialFocusRef={editing ? oldPasswordRef : passwordRef}
+      testId="password-sheet"
+    >
+      <form id={formId} onSubmit={(event) => void handleSubmit(event)} className="space-y-4" noValidate>
+        {/* 让密码管理器把新密码记在引力号名下。不用 hidden：部分密码管理器会跳过 display:none 的字段（design-v1.1-6b L-7） */}
+        <input
+          type="text"
+          name="username"
+          autoComplete="username"
+          value={account.sliceId ?? ''}
+          readOnly
+          tabIndex={-1}
+          aria-hidden
+          className="sr-only"
+        />
 
-          <form onSubmit={(event) => void handleSubmit(event)} className="flex min-h-0 flex-1 flex-col" noValidate>
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-2 scroll-pt-9 scroll-pb-4">
-              {/* 让密码管理器把新密码记在引力号名下。不用 hidden：部分密码管理器会跳过 display:none 的字段（design-v1.1-6b L-7） */}
-              <input
-                type="text"
-                name="username"
-                autoComplete="username"
-                value={account.sliceId ?? ''}
-                readOnly
-                tabIndex={-1}
-                aria-hidden
-                className="sr-only"
-              />
+        {editing ? (
+          <PasswordField
+            inputRef={oldPasswordRef}
+            label="当前密码"
+            testId="password-old"
+            toggleTestId="password-old-visibility-toggle"
+            autoComplete="current-password"
+            enterKeyHint="next"
+            value={oldPassword}
+            onChange={(next) => {
+              setOldPassword(next)
+              if (oldPasswordError) setOldPasswordError(null)
+            }}
+            visible={oldVisible}
+            onToggleVisible={() => setOldVisible((v) => !v)}
+            error={oldPasswordError}
+          />
+        ) : null}
 
-              {editing ? (
-                <PasswordField
-                  inputRef={oldPasswordRef}
-                  label="当前密码"
-                  testId="password-old"
-                  toggleTestId="password-old-visibility-toggle"
-                  autoComplete="current-password"
-                  value={oldPassword}
-                  onChange={(next) => {
-                    setOldPassword(next)
-                    if (oldPasswordError) setOldPasswordError(null)
-                  }}
-                  visible={oldVisible}
-                  onToggleVisible={() => setOldVisible((v) => !v)}
-                  error={oldPasswordError}
-                />
-              ) : null}
-              <PasswordField
-                inputRef={passwordRef}
-                label={editing ? '新密码' : '登录密码'}
-                testId="password-new-input"
-                toggleTestId="password-visibility-toggle"
-                autoComplete="new-password"
-                value={password}
-                onChange={(next) => {
-                  setPassword(next)
-                  if (passwordError) setPasswordError(null)
-                }}
-                visible={visible}
-                onToggleVisible={() => setVisible((v) => !v)}
-                error={passwordError}
-                hint={RULE_HINT}
-              />
-              <PasswordField
-                inputRef={confirmRef}
-                label="再输一次"
-                testId="password-confirm-input"
-                autoComplete="new-password"
-                value={confirm}
-                onChange={(next) => {
-                  setConfirm(next)
-                  if (confirmError) setConfirmError(null)
-                }}
-                visible={visible}
-                error={confirmError}
-              />
+        <div>
+          <PasswordField
+            inputRef={passwordRef}
+            label={editing ? '新密码' : '登录密码'}
+            testId="password-new-input"
+            toggleTestId="password-visibility-toggle"
+            autoComplete="new-password"
+            enterKeyHint="next"
+            value={password}
+            onChange={(next) => {
+              setPassword(next)
+              if (passwordError) setPasswordError(null)
+              if (confirmError) setConfirmError(null)
+            }}
+            onBlur={() => {
+              if (password.length > 0) setPasswordTouched(true)
+            }}
+            visible={visible}
+            onToggleVisible={() => setVisible((v) => !v)}
+            error={passwordError}
+          />
+          <PasswordRulesChecklist rules={ruleEval.rules} hasInput={password.length > 0} touched={passwordTouched} />
+        </div>
 
-              {identities.length > 0 ? (
-                <IdentityPicker
-                  identities={identities}
-                  value={identity?.id ?? ''}
-                  disabled={sending || submitting}
-                  label="验证码发到"
-                  onChange={(next) => {
-                    if (next === identityId) return
-                    setIdentityId(next)
-                    setCode('')
-                    setDemoCode(null)
-                    setMaskedSentTo(null)
-                    cooldown.reset()
-                    setCodeError(null)
-                  }}
-                />
-              ) : null}
-              <CodeField
-                inputRef={codeRef}
-                code={code}
-                onCode={(next) => {
-                  setCode(next)
-                  if (codeError) setCodeError(null)
-                }}
-                error={codeError}
-                sending={sending}
-                secondsLeft={cooldown.secondsLeft}
-                sentOnce={cooldown.sentOnce}
-                maskedSentTo={maskedSentTo}
-                demoCode={demoCode}
-                onSend={() => void handleSend()}
-              />
+        <PasswordField
+          inputRef={confirmRef}
+          label="再输一次"
+          testId="password-confirm-input"
+          autoComplete="new-password"
+          enterKeyHint="next"
+          value={confirm}
+          onChange={(next) => {
+            setConfirm(next)
+            if (confirmError) setConfirmError(null)
+            if (next.length === 0) setConfirmBlurred(false)
+          }}
+          onBlur={() => {
+            if (confirm.length > 0) setConfirmBlurred(true)
+          }}
+          visible={visible}
+          error={liveConfirmError}
+          successNote={confirmSuccess}
+          successTestId="password-confirm-match"
+        />
 
-              {formError ? (
-                <p ref={formErrorRef} role="alert" className="px-1 text-xs text-danger text-pretty">
-                  {formError}
-                </p>
-              ) : null}
-            </div>
+        {identities.length > 0 ? (
+          <IdentityPicker
+            identities={identities}
+            value={identity?.id ?? ''}
+            disabled={sending || submitting}
+            label="验证码发到"
+            onChange={(next) => {
+              if (next === identityId) return
+              setIdentityId(next)
+              setCode('')
+              setDemoCode(null)
+              setMaskedSentTo(null)
+              cooldown.reset()
+              setCodeError(null)
+            }}
+          />
+        ) : null}
 
-            <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
-              <Button variant="text" type="button" disabled={submitting} onClick={() => onOpenChange(false)}>
-                取消
-              </Button>
-              <Button type="submit" variant="primary" data-testid="password-submit" disabled={submitting} className="min-w-[120px] px-6">
-                {submitting ? '正在保存…' : '保存密码'}
-              </Button>
-            </div>
-          </form>
-        </Drawer.Content>
-      </Drawer.Portal>
-    </SheetRoot>
+        <CodeField
+          inputRef={codeRef}
+          code={code}
+          onCode={(next) => {
+            setCode(next)
+            if (codeError) setCodeError(null)
+          }}
+          error={codeError}
+          sending={sending}
+          secondsLeft={cooldown.secondsLeft}
+          sentOnce={cooldown.sentOnce}
+          maskedSentTo={maskedSentTo}
+          demoCode={demoCode}
+          sendDisabled={!localValid || !identity}
+          sendDisabledHint={
+            editing
+              ? '请先填写当前密码并完成新密码校验，通过后即可获取验证码'
+              : '请先满足上方密码规则并确认两次密码一致，通过后即可获取验证码'
+          }
+          enterKeyHint="done"
+          onSend={() => void handleSend()}
+        />
+
+        {formError ? (
+          <p ref={formErrorRef} role="alert" className="px-1 text-xs text-danger text-pretty">
+            {formError}
+          </p>
+        ) : null}
+      </form>
+    </FormModal>
   )
 }

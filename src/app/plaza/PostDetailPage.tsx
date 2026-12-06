@@ -1276,7 +1276,7 @@ function ManualCopy({ url, isMine, onClose }: { url: string; isMine: boolean; on
           readOnly
           value={url}
           onFocus={(event) => event.currentTarget.select()}
-          className="focus-ring h-11 min-w-0 flex-1 rounded-card bg-subtle px-3 text-sm outline-none"
+          className="focus-ring h-11 min-w-0 flex-1 rounded-card bg-subtle px-3 text-base outline-none"
         />
         <Button variant="text" onClick={onClose}>
           好了

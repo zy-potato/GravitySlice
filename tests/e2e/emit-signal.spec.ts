@@ -281,13 +281,14 @@ test.describe('我的页', () => {
     await expect(input).toHaveAttribute('aria-invalid', 'true')
     await expect(input).toBeFocused()
 
+    // V1.4-1：超长与空值实时内联提示且顶栏「保存」置灰
     await input.fill('字'.repeat(21))
-    await save.click()
     await expect(sheet.getByRole('alert')).toHaveText('昵称不能超过 20 字')
+    await expect(save).toBeDisabled()
 
     await input.fill('   ')
-    await save.click()
     await expect(sheet.getByRole('alert')).toHaveText('昵称不能为空')
+    await expect(save).toBeDisabled()
 
     await input.fill('夜跑的阿鲸')
     await save.click()
@@ -313,8 +314,11 @@ test.describe('我的页', () => {
     const before = (await card.getByTestId('me-nickname').innerText()).trim()
     const sheet = await openEditSheetFromMe(page)
     const profileName = page.getByTestId('profile-name')
+    // V1.4-1：已改动未保存时点取消 / Esc 弹未保存确认，确认放弃后不改名
     await sheet.getByTestId('profile-name-input').fill('不会生效')
     await sheet.getByRole('button', { name: '取消' }).click()
+    await expect(sheet.getByTestId('form-discard-dialog')).toBeVisible()
+    await sheet.getByTestId('form-discard-confirm').click()
     await expect(sheet).toHaveCount(0)
     await expect(profileName).toHaveText(before)
 
@@ -322,6 +326,8 @@ test.describe('我的页', () => {
     await expect(sheet).toBeVisible()
     await sheet.getByTestId('profile-name-input').fill('也不会生效')
     await page.keyboard.press('Escape')
+    await expect(sheet.getByTestId('form-discard-dialog')).toBeVisible()
+    await sheet.getByTestId('form-discard-confirm').click()
     await expect(sheet).toHaveCount(0)
     await expect(profileName).toHaveText(before)
   })

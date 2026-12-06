@@ -42,15 +42,16 @@ export function UserPickerSearch({ initialQuery = '', loading, error, onSearch }
             className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-text-secondary"
           />
           <input
-            type="text"
+            type="search"
             aria-label="输入引力号或用户 ID 搜索"
             data-testid="user-search-input"
             autoComplete="off"
+            enterKeyHint="search"
             spellCheck={false}
             placeholder="输入引力号（如 XL12345678）或用户 UUID"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            className="focus-ring h-11 w-full rounded-card bg-subtle pr-3 pl-9 text-sm text-text outline-none tnum"
+            className="focus-ring h-11 w-full rounded-card bg-subtle pr-3 pl-9 text-base text-text outline-none tnum"
           />
         </div>
         <Button

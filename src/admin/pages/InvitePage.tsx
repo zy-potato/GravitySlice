@@ -110,10 +110,11 @@ export function InvitePage({ client, onToast }: InvitePageProps) {
               id="inv-custom"
               data-testid="admin-invite-custom"
               type="text"
+              enterKeyHint="next"
               value={customCode}
               onChange={(e) => setCustomCode(e.target.value.toUpperCase())}
               placeholder="如 SEED-HK-2026"
-              className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-sm text-text outline-none tnum"
+              className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base text-text outline-none tnum"
             />
           </div>
           <div>
@@ -124,12 +125,14 @@ export function InvitePage({ client, onToast }: InvitePageProps) {
               id="inv-count"
               data-testid="admin-invite-count"
               type="number"
+              inputMode="numeric"
+              enterKeyHint="next"
               min={1}
               max={20}
               disabled={Boolean(customCode.trim())}
               value={count}
               onChange={(e) => setCount(e.target.value)}
-              className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-sm text-text outline-none tnum disabled:opacity-50"
+              className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base text-text outline-none tnum disabled:opacity-50"
             />
           </div>
           <div>
@@ -140,11 +143,13 @@ export function InvitePage({ client, onToast }: InvitePageProps) {
               id="inv-max"
               data-testid="admin-invite-max-uses"
               type="number"
+              inputMode="numeric"
+              enterKeyHint="next"
               min={1}
               max={1000}
               value={maxUses}
               onChange={(e) => setMaxUses(e.target.value)}
-              className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-sm text-text outline-none tnum"
+              className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base text-text outline-none tnum"
             />
           </div>
           <div>
@@ -155,11 +160,13 @@ export function InvitePage({ client, onToast }: InvitePageProps) {
               id="inv-days"
               data-testid="admin-invite-days"
               type="number"
+              inputMode="numeric"
+              enterKeyHint="next"
               min={1}
               max={365}
               value={expiresInDays}
               onChange={(e) => setExpiresInDays(e.target.value)}
-              className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-sm text-text outline-none tnum"
+              className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base text-text outline-none tnum"
             />
           </div>
         </div>
@@ -171,11 +178,12 @@ export function InvitePage({ client, onToast }: InvitePageProps) {
             id="inv-label"
             data-testid="admin-invite-label"
             type="text"
+            enterKeyHint="done"
             maxLength={40}
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             placeholder="批次或渠道说明"
-            className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-sm text-text outline-none"
+            className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base text-text outline-none"
           />
         </div>
         {error ? (

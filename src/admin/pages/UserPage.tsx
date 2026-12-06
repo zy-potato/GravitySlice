@@ -301,11 +301,12 @@ export function UserPage({ client, initialLookup = '', onRefreshStats, onToast }
                 id="user-reset-reason"
                 type="text"
                 data-testid="user-reset-reason-input"
+                enterKeyHint="done"
                 maxLength={200}
                 placeholder="例如：昵称含引流广告"
                 value={resetReason}
                 onChange={(e) => setResetReason(e.target.value)}
-                className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-sm text-text outline-none"
+                className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base text-text outline-none"
               />
             </div>
             <Button type="submit" variant="secondary" data-testid="user-profile-reset-submit">
@@ -330,11 +331,12 @@ export function UserPage({ client, initialLookup = '', onRefreshStats, onToast }
                   id="user-lift-note"
                   type="text"
                   data-testid="user-lift-note-input"
+                  enterKeyHint="done"
                   maxLength={300}
                   placeholder="说明解封原因，将记入审计日志"
                   value={liftNote}
                   onChange={(e) => setLiftNote(e.target.value)}
-                  className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-sm text-text outline-none"
+                  className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base text-text outline-none"
                 />
               </div>
               {actionError ? (
@@ -386,7 +388,7 @@ export function UserPage({ client, initialLookup = '', onRefreshStats, onToast }
                   data-testid="user-penalty-level"
                   value={level}
                   onChange={(e) => setLevel(Number(e.target.value) as PenaltyLevel)}
-                  className="focus-ring h-11 w-full rounded-card border border-line bg-bg px-3 text-sm text-text outline-none"
+                  className="focus-ring h-11 w-full rounded-card border border-line bg-bg px-3 text-base text-text outline-none"
                 >
                   {([1, 2, 3, 4] as const).map((lv) => (
                     <option key={lv} value={lv}>
@@ -404,11 +406,12 @@ export function UserPage({ client, initialLookup = '', onRefreshStats, onToast }
                   id="user-penalty-reason"
                   data-testid="user-penalty-reason"
                   rows={3}
+                  enterKeyHint="enter"
                   maxLength={500}
                   placeholder="填写违规事实与依据（至少 10 字）"
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
-                  className="focus-ring w-full rounded-card border border-line bg-bg p-3 text-sm text-text outline-none"
+                  className="focus-ring w-full rounded-card border border-line bg-bg p-3 text-base text-text outline-none"
                 />
               </div>
 

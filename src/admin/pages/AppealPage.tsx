@@ -283,11 +283,12 @@ export function AppealPage({ client, onRefreshStats, onToast, onInspectUser }: A
                     id="appeal-decision-note"
                     type="text"
                     data-testid="appeal-note-input"
+                    enterKeyHint="done"
                     maxLength={300}
                     placeholder="填写核实说明"
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
-                    className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-sm text-text outline-none"
+                    className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base text-text outline-none"
                   />
                 </div>
 

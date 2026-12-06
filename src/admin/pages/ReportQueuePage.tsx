@@ -524,10 +524,26 @@ export function ReportQueuePage({
           ))}
         </section>
 
-        {/* 类型筛选 Tab */}
+        {/* 类型筛选 Tab（design-v1.3-6b 低 8：补方向键与 roving tabindex） */}
         <div
           role="tablist"
           aria-label="举报类型筛选"
+          onKeyDown={(event) => {
+            const idx = REPORT_FILTER_OPTIONS.findIndex((o) => o.key === filter)
+            let next = -1
+            if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (idx + 1) % REPORT_FILTER_OPTIONS.length
+            else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp')
+              next = (idx - 1 + REPORT_FILTER_OPTIONS.length) % REPORT_FILTER_OPTIONS.length
+            else if (event.key === 'Home') next = 0
+            else if (event.key === 'End') next = REPORT_FILTER_OPTIONS.length - 1
+            if (next < 0) return
+            event.preventDefault()
+            const picked = REPORT_FILTER_OPTIONS[next]
+            if (!picked) return
+            setFilter(picked.key)
+            const tabs = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+            tabs[next]?.focus()
+          }}
           className="mb-4 flex flex-wrap gap-1.5"
         >
           {REPORT_FILTER_OPTIONS.map((opt) => {
@@ -538,6 +554,7 @@ export function ReportQueuePage({
                 type="button"
                 role="tab"
                 aria-selected={active}
+                tabIndex={active ? 0 : -1}
                 data-testid={`report-filter-${opt.key}`}
                 onClick={() => setFilter(opt.key)}
                 className={cx(
@@ -819,11 +836,12 @@ export function ReportQueuePage({
                       id="resolve-penalty-reason"
                       data-testid="resolve-penalty-reason"
                       rows={3}
+                      enterKeyHint="enter"
                       maxLength={500}
                       placeholder="写清楚违规事实，便于审计与用户申诉核对"
                       value={penaltyReason}
                       onChange={(e) => setPenaltyReason(e.target.value)}
-                      className="focus-ring w-full rounded-card border border-line bg-surface p-3 text-sm text-text outline-none"
+                      className="focus-ring w-full rounded-card border border-line bg-surface p-3 text-base text-text outline-none"
                     />
                   </div>
                 </div>
@@ -837,11 +855,12 @@ export function ReportQueuePage({
                   id="resolve-note"
                   type="text"
                   data-testid="resolve-note-input"
+                  enterKeyHint="done"
                   maxLength={300}
                   placeholder="可选内部处置说明"
                   value={resolveNote}
                   onChange={(e) => setResolveNote(e.target.value)}
-                  className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-sm text-text outline-none"
+                  className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base text-text outline-none"
                 />
               </div>
 

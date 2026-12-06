@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { ImagePlus, Radio, type LucideIcon } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { SheetRoot } from '@/components/SheetRoot'
@@ -28,8 +29,7 @@ function useDesktop(): boolean {
 
 /**
  * 电脑宽度把面板贴到左栏「发起」按钮旁（V1.3-6b，design-v1.3-6a L-4）：默认在按钮正下方、左边对齐；
- * 下方放不下就翻到按钮上方，两边都放不下就贴视口底。位置写成 CSS 变量，样式在 index.css `.compose-popover`
- * （只在 ≥1024 生效，手机与平板仍是底部抽屉）。锚点是外壳左栏按钮上的 data-compose-anchor。
+ * 下方放不下就翻到按钮上方，两边都放不下就贴视口底。锚点是外壳左栏按钮上的 data-compose-anchor。
  */
 function placeNearAnchor(node: HTMLElement): void {
   if (!window.matchMedia(DESKTOP_QUERY).matches) return
@@ -59,8 +59,9 @@ function placeNearAnchor(node: HTMLElement): void {
 
 /**
  * 全局「发起」双选面板（V1.3-3，docs/data/v1.3-3-auth-guest-slices.md §4.2）：经 lazySheets + LazySheet 按需加载，不进首包。
- * 两项：发起信号（信号橙图标，主路径）/ 发广场帖子（中性图标）。选中后先收起本面板，退场后再交给外壳
- * 打开对应抽屉（游客由外壳 requireRegistered 拦到登录抽屉，登录后自动续接）。Esc / 点遮罩 / 取消关闭，焦点回到「发起」按钮。
+ * - 手机 / 平板（<1024px）：底部模态抽屉（SheetRoot）；
+ * - 电脑（>=1024px）：贴在左栏「发起」按钮旁的非模态弹出菜单（design-v1.3-6b 低 2/3）：去卡片套卡片、不挂全屏遮罩，
+ *   点击左栏导航可直接一次切页，按 Esc 关闭并把焦点还给「发起」按钮。
  */
 export function ComposeActionSheet({
   open,
@@ -75,14 +76,12 @@ export function ComposeActionSheet({
 }) {
   const returnFocus = useReturnFocus(open)
   const desktop = useDesktop()
-  /**
-   * 挂上时定位一次；窗口尺寸变了（含跨断点）再定位。
-   * 不能靠 React 19 的「ref 回调返回清理函数」：vaul 1.1.2 的 composeRefs 会把返回值丢掉（code-v1.3-6b M-1），
-   * 每开一次面板就漏一个 resize 监听并拽住已脱离文档的节点。所以卸载函数存在 ref 里，
-   * 下次回调（含面板关闭时传入 null）先执行它；组件卸载时再兜底执行一次。
-   */
+  const popoverRef = useRef<HTMLDivElement | null>(null)
+  const firstActionRef = useRef<HTMLButtonElement | null>(null)
+
   const detachAnchorRef = useRef<(() => void) | null>(null)
   const anchorRef = useCallback((node: HTMLDivElement | null) => {
+    popoverRef.current = node
     detachAnchorRef.current?.()
     detachAnchorRef.current = null
     if (!node) return
@@ -98,6 +97,7 @@ export function ComposeActionSheet({
     },
     [],
   )
+
   /** 防连点：退场等待期间再点不重复排队；卸载时清掉计时器（design-v1.3-3 低 1） */
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(
@@ -107,17 +107,66 @@ export function ComposeActionSheet({
     [],
   )
 
+  // 电脑非模态弹出菜单：打开时聚焦第一项；Esc 关闭并把焦点还给「发起」；点面板外关闭且不拦左栏导航点击
+  useEffect(() => {
+    if (!desktop || !open) return
+    const raf = requestAnimationFrame(() => firstActionRef.current?.focus({ preventScroll: true }))
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      onOpenChange(false)
+      const anchor = Array.from(document.querySelectorAll<HTMLElement>('[data-compose-anchor]')).find(
+        (el) => el.getClientRects().length > 0,
+      )
+      requestAnimationFrame(() => anchor?.focus({ preventScroll: true }))
+    }
+    let swallowAnchorClick: (() => void) | null = null
+    function clearSwallow() {
+      swallowAnchorClick?.()
+      swallowAnchorClick = null
+    }
+    function onPointerDown(event: PointerEvent) {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (popoverRef.current?.contains(target)) return
+      if (target instanceof Element && target.closest('[data-compose-anchor]')) {
+        // 再次点击左栏「发起」按钮：拦截随后派发的 click，收起菜单而非立刻重开（code-v1.4-1 H-2）
+        const swallow = (clickEvent: MouseEvent) => {
+          if (clickEvent.target instanceof Element && clickEvent.target.closest('[data-compose-anchor]')) {
+            clickEvent.preventDefault()
+            clickEvent.stopPropagation()
+          }
+          clearSwallow()
+        }
+        const timer = setTimeout(clearSwallow, 400)
+        document.addEventListener('click', swallow, true)
+        swallowAnchorClick = () => {
+          clearTimeout(timer)
+          document.removeEventListener('click', swallow, true)
+        }
+      }
+      onOpenChange(false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      cancelAnimationFrame(raf)
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [desktop, open, onOpenChange])
+
   function pick(next: () => void) {
     if (timerRef.current) return
     onOpenChange(false)
-    // 减弱动效下面板瞬间收起，不必再等退场
-    timerRef.current = setTimeout(
-      () => {
-        timerRef.current = null
-        next()
-      },
-      prefersReducedMotion() ? 0 : SHEET_OUT_MS,
-    )
+    if (desktop || prefersReducedMotion()) {
+      next()
+      return
+    }
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null
+      next()
+    }, SHEET_OUT_MS)
   }
 
   /** 两项之间 ↑↓ 移动焦点（Home / End 到首尾），键盘用户不必 Tab 过一遍；Tab 顺序不变 */
@@ -133,46 +182,61 @@ export function ComposeActionSheet({
     rows[next]?.focus()
   }
 
+  const listItems = (
+    <ul className="overflow-hidden rounded-card bg-surface lg:rounded-none lg:bg-transparent" onKeyDown={onListKeyDown}>
+      <ActionRow
+        buttonRef={firstActionRef}
+        testId="compose-action-signal"
+        icon={Radio}
+        accent
+        title="发起信号"
+        subtitle="此刻下楼约个局 · 最长 2 小时自动消失"
+        onClick={() => pick(onSignal)}
+      />
+      <ActionRow
+        testId="compose-action-post"
+        icon={ImagePlus}
+        title="发广场帖子"
+        subtitle="图文 / 短视频 / 学习与生活分享"
+        onClick={() => pick(onPost)}
+        divided
+      />
+    </ul>
+  )
+
+  if (desktop) {
+    if (!open || typeof document === 'undefined') return null
+    return createPortal(
+      <div
+        ref={anchorRef}
+        role="dialog"
+        aria-label="发起"
+        data-testid="compose-action-sheet"
+        className="compose-popover-desktop fixed z-50 overflow-hidden rounded-card border border-line-strong bg-bg shadow-float outline-none"
+      >
+        {listItems}
+      </div>,
+      document.body,
+    )
+  }
+
   return (
-    // 电脑宽度是贴着按钮的弹出面板，不该被鼠标拖动：只允许拖把手（这里没有把手）= 不能拖
-    <SheetRoot open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus handleOnly={desktop}>
+    <SheetRoot open={open} onOpenChange={onOpenChange} shouldScaleBackground={false} autoFocus>
       <Drawer.Portal>
-        {/* 电脑宽度遮罩透明：面板贴着按钮弹出，像菜单而不是模态抽屉；点外面照样关闭 */}
-        <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay lg:bg-transparent" />
+        <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
         <Drawer.Content
-          ref={anchorRef}
           data-testid="compose-action-sheet"
           onCloseAutoFocus={returnFocus}
-          className={cx(SHEET_POSITION, SHEET_SURFACE, 'compose-popover')}
+          className={cx(SHEET_POSITION, SHEET_SURFACE)}
         >
-          <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong lg:hidden" />
-          {/* 电脑宽度面板就贴在「发起」按钮旁，再写一遍「发起」是重复：标题只留给读屏 */}
-          <header className="shrink-0 px-4 pt-3 pb-3 lg:sr-only">
+          <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
+          <header className="shrink-0 px-4 pt-3 pb-3">
             <Drawer.Title className="text-base font-semibold">发起</Drawer.Title>
             <Drawer.Description className="sr-only">选择发起一条引力信号，或在广场发一篇帖子</Drawer.Description>
           </header>
-          <div className="px-4 pb-[calc(16px+env(safe-area-inset-bottom)+var(--site-badge-reserve))] lg:p-2">
-            <ul className="overflow-hidden rounded-card bg-surface" onKeyDown={onListKeyDown}>
-              <ActionRow
-                testId="compose-action-signal"
-                icon={Radio}
-                accent
-                title="发起信号"
-                // 有效期只有 15 / 30 / 60 / 120 分钟（DATA TTL_MINUTES），原「1–3 小时」与实际不符
-                subtitle="此刻下楼约个局 · 最长 2 小时自动消失"
-                onClick={() => pick(onSignal)}
-              />
-              <ActionRow
-                testId="compose-action-post"
-                icon={ImagePlus}
-                title="发广场帖子"
-                subtitle="图文 / 短视频 / 学习与生活分享"
-                onClick={() => pick(onPost)}
-                divided
-              />
-            </ul>
-            {/* 电脑宽度点外面或 Esc 就关，弹出面板里不再放整宽「取消」 */}
-            <Button variant="secondary" className="mt-3 w-full lg:hidden" onClick={() => onOpenChange(false)}>
+          <div className="px-4 pb-[calc(16px+env(safe-area-inset-bottom)+var(--site-badge-reserve))]">
+            {listItems}
+            <Button variant="secondary" className="mt-3 w-full" onClick={() => onOpenChange(false)}>
               取消
             </Button>
           </div>
@@ -183,6 +247,7 @@ export function ComposeActionSheet({
 }
 
 function ActionRow({
+  buttonRef,
   testId,
   icon: Icon,
   title,
@@ -191,6 +256,7 @@ function ActionRow({
   accent = false,
   divided = false,
 }: {
+  buttonRef?: React.Ref<HTMLButtonElement>
   testId: string
   icon: LucideIcon
   title: string
@@ -202,6 +268,7 @@ function ActionRow({
   return (
     <li className={cx(divided && 'border-t border-line')}>
       <button
+        ref={buttonRef}
         type="button"
         data-testid={testId}
         onClick={onClick}

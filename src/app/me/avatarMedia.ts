@@ -36,11 +36,11 @@ export async function renderCroppedAvatarBlob(preparedBlob: Blob, crop: Crop): P
 }
 
 /**
- * 按 1:1 裁剪框渲染正方形头像（去 EXIF），并以 ArrayBuffer + mimeType（严禁直接存 Blob）
+ * 将已裁剪好的正方形头像 Blob 以 ArrayBuffer + mimeType（严禁直接存 Blob）
  * 写入 IndexedDB gs-plaza 的 IMAGES 表，键名格式 `avatar-${uuid}`，返回 `idb:avatar-${uuid}`。
+ * V1.4-1（F6）：裁剪确认只做本地 objectURL 预览，点击「保存」时才调用本函数落盘。
  */
-export async function saveCroppedAvatar(preparedBlob: Blob, crop: Crop): Promise<SavedAvatarMedia> {
-  const blob = await renderCroppedAvatarBlob(preparedBlob, crop)
+export async function saveCroppedAvatarBlob(blob: Blob): Promise<SavedAvatarMedia> {
   const key = `${AVATAR_KEY_PREFIX}${newId()}`
   const avatarUrl = idbRef(key)
   rememberImages([{ key, blob }])
@@ -57,6 +57,14 @@ export async function saveCroppedAvatar(preparedBlob: Blob, crop: Crop): Promise
   } catch {
     return { avatarUrl, persisted: false }
   }
+}
+
+/**
+ * 按 1:1 裁剪框渲染正方形头像（去 EXIF）并立即写入 IndexedDB（兼容旧调用方）。
+ */
+export async function saveCroppedAvatar(preparedBlob: Blob, crop: Crop): Promise<SavedAvatarMedia> {
+  const blob = await renderCroppedAvatarBlob(preparedBlob, crop)
+  return saveCroppedAvatarBlob(blob)
 }
 
 /**

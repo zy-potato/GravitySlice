@@ -138,10 +138,11 @@ export function FeaturePostById({ client, onToast }: { client: AdminClient; onTo
           placeholder="粘贴帖子 ID（UUID）"
           spellCheck={false}
           autoComplete="off"
+          enterKeyHint="done"
           aria-invalid={draft.trim() !== '' && !valid}
           aria-describedby={draft.trim() !== '' && !valid ? 'admin-feature-post-id-error' : undefined}
           data-testid="admin-feature-post-id"
-          className="focus-ring min-h-11 flex-1 rounded-card border border-line bg-bg px-3 font-mono text-xs"
+          className="focus-ring min-h-11 flex-1 rounded-card border border-line bg-bg px-3 font-mono text-base"
         />
         <div className="flex gap-2">
           <Button type="submit" disabled={!valid} data-testid="admin-feature-by-id-on">

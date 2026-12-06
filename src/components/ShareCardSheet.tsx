@@ -629,17 +629,30 @@ function useCardRender(open: boolean, payloadOrNull: ShareCardPayload | null, ma
       if (early !== undefined) {
         const render = (early && paintCard(payload, matrix, asImages(early))) || paintCard(payload, matrix, {})
         doneKey.current = key
-        setState({ key, render, done: true })
+        setState((prev) => {
+          if (prev?.render && prev.render !== render) releaseCanvas(prev.render)
+          return { key, render, done: true }
+        })
         return
       }
       const plain = paintCard(payload, matrix, {})
-      setState({ key, render: plain, done: false })
+      setState((prev) => {
+        if (prev?.render && prev.render !== plain) releaseCanvas(prev.render)
+        return { key, render: plain, done: false }
+      })
       const img = await loading
-      if (cancelled) return
+      if (cancelled) {
+        releaseCanvas(plain)
+        return
+      }
       const full = img ? paintCard(payload, matrix, asImages(img)) : null
       if (full) releaseCanvas(plain)
+      const finalRender = full ?? plain
       doneKey.current = key
-      setState({ key, render: full ?? plain, done: true })
+      setState((prev) => {
+        if (prev?.render && prev.render !== finalRender) releaseCanvas(prev.render)
+        return { key, render: finalRender, done: true }
+      })
     })()
     return () => {
       cancelled = true

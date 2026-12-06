@@ -458,6 +458,17 @@ test.describe('V1.2-7b 独立管理后台 /admin/ 全流程 E2E（Docker 8787）
 
     await page.getByTestId('admin-nav-collections').click()
     await expect(page.getByRole('heading', { level: 1, name: '广场官方精选专题（P7）' })).toBeVisible()
+    // code-v1.3-6b L-3 / L-4：新建临时专题 → 点删除 → 二次确认弹窗 → 确认移除且焦点落回页标题而非 body
+    const tmpSlug = `e2e-del-${String(Date.now()).slice(-6)}`
+    await page.getByTestId('collection-slug-input').fill(tmpSlug)
+    await page.getByTestId('collection-title-input').fill('临时删专题验证')
+    await page.getByTestId('collection-create-btn').click()
+    await expect(page.getByTestId(`collection-delete-${tmpSlug}`)).toBeVisible({ timeout: 10_000 })
+    await page.getByTestId(`collection-delete-${tmpSlug}`).click()
+    await expect(page.getByTestId('admin-confirm-dialog')).toBeVisible()
+    await page.getByTestId('admin-confirm-submit').click()
+    await expect(page.getByTestId(`collection-delete-${tmpSlug}`)).toHaveCount(0, { timeout: 10_000 })
+    await expect(page.getByRole('heading', { level: 1, name: '广场官方精选专题（P7）' })).toBeFocused()
 
     await page.getByTestId('admin-nav-ops').click()
     await expect(page.getByRole('heading', { level: 1, name: '运维健康与 R4 脱敏推荐漏斗' })).toBeVisible()

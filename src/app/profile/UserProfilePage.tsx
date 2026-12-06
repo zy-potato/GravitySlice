@@ -336,7 +336,7 @@ export function UserProfilePage() {
   const followsHandle = profile ? (profile.sliceId ?? profile.visitor.id) : ''
   const isSelfGuest = Boolean(profile && profile.isMe && !profile.sliceId)
   const canShowDm = Boolean(profile && !profile.isMe && !profile.isDemo && profile.sliceId)
-  const titleShown = !profile || nameScrolledAway
+  const titleShown = state.status !== 'loading' && (!profile || nameScrolledAway)
 
   return (
     <div data-testid="user-profile" aria-busy={state.status === 'loading'}>
@@ -649,7 +649,7 @@ export function UserProfilePage() {
                 <EmptyState
                   icon={Images}
                   title="还没有公开帖子"
-                  description={state.profile.isMe ? '发第一篇，说说现在在做什么。' : '对方还没有在广场发过帖子。'}
+                  description={state.profile.isMe ? '说说现在在做什么，附近的人能看到。' : '对方还没有在广场发过帖子。'}
                   action={
                     state.profile.isMe ? (
                       <Button variant="secondary" className="px-6" onClick={openPostComposer}>

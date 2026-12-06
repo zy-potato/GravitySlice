@@ -194,7 +194,8 @@ export function AdminApp() {
                 id="admin-token-field"
                 type="password"
                 data-testid="admin-token-input"
-                autoComplete="off"
+                autoComplete="current-password"
+                enterKeyHint="go"
                 spellCheck={false}
                 placeholder="输入管理员口令"
                 value={tokenInput}
@@ -202,7 +203,7 @@ export function AdminApp() {
                   setTokenInput(e.target.value)
                   if (unlockError) setUnlockError(null)
                 }}
-                className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-sm text-text outline-none"
+                className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base text-text outline-none"
               />
             </div>
 

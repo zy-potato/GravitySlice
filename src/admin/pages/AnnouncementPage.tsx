@@ -110,11 +110,12 @@ export function AnnouncementPage({ client, onToast }: AnnouncementPageProps) {
             id="ann-title"
             data-testid="admin-ann-title"
             type="text"
+            enterKeyHint="next"
             maxLength={60}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="例如：种子内测开启欢迎反馈"
-            className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-sm text-text outline-none"
+            className="focus-ring h-11 w-full rounded-card bg-subtle px-3 text-base text-text outline-none"
           />
         </div>
         <div>
@@ -125,11 +126,12 @@ export function AnnouncementPage({ client, onToast }: AnnouncementPageProps) {
             id="ann-body"
             data-testid="admin-ann-body"
             rows={3}
+            enterKeyHint="enter"
             maxLength={500}
             value={body}
             onChange={(e) => setBody(e.target.value)}
             placeholder="简明说明内测安排、维护时段或反馈方式"
-            className="focus-ring w-full resize-none rounded-card bg-subtle p-3 text-sm text-text outline-none"
+            className="focus-ring w-full resize-none rounded-card bg-subtle p-3 text-base text-text outline-none"
           />
         </div>
         <div>
@@ -140,12 +142,14 @@ export function AnnouncementPage({ client, onToast }: AnnouncementPageProps) {
             id="ann-days"
             data-testid="admin-ann-days"
             type="number"
+            inputMode="numeric"
+            enterKeyHint="done"
             min={1}
             max={365}
             value={endsInDays}
             onChange={(e) => setEndsInDays(e.target.value)}
             placeholder="例如 7"
-            className="focus-ring h-11 w-40 rounded-card bg-subtle px-3 text-sm text-text outline-none tnum"
+            className="focus-ring h-11 w-40 rounded-card bg-subtle px-3 text-base text-text outline-none tnum"
           />
         </div>
         {error ? (

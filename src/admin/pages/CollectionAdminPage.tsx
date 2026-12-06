@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button'
 import { AdminApiError, type AdminClient, type AdminCollectionView } from '../client'
 import { AdminPageHeader } from '../components/AdminPageHeader'
@@ -23,6 +23,7 @@ export function CollectionAdminPage({
   const [postIdsDraft, setPostIdsDraft] = useState<Record<string, string>>({})
   const [savingId, setSavingId] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<AdminCollectionView | null>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
 
   const load = useCallback(async () => {
     try {
@@ -131,6 +132,7 @@ export function CollectionAdminPage({
   return (
     <div className="mx-auto max-w-[920px] px-4 py-5 lg:px-6 lg:py-6" data-testid="admin-collections-page">
       <AdminPageHeader
+        headingRef={headingRef}
         title="广场官方精选专题（P7）"
         description={
           <>
@@ -150,29 +152,32 @@ export function CollectionAdminPage({
           type="text"
           required
           data-testid="collection-slug-input"
+          enterKeyHint="next"
           value={slug}
           onChange={(e) => setSlug(e.target.value)}
           placeholder="标识 slug（如 weekend-sports）"
           aria-label="专题标识 slug"
-          className="focus-ring min-h-11 rounded-card border border-line bg-bg px-3 text-sm"
+          className="focus-ring min-h-11 rounded-card border border-line bg-bg px-3 text-base"
         />
         <input
           type="text"
           required
           data-testid="collection-title-input"
+          enterKeyHint="next"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="专题标题（如 周末球局实拍）"
           aria-label="专题标题"
-          className="focus-ring min-h-11 rounded-card border border-line bg-bg px-3 text-sm"
+          className="focus-ring min-h-11 rounded-card border border-line bg-bg px-3 text-base"
         />
         <input
           type="text"
+          enterKeyHint="done"
           value={subtitle}
           onChange={(e) => setSubtitle(e.target.value)}
           placeholder="简介（可选，≤120 字）"
           aria-label="专题简介（可选）"
-          className="focus-ring min-h-11 rounded-card border border-line bg-bg px-3 text-sm sm:col-span-2"
+          className="focus-ring min-h-11 rounded-card border border-line bg-bg px-3 text-base sm:col-span-2"
         />
         <div className="flex items-center justify-between sm:col-span-2">
           <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-text-secondary">
@@ -222,7 +227,7 @@ export function CollectionAdminPage({
                   <Button variant="secondary" disabled={savingId === col.id} onClick={() => handleToggle(col)}>
                     {col.active ? '下线' : '上线'}
                   </Button>
-                  <Button variant="text" disabled={savingId === col.id} onClick={() => setDeleteTarget(col)}>
+                  <Button variant="text" data-testid={`collection-delete-${col.slug}`} disabled={savingId === col.id} onClick={() => setDeleteTarget(col)}>
                     删除
                   </Button>
                 </div>
@@ -232,11 +237,12 @@ export function CollectionAdminPage({
               <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                 <textarea
                   rows={2}
+                  enterKeyHint="enter"
                   value={postIdsDraft[col.id] ?? ''}
                   onChange={(e) => setPostIdsDraft((prev) => ({ ...prev, [col.id]: e.target.value }))}
                   placeholder="粘贴帖子 UUID（换行或逗号分隔，按顺序展示，最多 50 篇）"
                   aria-label={`「${col.title}」收录的帖子 UUID`}
-                  className="focus-ring flex-1 rounded-card border border-line bg-bg px-3 py-2 text-xs font-mono"
+                  className="focus-ring flex-1 rounded-card border border-line bg-bg px-3 py-2 text-base font-mono"
                 />
                 <Button variant="secondary" disabled={savingId === col.id} onClick={() => handleSavePosts(col)}>
                   保存帖子列表
@@ -255,7 +261,11 @@ export function CollectionAdminPage({
         busy={deleteTarget !== null && savingId === deleteTarget.id}
         onConfirm={() => {
           if (!deleteTarget) return
-          void handleDelete(deleteTarget).finally(() => setDeleteTarget(null))
+          void handleDelete(deleteTarget).finally(() => {
+            setDeleteTarget(null)
+            // 删除后专题卡移除，把焦点移到页标题避免落回 body（code-v1.3-6b L-4）
+            requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }))
+          })
         }}
         onCancel={() => setDeleteTarget(null)}
       />

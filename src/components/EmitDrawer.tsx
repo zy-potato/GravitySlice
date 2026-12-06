@@ -534,6 +534,7 @@ export function EmitDrawer({
                           if (errors.note) setErrors((prev) => ({ ...prev, note: undefined }))
                         }}
                         rows={2}
+                        enterKeyHint="enter"
                         placeholder="想约什么，说一句就好"
                         aria-invalid={errors.note ? true : undefined}
                         aria-describedby={errors.note ? ids.noteHint : undefined}

@@ -105,7 +105,7 @@ export function OpsFunnelPage({
           <button
             type="button"
             onClick={() => reload()}
-            className="focus-ring min-h-11 shrink-0 cursor-pointer rounded-card px-3 text-sm font-medium text-text transition-colors duration-micro hover:bg-subtle"
+            className="focus-ring min-h-11 shrink-0 cursor-pointer rounded-card bg-subtle px-4 text-sm font-medium text-text transition-[opacity,transform] duration-press ease-soft hover:opacity-85 active:scale-[0.97]"
           >
             重试
           </button>

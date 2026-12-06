@@ -188,7 +188,14 @@ describe('createSmsSender / 配置', () => {
       expect(loadConfig({ nodeEnv: 'test' }).smsMode).toBe('local_code')
       process.env.SMS_MODE = 'mock'
       expect(loadConfig({ nodeEnv: 'test' }).smsMode).toBe('mock')
-      const prodBase = { nodeEnv: 'production', encKeyHex: '0'.repeat(64), authPepper: 'a'.repeat(32), otpPepper: 'b'.repeat(32) }
+      const prodBase = {
+        nodeEnv: 'production' as const,
+        encKeyHex: '0'.repeat(64),
+        authPepper: 'a'.repeat(32),
+        otpPepper: 'b'.repeat(32),
+        s3AccessKey: 'test-s3-access',
+        s3SecretKey: 'test-s3-secret',
+      }
       // V1.3-5：生产 + 任一公网来源 → 拒绝启动（线上 https://gravityslice.cn 走这条）
       expect(() => loadConfig({ ...prodBase, allowedOrigins: new Set(['https://gravityslice.cn']) })).toThrow(/only allowed when/)
       expect(() =>

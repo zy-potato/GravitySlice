@@ -27,7 +27,7 @@ export function AdminPageHeader({
         </h1>
         {description ? <p className="mt-1 text-xs text-text-secondary">{description}</p> : null}
       </div>
-      {actions ? <div className="flex shrink-0 items-stretch gap-2">{actions}</div> : null}
+      {actions ? <div className="ml-auto flex shrink-0 items-stretch gap-2">{actions}</div> : null}
     </header>
   )
 }

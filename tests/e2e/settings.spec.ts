@@ -300,7 +300,7 @@ test.describe('V1.1-6b 设置', () => {
     await expect(row).toContainText('引力号 + 密码登录')
     await expect(page.getByTestId('settings-password-state')).toHaveText('未设置')
 
-    // —— 首次设置：无旧密码栏，规则报错 ——
+    // —— 首次设置：无旧密码栏，实时规则清单逐条校验 + 本地全通过前「获取验证码」与「保存密码」均置灰（V1.4-1 F7） ——
     await row.click()
     const sheet = page.getByTestId('password-sheet')
     await expect(sheet).toBeVisible()
@@ -308,67 +308,76 @@ test.describe('V1.1-6b 设置', () => {
     await expect(sheet.getByTestId('password-old')).toHaveCount(0)
     const pw = sheet.getByTestId('password-new-input')
     const confirm = sheet.getByTestId('password-confirm-input')
+    const sendBtn = sheet.getByTestId('auth-send-code')
     const submit = sheet.getByTestId('password-submit')
 
+    await expect(sendBtn).toBeDisabled()
+    await expect(submit).toBeDisabled()
+
     await pw.fill('abc1')
-    await confirm.fill('abc1')
-    await submit.click()
-    await expect(sheet.getByRole('alert').first()).toHaveText('密码需为 8–32 位')
+    await expect(sheet.getByTestId('password-rule-length')).toHaveAttribute('data-passed', 'false')
+    await expect(sendBtn).toBeDisabled()
     await pw.fill('abcdefghij')
-    await submit.click()
-    await expect(sheet.getByRole('alert').first()).toHaveText('密码需同时包含字母和数字')
+    await expect(sheet.getByTestId('password-rule-length')).toHaveAttribute('data-passed', 'true')
+    await expect(sheet.getByTestId('password-rule-letterAndDigit')).toHaveAttribute('data-passed', 'false')
+    await expect(sendBtn).toBeDisabled()
     await pw.fill('abc 12345678')
-    await submit.click()
-    await expect(sheet.getByRole('alert').first()).toHaveText('密码只能包含字母、数字和英文符号，不能有空格')
+    await expect(sheet.getByTestId('password-rule-asciiNoSpace')).toHaveAttribute('data-passed', 'false')
+    await expect(sendBtn).toBeDisabled()
     await pw.fill(sliceId.toLowerCase())
-    await submit.click()
-    await expect(sheet.getByRole('alert').first()).toHaveText('密码不能与引力号相同')
+    await expect(sheet.getByTestId('password-rule-notSliceId')).toHaveAttribute('data-passed', 'false')
+    await expect(sendBtn).toBeDisabled()
+
     await pw.fill(PASSWORD)
     await confirm.fill('Gravity2027!')
-    await submit.click()
     await expect(sheet.getByRole('alert').first()).toHaveText('两次输入的密码不一致')
+    await expect(sendBtn).toBeDisabled()
+
     await expect(pw).toHaveAttribute('type', 'password')
     await sheet.getByTestId('password-visibility-toggle').click()
     await expect(pw).toHaveAttribute('type', 'text')
     await expect(confirm).toHaveAttribute('type', 'text')
     await sheet.getByTestId('password-visibility-toggle').click()
     await expect(pw).toHaveAttribute('type', 'password')
+
     await confirm.fill(PASSWORD)
-    await submit.click()
-    await expect(sheet.getByRole('alert').first()).toHaveText('先获取验证码')
-    await sheet.getByTestId('auth-send-code').click()
+    await expect(sheet.getByTestId('password-confirm-match')).toContainText('两次密码一致')
+    await expect(sendBtn).toBeEnabled()
+    await expect(submit).toBeDisabled()
+
+    await sendBtn.click()
     await expect(sheet.getByTestId('auth-demo-code')).toBeVisible()
     await sheet.getByTestId('auth-fill-demo-code').click()
     await expect(sheet.getByTestId('auth-code-input')).toHaveValue(/^\d{6}$/)
+    await expect(submit).toBeEnabled()
     await submit.click()
     await expect(sheet).toHaveCount(0)
     await expect(toasts(page).filter({ hasText: '登录密码已设置' })).toBeVisible()
     await expect(page.getByTestId('settings-password-state')).toHaveText(/^已设置 · .+更新$/)
     await assertPrivacy(page, undefined, [PASSWORD])
 
-    // —— 三步修改：旧密码栏 → 新密码 + 确认 → change_password 验证码 ——
+    // —— 三步修改：旧密码栏 → 新密码（含实时校验不能与当前密码相同）+ 确认 → change_password 验证码 ——
     await row.click()
     await expect(sheet).toBeVisible()
     await expect(sheet.getByRole('heading', { name: '修改登录密码' })).toBeVisible()
     const old = sheet.getByTestId('password-old')
     await expect(old).toBeVisible()
-    // 未填旧密码：本地就报
+    // 未填旧密码：「获取验证码」置灰
     await pw.fill(NEW_PASSWORD)
     await confirm.fill(NEW_PASSWORD)
-    await submit.click()
-    await expect(sheet.getByRole('alert').first()).toHaveText('请输入当前密码')
-    // 新旧相同：本地就报，在新密码栏
+    await expect(sendBtn).toBeDisabled()
+    // 新旧相同：实时规则清单立即不通过且置灰发码
     await old.fill(PASSWORD)
     await pw.fill(PASSWORD)
     await confirm.fill(PASSWORD)
-    await submit.click()
-    await expect(sheet.getByRole('alert').first()).toHaveText('新密码不能与当前密码相同')
-    await expect(pw).toHaveAttribute('aria-invalid', 'true')
-    // 旧密码错：精准报在旧密码栏，验证码不被消耗（同一码改对旧密码后直接成功）
+    await expect(sheet.getByTestId('password-rule-notSameAsOld')).toHaveAttribute('data-passed', 'false')
+    await expect(sendBtn).toBeDisabled()
+    // 旧密码错：本地校验通过可发码，服务端精准报在旧密码栏且不消耗验证码（改对旧密码后用同一码直接成功）
     await old.fill('Wrongold99')
     await pw.fill(NEW_PASSWORD)
     await confirm.fill(NEW_PASSWORD)
-    await sheet.getByTestId('auth-send-code').click()
+    await expect(sendBtn).toBeEnabled()
+    await sendBtn.click()
     await expect(sheet.getByTestId('auth-demo-code')).toBeVisible()
     await sheet.getByTestId('auth-fill-demo-code').click()
     const code = await sheet.getByTestId('auth-code-input').inputValue()
@@ -440,9 +449,8 @@ test.describe('V1.1-6b 设置', () => {
     await expect(login).toBeVisible()
     await login.getByTestId('auth-switch-password').click()
 
-    // 空输入就地提示，不算失败
-    await login.getByTestId('auth-submit-button').click()
-    await expect(login.getByRole('alert').first()).toHaveText('请输入引力号')
+    // V1.4-1：空输入时顶栏「登录」置灰，不发请求也不计入失败次数
+    await expect(login.getByTestId('auth-submit-button')).toBeDisabled()
 
     await login.getByTestId('auth-password-slice-id').fill('GS00000001')
     for (let i = 1; i <= 5; i += 1) {

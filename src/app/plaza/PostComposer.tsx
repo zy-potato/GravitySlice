@@ -1885,6 +1885,7 @@ export function PostComposer({
                   data-testid="composer-text"
                   value={text}
                   rows={5}
+                  enterKeyHint="enter"
                   readOnly={submitting}
                   onChange={(event) => {
                     if (submitting) return
