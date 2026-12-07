@@ -38,6 +38,7 @@ const createPostSchema = z.object({
   placeId: z.unknown().optional(),
   aspect: z.unknown().optional(),
   searchedPlace: z.unknown().optional(),
+  mentionIds: z.unknown().optional(),
 })
 
 const editPostSchema = z.object({
@@ -46,6 +47,7 @@ const editPostSchema = z.object({
   text: z.unknown().optional(),
   slice: z.unknown().optional(),
   category: z.unknown().optional(),
+  mentionIds: z.unknown().optional(),
 })
 
 const markSchema = z.object({
@@ -188,11 +190,11 @@ export function registerPlazaRoutes(
     return reply.status(200).send(preview)
   })
 
-  // V1.3-2 P7 / V1.4-5：广场官方精选专题接口收口至正式账号会话
+  // V1.3-2 P7 / V1.4-5 / V1.4-6a：广场官方精选专题接口收口至正式账号会话（含 DB 层 requireActiveUser 兜底）
   app.get('/api/plaza/collections', async (req, reply) => {
     const query = req.query as { visitorId?: string }
-    await requireReadSession(req, reply, authDeps, query.visitorId)
-    const items = await collectionsService.listActiveCollections()
+    const session = await requireReadSession(req, reply, authDeps, query.visitorId)
+    const items = await collectionsService.listActiveCollections(session.userId)
     reply.header('Cache-Control', 'private, max-age=30')
     return reply.status(200).send({ items })
   })

@@ -81,6 +81,7 @@ import { createPasswordSemaphore, hashPasswordArgon2, verifyPasswordWithUpgrade 
 import { revokeUserSessions } from '../security/session'
 import { emitSystemNotification } from './notification.shared'
 import { markRecommendProfileDirty } from './recommend.shared'
+import { requireActiveUser } from './signal.shared'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const IDB_AVATAR_REF = /^idb:avatar-[A-Za-z0-9_-]{1,64}$/
@@ -357,6 +358,13 @@ export function createAccountService(deps: AccountServiceDeps) {
     return { ok: used >= 0, used }
   }
 
+  /** Redis ZSET 滑动窗口只读「check」（淘汰过期成员后返回当前计数，不写入成员） */
+  async function checkWindow(key: string, windowMs: number, limit: number): Promise<boolean> {
+    const nowMs = now()
+    const count = await redis.gsSlidingWindow(key, String(nowMs), String(windowMs), String(limit), 'check', '')
+    return count < limit
+  }
+
   /**
    * V1.3-6b（code-v1.3-5 M-2 / code-v1.3-6b H-1）：全站日额度用量过 80% 时提前告警一次，给运营留出
    * 「换付费档 / 查攻击来源」的时间，而不是等熔断后用户收不到码才发现。去重用 SET NX + 24 小时 TTL，
@@ -371,10 +379,16 @@ export function createAccountService(deps: AccountServiceDeps) {
   }
 
   /**
-   * V1.3-5 防短信轰炸第 ② 层：单 IP 每小时手机号发码上限（第 ① 层是同号码 60 秒冷却 + 每小时 10 条，挡不住
-   * 「一个 IP 轮换大量号码」的轰炸 / 刷量）。键经 HMAC(authPepper) 脱敏不存明文 IP；先于号码维度 Lua 执行，
-   * 被 IP 限住时不会占用目标号码的冷却。
+   * V1.3-5 / V1.4-6a（收口 code-v1.3-6b-register L-1）防短信轰炸第 ② 层：单 IP 每小时手机号发码上限。
+   * 拆成只读 check（先于冲突检查守住防枚举顺序）与真正写/冲突时的 consume，避免用户在 60s 冷却期内连点重发白耗 IP 额度。
    */
+  async function checkSmsIpBudget(clientIp: string): Promise<void> {
+    const ok = await checkWindow(`gs:rl:sms_ip:${ipRlHash('sms-ip', clientIp)}`, HOUR_MS, config.smsIpHourlyLimit)
+    if (!ok) {
+      throw new DataError('获取验证码太频繁，请稍后再试或改用邮箱', 'rate_limited', 'code')
+    }
+  }
+
   async function assertSmsIpBudget(clientIp: string): Promise<void> {
     const { ok } = await consumeWindow(`gs:rl:sms_ip:${ipRlHash('sms-ip', clientIp)}`, HOUR_MS, config.smsIpHourlyLimit)
     if (!ok) {
@@ -383,11 +397,15 @@ export function createAccountService(deps: AccountServiceDeps) {
   }
 
   /**
-   * V1.3-6b（收口 code-v1.3-6b H-1）防邮件轰炸：单 IP 每小时邮箱发码上限。
-   * 邮箱原来只有「同一地址 60 秒 1 条、每小时 10 条」，脚本换地址（x1@…x100@）就能从一个 IP 一分钟耗光
-   * Resend 每日 100 封免费额度，并因大量硬退信触发服务商冻结。调用点必须先于「已被绑定 / 未注册」等冲突检查，
-   * 否则冲突回包可被无限调用探测邮箱是否注册（与短信同一防枚举顺序）。
+   * V1.3-6b / V1.4-6a（收口 code-v1.3-6b-register H-1 / L-1）防邮件轰炸：单 IP 每小时邮箱发码上限。
    */
+  async function checkEmailIpBudget(clientIp: string): Promise<void> {
+    const ok = await checkWindow(`gs:rl:email_ip:${ipRlHash('email-ip', clientIp)}`, HOUR_MS, config.emailIpHourlyLimit)
+    if (!ok) {
+      throw new DataError('获取验证码太频繁，请稍后再试', 'rate_limited', 'code')
+    }
+  }
+
   async function assertEmailIpBudget(clientIp: string): Promise<void> {
     const { ok } = await consumeWindow(`gs:rl:email_ip:${ipRlHash('email-ip', clientIp)}`, HOUR_MS, config.emailIpHourlyLimit)
     if (!ok) {
@@ -396,9 +414,35 @@ export function createAccountService(deps: AccountServiceDeps) {
   }
 
   /**
-   * V1.3-6b（收口 code-v1.3-6b M-3）开放注册防批量：单 IP 24 小时新注册账号上限。
-   * 只在 OTP 校验通过之后消耗——若放在校验前，「已注册地址报验证码错、未注册地址报注册超限」就成了存在性侧信道。
+   * V1.4-6a（收口 code-v1.3-6b-register L-2）：在 gsIssueOtp 写冷却键之前先只读检查全站日帽，
+   * 已熔断时直接返 unavailable 而不落 60s 冷却，消除「先报通道繁忙、60s 内再点又报发送太频繁」矛盾。
+   * 真正外发时 sendSmsWithinBudget / sendEmailWithinBudget 仍保留原子 consume 兜底并发。
    */
+  async function checkDailyChannelBudget(provider: ActiveAuthProvider): Promise<void> {
+    if (provider === 'phone' && !otpObserver && smsSender) {
+      const ok = await checkWindow(SMS_DAILY_BUDGET_KEY, DAY_MS, config.smsDailyCap)
+      if (!ok) {
+        throw new DataError('短信通道暂时繁忙，请稍后重试或改用邮箱验证', 'unavailable')
+      }
+    } else if (provider === 'email' && mailer) {
+      const ok = await checkWindow(EMAIL_DAILY_BUDGET_KEY, DAY_MS, config.emailDailyCap)
+      if (!ok) {
+        throw new DataError('邮件通道暂时繁忙，请稍后重试', 'unavailable')
+      }
+    }
+  }
+
+  /**
+   * V1.3-6b / V1.4-6a（收口 code-v1.3-6b M-3 & 并发不白占）开放注册防批量：单 IP 24 小时新注册账号上限。
+   * 事务前只读 check 拦截满额请求，事务内确认无 raceOwner 冲突后再原子 consume。
+   */
+  async function checkRegisterIpBudget(clientIp: string): Promise<void> {
+    const ok = await checkWindow(`gs:rl:register_ip:${ipRlHash('register-ip', clientIp)}`, DAY_MS, config.registerIpDailyLimit)
+    if (!ok) {
+      throw new DataError('当前网络今日注册的新账号过多，请明天再试', 'rate_limited')
+    }
+  }
+
   async function assertRegisterIpBudget(clientIp: string): Promise<void> {
     const { ok } = await consumeWindow(`gs:rl:register_ip:${ipRlHash('register-ip', clientIp)}`, DAY_MS, config.registerIpDailyLimit)
     if (!ok) {
@@ -444,11 +488,26 @@ export function createAccountService(deps: AccountServiceDeps) {
   }
 
   /**
-   * V1.3-6b（收口 code-v1.3-6b H-1）：验证码邮件的唯一外发出口（登录注册、升级、绑定、换绑、设密 / 改密、
-   * 注销、找回密码后台投递都经这里）。每封真实外发前占用全站 24 小时额度，超额统一 unavailable——
-   * 宁可当天邮箱入口熔断，也不让服务商因超额 / 硬退信冻结发信账号。测试 otpObserver 不经此处、不占额度。
+   * V1.3-6b / V1.4-6a（收口 code-v1.3-6b H-1 & 跨入口按真实收件地址限流）：验证码邮件的唯一外发出口
+   * （登录注册、升级、绑定、换绑、设密 / 改密、注销、找回密码后台投递都经这里）。
+   * 1. 先按真实收件地址盲索引限 1 小时 AUTH_CODE_HOURLY_LIMIT 条，防三入口（登录/按邮箱找回/按引力号找回）交替 3 倍刷信；
+   * 2. 再占用全站 24 小时日帽，超额统一 unavailable。测试 otpObserver 不经此处、不占额度。
    */
   async function sendEmailWithinBudget(sender: Mailer, to: string, code: string, purpose: AuthCodePurpose): Promise<void> {
+    const nowMs = now()
+    const toHash = hmacSha256Hex(config.authPepper, `email-to:${to.trim().toLowerCase()}`)
+    const perHour = await redis.gsSlidingWindow(
+      `gs:rl:email_to_hour:${toHash}`,
+      String(nowMs),
+      String(HOUR_MS),
+      String(AUTH_CODE_HOURLY_LIMIT),
+      'consume',
+      `${nowMs}:${generateOpaqueToken()}`,
+    )
+    if (perHour < 0) {
+      logger?.warn({ purpose }, 'email_recipient_rate_limited')
+      throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
+    }
     const budget = await consumeWindow(EMAIL_DAILY_BUDGET_KEY, DAY_MS, config.emailDailyCap)
     if (!budget.ok) {
       logger?.warn({ purpose }, 'email_daily_cap_reached')
@@ -1114,8 +1173,9 @@ export function createAccountService(deps: AccountServiceDeps) {
       return { visitor: toVisitorView(raceFound.user), isRegistered: raceFound.user.is_registered }
     },
 
-    async getVisitor(visitorId: string): Promise<Visitor | null> {
+    async getVisitor(visitorId: string, viewerId?: string): Promise<Visitor | null> {
       await settleOverdueDeletions()
+      if (viewerId) await requireActiveUser(pool, viewerId)
       const found = await getUserAndIdentities(visitorId)
       return found ? toVisitorView(found.user) : null
     },
@@ -1274,14 +1334,18 @@ export function createAccountService(deps: AccountServiceDeps) {
       }
 
       const provider = requireActiveProvider(input.provider)
-      // V1.3-5（code-v1.3-5 M-3）：单 IP 手机号发码上限先于「该手机号已被其他账号绑定」等冲突检查，
-      // 否则 upgrade / bind / rebind 的冲突回包可被无限调用来探测号码是否注册
-      if (provider === 'phone' && !config.authEmailOnly && (smsSender || otpObserver)) {
-        await assertSmsIpBudget(clientIp)
+      const shouldLimitSmsIp = provider === 'phone' && !config.authEmailOnly && Boolean(smsSender || otpObserver)
+      const consumeIpBudget = async () => {
+        if (shouldLimitSmsIp) await assertSmsIpBudget(clientIp)
+        if (provider === 'email') await assertEmailIpBudget(clientIp)
       }
-      // V1.3-6b（code-v1.3-6b H-1）：邮箱同一位置、同一顺序——先于冲突检查与存在性分支
+      // V1.4-6a（收口 code-v1.3-6b-register L-1）：冲突检查前先做只读 check（满额立返 429 守住防枚举）；
+      // 命中冲突时消耗 1 次（防借冲突无限探测），命中同目标 60s 冷却时不扣 IP 额度，真正发码成功再扣减。
+      if (shouldLimitSmsIp) {
+        await checkSmsIpBudget(clientIp)
+      }
       if (provider === 'email') {
-        await assertEmailIpBudget(clientIp)
+        await checkEmailIpBudget(clientIp)
       }
       if (
         purpose === 'login_or_register' ||
@@ -1372,6 +1436,7 @@ export function createAccountService(deps: AccountServiceDeps) {
             throw new DataError('当前已是正式账号', 'conflict')
           }
           if (existingOwner) {
+            await consumeIpBudget()
             throw new DataError(
               provider === 'phone'
                 ? '该手机号已绑定其他账号，可直接登录并合并本机数据'
@@ -1391,6 +1456,7 @@ export function createAccountService(deps: AccountServiceDeps) {
             throw new DataError('已绑定该类型登录方式，请使用换绑', 'conflict')
           }
           if (existingOwner) {
+            await consumeIpBudget()
             throw new DataError(
               provider === 'phone' ? '该手机号已被其他账号绑定' : '该邮箱已被其他账号绑定',
               'conflict',
@@ -1412,6 +1478,7 @@ export function createAccountService(deps: AccountServiceDeps) {
             )
           }
           if (existingOwner) {
+            await consumeIpBudget()
             throw new DataError(
               provider === 'phone' ? '该手机号已被其他账号绑定' : '该邮箱已被其他账号绑定',
               'conflict',
@@ -1424,6 +1491,9 @@ export function createAccountService(deps: AccountServiceDeps) {
       if (provider === 'phone' && !otpObserver && !smsSender) {
         throw new DataError('手机号验证暂未开放，请先使用邮箱验证', 'not_implemented')
       }
+
+      // V1.4-6a（收口 code-v1.3-6b-register L-2）：写入 60s 冷却前先只读核对全站日帽，已满直接 unavailable
+      await checkDailyChannelBudget(provider)
 
       const nowMs = now()
       const expiresAtMs = nowMs + AUTH_CODE_TTL_MS
@@ -1455,6 +1525,9 @@ export function createAccountService(deps: AccountServiceDeps) {
       if (status === 'RATE_LIMITED') {
         throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
       }
+
+      // 冷却与目标小时窗均通过后才扣除单 IP 额度（连点重发不白耗额度）
+      await consumeIpBudget()
 
       await dispatchOtp({
         purpose,
@@ -1512,8 +1585,8 @@ export function createAccountService(deps: AccountServiceDeps) {
       // 先核验 OTP 再核验邀请码，避免在未验证邮箱归属前借邀请码错误探测目标邮箱是否已注册
       await verifyAndConsumeOtp(provider, identifierHash, 'login_or_register', input.code)
       const inviteCode = await parseRequiredInviteCode(input.inviteCode, clientIp)
-      // V1.3-6b（code-v1.3-6b M-3）：OTP 校验通过后、建号事务前占用单 IP 每日新注册额度
-      await assertRegisterIpBudget(clientIp)
+      // V1.4-6a：事务前只读检查单 IP 日注册额度，确认无并发 raceOwner 后在事务内真正扣减，避免冲突白占额度
+      await checkRegisterIpBudget(clientIp)
 
       const nowIso = iso()
       const encrypted = encryptText(config.encKeyHex, normalized)
@@ -1528,6 +1601,7 @@ export function createAccountService(deps: AccountServiceDeps) {
             provider,
           )
         }
+        await assertRegisterIpBudget(clientIp)
 
         const allocatedSliceId = await allocateRandomSliceId(client)
         let targetUserId: string
@@ -1622,9 +1696,8 @@ export function createAccountService(deps: AccountServiceDeps) {
       // 游客升级恒为新正式账号，先做格式与限流初检避免误消耗有效 OTP
       const inviteCode = await parseRequiredInviteCode(input.inviteCode, clientIp)
       await verifyAndConsumeOtp(provider, identifierHash, 'upgrade', input.code, visitorId)
-      // V1.3-6b（code-v1.3-6b M-3）：游客升级同样产生一个新的注册账号，与验证码注册共用单 IP 每日额度，
-      // 否则「/api/visitors/ensure + 升级」可绕过注册上限
-      await assertRegisterIpBudget(clientIp)
+      // V1.4-6a：同验证码注册口径——事务前只读初检、确认无并发冲突后再原子扣减
+      await checkRegisterIpBudget(clientIp)
 
       const nowIso = iso()
       const encrypted = encryptText(config.encKeyHex, normalized)
@@ -1641,6 +1714,7 @@ export function createAccountService(deps: AccountServiceDeps) {
             provider,
           )
         }
+        await assertRegisterIpBudget(clientIp)
         if (inviteCode) {
           await redeemInviteCodeInTx(client, inviteCode, visitorId, clientIp, nowIso)
         }
@@ -2014,8 +2088,9 @@ export function createAccountService(deps: AccountServiceDeps) {
       })
     },
 
-    async checkSliceIdAvailability(sliceId: string): Promise<SliceIdCheckResult> {
+    async checkSliceIdAvailability(sliceId: string, viewerId?: string): Promise<SliceIdCheckResult> {
       await settleOverdueDeletions()
+      if (viewerId) await requireActiveUser(pool, viewerId)
       const info = inspectSliceId(typeof sliceId === 'string' ? sliceId : '')
       if (!info.valid) {
         return { ...info, available: false }
@@ -2422,7 +2497,13 @@ export function createAccountService(deps: AccountServiceDeps) {
           deletedCount += 1
           await revokeUserSessions(redis, result.userId).catch(() => undefined)
           if (s3 && result.mediaKeys.length > 0) {
-            void s3.deleteObjects(result.mediaKeys).catch(() => undefined)
+            // 收口 code-v1.4-5 L-1：等待 S3 清理收尾并记录脱敏告警，防优雅停机提前关连接残留孤儿对象
+            await s3.deleteObjects(result.mediaKeys).catch((err) => {
+              logger?.warn(
+                { err: err instanceof Error ? err.message : String(err), count: result.mediaKeys.length },
+                'Failed to delete purged guest media objects',
+              )
+            })
           }
         }
       }

@@ -12,6 +12,7 @@ export const EMPTY_COUNTS: SocialCounts = {
   followingCount: 0,
   followerCount: 0,
   mutualCount: 0,
+  buddyCount: 0,
 }
 
 export const EMPTY_RELATION: SocialRelation = {
@@ -44,6 +45,8 @@ export async function computeSocialCounts(
     following_count: number
     follower_count: number
     mutual_count: number
+    buddy_count: number
+    hide_follow_lists: boolean
   }>(
     `WITH visible_out AS (
        SELECT f.followee_id AS peer_id
@@ -70,18 +73,37 @@ export async function computeSocialCounts(
               OR (b.blocker_id = $2::uuid AND b.blocked_id = f.follower_id)
               OR (b.blocker_id = f.follower_id AND b.blocked_id = $2::uuid)
          )
+     ),
+     visible_buddies AS (
+       -- V1.4-6 C2：线下认证搭子数，剔除与查看者或目标任一方存在双向拉黑的搭子
+       SELECT CASE WHEN bd.a_id = $2::uuid THEN bd.b_id ELSE bd.a_id END AS peer_id
+       FROM buddies bd
+       JOIN users u ON u.id = (CASE WHEN bd.a_id = $2::uuid THEN bd.b_id ELSE bd.a_id END)
+       WHERE (bd.a_id = $2::uuid OR bd.b_id = $2::uuid)
+         AND NOT EXISTS (
+           SELECT 1 FROM blocks b
+           WHERE (b.blocker_id = $1::uuid AND b.blocked_id = u.id)
+              OR (b.blocker_id = u.id AND b.blocked_id = $1::uuid)
+              OR (b.blocker_id = $2::uuid AND b.blocked_id = u.id)
+              OR (b.blocker_id = u.id AND b.blocked_id = $2::uuid)
+         )
      )
      SELECT
        (SELECT COUNT(*)::int FROM visible_out) AS following_count,
        (SELECT COUNT(*)::int FROM visible_in) AS follower_count,
-       (SELECT COUNT(*)::int FROM visible_out o JOIN visible_in i ON i.peer_id = o.peer_id) AS mutual_count`,
+       (SELECT COUNT(*)::int FROM visible_out o JOIN visible_in i ON i.peer_id = o.peer_id) AS mutual_count,
+       (SELECT COUNT(*)::int FROM visible_buddies) AS buddy_count,
+       COALESCE((SELECT hide_follow_lists FROM user_privacy_settings WHERE user_id = $2::uuid), false) AS hide_follow_lists`,
     [viewerId, targetVisitorId],
   )
   const row = res.rows[0]
+  // 他人开启「隐藏关注与粉丝列表」时，搭子数同步归零不外泄线下活跃度（docs/data/v1.4-6-polish-and-mentions.md §1.2）
+  const hideBuddies = viewerId !== targetVisitorId && row?.hide_follow_lists === true
   return {
     followingCount: row?.following_count ?? 0,
     followerCount: row?.follower_count ?? 0,
     mutualCount: row?.mutual_count ?? 0,
+    buddyCount: hideBuddies ? 0 : (row?.buddy_count ?? 0),
   }
 }
 

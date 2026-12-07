@@ -152,6 +152,7 @@ function visibleNotificationsSql(alias: string, viewerParam: string): string {
       )
       AND (
         ${alias}.kind IN ('like', 'favorite')
+        OR (${alias}.kind = 'mention' AND ${alias}.comment_id IS NULL)
         OR (
           c.id IS NOT NULL
           AND c.post_id = ${alias}.post_id

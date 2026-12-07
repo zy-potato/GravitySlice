@@ -229,6 +229,7 @@ test.describe('V1.1-4 隐私与安全中心', () => {
     await hitRow.locator('a').click()
     await expect(page).toHaveURL(new RegExp(`/u/${userA.sliceId}$`))
     await expect(page.getByTestId('profile-count-following')).toContainText('1')
+    await expect(page.getByTestId('profile-count-buddies')).toContainText('0')
     await expect(page.getByTestId('profile-follows-hidden')).toHaveCount(0)
     await page.getByTestId('profile-count-following').click()
     await expect(page).toHaveURL(new RegExp(`/u/${userA.sliceId}/follows\\?tab=following$`))
@@ -280,6 +281,8 @@ test.describe('V1.1-4 隐私与安全中心', () => {
     await expect(page.getByTestId('profile-count-following')).toContainText('1')
     await expect(page.getByTestId('profile-count-followers')).toContainText('0')
     await expect(page.getByTestId('profile-count-mutual')).toContainText('0')
+    // V1.4-6 C2：他人开启隐藏关注与粉丝列表时，搭子数一并隐藏
+    await expect(page.getByTestId('profile-count-buddies')).toHaveCount(0)
     await expect(page.getByTestId('profile-follows-hidden')).toBeVisible()
     await shot(page, testInfo, 'v1.1-4-profile-follows-hidden')
     await noOverflow(page)

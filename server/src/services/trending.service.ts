@@ -12,6 +12,7 @@
  * 4. 缓存的是与查看者无关的全局候选，响应前再按查看者用 visiblePostWhereSql 复核（拉黑双向、本人举报、隐藏），
  *    兼顾缓存命中率与个体可见性正确。
  */
+import crypto from 'node:crypto'
 import type { Pool } from 'pg'
 import {
   POST_SEARCH_MINUTE_LIMIT,
@@ -84,7 +85,8 @@ export function createTrendingService(deps: { pool: Pool; redis: RedisClient; no
     const hit = await redis.get(key).catch(() => null)
     if (hit) return JSON.parse(hit) as T
     const lockKey = `${key}:lock`
-    const locked = await redis.set(lockKey, '1', 'PX', LOCK_TTL_MS, 'NX').catch(() => null)
+    const lockToken = crypto.randomUUID()
+    const locked = await redis.set(lockKey, lockToken, 'PX', LOCK_TTL_MS, 'NX').catch(() => null)
     if (locked !== 'OK') {
       const stale = await redis.get(`${key}:stale`).catch(() => null)
       if (stale) return JSON.parse(stale) as T
@@ -99,7 +101,7 @@ export function createTrendingService(deps: { pool: Pool; redis: RedisClient; no
       ]).catch(() => undefined)
       return value
     } finally {
-      await redis.del(lockKey).catch(() => undefined)
+      await redis.gsReleaseLock(lockKey, lockToken).catch(() => undefined)
     }
   }
 

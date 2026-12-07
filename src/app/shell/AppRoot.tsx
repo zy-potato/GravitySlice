@@ -325,10 +325,27 @@ export function AppRoot() {
     () => (isRegistered ? openPostComposerNow() : openLogin({ hint: '登录后就能在广场发帖。' })),
     [isRegistered, openPostComposerNow, openLogin],
   )
+  const handleLegacyGuestExpired = useCallback(() => {
+    storage.clearIdentity()
+    retireIdentity()
+    setPhase((prev) => (prev.kind === 'welcome' ? { ...prev, legacyGuest: null } : prev))
+    setWelcomeNotice('原游客会话已失效，已自动取消并入，请重新提交登录。')
+  }, [])
+  const hasLegacyGuestRef = useRef(false)
+  useEffect(() => {
+    hasLegacyGuestRef.current = phase.kind === 'welcome' && Boolean(phase.legacyGuest)
+  }, [phase])
+
   useEffect(
     () =>
       onUnauthorized(() => {
-        if (phaseKind.current === 'welcome') return
+        if (phaseKind.current === 'welcome') {
+          if (hasLegacyGuestRef.current) {
+            hasLegacyGuestRef.current = false
+            handleLegacyGuestExpired()
+          }
+          return
+        }
         if (storage.getVisitorId() === activeId.current) storage.clearIdentity()
         retireIdentity()
         resetPlazaSession()
@@ -344,7 +361,7 @@ export function AppRoot() {
           state: { from: sanitizeReturnTo(from) } satisfies LoginRouteState,
         })
       }),
-    [],
+    [handleLegacyGuestExpired],
   )
   useEffect(
     () =>
@@ -365,7 +382,7 @@ export function AppRoot() {
           state: { from: sanitizeReturnTo(from) } satisfies LoginRouteState,
         })
       }),
-    [],
+    [handleLegacyGuestExpired],
   )
   const [composeMenuOpen, setComposeMenuOpen] = useState(false)
   const openComposeMenu = useCallback(() => {
@@ -704,6 +721,7 @@ export function AppRoot() {
           <Suspense fallback={null}>
             <LoginPage
               legacyGuest={phase.legacyGuest}
+              onLegacyGuestExpired={handleLegacyGuestExpired}
               notice={welcomeNotice}
               descriptionHint={routeLoginHint}
               onAuthenticated={handleWelcomeAuthenticated}

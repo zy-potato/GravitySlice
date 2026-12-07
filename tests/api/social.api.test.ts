@@ -85,7 +85,7 @@ describe('V1.2-4 独立后端社交/通知/私信/隐私/搜索/P5-P6 真实容�
     await a.api.followUser(a.id, b.id)
     await b.api.followUser(b.id, a.id)
 
-    expect(await a.api.getSocialCounts(a.id, b.id)).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 1 })
+    expect(await a.api.getSocialCounts(a.id, b.id)).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 1, buddyCount: 0 })
     const rels = await a.api.getSocialRelations(a.id, [b.id, c.id])
     expect(rels[b.id]).toEqual({ isFollowing: true, isFollower: true, isMutual: true, isBuddy: false })
     expect(rels[c.id]).toEqual({ isFollowing: false, isFollower: false, isMutual: false, isBuddy: false })
@@ -98,7 +98,7 @@ describe('V1.2-4 独立后端社交/通知/私信/隐私/搜索/P5-P6 真实容�
     await b.api.setPrivacySettings(b.id, { hideFollowLists: true })
     const profileSeenByA = await a.api.getUserProfile(a.id, 'gs10000002')
     expect(profileSeenByA?.followListsHidden).toBe(true)
-    expect(profileSeenByA?.counts).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 1 })
+    expect(profileSeenByA?.counts).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 1, buddyCount: 0 })
     expect(await a.api.listFollows(a.id, b.id, 'followers')).toEqual({
       items: [],
       nextCursor: null,

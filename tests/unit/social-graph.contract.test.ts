@@ -361,8 +361,8 @@ describe('2. 关注 / 回关 / 取关、幂等性与每小时 60 次频控', () 
     expect(f1).toEqual<FollowMutationResult>({
       targetVisitorId: b.id,
       relation: { isFollowing: true, isFollower: false, isMutual: false, isBuddy: false },
-      viewerCounts: { followingCount: 1, followerCount: 0, mutualCount: 0 },
-      targetCounts: { followingCount: 0, followerCount: 1, mutualCount: 0 },
+      viewerCounts: { followingCount: 1, followerCount: 0, mutualCount: 0, buddyCount: 0 },
+      targetCounts: { followingCount: 0, followerCount: 1, mutualCount: 0, buddyCount: 0 },
     })
 
     // B 回关 A → 双方 mutualCount 自增 1
@@ -370,19 +370,19 @@ describe('2. 关注 / 回关 / 取关、幂等性与每小时 60 次频控', () 
     expect(f2).toEqual<FollowMutationResult>({
       targetVisitorId: a.id,
       relation: { isFollowing: true, isFollower: true, isMutual: true, isBuddy: false },
-      viewerCounts: { followingCount: 1, followerCount: 1, mutualCount: 1 },
-      targetCounts: { followingCount: 1, followerCount: 1, mutualCount: 1 },
+      viewerCounts: { followingCount: 1, followerCount: 1, mutualCount: 1, buddyCount: 0 },
+      targetCounts: { followingCount: 1, followerCount: 1, mutualCount: 1, buddyCount: 0 },
     })
     expect(store.getUserProfile(a.id, b.id)?.relation.isMutual).toBe(true)
-    expect(store.getSocialCounts(a.id)).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 1 })
+    expect(store.getSocialCounts(a.id)).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 1, buddyCount: 0 })
 
     // A 单向取关 B → B 仍保留对 A 的关注（A 仍有 1 粉丝，B 有 1 关注）
     const u1 = store.unfollowUser(a.id, b.id)
     expect(u1).toEqual<FollowMutationResult>({
       targetVisitorId: b.id,
       relation: { isFollowing: false, isFollower: true, isMutual: false, isBuddy: false },
-      viewerCounts: { followingCount: 0, followerCount: 1, mutualCount: 0 },
-      targetCounts: { followingCount: 1, followerCount: 0, mutualCount: 0 },
+      viewerCounts: { followingCount: 0, followerCount: 1, mutualCount: 0, buddyCount: 0 },
+      targetCounts: { followingCount: 1, followerCount: 0, mutualCount: 0, buddyCount: 0 },
     })
   })
 
@@ -441,7 +441,7 @@ describe('2. 关注 / 回关 / 取关、幂等性与每小时 60 次频控', () 
     expect(notFound.code).toBe('forbidden')
     expect(notFound.reason).toBe('暂时无法关注该用户')
     const unfollowMissing = store.unfollowUser(acc.id, 'no-such-user')
-    expect(unfollowMissing.targetCounts).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0 })
+    expect(unfollowMissing.targetCounts).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0, buddyCount: 0 })
 
     // 申请注销进入 pending_deletion → 禁止关注
     advance(60 * 1000)
@@ -642,7 +642,7 @@ describe('4. 双层关系严格正交（互关 vs 搭子）', () => {
       isMutual: true,
       isBuddy: false,
     })
-    expect(store.getSocialCounts(a.id)).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 1 })
+    expect(store.getSocialCounts(a.id)).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 1, buddyCount: 0 })
     expect(store.listFollows(a.id, a.id, 'mutual').total).toBe(1)
 
     // 2. 重新成为搭子后，取关对方，搭子关系依然保持
@@ -692,10 +692,10 @@ describe('5. 拉黑双向清零与防探测', () => {
     expect(store.listBuddies(b.id)).toEqual([])
 
     // 双向关注/粉丝/互关列表清零（同时保留与第三方 C 的关系）
-    expect(store.getSocialCounts(a.id)).toEqual({ followingCount: 1, followerCount: 0, mutualCount: 0 })
-    expect(store.getSocialCounts(b.id)).toEqual({ followingCount: 0, followerCount: 1, mutualCount: 0 })
-    expect(store.getSocialCounts(a.id, b.id)).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0 })
-    expect(store.getSocialCounts(b.id, a.id)).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0 })
+    expect(store.getSocialCounts(a.id)).toEqual({ followingCount: 1, followerCount: 0, mutualCount: 0, buddyCount: 0 })
+    expect(store.getSocialCounts(b.id)).toEqual({ followingCount: 0, followerCount: 1, mutualCount: 0, buddyCount: 0 })
+    expect(store.getSocialCounts(a.id, b.id)).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0, buddyCount: 0 })
+    expect(store.getSocialCounts(b.id, a.id)).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0, buddyCount: 0 })
     expect(store.listFollows(a.id, b.id, 'following')).toEqual({ items: [], nextCursor: null, total: 0 })
     expect(store.listFollows(b.id, a.id, 'followers')).toEqual({ items: [], nextCursor: null, total: 0 })
     expect(store.listFollows(a.id, a.id, 'following').items.map((x) => x.user.id)).toEqual([c.id])
@@ -829,7 +829,7 @@ describe('7. 生命周期（升级/合并/注销/prune）、本机持久化、�
       code: sentUp.demoCode!,
     })
     expect(upgraded.id).toBe(upgradingGuest.id)
-    expect(store.getSocialCounts(upgraded.id)).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 0 })
+    expect(store.getSocialCounts(upgraded.id)).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 0, buddyCount: 0 })
 
     // B) 游客登录合并至已有正式账号
     const existing = registerWithPhone('13800138031', { nickname: '老正式号' })
@@ -877,7 +877,7 @@ describe('7. 生命周期（升级/合并/注销/prune）、本机持久化、�
     expect(followingList.items.find((x) => x.user.id === sharedFollowee.id)?.followedAt).toBe(earlierSharedAt)
     // 粉丝包含 guestOnlyFan，且不含自关注或拉黑对象
     expect(store.listFollows(existing.id, existing.id, 'followers').items.map((x) => x.user.id)).toEqual([guestOnlyFan.id])
-    expect(store.getSocialCounts(existing.id)).toEqual({ followingCount: 2, followerCount: 1, mutualCount: 0 })
+    expect(store.getSocialCounts(existing.id)).toEqual({ followingCount: 2, followerCount: 1, mutualCount: 0, buddyCount: 0 })
   })
 
   it('7 天注销期满彻底清理关注边与频控；prune 保护真实访客对固定 ID 演示作者的关注', () => {
@@ -887,7 +887,7 @@ describe('7. 生命周期（升级/合并/注销/prune）、本机持久化、�
 
     store.followUser(doomed.id, peer.id)
     store.followUser(peer.id, doomed.id)
-    expect(store.getSocialCounts(peer.id)).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 1 })
+    expect(store.getSocialCounts(peer.id)).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 1, buddyCount: 0 })
 
     const delSend = store.sendAuthCode({
       visitorId: doomed.id,
@@ -903,7 +903,7 @@ describe('7. 生命周期（升级/合并/注销/prune）、本机持久化、�
 
     // 触发惰性结算后，doomed 的所有关注/被关注边与频控被彻底清除
     expect(store.getUserProfile(peer.id, doomed.id)).toBeNull()
-    expect(store.getSocialCounts(peer.id)).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0 })
+    expect(store.getSocialCounts(peer.id)).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0, buddyCount: 0 })
     expect(store.listFollows(peer.id, peer.id, 'following')).toEqual({ items: [], nextCursor: null, total: 0 })
 
     // prune 保护真实访客对固定 ID 演示用户的关注
@@ -914,18 +914,18 @@ describe('7. 生命周期（升级/合并/注销/prune）、本机持久化、�
     store.seed({
       follows: [{ followerId: `demo-pv-${SH_CITY}-1`, followeeId: peer.id, createdAt: new Date(T0).toISOString() }],
     })
-    expect(store.getSocialCounts(peer.id)).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 0 })
+    expect(store.getSocialCounts(peer.id)).toEqual({ followingCount: 1, followerCount: 1, mutualCount: 0, buddyCount: 0 })
 
     // 切城或清理演示帖：demoAuthorId 暂时从内存移除
     clearDemoPosts(store)
     expect(demo.postIds).toHaveLength(20)
     // 清理期间 counts 与 listFollows.total 一致为 0（不暴露不在内存节点）
-    expect(store.getSocialCounts(peer.id)).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0 })
+    expect(store.getSocialCounts(peer.id)).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0, buddyCount: 0 })
     expect(store.listFollows(peer.id, peer.id, 'following').total).toBe(0)
 
     // 重建同城演示帖后，真实访客对固定 ID demo-pv-sh-0 的关注自动恢复生效；演示发起人那条不再回来
     ensureDemoPosts({ cityId: SH_CITY, now: T0 + ACCOUNT_DELETION_COOLING_MS }, store)
-    expect(store.getSocialCounts(peer.id)).toEqual({ followingCount: 1, followerCount: 0, mutualCount: 0 })
+    expect(store.getSocialCounts(peer.id)).toEqual({ followingCount: 1, followerCount: 0, mutualCount: 0, buddyCount: 0 })
     expect(store.listFollows(peer.id, peer.id, 'following').items.map((x) => x.user.id)).toEqual([demoAuthorId])
   })
 

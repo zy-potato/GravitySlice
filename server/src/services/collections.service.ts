@@ -16,12 +16,13 @@ import { withTransaction } from '../db/pool'
 import {
   buildPostView,
   loadPostImagesMap,
+  loadPostMentionsMap,
   loadPostTagsMap,
   loadPostVideosMap,
   visiblePostWhereSql,
   type PostViewRow,
 } from './plaza.shared'
-import { isUuid, toIsoRequired } from './signal.shared'
+import { isUuid, requireActiveUser, toIsoRequired } from './signal.shared'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,47}$/
 const COLLECTION_POSTS_MAX = 50
@@ -74,7 +75,9 @@ export function createCollectionsService(deps: { pool: Pool; config: ServerConfi
   const { pool, config, now } = deps
 
   return {
-    async listActiveCollections(): Promise<PlazaCollectionView[]> {
+    async listActiveCollections(viewerId?: string): Promise<PlazaCollectionView[]> {
+      // V1.4-6a（收口 code-v1.4-5 M-4）：正式账号接口补齐 DB 层 requireActiveUser 二次纵深兜底
+      if (viewerId) await requireActiveUser(pool, viewerId)
       const res = await pool.query<CollectionRow>(
         `SELECT c.*,
                 COUNT(p.id) FILTER (WHERE p.auto_hidden = false)::int AS post_count
@@ -99,6 +102,7 @@ export function createCollectionsService(deps: { pool: Pool; config: ServerConfi
     },
 
     async getPublicCollectionBySlug(slug: string, viewerId: string | null): Promise<PlazaCollectionDetailView> {
+      if (viewerId) await requireActiveUser(pool, viewerId)
       const cleanSlug = slug.trim().toLowerCase()
       if (!SLUG_RE.test(cleanSlug)) {
         throw new DataError('专题不存在', 'not_found')
@@ -153,10 +157,11 @@ export function createCollectionsService(deps: { pool: Pool; config: ServerConfi
           )
 
       const postIds = postsRes.rows.map((r) => r.id)
-      const [imagesMap, tagsMap, videosMap] = await Promise.all([
+      const [imagesMap, tagsMap, videosMap, mentionsMap] = await Promise.all([
         loadPostImagesMap(pool, postIds),
         loadPostTagsMap(pool, postIds),
         loadPostVideosMap(pool, postIds),
+        viewerId ? loadPostMentionsMap(pool, postIds, viewerId) : Promise.resolve(new Map()),
       ])
       const nowMs = now()
       const items = postsRes.rows.map((r) =>
@@ -168,6 +173,7 @@ export function createCollectionsService(deps: { pool: Pool; config: ServerConfi
           undefined,
           tagsMap.get(r.id),
           videosMap.get(r.id) ?? null,
+          mentionsMap.get(r.id),
         ),
       )
 

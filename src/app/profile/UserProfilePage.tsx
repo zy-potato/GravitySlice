@@ -527,7 +527,7 @@ export function UserProfilePage() {
                 </p>
               </>
             ) : (
-              <div className="grid grid-cols-3 divide-x divide-line border-t border-line">
+              <div className="grid grid-cols-4 divide-x divide-line border-t border-line">
                 {(
                   [
                     {
@@ -560,6 +560,24 @@ export function UserProfilePage() {
                     <span className="text-xs text-text-secondary">{item.label}</span>
                   </Link>
                 ))}
+                {state.profile.isMe ? (
+                  <Link
+                    to="/me/footprint/buddies"
+                    data-testid="profile-count-buddies"
+                    className="focus-ring-inset flex min-h-11 scroll-mt-16 flex-col items-center justify-center gap-0.5 px-2 py-2.5 transition-[background-color,transform] duration-press ease-soft hover:bg-subtle active:scale-[0.98]"
+                  >
+                    <span className="text-base font-semibold text-text tnum">{state.profile.counts.buddyCount}</span>
+                    <span className="text-xs text-text-secondary">搭子</span>
+                  </Link>
+                ) : (
+                  <div
+                    data-testid="profile-count-buddies"
+                    className="flex min-h-11 flex-col items-center justify-center gap-0.5 px-2 py-2.5"
+                  >
+                    <span className="text-base font-semibold text-text tnum">{state.profile.counts.buddyCount}</span>
+                    <span className="text-xs text-text-secondary">搭子</span>
+                  </div>
+                )}
               </div>
             )}
 

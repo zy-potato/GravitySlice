@@ -44,6 +44,7 @@ import { markRecommendProfileDirty } from './recommend.shared'
 import {
   buildPostView,
   loadPostImagesMap,
+  loadPostMentionsMap,
   loadPostTagsMap,
   loadPostVideosMap,
   signCursor,
@@ -219,10 +220,11 @@ export function createSocialService(deps: SocialServiceDeps) {
       const hasMore = res.rows.length > limit
       const pageRows = hasMore ? res.rows.slice(0, limit) : res.rows
       const postIds = pageRows.map((r) => r.id)
-      const [imagesMap, videosMap, tagsMap] = await Promise.all([
+      const [imagesMap, videosMap, tagsMap, mentionsMap] = await Promise.all([
         loadPostImagesMap(pool, postIds),
         loadPostVideosMap(pool, postIds),
         loadPostTagsMap(pool, postIds),
+        loadPostMentionsMap(pool, postIds, viewerId),
       ])
       const nowMs = now()
       const items = pageRows.map((row) =>
@@ -234,6 +236,7 @@ export function createSocialService(deps: SocialServiceDeps) {
           undefined,
           tagsMap.get(row.id),
           videosMap.get(row.id) ?? null,
+          mentionsMap.get(row.id),
         ),
       )
       const last = pageRows[pageRows.length - 1]

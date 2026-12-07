@@ -60,6 +60,7 @@ export function MePage() {
     followingCount: 0,
     followerCount: 0,
     mutualCount: 0,
+    buddyCount: 0,
   })
   const [authTarget, setAuthTarget] = useState<AuthDrawerTarget | null>(null)
   const [authOpen, setAuthOpen] = useState(false)

@@ -19,6 +19,7 @@ import {
 import { constantTimeEqualStr } from '../security/crypto'
 import type { AccountService } from '../services/account.service'
 import type { AdminService } from '../services/admin.service'
+import { requireReadSession } from './helpers'
 
 const ZOD_ERROR_FIELDS = new Set<string>([
   'slice',
@@ -240,18 +241,11 @@ export function registerAuthRoutes(
     throw new DataError('游客访问已关闭，请登录或注册正式账号', 'auth_required')
   })
 
-  // 2. GET /api/visitors/:id（V1.4-5 收口为正式账号会话只读，防止未登录按 UUID 枚举用户）
+  // 2. GET /api/visitors/:id（V1.4-5 / V1.4-6a 收口 M-4 & L-3：复用 requireReadSession 补 DAU 打点，并经 DB 层 requireActiveUser 二次校验）
   app.get('/api/visitors/:id', async (req, reply) => {
     const { id } = req.params as { id: string }
-    const { session, invalidBearer } = await resolveRequestSession(req, redis)
-    if (invalidBearer || !session) {
-      throw new DataError('身份校验失败，请重新进入', 'unauthorized')
-    }
-    if (!session.isRegistered) {
-      throw new DataError('请先登录正式账号', 'auth_required')
-    }
-    reply.header('X-GS-CSRF-Token', session.csrfToken)
-    const visitor = await accountService.getVisitor(id)
+    const session = await requireReadSession(req, reply, { redis, config })
+    const visitor = await accountService.getVisitor(id, session.userId)
     if (!visitor) {
       return reply.status(404).send({ error: { code: 'not_found', reason: '访客不存在' } })
     }
@@ -402,25 +396,20 @@ export function registerAuthRoutes(
     return reply.status(200).send(account)
   })
 
-  // 13. GET /api/slice-id/check（V1.4-5 收口：仅允许管理员 Token 或已登录正式账号查询，防未登录枚举引力号）
+  // 13. GET /api/slice-id/check（V1.4-5 / V1.4-6a 收口 M-4：管理员 Token 或正式账号会话 + DB 层 requireActiveUser 二次校验）
   app.get('/api/slice-id/check', async (req, reply) => {
     const rawAdminToken = req.headers[ADMIN_TOKEN_HEADER]
     const isAdmin =
       Boolean(config.adminToken) &&
       typeof rawAdminToken === 'string' &&
       constantTimeEqualStr(rawAdminToken, config.adminToken)
+    let viewerId: string | undefined
     if (!isAdmin) {
-      const { session, invalidBearer } = await resolveRequestSession(req, redis)
-      if (invalidBearer || !session) {
-        throw new DataError('身份校验失败，请重新进入', 'unauthorized')
-      }
-      if (!session.isRegistered) {
-        throw new DataError('请先登录正式账号', 'auth_required')
-      }
-      reply.header('X-GS-CSRF-Token', session.csrfToken)
+      const session = await requireReadSession(req, reply, { redis, config })
+      viewerId = session.userId
     }
     const query = req.query as { sliceId?: string }
-    const result = await accountService.checkSliceIdAvailability(query.sliceId ?? '')
+    const result = await accountService.checkSliceIdAvailability(query.sliceId ?? '', viewerId)
     return reply.status(200).send(result)
   })
 

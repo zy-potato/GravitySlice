@@ -296,9 +296,8 @@ export function createMetricsService(deps: {
       }
       return true
     } finally {
-      // 只释放自己持有的锁（值比对），防止超时后误删他人新拿到的锁
-      const current = await redis.get(ROLLUP_LOCK_KEY).catch(() => null)
-      if (current === token) await redis.del(ROLLUP_LOCK_KEY).catch(() => undefined)
+      // Lua 原子比对释放，防止超时后误删他人新拿到的锁（收口 code-v1.4-5 M-2 / code-v1.3-4a L-2）
+      await redis.gsReleaseLock(ROLLUP_LOCK_KEY, token).catch(() => undefined)
     }
   }
 

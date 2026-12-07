@@ -1,5 +1,5 @@
-import crypto from 'node:crypto'
 import cookie from '@fastify/cookie'
+import crypto from 'node:crypto'
 import Fastify, { type FastifyInstance } from 'fastify'
 import type { Pool } from 'pg'
 import { DataError } from '@/data/errors'
@@ -312,7 +312,8 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   let guestCleanupTimer: ReturnType<typeof setInterval> | null = null
   if (deps.enableGuestCleanup !== false) {
     const runGuestCleanupOnce = async () => {
-      const lockToken = `${process.pid}:${Date.now()}:${Math.random().toString(36).slice(2)}`
+      // V1.4-6a（收口 code-v1.4-5 M-2）：CSPRNG 令牌 + Lua 原子 compare-and-del 释放，杜绝超时后误删新锁
+      const lockToken = crypto.randomUUID()
       const acquired = await redis
         .set(GUEST_CLEANUP_LOCK_KEY, lockToken, 'PX', GUEST_CLEANUP_LOCK_MS, 'NX')
         .catch(() => null)
@@ -325,11 +326,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
       } catch (err) {
         app.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Expired guest cleanup tick failed')
       } finally {
-        // 仅释放本人持有的锁，防止超时后误删其他实例的新锁
-        const cur = await redis.get(GUEST_CLEANUP_LOCK_KEY).catch(() => null)
-        if (cur === lockToken) {
-          await redis.del(GUEST_CLEANUP_LOCK_KEY).catch(() => undefined)
-        }
+        await redis.gsReleaseLock(GUEST_CLEANUP_LOCK_KEY, lockToken).catch(() => undefined)
       }
     }
     guestCleanupTimer = setInterval(() => {

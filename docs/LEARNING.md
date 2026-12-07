@@ -431,3 +431,24 @@
    - **Q2：Redis `SET NX PX` 分布式锁有什么坑？怎么正确释放？** 框架：① 单点 TTL 续期/超时问题（任务超 TTL 会被并发重入）；② 释放锁不能直接 `DEL`，也不能非原子 `GET + DEL`（本轮 `code-v1.4-5` M-2 已指明，应用 Lua 脚本原子比对随机 UUID token 后再 `DEL`）；③ 关键金融一致性不能仅靠 Redis 锁，需 DB 侧幂等/原子条件兜底。
    - **Q3：取消游客访问后，如何兼顾站外分享链接打开率与最小权限安全边界？** 框架：前后端路由守卫默认全拒（deny-by-default）+ 仅对单帖落地开独立只读接口与独立最小 DTO + 统一 404 防内容存在性探测 + IP 段限频防爬取 + `Cache-Control: private, no-store` 防公共代理缓存残留 + 登录后经 `sanitizeReturnTo` 安全回跳原帖。
 
+
+### `V1.4-6a` 研读卡（Redis Lua 原子锁释放、防枚举双阶段滑窗限流、PG 关联权限隔离与 `post_mentions` 通知去重部分索引，2026-12-07）
+
+1. **必读源码**：
+   - [server/src/redis/client.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/redis/client.ts#L240-L250) + [server/src/app.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/app.ts#L314-L333) + [server/src/services/metrics.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/metrics.service.ts#L298-L302) + [server/src/services/trending.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/trending.service.ts#L86-L106)：通用 `RELEASE_LOCK_LUA`（`gsReleaseLock`）+ `crypto.randomUUID()` 令牌原子 compare-and-del。
+   - [server/src/services/media.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/media.service.ts#L457-L535) & [L795-L925](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/media.service.ts#L795-L925)：公域媒体 6 处读回查询 `LEFT JOIN posts` + `LEFT JOIN users` + `NOT EXISTS (admin_penalties ban)` 联动校验，头像（`post_id IS NULL`）与帖子媒体清晰分流。
+   - [server/src/services/account.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/account.service.ts#L360-L470) & [L1315-L1570](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/account.service.ts#L1315-L1570)：只读 `check` + 冲突/签发 `consume` 解耦 IP 额度与 60s 目标冷却、全站日帽前置检查、邮件真实收件地址盲索引小时限流、事务内 `!raceOwner` 后扣注册额度。
+   - [server/migrations/0013_v14_6_post_mentions.sql](file:///Users/zy/Personal/引力切片GravitySlice/server/migrations/0013_v14_6_post_mentions.sql) + [server/src/services/plaza.shared.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/plaza.shared.ts#L550-L645) + [server/src/services/notification.shared.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/notification.shared.ts#L198-L234) + [server/src/services/social.shared.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/social.shared.ts#L45-L108)：`post_mentions` 联合主键 + `idx_notifications_post_mention_dedupe` 部分索引防编辑刷屏，及 `computeSocialCounts` `visible_buddies` CTE 跟随 `hide_follow_lists` 归零防侧信道。
+   - [tests/api/v14-6a.api.test.ts](file:///Users/zy/Personal/引力切片GravitySlice/tests/api/v14-6a.api.test.ts)：真容器覆盖锁原子性、封禁媒体 404 + 旧会话拦截、发码冷却/日帽/跨入口、搭子数隐私与发帖 `@` 提及全链路。
+2. **原理与取舍**：
+   - **Redis Lua `GET == ARGV[1] ? DEL : 0` vs 应用层 `GET + DEL`**：`GET` 与 `DEL` 是两条独立 RTT 命令；若持锁进程在两者之间发生 GC 停顿或网络抖动且锁刚好过期被实例 B 抢占，旧进程的 `DEL` 会误删实例 B 的新锁导致双实例并发。用 `crypto.randomUUID()` 防预测 + Lua 在 Redis 单线程事件循环内原子比对并删除，彻底消除释放阶段的 TOCTOU。
+   - **防枚举与用户体验的限流顺序平衡**：如果把单 IP `consume` 放在所有校验前，真实用户在 60s 冷却内连点重发就会白耗 IP 额度；若直接把 IP 检查挪到冲突检查之后，攻击者又能无限借 `upgrade/bind` 的 `conflict` 报错枚举已注册账号。采用「冲突前只读 `check`（满额即 429 守住防枚举）+ 命中 `conflict` 时 `consume` + 命中目标 60s 冷却时不扣 IP 额度 + 发码成功再 `consume`」，同时在 `gsIssueOtp` 之前先只读核对全站日帽，消除「先报通道繁忙、60s 内再点又报发送太频繁」的矛盾。
+   - **公域媒体直链与权限收敛**：只过滤帖子 `auto_hidden = false` 会漏掉「作者被封禁或进入注销冷静期但名下帖子未逐篇置隐藏」的窗口，持有历史 UUID 仍可直链拉图；在 6 处附着媒体查询统一补上 `LEFT JOIN users` + `NOT EXISTS (admin_penalties active ban)`，与 D1 单帖预览保持完全一致的可见性口径。
+   - **复用 `notifications.kind = 'mention'` + 部分索引防编辑刷屏**：发帖提及用 `kind = 'mention' AND comment_id IS NULL` 零改动兼容现有 `notifications_kind_check` 与免打扰分组；配合仅覆盖帖子提及行的窄部分索引 `idx_notifications_post_mention_dedupe`，24h 编辑删掉再加回同一人时 `O(log N)` 判重跳过，既避免表膨胀又杜绝刷屏。
+3. **动手验证命令**：
+   - `env -u ALIBABA_CLOUD_ACCESS_KEY_ID -u ALIBABA_CLOUD_ACCESS_KEY_SECRET -u ALI_SMS_SIGN_NAME -u ALI_SMS_TEMPLATE_CODE SMS_MODE=off pnpm exec vitest run --config vitest.api.config.ts tests/api/v14-6a.api.test.ts`
+   - `docker compose exec -T postgres psql -U gs -d gravityslice -c "\d+ post_mentions" -c "\di+ idx_notifications_post_mention_dedupe"`
+4. **高频面试追问 + 回答框架**：
+   - **Q1：用 Redis `SET NX PX` 实现分布式锁，客户端释放锁时为什么必须用 Lua 脚本而不能写 `if (get(k) == token) del(k)`？** 框架：`get` 与 `del` 非原子，存在典型 TOCTOU 窗口（锁在 `get` 返回后恰好过期并被另一节点重新加锁，旧节点紧接着 `del` 删掉的是新节点的锁），必须用 CSPRNG 随机令牌 + Lua 单线程原子 compare-and-del；同时锁超时重入还需配合续期（Watchdog）或业务层 DB 幂等/行锁（如 `FOR UPDATE SKIP LOCKED`）兜底。
+   - **Q2：发验证码接口既要防「借冲突报错枚举已注册账号」，又要避免真实用户 60s 内连点重发把 IP 额度耗光，怎么设计校验顺序？** 框架：把限流拆成「只读 `check`」和「原子 `consume`」——入口最前先 `check` IP 额度（已满统一 429，不暴露任何存在性分支），命中冲突分支前 `consume` 一次计入探测成本，而正常进入目标 60s 冷却被拦时不扣 IP 额度，真正签发成功才 `consume`；如要连并发穿透也归零，可进一步把 IP 滑窗检查与目标冷却合并进单个 Redis Lua 脚本。
+   - **Q3：为什么「隐藏关注列表」这种隐私开关要在服务端直接把敏感衍生计数（如搭子数）归零，而不是只靠前端隐藏 UI？** 框架：前端隐藏只防普通浏览，任何打开 DevTools / 抓包或直调 `/api/social/counts`、`/api/users/:handle` 的请求仍能拿到真实数字，构成隐私侧信道；隐私边界必须在数据层/服务层统一收口（后端归零 + 前端隐藏展示），确保前后端零越权暴露。

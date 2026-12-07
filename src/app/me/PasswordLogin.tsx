@@ -21,6 +21,7 @@ export function PasswordLogin({
   context,
   visitorId,
   legacyGuest = null,
+  onLegacyGuestExpired,
   onAuthenticated,
   onClose,
   onSwitchToCode,
@@ -33,6 +34,8 @@ export function PasswordLogin({
   visitorId: string | null
   /** V1.4-5 D2：本设备检测到存量游客会话时传入，登录已有账号时可勾选并入 */
   legacyGuest?: LegacyGuestInfo | null
+  /** V1.4-6a（收口 code-v1.4-5 M-3）：存量游客会话失效时通知外层清掉陈旧游客态 */
+  onLegacyGuestExpired?: () => void
   onAuthenticated?: (result: AuthenticateResult) => Promise<void> | void
   onClose: () => void
   onSwitchToCode: () => void
@@ -147,12 +150,25 @@ export function PasswordLogin({
       const result = await data.loginWithPassword({
         sliceId,
         password: secret,
-        guestVisitorId: guestIdToMerge ?? undefined,
+        // 收口 code-v1.4-5 M-3：取消勾选并入时不再透传 guestVisitorId，避免过期游客会话阻断密码登录
+        guestVisitorId: guestIdToMerge && mergeGuest ? guestIdToMerge : undefined,
         mergeGuestData: isGuestLogin ? mergeGuest : undefined,
       })
       await onAuthenticated?.(result)
       onClose()
     } catch (err) {
+      if (
+        guestIdToMerge &&
+        mergeGuest &&
+        err instanceof DataError &&
+        err.code === 'unauthorized' &&
+        !err.field &&
+        err.reason.includes('重新进入')
+      ) {
+        onLegacyGuestExpired?.()
+        setFormError('原游客会话已失效，已自动取消并入，请重新输入密码登录。')
+        return
+      }
       routeError(err)
     } finally {
       setSubmitting(false)

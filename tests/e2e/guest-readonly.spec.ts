@@ -121,7 +121,9 @@ test.describe('V1.4-5 取消游客访问、D1 分享落地、D2 并入与 D3 本
     await page.evaluate(() => localStorage.clear())
     await page.goto('/plaza/non-existent-share-id')
     await expect(page.getByTestId('public-post-preview')).toBeVisible()
-    await expect(page.getByText('这篇帖子暂不可查看或已删除')).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: '这篇帖子暂不可查看或已删除' })).toBeVisible()
+    // design-v1.4-5 M-1：异常/不存在态不渲染吸底转化条，避免双信号橙主按钮
+    await expect(page.getByTestId('public-post-login-cta')).toHaveCount(0)
   })
 
   test('3. D2 存量游客设备自动落 /login 展示并入提示，默认勾选并入后升级为正式账号', async ({ page, context }, testInfo) => {

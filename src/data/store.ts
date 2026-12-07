@@ -91,6 +91,7 @@ import {
   POST_HOURLY_LIMIT,
   POST_IMAGE_SIDE_MAX,
   POST_IMAGES_MAX,
+  POST_MENTIONS_MAX,
   POST_REF_MAX,
   POST_SEARCH_LIMIT_MAX,
   POST_SEARCH_MINUTE_LIMIT,
@@ -1055,6 +1056,8 @@ export function createMemoryStore(
   /** 评论点赞（评论 id → 点赞访客 id 集合）与评论 `@` 提及（评论 id → 被提及访客 id 列表）（V1.2-4 P5） */
   const commentLikes = new Map<string, Set<string>>()
   const commentMentions = new Map<string, string[]>()
+  /** 发帖正文 `@` 提及（帖子 id → 被提及访客 id 列表）（V1.4-6 D2） */
+  const postMentions = new Map<string, string[]>()
   /**
    * 转换记录（DATA §27.1），按 signalId 唯一（计数按信号去重）；conversionsByPost 是按帖子的索引（帖子 id → signalId 集合）。
    * 同感的口径：按帖子 id 记、不挂在帖子上，演示帖被清掉后真实访客的记录仍在，同 id 重建后照常计数
@@ -1378,6 +1381,11 @@ export function createMemoryStore(
       const next = mentioned.filter((uid) => uid !== targetId)
       if (next.length === 0) commentMentions.delete(commentId)
       else if (next.length !== mentioned.length) commentMentions.set(commentId, next)
+    }
+    for (const [postId, mentioned] of postMentions) {
+      const next = mentioned.filter((uid) => uid !== targetId)
+      if (next.length === 0) postMentions.delete(postId)
+      else if (next.length !== mentioned.length) postMentions.set(postId, next)
     }
     for (const record of [...conversions.values()]) {
       if (record.visitorId === targetId) dropConversion(record.signalId)
@@ -2202,7 +2210,7 @@ export function createMemoryStore(
 
   function computeSocialCounts(viewerId: string, targetVisitorId: string): SocialCounts {
     if (!visitors.has(targetVisitorId) || isBlocked(viewerId, targetVisitorId)) {
-      return { followingCount: 0, followerCount: 0, mutualCount: 0 }
+      return { followingCount: 0, followerCount: 0, mutualCount: 0, buddyCount: 0 }
     }
     let followingCount = 0
     let followerCount = 0
@@ -2219,7 +2227,19 @@ export function createMemoryStore(
         followerCount += 1
       }
     }
-    return { followingCount, followerCount, mutualCount }
+    // V1.4-6 C2：他人开启「隐藏关注与粉丝列表」时，搭子数同步归零不外泄线下活跃度
+    const hideBuddies =
+      viewerId !== targetVisitorId && privacySettings.get(targetVisitorId)?.hideFollowLists === true
+    let buddyCount = 0
+    if (!hideBuddies) {
+      for (const pair of buddies.values()) {
+        if (pair.aId !== targetVisitorId && pair.bId !== targetVisitorId) continue
+        const otherId = pair.aId === targetVisitorId ? pair.bId : pair.aId
+        if (!isVisibleFollowPeer(viewerId, targetVisitorId, otherId)) continue
+        buddyCount += 1
+      }
+    }
+    return { followingCount, followerCount, mutualCount, buddyCount }
   }
 
   function computeSocialRelation(viewerId: string, targetVisitorId: string): SocialRelation {
@@ -2642,6 +2662,7 @@ export function createMemoryStore(
     postFavorites.delete(postId)
     postHides.delete(postId)
     postReporters.delete(postId)
+    postMentions.delete(postId)
     for (const [uid, map] of postFeedbacks) {
       map.delete(postId)
       if (map.size === 0) postFeedbacks.delete(uid)
@@ -2825,6 +2846,13 @@ export function createMemoryStore(
     const likers = postLikes.get(post.id)
     const editWindow = editWindowOf(post, viewerId)
     const tags = extractPostTags(post.text)
+    const rawMentions = postMentions.get(post.id) ?? []
+    const mentions: VisitorPublic[] = []
+    for (const uid of rawMentions) {
+      if (isBlocked(viewerId, uid)) continue
+      const u = visitors.get(uid)
+      if (u) mentions.push(publicOf(u))
+    }
     return {
       id: post.id,
       author: author ? publicOf(author) : fallbackPublic(post.authorId),
@@ -2854,6 +2882,7 @@ export function createMemoryStore(
       viewCount: post.authorId === viewerId ? post.viewCount : null,
       meetCount: meetCountOf(post),
       ...(tags.length > 0 ? { tags } : {}),
+      ...(mentions.length > 0 ? { mentions } : {}),
     }
   }
 
@@ -3021,7 +3050,7 @@ export function createMemoryStore(
       const comment = comments.get(commentId)
       if (!comment || comment.postId !== record.postId || !canSeeComment(comment, recipientId)) return null
     }
-    if (record.kind === 'comment' || record.kind === 'reply' || record.kind === 'mention') {
+    if (record.kind === 'comment' || record.kind === 'reply') {
       if (record.commentId === null) return null
       if (record.kind === 'reply' && record.replyTargetId === null) return null
     }
@@ -4473,6 +4502,26 @@ export function createMemoryStore(
         if (post.authorId === visitorId && Date.parse(post.createdAt) > since) recent += 1
       }
       if (recent >= POST_HOURLY_LIMIT) throw new DataError(`一小时内最多发 ${POST_HOURLY_LIMIT} 篇，晚点再发`, 'rate_limited')
+      if (input.mentionIds !== undefined && !Array.isArray(input.mentionIds)) {
+        throw new DataError('提及用户格式有误', 'invalid_input', 'text')
+      }
+      const validMentions: string[] = []
+      if (Array.isArray(input.mentionIds)) {
+        const seenMention = new Set<string>()
+        for (const rawId of input.mentionIds) {
+          if (typeof rawId !== 'string' || !rawId || seenMention.has(rawId)) continue
+          seenMention.add(rawId)
+          if (rawId === visitorId || isBlocked(visitorId, rawId)) continue
+          const targetUser = visitors.get(rawId)
+          if (!targetUser) continue
+          const acc = accounts.get(rawId)
+          if (acc && acc.status === 'pending_deletion') continue
+          const isMutual = follows.has(`${visitorId}:${rawId}`) && follows.has(`${rawId}:${visitorId}`)
+          if (!isMutual && !areBuddies(visitorId, rawId)) continue
+          validMentions.push(rawId)
+          if (validMentions.length >= POST_MENTIONS_MAX) break
+        }
+      }
       if (fields.category === 'meetup') requireMeetupCategory(visitorId)
       const post: Post = {
         id: newId(),
@@ -4489,6 +4538,12 @@ export function createMemoryStore(
         createdAt: iso(),
       }
       posts.set(post.id, post)
+      if (validMentions.length > 0) {
+        postMentions.set(post.id, validMentions)
+        for (const mentionedId of validMentions) {
+          addNotification(mentionedId, 'mention', visitorId, { postId: post.id })
+        }
+      }
       return postView(post, visitorId)
     },
 
@@ -6140,7 +6195,7 @@ export function createMemoryStore(
       requirePostVisitor(viewerId)
       const targetId = targetVisitorId === undefined ? viewerId : targetVisitorId
       if (typeof targetId !== 'string') {
-        return { followingCount: 0, followerCount: 0, mutualCount: 0 }
+        return { followingCount: 0, followerCount: 0, mutualCount: 0, buddyCount: 0 }
       }
       return computeSocialCounts(viewerId, targetId)
     },
@@ -7417,14 +7472,40 @@ export function createMemoryStore(
       const invalid = (): DataError => new DataError('编辑内容不正确', 'invalid_input')
       if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) throw invalid()
       const raw = patch as Record<string, unknown>
-      if (Object.keys(raw).some((key) => key !== 'title' && key !== 'text' && key !== 'slice' && key !== 'category')) throw invalid()
+      if (Object.keys(raw).some((key) => key !== 'title' && key !== 'text' && key !== 'slice' && key !== 'category' && key !== 'mentionIds')) throw invalid()
       const hasTitle = raw.title !== undefined
       const hasText = raw.text !== undefined
       const hasSlice = raw.slice !== undefined
       const hasCategory = raw.category !== undefined
+      const hasMentions = raw.mentionIds !== undefined
       if (hasTitle && raw.title !== null && typeof raw.title !== 'string') throw invalid()
       if (hasText && typeof raw.text !== 'string') throw invalid()
       if (hasSlice && raw.slice !== null && !SLICES.some((item) => item.key === raw.slice)) throw invalid()
+      if (hasMentions && !Array.isArray(raw.mentionIds)) {
+        throw new DataError('提及用户格式有误', 'invalid_input', 'text')
+      }
+      let nextMentionIds: string[] | null = null
+      let mentionsChanged = false
+      if (hasMentions && Array.isArray(raw.mentionIds)) {
+        const seenMention = new Set<string>()
+        const resolved: string[] = []
+        for (const rawId of raw.mentionIds) {
+          if (typeof rawId !== 'string' || !rawId || seenMention.has(rawId)) continue
+          seenMention.add(rawId)
+          if (rawId === viewerId || isBlocked(viewerId, rawId)) continue
+          const targetUser = visitors.get(rawId)
+          if (!targetUser) continue
+          const acc = accounts.get(rawId)
+          if (acc && acc.status === 'pending_deletion') continue
+          const isMutual = follows.has(`${viewerId}:${rawId}`) && follows.has(`${rawId}:${viewerId}`)
+          if (!isMutual && !areBuddies(viewerId, rawId)) continue
+          resolved.push(rawId)
+          if (resolved.length >= POST_MENTIONS_MAX) break
+        }
+        nextMentionIds = resolved
+        const curIds = postMentions.get(post.id) ?? []
+        mentionsChanged = curIds.length !== resolved.length || curIds.some((id, idx) => id !== resolved[idx])
+      }
       const nextSlice = hasSlice ? (raw.slice as SliceKey | null) : post.slice
       // V1.3-4 分区（契约 §1.2）：校验同 createPost；改成 meetup 时才查碰面资格，原本就是 meetup 的不再追溯
       const nextCategory = hasCategory ? normalizePostCategory(raw.category, post.video, nextSlice) : post.category
@@ -7446,8 +7527,8 @@ export function createMemoryStore(
       const nextTitle = normalized.title === '' ? null : normalized.title
       const titleChanged = nextTitle !== post.title
       const textChanged = normalized.text !== post.text
-      // 三键都缺省或与现值完全相同：直接返回当前视图，不计次、不改 editedAt
-      if (!titleChanged && !textChanged && nextSlice === post.slice && nextCategory === post.category) {
+      // 全部字段缺省或与现值完全相同：直接返回当前视图，不计次、不改 editedAt
+      if (!titleChanged && !textChanged && nextSlice === post.slice && nextCategory === post.category && !mentionsChanged) {
         return postView(post, viewerId)
       }
       const titleHit = titleChanged && nextTitle !== null ? containsSensitive(sensitiveText(nextTitle)) : null
@@ -7466,6 +7547,24 @@ export function createMemoryStore(
       post.category = nextCategory
       post.editCount += 1
       post.editedAt = iso()
+      if (mentionsChanged && nextMentionIds !== null) {
+        if (nextMentionIds.length === 0) {
+          postMentions.delete(post.id)
+        } else {
+          postMentions.set(post.id, nextMentionIds)
+          for (const mentionedId of nextMentionIds) {
+            const inbox = notifications.get(mentionedId)
+            const alreadyNotified =
+              inbox !== undefined &&
+              [...inbox.values()].some(
+                (r) => r.kind === 'mention' && r.postId === post.id && r.commentId === null,
+              )
+            if (!alreadyNotified) {
+              addNotification(mentionedId, 'mention', viewerId, { postId: post.id })
+            }
+          }
+        }
+      }
       return postView(post, viewerId)
     },
 
@@ -7649,6 +7748,7 @@ export function createMemoryStore(
         editedAt: post.editedAt,
         editCount: post.editCount,
         viewCount: post.viewCount,
+        ...(postMentions.get(post.id)?.length ? { mentionIds: [...(postMentions.get(post.id) ?? [])] } : {}),
       }
     },
 

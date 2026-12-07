@@ -339,6 +339,7 @@ export async function createTestServer(
           post_comments,
           post_comment_likes,
           comment_mentions,
+          post_mentions,
           post_tags,
           post_conversions,
           post_meetups,

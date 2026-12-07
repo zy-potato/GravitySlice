@@ -195,6 +195,43 @@ export async function emitCommentNotification(
   queueRealtime(client, [recipientId], 'notify')
 }
 
+/**
+ * V1.4-6 D2 发帖正文 `@` 提及通知（复用 kind = 'mention' 且 comment_id IS NULL）：
+ * 依赖部分索引 idx_notifications_post_mention_dedupe 判重，避免 24h 限时编辑反复删改重加同一人刷屏。
+ */
+export async function emitPostMentionNotification(
+  client: PoolClient,
+  recipientId: string,
+  actorId: string,
+  postId: string,
+  nowIso: string,
+): Promise<void> {
+  if (!(await canEmitActorNotification(client, recipientId, actorId))) return
+  const existing = await client.query<{ ok: number }>(
+    `SELECT 1 AS ok
+     FROM notifications
+     WHERE recipient_id = $1 AND kind = 'mention' AND post_id = $2 AND comment_id IS NULL
+     LIMIT 1`,
+    [recipientId, postId],
+  )
+  if (existing.rows.length > 0) return
+
+  const notifId = crypto.randomUUID()
+  await client.query(
+    `INSERT INTO notifications (id, recipient_id, kind, post_id, comment_id, reply_target_id, read, created_at, updated_at)
+     VALUES ($1, $2, 'mention', $3, NULL, NULL, false, $4::timestamptz, $4::timestamptz)`,
+    [notifId, recipientId, postId, nowIso],
+  )
+  await client.query(
+    `INSERT INTO notification_actors (notification_id, actor_id, acted_at)
+     VALUES ($1, $2, $3::timestamptz)
+     ON CONFLICT (notification_id, actor_id) DO NOTHING`,
+    [notifId, actorId, nowIso],
+  )
+  await trimRecipientNotifications(client, recipientId, nowIso)
+  queueRealtime(client, [recipientId], 'notify')
+}
+
 /** 帖子转信号通知：严禁写 notification_actors（DATA §34.3，防拉黑推断转换人） */
 export async function emitConversionNotification(
   client: PoolClient,

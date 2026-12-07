@@ -7,6 +7,7 @@ import {
   POST_EDIT_WINDOW_MS,
   POST_IMAGE_SIDE_MAX,
   POST_IMAGES_MAX,
+  POST_MENTIONS_MAX,
   POST_REF_MAX,
   POST_TEXT_MAX,
   POST_TITLE_MAX,
@@ -542,6 +543,104 @@ export async function loadCommentMentionsMap(
   return map
 }
 
+/**
+ * V1.4-6 D2：批量加载帖子正文被 `@` 的互关/搭子，按当前查看者过滤双向拉黑用户（零坐标/零敏感字段）。
+ */
+export async function loadPostMentionsMap(
+  queryable: Queryable,
+  postIds: readonly string[],
+  viewerId: string,
+): Promise<Map<string, VisitorPublic[]>> {
+  const map = new Map<string, VisitorPublic[]>()
+  if (postIds.length === 0 || !isUuid(viewerId)) return map
+  const res = await queryable.query<{
+    post_id: string
+    id: string
+    name: string
+    avatar_seed: string
+    avatar_url: string | null
+    slice_id: string | null
+    is_demo: boolean
+  }>(
+    `SELECT pm.post_id,
+            u.id, u.name, u.avatar_seed, u.avatar_url, u.slice_id, u.is_demo
+     FROM post_mentions pm
+     JOIN users u ON u.id = pm.mentioned_user_id
+     WHERE pm.post_id = ANY($1::uuid[])
+       AND NOT EXISTS (
+         SELECT 1 FROM blocks b
+         WHERE (b.blocker_id = $2::uuid AND b.blocked_id = u.id)
+            OR (b.blocker_id = u.id AND b.blocked_id = $2::uuid)
+       )
+     ORDER BY pm.created_at ASC, pm.mentioned_user_id ASC`,
+    [postIds, viewerId],
+  )
+  for (const row of res.rows) {
+    const list = map.get(row.post_id) ?? []
+    list.push(toVisitorPublic(row))
+    map.set(row.post_id, list)
+  }
+  return map
+}
+
+/**
+ * V1.4-6 D2：发帖/编辑帖子 `@` 候选 ID 规范化 + 事务内权限过滤：
+ * 1. 先去重、排除本人并截断至 POST_MENTIONS_MAX（5），防超大数组探测；
+ * 2. 仅保留正常态（status='active'、无生效中 ban）、无双向拉黑且与作者互关或已认证为搭子的用户，其余静默丢弃。
+ */
+export function normalizePostMentionIds(raw: unknown, authorId: string): string[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) {
+    throw new DataError('提及用户格式有误', 'invalid_input', 'text')
+  }
+  const result: string[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item !== 'string' || !isUuid(item) || item === authorId || seen.has(item)) continue
+    seen.add(item)
+    result.push(item)
+    if (result.length >= POST_MENTIONS_MAX) break
+  }
+  return result
+}
+
+export async function filterAllowedPostMentions(
+  client: PoolClient,
+  authorId: string,
+  candidateIds: readonly string[],
+  nowIso: string,
+): Promise<string[]> {
+  if (candidateIds.length === 0) return []
+  const res = await client.query<{ id: string }>(
+    `SELECT u.id
+     FROM users u
+     WHERE u.id = ANY($1::uuid[])
+       AND u.status = 'active'
+       AND NOT EXISTS (
+         SELECT 1 FROM admin_penalties ap
+         WHERE ap.user_id = u.id
+           AND ap.status = 'active'
+           AND ap.kind = 'ban'
+           AND (ap.ends_at IS NULL OR ap.ends_at > $3::timestamptz)
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM blocks b
+         WHERE (b.blocker_id = $2::uuid AND b.blocked_id = u.id)
+            OR (b.blocker_id = u.id AND b.blocked_id = $2::uuid)
+       )
+       AND (
+         EXISTS (SELECT 1 FROM buddies bd WHERE bd.a_id = LEAST($2::uuid, u.id) AND bd.b_id = GREATEST($2::uuid, u.id))
+         OR (
+           EXISTS (SELECT 1 FROM follows f1 WHERE f1.follower_id = $2::uuid AND f1.followee_id = u.id)
+           AND EXISTS (SELECT 1 FROM follows f2 WHERE f2.follower_id = u.id AND f2.followee_id = $2::uuid)
+         )
+       )`,
+    [candidateIds, authorId, nowIso],
+  )
+  const allowed = new Set(res.rows.map((r) => r.id))
+  return candidateIds.filter((id) => allowed.has(id))
+}
+
 export interface PostViewRow extends PostRow {
   author_name: string
   author_avatar_seed: string
@@ -562,6 +661,7 @@ export function buildPostView(
   nearbyActive?: boolean,
   tags?: readonly string[],
   video: PostVideo | null = null,
+  mentions?: readonly VisitorPublic[],
 ): PostView {
   const isMine = row.author_id === viewerId
   const createdMs = Date.parse(toIsoRequired(row.created_at))
@@ -618,6 +718,9 @@ export function buildPostView(
   }
   if (tags && tags.length > 0) {
     view.tags = [...tags]
+  }
+  if (mentions && mentions.length > 0) {
+    view.mentions = [...mentions]
   }
   return view
 }

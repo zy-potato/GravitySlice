@@ -364,7 +364,7 @@ describe('createHttpApi 契约与网络行为（DATA §41.4）', () => {
         return new Response(null, { status: 204 })
       }
       if (url.includes('/follows')) return jsonResponse({ items: [], nextCursor: null, total: 0 }, 200)
-      if (url.includes('/social/counts')) return jsonResponse({ followingCount: 1, followerCount: 2, mutualCount: 1 }, 200)
+      if (url.includes('/social/counts')) return jsonResponse({ followingCount: 1, followerCount: 2, mutualCount: 1, buddyCount: 0 }, 200)
       if (url.includes('/social/relations')) return jsonResponse({ relations: {} }, 200)
       if (url.includes('/blocks')) return jsonResponse({ items: [], nextCursor: null, total: 0 }, 200)
       if (url.includes('/footprint')) {

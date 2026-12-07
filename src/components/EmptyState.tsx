@@ -13,6 +13,8 @@ export interface EmptyStateProps {
   action?: ReactNode
   /** 标题的附加类名（如 break-keep：中文只在标点处断行） */
   titleClassName?: string
+  /** 标题语义标签（默认 p；独立页面无其他 h1 时可传 h1 保证文档大纲完整） */
+  headingAs?: 'p' | 'h1' | 'h2'
 }
 
 export function EmptyState({
@@ -23,13 +25,15 @@ export function EmptyState({
   onAction,
   action,
   titleClassName,
+  headingAs = 'p',
 }: EmptyStateProps) {
+  const Heading = headingAs
   return (
     <div className="flex flex-col items-center px-8 py-12 text-center">
       <span className="mb-4 flex size-12 items-center justify-center rounded-full bg-subtle text-text-secondary">
         <Icon size={20} strokeWidth={1.5} aria-hidden />
       </span>
-      <p className={cx('text-base font-medium text-balance', titleClassName)}>{title}</p>
+      <Heading className={cx('text-base font-medium text-balance', titleClassName)}>{title}</Heading>
       <p className="mt-1 text-sm text-text-secondary text-pretty">{description}</p>
       {action ? (
         <div className="mt-6">{action}</div>

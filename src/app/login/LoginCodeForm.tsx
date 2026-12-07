@@ -25,6 +25,8 @@ export interface LoginCodeFormProps {
   visitorId?: string | null
   /** V1.4-5 D2：本设备检测到存量游客会话时传入，供登录/注册时一并并入历史数据 */
   legacyGuest?: LegacyGuestInfo | null
+  /** V1.4-6a（收口 code-v1.4-5 M-3）：存量游客会话在停留在登录页期间失效时回调，清掉陈旧游客态 */
+  onLegacyGuestExpired?: () => void
   ageConfirmed: boolean
   onAgeConfirmedChange: (checked: boolean) => void
   reservedSliceId?: string | null
@@ -45,6 +47,7 @@ export function LoginCodeForm({
   publicConfig,
   visitorId = null,
   legacyGuest = null,
+  onLegacyGuestExpired,
   ageConfirmed,
   onAgeConfirmedChange,
   reservedSliceId = null,
@@ -231,7 +234,8 @@ export function LoginCodeForm({
         identifier: trimmed,
         code,
         ageConfirmed: context === 'welcome' ? ageConfirmed : true,
-        guestVisitorId: guestIdToMerge ?? undefined,
+        // 收口 code-v1.4-5 M-3：取消勾选并入时不再透传 guestVisitorId，避免过期游客会话导致反复 401
+        guestVisitorId: guestIdToMerge && mergeGuest ? guestIdToMerge : undefined,
         mergeGuestData: hasMergeableGuest ? mergeGuest : undefined,
         adminReservedSliceId: reservedSliceId ?? undefined,
         ...(showInviteCode && inviteCode.trim() ? { inviteCode: inviteCode.trim() } : {}),
@@ -242,6 +246,11 @@ export function LoginCodeForm({
       setDemoCode(null)
       await onAuthenticated?.(result)
     } catch (error) {
+      if (guestIdToMerge && mergeGuest && error instanceof DataError && error.code === 'unauthorized' && !error.field) {
+        onLegacyGuestExpired?.()
+        setFormError('原游客会话已失效，已自动取消并入，请重新点击登录。')
+        return
+      }
       routeError(error, '验证未通过，请检查验证码后重试')
     } finally {
       setSubmitting(false)

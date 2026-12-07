@@ -445,6 +445,8 @@ export interface PostView {
   nearbyActive?: boolean
   /** P6 广场轻量自由话题标签（v1.2-4）：正文提取 ≤5 个，非空时挂载 */
   tags?: string[]
+  /** V1.4-6 D2：发帖正文被 `@` 的互关/搭子可见用户（非空时挂载；D1 未登录分享页绝不返回） */
+  mentions?: VisitorPublic[]
 }
 
 /**
@@ -525,6 +527,8 @@ export interface PageOptions {
 }
 
 export const COMMENT_MENTIONS_MAX = 5
+/** V1.4-6 D2：发帖正文最多可 @ 的互关或搭子人数（与 COMMENT_MENTIONS_MAX 同口径） */
+export const POST_MENTIONS_MAX = 5
 
 export interface CreateCommentInput {
   postId: string
@@ -588,6 +592,8 @@ export interface CreatePostInput {
   aspect?: PostAspect
   /** 与 placeId 互斥；给了时 placeId 为 null，cityId 取同名的内置城市（去掉末尾「市」后相等），匹配不上为 null */
   searchedPlace?: SearchedPlace | null
+  /** V1.4-6 D2：发帖正文 `@` 互关或搭子的访客 ID 列表（最多 POST_MENTIONS_MAX 个） */
+  mentionIds?: string[]
 }
 
 /** 四列一级频道（V1.3-4 新增 featured 引力精选；同城 Key 沿用 local） */
@@ -626,6 +632,8 @@ export type StoredPost = Pick<PostView, 'id' | 'text' | 'images' | 'slice' | 'ci
   editedAt?: string | null
   editCount?: number
   viewCount?: number
+  /** V1.4-6 D2：本机持久化被提及访客 ID 列表（旧记录缺省兼容） */
+  mentionIds?: string[]
 }
 
 // ---- V1.1-6 草稿箱、限时编辑与创作者足迹（DATA §38）
@@ -652,13 +660,15 @@ export const ACHIEVEMENT_KEYS: readonly AchievementKey[] = [
   'post-meet',
 ]
 
-/** editPost 的补丁：只能改这三项；缺省 = 不改。title: null 表示清空标题 */
+/** editPost 的补丁：缺省 = 不改。title: null 表示清空标题 */
 export interface EditPostInput {
   title?: string | null
   text?: string
   slice?: SliceKey | null
   /** V1.3-4：与文字同受 24h / 5 次编辑窗口约束，校验同 createPost */
   category?: PostCategory
+  /** V1.4-6 D2：不传 = 保持原提及不变；传数组 = 覆盖为新集合（空数组清空） */
+  mentionIds?: string[]
 }
 
 /** 足迹里的一次碰面（只给本人看）；不含地点、坐标、信号 id */
@@ -997,6 +1007,8 @@ export interface SocialCounts {
   followingCount: number
   followerCount: number
   mutualCount: number
+  /** V1.4-6 C2：线下认证搭子数；他人开启隐藏关注与粉丝列表时恒返回 0 防探测 */
+  buddyCount: number
 }
 
 export interface SocialRelation {

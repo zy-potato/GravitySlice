@@ -43,7 +43,7 @@ import type { ModerationService } from '../moderation'
 import type { RedisClient } from '../redis/client'
 import type { S3Storage } from '../storage/s3'
 import type { FunnelService } from './funnel.service'
-import { emitReactionNotification } from './notification.shared'
+import { emitPostMentionNotification, emitReactionNotification } from './notification.shared'
 import { markRecommendProfileDirty } from './recommend.shared'
 import type { RecommendService } from './recommend.service'
 import {
@@ -52,9 +52,12 @@ import {
   canViewerSeePost,
   cleanupOrphanImages,
   countVisibleCommentsForPost,
+  filterAllowedPostMentions,
   loadPostImagesMap,
+  loadPostMentionsMap,
   loadPostTagsMap,
   loadPostVideosMap,
+  normalizePostMentionIds,
   POST_HOURLY_LIMIT,
   POST_HOURLY_WINDOW_MS,
   POST_INVALID,
@@ -190,10 +193,11 @@ export function createPlazaService(deps: PlazaServiceDeps) {
     const nowMs = now()
     const nowIso = new Date(nowMs).toISOString()
     const postIds = rows.map((r) => r.id)
-    const [imagesMap, videosMap, tagsMap, nearbyActiveSet] = await Promise.all([
+    const [imagesMap, videosMap, tagsMap, mentionsMap, nearbyActiveSet] = await Promise.all([
       loadPostImagesMap(pool, postIds),
       loadPostVideosMap(pool, postIds),
       loadPostTagsMap(pool, postIds),
+      loadPostMentionsMap(pool, postIds, viewerId),
       loadNearbyActiveMap(viewerId, rows, fallbackCityId, nowIso),
     ])
     return rows.map((row) => {
@@ -207,6 +211,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         isNearbyActive,
         tagsMap.get(row.id),
         videosMap.get(row.id) ?? null,
+        mentionsMap.get(row.id),
       )
     })
   }
@@ -262,6 +267,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       }
 
       const payload = validateCreatePostInput(input)
+      const candidateMentionIds = normalizePostMentionIds(input.mentionIds, visitorId)
       const nowMs = now()
       const nowIso = new Date(nowMs).toISOString()
 
@@ -396,6 +402,20 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         }
 
         await syncPostTags(client, postId, payload.tags)
+
+        // V1.4-6 D2：事务内校验并落库发帖正文 @ 提及（仅互关/搭子且非封禁/非拉黑）；机审待复审隐藏帖暂不发通知
+        const allowedMentionIds = await filterAllowedPostMentions(client, visitorId, candidateMentionIds, nowIso)
+        for (const mid of allowedMentionIds) {
+          await client.query(
+            `INSERT INTO post_mentions (post_id, mentioned_user_id, created_at)
+             VALUES ($1, $2, $3::timestamptz)
+             ON CONFLICT (post_id, mentioned_user_id) DO NOTHING`,
+            [postId, mid, nowIso],
+          )
+          if (!reviewHidden) {
+            await emitPostMentionNotification(client, mid, visitorId, postId, nowIso)
+          }
+        }
 
         return { orphanKeys: orphans }
       })
@@ -881,10 +901,12 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         throw new DataError('编辑内容不正确', 'invalid_input')
       }
       for (const k of Object.keys(patch)) {
-        if (k !== 'title' && k !== 'text' && k !== 'slice' && k !== 'category') {
+        if (k !== 'title' && k !== 'text' && k !== 'slice' && k !== 'category' && k !== 'mentionIds') {
           throw new DataError('编辑内容不正确', 'invalid_input')
         }
       }
+      const hasMentions = patch.mentionIds !== undefined
+      const candidateMentionIds = hasMentions ? normalizePostMentionIds(patch.mentionIds, viewerId) : []
       if (patch.title !== undefined && patch.title !== null && typeof patch.title !== 'string') {
         throw new DataError('编辑内容不正确', 'invalid_input')
       }
@@ -960,12 +982,27 @@ export function createPlazaService(deps: PlazaServiceDeps) {
           if (nextCategory === 'meetup') await requireMeetupCategory(client, viewerId, nowMs)
         }
 
+        // V1.4-6 D2：解析新 @ 列表并与现存 post_mentions 比对是否发生实质变化
+        let nextMentionIds: string[] | null = null
+        let mentionsChanged = false
+        if (hasMentions) {
+          nextMentionIds = await filterAllowedPostMentions(client, viewerId, candidateMentionIds, nowIso)
+          const curRes = await client.query<{ mentioned_user_id: string }>(
+            `SELECT mentioned_user_id FROM post_mentions WHERE post_id = $1 ORDER BY created_at ASC, mentioned_user_id ASC`,
+            [postId],
+          )
+          const curIds = curRes.rows.map((r) => r.mentioned_user_id)
+          mentionsChanged =
+            curIds.length !== nextMentionIds.length || curIds.some((id, idx) => id !== nextMentionIds![idx])
+        }
+
         // 无实质变更直接幂等返回，不计编辑次数、不更新 edited_at
         if (
           nextTitle === post.title &&
           normalized.text === post.text &&
           nextSlice === post.slice &&
-          nextCategory === post.category
+          nextCategory === post.category &&
+          !mentionsChanged
         ) {
           return
         }
@@ -991,6 +1028,20 @@ export function createPlazaService(deps: PlazaServiceDeps) {
         )
         if (normalized.text !== post.text) {
           await syncPostTags(client, postId, extractPostTags(normalized.text))
+        }
+        if (mentionsChanged && nextMentionIds !== null) {
+          await client.query(`DELETE FROM post_mentions WHERE post_id = $1`, [postId])
+          for (const mid of nextMentionIds) {
+            await client.query(
+              `INSERT INTO post_mentions (post_id, mentioned_user_id, created_at)
+               VALUES ($1, $2, $3::timestamptz)
+               ON CONFLICT (post_id, mentioned_user_id) DO NOTHING`,
+              [postId, mid, nowIso],
+            )
+            if (!post.auto_hidden) {
+              await emitPostMentionNotification(client, mid, viewerId, postId, nowIso)
+            }
+          }
         }
       })
 

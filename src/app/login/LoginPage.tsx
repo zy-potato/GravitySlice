@@ -37,6 +37,8 @@ const DEMO_SLICE_EXAMPLES: readonly { slice: SliceKey; title: string; meta: stri
 export interface LoginPageProps {
   /** V1.4-5 D2：本设备检测到存量未转正游客会话时传入，展示并入提示并在登录/注册时透传 */
   legacyGuest?: LegacyGuestInfo | null
+  /** V1.4-6a（收口 code-v1.4-5 M-3）：存量游客会话在停留在登录页期间失效时清除陈旧游客态 */
+  onLegacyGuestExpired?: () => void
   /** 退出登录 / 身份失效 / 注销完成等系统说明 */
   notice?: string | null
   /** 场景引导提示（如从受限动作或分享落地进入时的说明） */
@@ -58,6 +60,7 @@ export interface LoginPageProps {
  */
 export function LoginPage({
   legacyGuest = null,
+  onLegacyGuestExpired,
   notice = null,
   descriptionHint,
   reservedSliceId = null,
@@ -420,16 +423,16 @@ export function LoginPage({
                   ) : null}
                 </div>
 
-                {/* 协议与年满 18 岁勾选：统一 22px 勾选圆 + 44px 热区 + 精确悬挂缩进（design-v1.4-4 M-1/M-2/L-2） */}
+                {/* 协议与年满 18 岁勾选：单 label 关联 + 完整无障碍名（design-v1.4-5 L-3） */}
                 <div className="mt-4">
                   <div className="flex items-start gap-2.5 text-xs text-text-secondary">
-                    <label className="group relative -my-[11px] -ml-[11px] -mr-[11px] inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card select-none">
+                    <span className="group relative -my-[11px] -ml-[11px] -mr-[11px] inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card select-none">
                       <input
                         ref={ageCheckboxRef}
                         id={ageCheckboxId}
                         name="age-confirmed"
                         type="checkbox"
-                        aria-label="我已年满 18 岁"
+                        aria-label="我已年满 18 岁，阅读并同意用户服务协议与隐私政策"
                         checked={ageConfirmed}
                         onChange={(event) => {
                           setAgeConfirmed(event.target.checked)
@@ -454,7 +457,7 @@ export function LoginPage({
                       >
                         <Check size={14} strokeWidth={2.5} />
                       </span>
-                    </label>
+                    </span>
                     <span className="min-w-0 leading-[22px] text-pretty">
                       <label htmlFor={ageCheckboxId} className="cursor-pointer select-none">
                         我已年满 18 岁，阅读并同意{' '}
@@ -538,6 +541,7 @@ export function LoginPage({
                   context="welcome"
                   visitorId={legacyGuest?.id ?? null}
                   legacyGuest={legacyGuest}
+                  onLegacyGuestExpired={onLegacyGuestExpired}
                   emailOnly={emailOnly}
                   onAuthenticated={onAuthenticated}
                   onClose={() => undefined}
@@ -568,6 +572,7 @@ export function LoginPage({
                 publicConfig={publicConfig}
                 visitorId={legacyGuest?.id ?? null}
                 legacyGuest={legacyGuest}
+                onLegacyGuestExpired={onLegacyGuestExpired}
                 ageConfirmed={ageConfirmed}
                 onAgeConfirmedChange={(next) => {
                   setAgeConfirmed(next)

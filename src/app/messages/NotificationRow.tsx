@@ -70,7 +70,7 @@ function Sentence({ item }: { item: NotificationView }) {
     case 'reply':
       return <>{who} 回复了你的评论</>
     case 'mention':
-      return <>{who} 在评论里提到了你</>
+      return item.comment ? <>{who} 在评论里提到了你</> : <>{who} 在帖子里提到了你</>
     case 'achievement':
       // 成就（DATA §38.5）：不带人名、帖子与地点
       return (

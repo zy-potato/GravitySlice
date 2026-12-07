@@ -295,8 +295,8 @@ describe('2. 解除拉黑与黑名单（unblock / listBlockedUsers）', () => {
     expect(store.getDirectPeerState(a.id, b.id).mode).toBe('request')
 
     // 但此前已清零的关注/粉丝/互关/搭子/私信/历史通知绝不自动恢复
-    expect(store.getSocialCounts(a.id)).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0 })
-    expect(store.getSocialCounts(b.id)).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0 })
+    expect(store.getSocialCounts(a.id)).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0, buddyCount: 0 })
+    expect(store.getSocialCounts(b.id)).toEqual({ followingCount: 0, followerCount: 0, mutualCount: 0, buddyCount: 0 })
     expect(store.getSocialRelations(a.id, [b.id])[b.id]).toEqual({
       isFollowing: false,
       isFollower: false,
@@ -699,7 +699,7 @@ describe('4. 隐藏关注/粉丝列表（hideFollowLists 联动与防探测）',
     const selfProfile = store.getUserProfile(target.id, target.id)!
     expect(selfProfile.isMe).toBe(true)
     expect(selfProfile.followListsHidden).toBe(false)
-    expect(selfProfile.counts).toEqual({ followingCount: 1, followerCount: 2, mutualCount: 1 })
+    expect(selfProfile.counts).toEqual({ followingCount: 1, followerCount: 2, mutualCount: 1, buddyCount: 0 })
     const selfFollowing = store.listFollows(target.id, target.id, 'following')
     expect(selfFollowing.total).toBe(1)
     expect(selfFollowing.items.map((i) => i.user.id)).toEqual([peer1.id])
@@ -710,7 +710,7 @@ describe('4. 隐藏关注/粉丝列表（hideFollowLists 联动与防探测）',
       const otherProfile = store.getUserProfile(viewer.id, handle)!
       expect(otherProfile.isMe).toBe(false)
       expect(otherProfile.followListsHidden).toBe(true)
-      expect(otherProfile.counts).toEqual({ followingCount: 1, followerCount: 2, mutualCount: 1 })
+      expect(otherProfile.counts).toEqual({ followingCount: 1, followerCount: 2, mutualCount: 1, buddyCount: 0 })
     }
 
     // 他人调 listFollows 三 tab 均返回 hidden: true 的空页

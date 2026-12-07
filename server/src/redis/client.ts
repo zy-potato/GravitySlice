@@ -238,6 +238,18 @@ redis.call('PEXPIRE', KEYS[1], windowMs)
 return redis.call('ZCARD', KEYS[1])
 `
 
+/**
+ * 分布式锁原子释放 Lua 脚本（收口 code-v1.4-5 M-2 / code-v1.3-4a L-2）：
+ * 仅当 Redis 中当前锁值严格等于本人 CSPRNG 令牌（ARGV[1]）时才执行 DEL，
+ * 在单线程内消除「GET 与 DEL 之间因锁超时被另一实例抢占而误删他人新锁」的 TOCTOU 竞态。
+ */
+const RELEASE_LOCK_LUA = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`
+
 export type RedisClient = Redis & {
   gsIssueOtp: (
     unconsumedKey: string,
@@ -296,6 +308,7 @@ export type RedisClient = Redis & {
     maxKeep: string,
     ...postIds: string[]
   ) => Promise<number>
+  gsReleaseLock: (lockKey: string, token: string) => Promise<number>
 }
 
 export function attachRedisScripts(client: Redis): RedisClient {
@@ -334,6 +347,12 @@ export function attachRedisScripts(client: Redis): RedisClient {
     extended.defineCommand('gsRecMarkSeen', {
       numberOfKeys: 1,
       lua: REC_MARK_SEEN_LUA,
+    })
+  }
+  if (typeof extended.gsReleaseLock !== 'function') {
+    extended.defineCommand('gsReleaseLock', {
+      numberOfKeys: 1,
+      lua: RELEASE_LOCK_LUA,
     })
   }
   return extended

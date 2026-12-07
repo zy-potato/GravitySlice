@@ -113,7 +113,7 @@ export function PublicPostPreviewPage({ postId }: { postId: string }) {
           <Link
             to={loginUrl}
             data-testid="public-post-header-login"
-            className="focus-ring inline-flex min-h-11 items-center rounded-card px-3 text-sm font-medium text-accent transition-opacity duration-micro hover:opacity-80"
+            className="focus-ring inline-flex min-h-11 items-center rounded-card px-3 text-sm font-medium text-text transition-opacity duration-micro hover:opacity-75"
           >
             登录 / 注册
           </Link>
@@ -122,7 +122,11 @@ export function PublicPostPreviewPage({ postId }: { postId: string }) {
 
       <main
         id="main-content"
-        className="mx-auto w-full max-w-[680px] pb-[calc(env(safe-area-inset-bottom)+108px)] md:pt-4"
+        className={
+          post
+            ? 'mx-auto w-full max-w-[680px] pb-[calc(env(safe-area-inset-bottom)+108px)] md:pt-4'
+            : 'mx-auto w-full max-w-[680px] pb-12 md:pt-4'
+        }
       >
         {state.status === 'loading' ? (
           <div role="status" aria-label="正在加载帖子" className="motion-safe:animate-pulse px-4 pt-4">
@@ -141,6 +145,7 @@ export function PublicPostPreviewPage({ postId }: { postId: string }) {
             <div className="rounded-card border border-line bg-surface">
               <EmptyState
                 icon={FileQuestion}
+                headingAs="h1"
                 title="这篇帖子暂不可查看或已删除"
                 description="登录后可在引力切片发现更多同城日常与即时线下局。"
                 action={
@@ -161,6 +166,7 @@ export function PublicPostPreviewPage({ postId }: { postId: string }) {
             <div className="rounded-card border border-line bg-surface">
               <EmptyState
                 icon={CloudOff}
+                headingAs="h1"
                 title="暂时没连上"
                 description={state.reason}
                 action={
@@ -181,10 +187,10 @@ export function PublicPostPreviewPage({ postId }: { postId: string }) {
           </div>
         ) : post ? (
           <article className="md:overflow-hidden md:rounded-card md:border md:border-line md:bg-surface">
-            {/* 媒体区：图文 / 视频 / 纯文字封面 */}
-            <div className="bg-subtle/40 md:pt-4">
+            {/* 媒体区：桌面收敛媒体最大宽度让标题与正文留在首屏，纯文字封面补底边距（design-v1.4-5 L-1 / L-4） */}
+            <div className="bg-subtle/40 pb-4 md:py-4">
               {post.video ? (
-                <div className="mx-auto" style={{ maxWidth: carouselWidth(post.aspect) }}>
+                <div className="mx-auto md:max-w-[460px]" style={{ maxWidth: carouselWidth(post.aspect) }}>
                   <PostVideoPlayer
                     video={post.video}
                     aspect={post.aspect}
@@ -193,14 +199,16 @@ export function PublicPostPreviewPage({ postId }: { postId: string }) {
                   />
                 </div>
               ) : post.images.length > 0 ? (
-                <PostCarousel
-                  images={post.images}
-                  aspect={post.aspect}
-                  label={label}
-                  postId={post.id}
-                />
+                <div className="mx-auto md:max-w-[460px]">
+                  <PostCarousel
+                    images={post.images}
+                    aspect={post.aspect}
+                    label={label}
+                    postId={post.id}
+                  />
+                </div>
               ) : (
-                <div className="mx-auto px-4 pt-4 md:px-0 md:pt-0" style={{ maxWidth: carouselWidth('3:4') }}>
+                <div className="mx-auto px-4 pt-4 md:max-w-[460px] md:px-0 md:pt-0" style={{ maxWidth: carouselWidth('3:4') }}>
                   <div className="overflow-hidden rounded-card">
                     <TextCover post={post} />
                   </div>
@@ -236,10 +244,12 @@ export function PublicPostPreviewPage({ postId }: { postId: string }) {
                 </span>
               </div>
 
-              {/* 标题与正文 */}
+              {/* 标题与正文（无标题帖补充 sr-only h1，保证页面大纲完整，design-v1.4-5 M-2） */}
               {post.title ? (
                 <h1 className="text-lg font-semibold leading-snug text-text text-balance">{post.title}</h1>
-              ) : null}
+              ) : (
+                <h1 className="sr-only">{label}</h1>
+              )}
 
               {post.text ? (
                 <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-text">
@@ -282,24 +292,26 @@ export function PublicPostPreviewPage({ postId }: { postId: string }) {
         ) : null}
       </main>
 
-      {/* 底部吸底转化条：登录查看更多 */}
-      <footer className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/95 backdrop-blur-sm">
-        <div className="mx-auto flex w-full max-w-[680px] items-center justify-between gap-3 px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+12px)]">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-text">想看评论或一起约个局？</p>
-            <p className="truncate text-xs text-text-secondary">登录后自动回到这篇帖子</p>
+      {/* 底部吸底转化条：仅在帖子就绪时渲染，避免 404/异常态出现双主按钮与矛盾文案（design-v1.4-5 M-1） */}
+      {post ? (
+        <footer className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/95 backdrop-blur-sm">
+          <div className="mx-auto flex w-full max-w-[680px] items-center justify-between gap-3 px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+12px)]">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium text-text">想看评论或一起约个局？</p>
+              <p className="truncate text-xs text-text-secondary">登录后自动回到这篇帖子</p>
+            </div>
+            <Button
+              type="button"
+              variant="primary"
+              data-testid="public-post-login-cta"
+              onClick={() => navigate(loginUrl)}
+              className="shrink-0 px-5"
+            >
+              登录查看更多
+            </Button>
           </div>
-          <Button
-            type="button"
-            variant="primary"
-            data-testid="public-post-login-cta"
-            onClick={() => navigate(loginUrl)}
-            className="shrink-0 px-5"
-          >
-            登录查看更多
-          </Button>
-        </div>
-      </footer>
+        </footer>
+      ) : null}
 
       <PreviewMediaViewerHost />
     </div>

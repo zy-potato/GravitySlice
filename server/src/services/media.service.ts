@@ -461,14 +461,30 @@ export function createMediaService(deps: MediaServiceDeps) {
       if (!isUuid(mediaId)) {
         throw new DataError('图片不存在', 'not_found')
       }
-      // V1.4-5 D1 加固：附着于帖子的图片同步核对 posts.auto_hidden = false（头像 post_id IS NULL 照常放行），
-      // 防止未登录侧持 UUID 访问已被举报或机审隐藏的帖子图片
+      // V1.4-5 / V1.4-6a（收口 code-v1.4-5 M-1）：附着于帖子的图片同步核对 posts.auto_hidden = false、
+      // 作者 u.status = 'active' 且无生效中 ban 处罚（头像 post_id IS NULL 照常放行），与 D1 单帖预览同口径
+      const nowIso = new Date(now()).toISOString()
       const res = await pool.query<{ status: string; object_key: string | null; thumb_key: string | null }>(
         `SELECT pi.status, pi.object_key, pi.thumb_key
          FROM post_images pi
          LEFT JOIN posts p ON p.id = pi.post_id
-         WHERE pi.id = $1 AND (pi.post_id IS NULL OR p.auto_hidden = false)`,
-        [mediaId],
+         LEFT JOIN users u ON u.id = p.author_id
+         WHERE pi.id = $1
+           AND (
+             pi.post_id IS NULL
+             OR (
+               p.auto_hidden = false
+               AND u.status = 'active'
+               AND NOT EXISTS (
+                 SELECT 1 FROM admin_penalties ap
+                 WHERE ap.user_id = p.author_id
+                   AND ap.status = 'active'
+                   AND ap.kind = 'ban'
+                   AND (ap.ends_at IS NULL OR ap.ends_at > $2::timestamptz)
+               )
+             )
+           )`,
+        [mediaId, nowIso],
       )
       const row = res.rows[0]
       if (!row || row.status !== 'attached' || !row.object_key) {
@@ -488,14 +504,29 @@ export function createMediaService(deps: MediaServiceDeps) {
       if (!isUuid(mediaId)) {
         throw new DataError('图片不存在', 'not_found')
       }
-      // V1.4-5 D1 加固：附着于帖子的图片同步核对 posts.auto_hidden = false（头像 post_id IS NULL 照常放行），
-      // 防止未登录侧持 UUID 访问已被举报或机审隐藏的帖子图片
+      // V1.4-5 / V1.4-6a（收口 code-v1.4-5 M-1）：同口径校验帖子未隐藏且作者未封禁、未进入注销冷静期
+      const nowIso = new Date(now()).toISOString()
       const res = await pool.query<{ status: string; object_key: string | null; thumb_key: string | null }>(
         `SELECT pi.status, pi.object_key, pi.thumb_key
          FROM post_images pi
          LEFT JOIN posts p ON p.id = pi.post_id
-         WHERE pi.id = $1 AND (pi.post_id IS NULL OR p.auto_hidden = false)`,
-        [mediaId],
+         LEFT JOIN users u ON u.id = p.author_id
+         WHERE pi.id = $1
+           AND (
+             pi.post_id IS NULL
+             OR (
+               p.auto_hidden = false
+               AND u.status = 'active'
+               AND NOT EXISTS (
+                 SELECT 1 FROM admin_penalties ap
+                 WHERE ap.user_id = p.author_id
+                   AND ap.status = 'active'
+                   AND ap.kind = 'ban'
+                   AND (ap.ends_at IS NULL OR ap.ends_at > $2::timestamptz)
+               )
+             )
+           )`,
+        [mediaId, nowIso],
       )
       const row = res.rows[0]
       if (!row || row.status !== 'attached' || !row.object_key) {
@@ -759,12 +790,28 @@ export function createMediaService(deps: MediaServiceDeps) {
 
     async getAttachedPostVideoDelivery(mediaId: string, rangeHeader?: string) {
       if (!isUuid(mediaId)) throw new DataError('视频不存在', 'not_found')
+      const nowIso = new Date(now()).toISOString()
       const res = await pool.query<{ status: string; purpose: string; object_key: string | null }>(
         `SELECT v.status, v.purpose, v.object_key
          FROM media_videos v
          LEFT JOIN posts p ON p.id = v.post_id
-         WHERE v.id = $1 AND (v.post_id IS NULL OR p.auto_hidden = false)`,
-        [mediaId],
+         LEFT JOIN users u ON u.id = p.author_id
+         WHERE v.id = $1
+           AND (
+             v.post_id IS NULL
+             OR (
+               p.auto_hidden = false
+               AND u.status = 'active'
+               AND NOT EXISTS (
+                 SELECT 1 FROM admin_penalties ap
+                 WHERE ap.user_id = p.author_id
+                   AND ap.status = 'active'
+                   AND ap.kind = 'ban'
+                   AND (ap.ends_at IS NULL OR ap.ends_at > $2::timestamptz)
+               )
+             )
+           )`,
+        [mediaId, nowIso],
       )
       const row = res.rows[0]
       if (!row || row.purpose !== 'post' || row.status !== 'attached' || !row.object_key) {
@@ -777,12 +824,28 @@ export function createMediaService(deps: MediaServiceDeps) {
 
     async getAttachedPostVideoStream(mediaId: string, rangeHeader?: string) {
       if (!isUuid(mediaId)) throw new DataError('视频不存在', 'not_found')
+      const nowIso = new Date(now()).toISOString()
       const res = await pool.query<{ status: string; purpose: string; object_key: string | null }>(
         `SELECT v.status, v.purpose, v.object_key
          FROM media_videos v
          LEFT JOIN posts p ON p.id = v.post_id
-         WHERE v.id = $1 AND (v.post_id IS NULL OR p.auto_hidden = false)`,
-        [mediaId],
+         LEFT JOIN users u ON u.id = p.author_id
+         WHERE v.id = $1
+           AND (
+             v.post_id IS NULL
+             OR (
+               p.auto_hidden = false
+               AND u.status = 'active'
+               AND NOT EXISTS (
+                 SELECT 1 FROM admin_penalties ap
+                 WHERE ap.user_id = p.author_id
+                   AND ap.status = 'active'
+                   AND ap.kind = 'ban'
+                   AND (ap.ends_at IS NULL OR ap.ends_at > $2::timestamptz)
+               )
+             )
+           )`,
+        [mediaId, nowIso],
       )
       const row = res.rows[0]
       if (!row || row.purpose !== 'post' || row.status !== 'attached' || !row.object_key) {
@@ -795,12 +858,28 @@ export function createMediaService(deps: MediaServiceDeps) {
       mediaId: string,
     ): Promise<{ redirectUrl: string } | { buffer: Buffer; contentType: string }> {
       if (!isUuid(mediaId)) throw new DataError('视频不存在', 'not_found')
+      const nowIso = new Date(now()).toISOString()
       const res = await pool.query<{ status: string; purpose: string; poster_key: string | null }>(
         `SELECT v.status, v.purpose, v.poster_key
          FROM media_videos v
          LEFT JOIN posts p ON p.id = v.post_id
-         WHERE v.id = $1 AND (v.post_id IS NULL OR p.auto_hidden = false)`,
-        [mediaId],
+         LEFT JOIN users u ON u.id = p.author_id
+         WHERE v.id = $1
+           AND (
+             v.post_id IS NULL
+             OR (
+               p.auto_hidden = false
+               AND u.status = 'active'
+               AND NOT EXISTS (
+                 SELECT 1 FROM admin_penalties ap
+                 WHERE ap.user_id = p.author_id
+                   AND ap.status = 'active'
+                   AND ap.kind = 'ban'
+                   AND (ap.ends_at IS NULL OR ap.ends_at > $2::timestamptz)
+               )
+             )
+           )`,
+        [mediaId, nowIso],
       )
       const row = res.rows[0]
       if (!row || row.purpose !== 'post' || row.status !== 'attached' || !row.poster_key) {
@@ -814,12 +893,28 @@ export function createMediaService(deps: MediaServiceDeps) {
 
     async getAttachedPostVideoPoster(mediaId: string): Promise<{ buffer: Buffer; contentType: string }> {
       if (!isUuid(mediaId)) throw new DataError('视频不存在', 'not_found')
+      const nowIso = new Date(now()).toISOString()
       const res = await pool.query<{ status: string; purpose: string; poster_key: string | null }>(
         `SELECT v.status, v.purpose, v.poster_key
          FROM media_videos v
          LEFT JOIN posts p ON p.id = v.post_id
-         WHERE v.id = $1 AND (v.post_id IS NULL OR p.auto_hidden = false)`,
-        [mediaId],
+         LEFT JOIN users u ON u.id = p.author_id
+         WHERE v.id = $1
+           AND (
+             v.post_id IS NULL
+             OR (
+               p.auto_hidden = false
+               AND u.status = 'active'
+               AND NOT EXISTS (
+                 SELECT 1 FROM admin_penalties ap
+                 WHERE ap.user_id = p.author_id
+                   AND ap.status = 'active'
+                   AND ap.kind = 'ban'
+                   AND (ap.ends_at IS NULL OR ap.ends_at > $2::timestamptz)
+               )
+             )
+           )`,
+        [mediaId, nowIso],
       )
       const row = res.rows[0]
       if (!row || row.purpose !== 'post' || row.status !== 'attached' || !row.poster_key) {

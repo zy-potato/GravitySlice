@@ -234,6 +234,7 @@ describe('首包预算（VITE_DATA_MODE=api，DATA §41.5）', () => {
       if (f.endsWith('.js') || f.endsWith('.html')) {
         expect(content, `api 构建产物严禁包含 D3 本机演示登录入口：${f}`).not.toContain('login-demo-account')
         expect(content, `api 构建产物严禁包含 D3 本机演示登录文案：${f}`).not.toContain('本机演示账号一键登录')
+        expect(content, `api 构建产物严禁包含 D3 演示邮箱字面量：${f}`).not.toContain('demo@gravityslice.local')
         expect(content, `api 构建产物严禁残留游客「先逛逛」入口：${f}`).not.toContain('login-guest-enter')
         expect(content, `api 构建产物严禁残留「先逛逛」文案：${f}`).not.toContain('先逛逛')
       }

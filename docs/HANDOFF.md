@@ -1,30 +1,38 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**无**。`V1.4-5`（取消游客访问 F2，高风险：前端全局路由守卫 + 移除「先逛逛」+ 桌面端 `/login` 左栏居中与右栏引力切片七色光谱/轨道氛围精修 + 后端退役 `/api/visitors/ensure` 403 与双层正式账号门禁 + D1 单帖只读分享落地 + D2 存量游客并入与 `0012` 迁移 30 天清理 + D3 仅 `local` 构建本机演示一键登录 + 全量 E2E 夹具迁移；顺手关闭 `code-v1.3-6b-register` M-4）**已完成全量门禁、独立双审、本地提交并发版香港**（2026-12-07，`90a67ee`，含 `api` 镜像 + `0012` 迁移 + 前端 `dist/` 与 `/admin/`，**未 `git push`**）。下一步：用户勾选启动 **`V1.4-6` 候选池**，V1.4 全部完成后再启动 `V-AgentReviewer`。
+> 当前接棒：**待新开会话启动 `V1.4-6b`**。`V1.4-6a`（安全防刷收口、D1 落地页精修、个人主页搭子数 `C2` 与发帖正文 `@` 提及后端 `D2`：收口 `A1` `code-v1.4-5` M-1～M-4/L-1/L-3、`A2` `design-v1.4-5` M-1～M-2/L-1～L-4、`C5` `code-v1.3-6b-register` 防刷细项、`C2` 搭子数随关注列表隐藏、`D2` 迁移 `0013` `post_mentions` 与帖子提及通知去重）**已完成全套门禁、独立 `code-reviewer` 对抗审查（0 高 / 4 中 / 2 低放行）与本地提交**（2026-12-07，**未 `git push`、未改动香港线上 `90a67ee`**）。下一步：新开会话启动 **`V1.4-6b`（广场/评论/主页对标体验前端集中交付 + V1.4 封版）**，V1.4 全部完成后再启动 `V-AgentReviewer`。
 
-## 一、本轮 `V1.4-5` 结论（2026-12-07，Antigravity）
+## 一、本轮 `V1.4-6a` 结论（2026-12-07，Antigravity）
 
-- **核心交付**（契约 [docs/data/v1.4-5-no-guest.md](data/v1.4-5-no-guest.md)）：
-  1. **前端全局路由守卫与移除「先逛逛」**：`AppRoot.tsx` 除 `/login`、`/legal/*`、`/appeal`、DEV `/design` 与 D1 `/plaza/:postId` 外一律重定向 `/login?from=<原路径>`（沿用 `sanitizeReturnTo` 防开放重定向；显式退出登录经 `logoutFrom` 避免携带 `/me/settings`）；`LoginPage.tsx` 彻底移除 `login-guest-enter` /「先逛逛」；`identity.ts` 退役 `enterAsNewVisitor` 与 `ensureVisitor` 调用，改为返回 `registered` / `legacy-guest` / `none`。
-  2. **后端游客票据退役与双层正式账号门禁**：`POST /api/visitors/ensure` 无条件返回 `403 auth_required`（零写库零签发 Cookie，顺手闭环 `code-v1.3-6b-register` M-4）；`helpers.ts`（`requireReadSession`/`requireWriteSession`）与 `signal.shared.ts`（`requireActiveUser`）双层强制 `isRegistered === true`；收口 `GET /api/visitors/:id`、`GET /api/slice-id/check`（同步修复 `src/admin/client.ts` 携带管理员 Token）、`GET /api/plaza/collections*` 与 `POST /api/realtime/ticket`。
-  3. **D1 单帖只读分享落地**：复用 `/plaza/:postId`（已有二维码零失效）；新增 `GET /api/public/posts/:id`（最小 `PublicPostPreview` DTO 零坐标零 `authorId`/`sliceId` 零评论互动，IPv6 `/64` 滑窗 60/min 限频，`Cache-Control: private, no-store`，隐藏/删除/封禁/注销冷静期作者统一 404）与独立懒加载 `PublicPostPreviewPage.tsx`（含无登录依赖图片查看器 + 底部「登录查看更多」回跳完整详情，零首包增量）；公域图片读取补 `p.auto_hidden = false`。
-  4. **D2 存量游客并入与 30 天清理**：存量游客设备落 `/login` 展示提示横幅 `login-legacy-guest-banner` 且步进表单默认勾选 `auth-merge-guest` 走现有 `verifyGuestClaimIfPresent` + `mergeGuestTx` 无损并入/升级；新增迁移 `server/migrations/0012_v14_5_guest_cleanup.sql`（部分索引 `idx_users_guest_cleanup`）+ `accountService.purgeExpiredGuests()`（`GS_GUEST_RETENTION_DAYS=30`，`FOR UPDATE SKIP LOCKED` + 原子 `WHERE is_registered = false AND status = 'guest'` + 事务外吊销 Redis 会话与清 S3）+ `server/src/app.ts` 每小时 Redis 分布式锁调度。
-  5. **D3 仅 `local` 构建本机演示一键登录**：仅当 `VITE_DATA_MODE !== 'api'` 时 `/login` 渲染虚线 `login-demo-account`（`<DemoBadge />` + 校验 18 岁，走标准注册契约）；`bundle-budget.test.ts` 静态断言 `api` 产物零泄漏且 `< 150KB gzip`。
-  6. **全量测试夹具迁移与文档同步**：迁移 `tests/api/*` 与全部 16+ `tests/e2e/*.spec.ts`，新增 `public-post-preview.test.ts` 与真后端 `api-smoke.spec.ts` 用例 4；同步更新 `docs/DATA.md`、`docs/PRODUCT.md`、`docs/DESIGN.md §21`、`docs/DECISIONS.md`、`docs/STATUS.md`、`docs/LEARNING.md §5` 与 `reports/test-v1.4-5.md`。
-- **门禁与双审**：`pnpm typecheck && pnpm lint` 0 错 0 警；`pnpm test` 74/74 文件 1,240 过；真容器 `pnpm test:api` 17/17 文件 99 过 1 跳；本机全量 `pnpm test:e2e:local` 655 过 17 跳 0 败；冒烟 `pnpm test:e2e:smoke` 62/62 过；真后端 `pnpm test:e2e:api` 21/21 过 2 跳（`SMS_MODE=mock`）；独立 `code-reviewer`（[reviews/code-v1.4-5.md](../reviews/code-v1.4-5.md)）0 高 / 4 中 / 3 低放行、独立 `design-reviewer`（[reviews/design-v1.4-5.md](../reviews/design-v1.4-5.md)）0 高 / 2 中 / 4 低放行（中/低项已记入 `docs/STATUS.md`「遗留小项」）。
+- **核心交付**（契约 [docs/data/v1.4-6-polish-and-mentions.md](data/v1.4-6-polish-and-mentions.md)）：
+  1. **`A1`（`code-v1.4-5` M-1～M-4 + L-1/L-3）**：
+     - M-1：`server/src/services/media.service.ts` 6 处公域图片/视频读回补查 `u.status = 'active'` 与无生效中 `admin_penalties` `ban` 处罚（头像 `post_id IS NULL` 照常放行）；
+     - M-2：`server/src/redis/client.ts` 新增通用 Lua 命令 `gsReleaseLock`（原子 compare-and-del），统一落地至 `app.ts`（`gs:lock:guest_cleanup`）、`metrics.service.ts`（`gs:lock:metrics_rollup`）与 `trending.service.ts`（`${key}:lock`，兼收口 `code-v1.3-4a` L-2）；
+     - M-3：`LoginCodeForm.tsx` / `PasswordLogin.tsx` 仅 `mergeGuest === true` 时传 `guestVisitorId`，并在 `legacyGuest` 会话失效 401 时经 `onLegacyGuestExpired` 自动清陈旧游客态防卡死；
+     - M-4 & L-1/L-3：`GET /api/visitors/:id`（复用 `requireReadSession` 补回 DAU 打点）、非管理员 `GET /api/slice-id/check`、`GET /api/plaza/collections*` 补齐 DB 层 `requireActiveUser`；`purgeExpiredGuests` 改为 `await s3.deleteObjects(...).catch(warn)`；`bundle-budget.test.ts` 增扫 `demo@gravityslice.local`。
+  2. **`A2`（`design-v1.4-5` M-1～M-2 + L-1～L-4）**：
+     - `PublicPostPreviewPage.tsx` 仅 `post` 就绪渲染吸底 `<footer>`（消除异常态双橙主钮）；`EmptyState.tsx` 增 `headingAs="h1"` + 无标题帖补 `sr-only h1`；桌面媒体收敛、顶栏「登录/注册」降中性色、纯文字 `TextCover` 补底边距；
+     - `LoginPage.tsx` 18 岁复选框收敛为单 `<label>` 并补全完整 `aria-label`。
+  3. **`C5`（`code-v1.3-6b-register` 防刷细项）**：
+     - `account.service.ts` 发码拆分为冲突前只读 `check` + 冲突/签发成功 `consume`（60s 冷却连点重发不扣 IP 额度，冲突探测照常扣减防枚举）；`gsIssueOtp` 前置日帽只读检查不落 60s 冷却；`sendEmailWithinBudget` 补真实收件地址盲索引每小时上限防三入口 3 倍刷信；`authenticateWithCode` / `upgradeGuestAccount` 事务内 `!raceOwner` 确认后再扣注册 IP 额度。
+  4. **`C2`（个人主页「搭子数」）**：
+     - `SocialCounts` 增 `buddyCount: number`，双端（`store.ts` + `social.shared.ts`）一致实现；他人开启 `hideFollowLists` 时服务端恒返 `0` 且 `UserProfilePage.tsx` 不渲染搭子格，未隐藏时本人可点进 `/me/footprint/buddies`、他人仅静态展示不可点开列表。
+  5. **`D2` 后端与迁移（发帖正文 `@` 提及）**：
+     - 新增迁移 `server/migrations/0013_v14_6_post_mentions.sql`（`post_mentions` 联合主键 + `idx_post_mentions_user` + `idx_notifications_post_mention_dedupe`）；`POST_MENTIONS_MAX = 5`，`createPost` / `editPost` 双端支持 `mentionIds`（仅互关或搭子且正常态，静默过滤陌生人/封禁/拉黑）；`buildPostView` 全仓 4 处调用点批量挂 `mentions`；通知复用 `kind='mention' AND comment_id IS NULL`（编辑防重复通知、`NotificationRow` 显示「在帖子里提到了你」直达帖子页）；D1 公开预览绝不含 `mentions`。
+- **门禁与审查**：`pnpm typecheck && pnpm lint` 0 错 0 警；`pnpm test` 75/75 文件 1,244 过；真容器 `pnpm test:api` 18/18 文件 103 过 1 跳；受影响本机 E2E（`v144-login`/`social-graph`/`privacy`/`guest-readonly`/`notifications`/`me-hub`/`v136-ui`）0 败；`pnpm test:e2e:smoke` 62/62 过；真后端 `pnpm test:e2e:api` 23/23 过（详见 [reports/test-v1.4-6a.md](../reports/test-v1.4-6a.md)）；独立 `code-reviewer`（[reviews/code-v1.4-6a.md](../reviews/code-v1.4-6a.md)）**0 高 / 4 中 / 2 低放行**（中/低项已记入 `docs/STATUS.md`「遗留小项」，留待 `V1.4-6b` 开头顺手收口）。
 
-## 二、线上现状（2026-12-07 `V1.4-5` + `/login` 桌面精修全栈发版香港）
+## 二、线上现状（未改动，维持 2026-12-07 `V1.4-5` 发版态 `90a67ee`）
 
-- 镜像：`api` / `realtime` / `video-worker` = **`90a67ee`**（`realtime`/`video-worker` 与 `e3f9282` 同摘要零重建打标）；`rustfs` digest 未变（`69bd3c4d8d79`）；`caddy` / `postgres` / `redis` 未动；**共 12 条迁移**（`0012_v14_5_guest_cleanup.sql` 已应用）。
-- 前端：**`90a67ee`**（含 `V1.4-1`～`V1.4-5` 与 `/login` 桌面左栏居中 + 右栏七切片主题色轨道氛围）；备份 `dist-pre-90a67ee`（= `5fe765f`）；发版前库备份 `backups/gs-20261207T100018Z.dump`（`restore_check ok`，11 条迁移）。
-- 冒烟实测：`/api/health` ok、`/api/config/public` = `{"authProviders":["phone","email"],"inviteRequired":false,"smsSignName":"恒创联众"}`、`POST /api/visitors/ensure` 403 `auth_required`、`GET /api/public/posts/<missing>` 404、`/gs-media/` 403、8 个页面与关键分块（`LoginPage-CdrB6YPF.js` / `PublicPostPreviewPage-DomYVFXw.js`）全 200、7 容器全 healthy、api 日志零 error / 零 PII / 零坐标。
-- 回滚目标：前后端整体回滚至 `PREV=e3f9282` + `dist-pre-90a67ee`（`0012` 部分索引前向兼容）。
+- 镜像：`api` / `realtime` / `video-worker` = **`90a67ee`**；**线上 12 条迁移**（`0013` 尚未发版，待 `V1.4-6b` 封版经用户同意后统一发版）；前端 **`90a67ee`**。
+- 本机 Docker `api` 容器已重建并验证 `0013_v14_6_post_mentions.sql`（`SMS_MODE=mock`）。
 
 ## 三、下一步（按顺序）
 
-1. **用户体验 `https://gravityslice.cn/login`（桌面端左栏居中 + 右栏七切片色彩与轨道氛围）及 `V1.4-5` 无游客全链路与单帖分享落地**。
-2. **`V1.4-6` 对标体验补齐（候选池，开工前由用户勾选）**：双击点赞、长按帖子快捷菜单、下拉刷新、顶部「N 条新帖」胶囊、评论楼中楼折叠、@ 提及、发帖自动存草稿、个人主页 Tab 吸顶、个人主页「搭子数」，以及顺手收口 `code-v1.4-5` M-1～M-4 与 `design-v1.4-5` M-1～M-2。
-3. V1.4 全部完成后启动 **`V-AgentReviewer`**。
+1. **新开会话启动 `V1.4-6b`（广场/评论/主页对标体验前端集中交付 + V1.4 封版）**：
+   - 开头先顺手收口 `reviews/code-v1.4-6a.md` M-1～M-4 / L-1～L-2（尤其是 M-2 读时过滤封禁/冷静期、M-3 `restoreLocalPosts` 恢复 `mentionIds`、M-4 视频/纯文字预览页 `maxWidth` 覆盖、L-2 `editPost` 集合比对）；
+   - 集中交付 9 项前端对标体验：`B1` 发帖输入中防抖自动存草稿 + 轻字状态提示、`B2` 评论楼中楼展开后「收起回复」、`B3` 下拉刷新抽象复用至「附近信号」「消息/通知」、`B4` 评论输入框键入 `@` 自动唤起与关键词筛选、`C1` 长按帖子快捷菜单、`C3` 广场顶部「N 条新帖」胶囊、`C4` 自己个人主页「帖子/收藏」双 Tab 吸顶、`D1` 帖子卡片非媒体区双击点赞（零单击看图延迟 + 心形轻动效）、`D2` 发帖/编辑 `@` 提及前端交互与帖子正文展示；
+   - `design-reviewer` 必审 + `code-reviewer` 复核（含 `6a` 中/低收口）；跑完整 V1.4 封版全量 `pnpm test:e2e` + `test:e2e:api`；本地 commit（发版香港前先征求用户同意）。
+2. V1.4 全部完成并发版后，启动 **`V-AgentReviewer`**。
 
 ## 四、未决与提醒
 
