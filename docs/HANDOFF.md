@@ -1,6 +1,6 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**无**。`V1.4-5`（取消游客访问 F2，高风险：前端全局路由守卫 + 移除「先逛逛」+ 后端退役 `/api/visitors/ensure` 403 与双层正式账号门禁 + D1 单帖只读分享落地 + D2 存量游客并入与 `0012` 迁移 30 天清理 + D3 仅 `local` 构建本机演示一键登录 + 全量 E2E 夹具迁移；顺手关闭 `code-v1.3-6b-register` M-4）**已完成本地开发、全量门禁与独立双审并本地提交**（2026-12-07，**未 `git push`，未发版香港——含后端与 `0012` 迁移，待用户确认后再执行香港全栈发版**）。下一步：**用户确认发版香港** → 其后勾选启动 **`V1.4-6` 候选池**，V1.4 全部完成后再启动 `V-AgentReviewer`。
+> 当前接棒：**无**。`V1.4-5`（取消游客访问 F2，高风险：前端全局路由守卫 + 移除「先逛逛」+ 桌面端 `/login` 左栏居中与右栏引力切片七色光谱/轨道氛围精修 + 后端退役 `/api/visitors/ensure` 403 与双层正式账号门禁 + D1 单帖只读分享落地 + D2 存量游客并入与 `0012` 迁移 30 天清理 + D3 仅 `local` 构建本机演示一键登录 + 全量 E2E 夹具迁移；顺手关闭 `code-v1.3-6b-register` M-4）**已完成全量门禁、独立双审、本地提交并发版香港**（2026-12-07，`90a67ee`，含 `api` 镜像 + `0012` 迁移 + 前端 `dist/` 与 `/admin/`，**未 `git push`**）。下一步：用户勾选启动 **`V1.4-6` 候选池**，V1.4 全部完成后再启动 `V-AgentReviewer`。
 
 ## 一、本轮 `V1.4-5` 结论（2026-12-07，Antigravity）
 
@@ -13,15 +13,16 @@
   6. **全量测试夹具迁移与文档同步**：迁移 `tests/api/*` 与全部 16+ `tests/e2e/*.spec.ts`，新增 `public-post-preview.test.ts` 与真后端 `api-smoke.spec.ts` 用例 4；同步更新 `docs/DATA.md`、`docs/PRODUCT.md`、`docs/DESIGN.md §21`、`docs/DECISIONS.md`、`docs/STATUS.md`、`docs/LEARNING.md §5` 与 `reports/test-v1.4-5.md`。
 - **门禁与双审**：`pnpm typecheck && pnpm lint` 0 错 0 警；`pnpm test` 74/74 文件 1,240 过；真容器 `pnpm test:api` 17/17 文件 99 过 1 跳；本机全量 `pnpm test:e2e:local` 655 过 17 跳 0 败；冒烟 `pnpm test:e2e:smoke` 62/62 过；真后端 `pnpm test:e2e:api` 21/21 过 2 跳（`SMS_MODE=mock`）；独立 `code-reviewer`（[reviews/code-v1.4-5.md](../reviews/code-v1.4-5.md)）0 高 / 4 中 / 3 低放行、独立 `design-reviewer`（[reviews/design-v1.4-5.md](../reviews/design-v1.4-5.md)）0 高 / 2 中 / 4 低放行（中/低项已记入 `docs/STATUS.md`「遗留小项」）。
 
-## 二、线上现状（香港服务器仍停在 `V1.4-4`，待用户确认发版 `V1.4-5`）
+## 二、线上现状（2026-12-07 `V1.4-5` + `/login` 桌面精修全栈发版香港）
 
-- 线上后端镜像：api / realtime / video-worker = `e3f9282`（仍 11 条迁移，**尚未执行 `0012_v14_5_guest_cleanup.sql`**）。
-- 线上前端：`5fe765f`（`V1.4-1`～`V1.4-4`）；备份 `dist-pre-5fe765f`；库备份 `backups/gs-20261204T075831Z.dump`。
-- **发版 `V1.4-5` 注意事项**：本轮改动了后端 `api` 代码、新增 `0012_v14_5_guest_cleanup.sql` 迁移以及前端 `dist/` 与 `/admin/`，上线前须先 `pg_dump` 备库，按 `docs/DEPLOY.md` 构建推送 `api` 镜像 + `dist/`，上线后冒烟验证 `POST /api/visitors/ensure` 403、`/login` 无「先逛逛」与 D3、匿名打开真实分享帖落地页与 `/admin/` 靓号查重。
+- 镜像：`api` / `realtime` / `video-worker` = **`90a67ee`**（`realtime`/`video-worker` 与 `e3f9282` 同摘要零重建打标）；`rustfs` digest 未变（`69bd3c4d8d79`）；`caddy` / `postgres` / `redis` 未动；**共 12 条迁移**（`0012_v14_5_guest_cleanup.sql` 已应用）。
+- 前端：**`90a67ee`**（含 `V1.4-1`～`V1.4-5` 与 `/login` 桌面左栏居中 + 右栏七切片主题色轨道氛围）；备份 `dist-pre-90a67ee`（= `5fe765f`）；发版前库备份 `backups/gs-20261207T100018Z.dump`（`restore_check ok`，11 条迁移）。
+- 冒烟实测：`/api/health` ok、`/api/config/public` = `{"authProviders":["phone","email"],"inviteRequired":false,"smsSignName":"恒创联众"}`、`POST /api/visitors/ensure` 403 `auth_required`、`GET /api/public/posts/<missing>` 404、`/gs-media/` 403、8 个页面与关键分块（`LoginPage-CdrB6YPF.js` / `PublicPostPreviewPage-DomYVFXw.js`）全 200、7 容器全 healthy、api 日志零 error / 零 PII / 零坐标。
+- 回滚目标：前后端整体回滚至 `PREV=e3f9282` + `dist-pre-90a67ee`（`0012` 部分索引前向兼容）。
 
 ## 三、下一步（按顺序）
 
-1. **征求用户确认后发版香港 `V1.4-5`（含前端 + `api` 镜像 + `0012` 迁移）**，并做线上全链路冒烟与手机真机核验（未登录拦截、分享链接单帖只读落地、登录回跳）。
+1. **用户体验 `https://gravityslice.cn/login`（桌面端左栏居中 + 右栏七切片色彩与轨道氛围）及 `V1.4-5` 无游客全链路与单帖分享落地**。
 2. **`V1.4-6` 对标体验补齐（候选池，开工前由用户勾选）**：双击点赞、长按帖子快捷菜单、下拉刷新、顶部「N 条新帖」胶囊、评论楼中楼折叠、@ 提及、发帖自动存草稿、个人主页 Tab 吸顶、个人主页「搭子数」，以及顺手收口 `code-v1.4-5` M-1～M-4 与 `design-v1.4-5` M-1～M-2。
 3. V1.4 全部完成后启动 **`V-AgentReviewer`**。
 
