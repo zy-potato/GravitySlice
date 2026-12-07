@@ -570,14 +570,20 @@ for (const impl of [memoryImpl()]) {
         }
       })
 
-      it('durationMs：1 与 61000 可以；61001 报「视频最长 60 秒」；0、负数、小数、NaN、非数字报「内容有误」', async () => {
+      it('durationMs：1 与 3601000（60 分钟含 1 秒容差）可以；3601001 报「视频最长 60 分钟」；0、负数、小数、NaN、非数字报「内容有误」', async () => {
         const { api, mk } = impl.create()
         const me = await mk()
         expect((await api.createPost(me, { video: { ...VID, durationMs: 1 } })).video?.durationMs).toBe(1)
-        expect((await api.createPost(me, { video: { ...VID, durationMs: 60_000 } })).video?.durationMs).toBe(60_000)
-        expect((await api.createPost(me, { video: { ...VID, durationMs: 61_000 } })).video?.durationMs).toBe(61_000)
-        expect(await reasonOf(api.createPost(me, { video: { ...VID, durationMs: 61_001 } }))).toEqual({ reason: '视频最长 60 秒', code: 'invalid_input' })
-        expect(await reasonOf(api.createPost(me, { video: { ...VID, durationMs: 3_600_000 } }))).toEqual({ reason: '视频最长 60 秒', code: 'invalid_input' })
+        expect((await api.createPost(me, { video: { ...VID, durationMs: 3_600_000 } })).video?.durationMs).toBe(3_600_000)
+        expect((await api.createPost(me, { video: { ...VID, durationMs: 3_601_000 } })).video?.durationMs).toBe(3_601_000)
+        expect(await reasonOf(api.createPost(me, { video: { ...VID, durationMs: 3_601_001 } }))).toEqual({
+          reason: '视频最长 60 分钟',
+          code: 'invalid_input',
+        })
+        expect(await reasonOf(api.createPost(me, { video: { ...VID, durationMs: 7_200_000 } }))).toEqual({
+          reason: '视频最长 60 分钟',
+          code: 'invalid_input',
+        })
         for (const bad of [0, -1, 1.5, NaN, '1000', null, undefined]) {
           const r = await reasonOf(api.createPost(me, { video: { ...VID, durationMs: bad } as never }))
           expect(r, `durationMs=${String(bad)}`).toEqual({ reason: '内容有误，换一个再试', code: 'invalid_input' })

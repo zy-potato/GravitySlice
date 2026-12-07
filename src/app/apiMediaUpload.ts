@@ -1,4 +1,5 @@
 import type { ChatImageAttachment, MediaPurpose, VideoStatusView } from '@/data'
+import type { AllowedVideoMime } from '@/lib/videoFormats'
 import { storage } from '@/app/storage'
 
 const API_BUILD = import.meta.env.VITE_DATA_MODE === 'api'
@@ -44,7 +45,7 @@ export const uploadApiVideo:
   | ((
       visitorId: string,
       body: Blob | ArrayBuffer | Uint8Array,
-      contentType: 'video/mp4' | 'video/quicktime' | 'video/webm',
+      contentType: AllowedVideoMime,
       options: {
         purpose: MediaPurpose
         posterMs?: number

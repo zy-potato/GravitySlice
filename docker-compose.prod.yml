@@ -244,8 +244,8 @@ services:
       GS_VID_S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
       GS_VID_S3_ACCESS_KEY: ${GS_S3_ACCESS_KEY:?GS_S3_ACCESS_KEY is required}
       GS_VID_S3_SECRET_KEY: ${GS_S3_SECRET_KEY:?GS_S3_SECRET_KEY is required}
-      GS_VID_FFMPEG_THREADS: 1
-    cpus: '1.0'
+      GS_VID_FFMPEG_THREADS: ${GS_VID_FFMPEG_THREADS:-2}
+    cpus: '1.5'
     mem_limit: 512m
     stop_grace_period: 15s
     healthcheck:

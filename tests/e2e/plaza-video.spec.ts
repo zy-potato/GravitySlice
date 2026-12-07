@@ -1,6 +1,6 @@
 /**
  * M3.5-2b 广场帖子视频 E2E（local 模式，DATA §23.2）。mobile（webkit 375）与 desktop（chromium 1280）各跑一遍。
- * 视频 fixture 由 tests/fixtures/plaza/make-videos.mjs 生成（WebM，几十 KB）；超 50MB 的文件在用例里现造 buffer，不进仓库。
+ * 视频 fixture 由 tests/fixtures/plaza/make-videos.mjs 生成（WebM，几十 KB）；超 1GB 的稀疏文件在用例里现造，不进仓库。
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -159,7 +159,7 @@ test('V2b. 复位回到居中；键盘方向键可调焦点', async ({ page }) =
   expect(await preview.evaluate((v) => (v as HTMLVideoElement).style.objectPosition)).toBe('50% 50%')
 })
 
-test('V3. 四种拒绝提示：类型、>50MB、解不了、>60 秒；原因写在 composer-pick-note，不进草稿，也不弹出 toast', async ({ page }, testInfo) => {
+test('V3. 三种拒绝提示（非视频类型、>1GB、解不了）与 75 秒长视频放行；拒绝原因写在 composer-pick-note，不进草稿，也不弹出 toast', async ({ page }, testInfo) => {
   await page.getByTestId('plaza-compose').click()
   const c = composer(page)
   await expect(c).toBeVisible()
@@ -171,31 +171,28 @@ test('V3. 四种拒绝提示：类型、>50MB、解不了、>60 秒；原因写�
     await expect(c.getByTestId('composer-thumb')).toHaveCount(0)
   }
 
-  await input.setInputFiles({ name: 'a.avi', mimeType: 'video/x-msvideo', buffer: Buffer.from('not a video') })
-  await expect(note).toHaveText('只支持 MP4、MOV、WebM 视频')
+  await input.setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('not a video') })
+  await expect(note).toHaveText('不支持这种视频格式，请选常见视频文件')
   await none()
 
-  // 51MB 的稀疏文件，运行时现造（超过 setInputFiles 的 buffer 上限，所以走路径），不进仓库
+  // 1025MB 的稀疏文件，运行时现造（APFS/ext4 占 0 字节，不进仓库）
   const big = testInfo.outputPath('big.mp4')
   fs.writeFileSync(big, '')
-  fs.truncateSync(big, 51 * 1024 * 1024)
+  fs.truncateSync(big, 1025 * 1024 * 1024)
   await input.setInputFiles(big)
-  await expect(note).toHaveText('视频不能超过 50MB')
+  await expect(note).toHaveText('视频不能超过 1GB')
   await none()
 
   await input.setInputFiles({ name: 'broken.webm', mimeType: 'video/webm', buffer: Buffer.from('this is not a webm file at all') })
   await expect(note).toHaveText('这个视频在本浏览器里放不了，换成 MP4 试试', { timeout: 20_000 })
   await none()
 
-  await input.setInputFiles(VIDEOS.long)
-  await expect(note).toHaveText('视频最长 60 秒', { timeout: 20_000 })
-  await none()
-
   // 提示是内联的，不是 toast
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
-  // 选了合规的之后，提示被清掉
-  await input.setInputFiles(VIDEOS.landscape)
+  // 75 秒视频现在在 60 分钟上限内：正常放行且清空拒绝提示（WebM 实测时长约 1:14–1:15）
+  await input.setInputFiles(VIDEOS.long)
   await waitThumb(c)
+  await expect(c.getByTestId('composer-video-thumb')).toContainText(/1:1[45]/)
   await expect(note).toHaveCount(0)
 })
 

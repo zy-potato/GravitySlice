@@ -55,7 +55,7 @@ www.{$GS_DOMAIN:gravityslice.cn} {
 	}
 	handle @s3_staging_upload {
 		request_body {
-			max_size 52MB
+			max_size 1050MiB
 		}
 		reverse_proxy rustfs:9000 {
 			header_up Host {http.request.host}

@@ -35,6 +35,7 @@ import {
   type PostView,
   type SliceKey,
 } from '@/data'
+import { resolveVideoMime, type AllowedVideoMime } from '@/lib/videoFormats'
 import { newId } from '@/lib/id'
 import { CITIES, findCity, placesInCity, type PlaceKind } from '@/lib/places'
 import { uploadApiVideo } from '@/app/apiMediaUpload'
@@ -109,20 +110,23 @@ type DraftVideo =
       key: string
       status: 'ready'
       blob: Blob
+      contentType: AllowedVideoMime
+      browserPlayable: boolean
+      fileName: string
       url: string
       width: number
       height: number
       durationMs: number
       posterMs: number
       focal: Focal
-      thumb: { url: string; ms: number; blob: Blob }
+      thumb: { url: string; ms: number; blob: Blob } | null
     }
 type ReadyVideo = Extract<DraftVideo, { status: 'ready' }>
 
 function revokeVideo(video: DraftVideo | null) {
   if (!video || video.status !== 'ready') return
   URL.revokeObjectURL(video.url)
-  URL.revokeObjectURL(video.thumb.url)
+  if (video.thumb) URL.revokeObjectURL(video.thumb.url)
 }
 
 /** 视频帖落不了盘时的说法（DATA §23.2，用户 2026-11-16 定）：发布失败、草稿留着 */
@@ -488,8 +492,9 @@ export function PostComposer({
   }
 
   /**
-   * 选视频（DATA §23.2）：四项校验（类型、50MB、读得出元数据、60 秒）都过了，再取一帧做缩略图（顺带确认解得出画面），
-   * 才进草稿；任何一步不过，草稿里不留这段，原因写在网格下面。处理中网格里是转圈的格子。
+   * 选视频（DATA §23.2）：校验格式与体积（≤1GB）后尝试在浏览器读取元数据（最长 60 分钟）并取一帧做缩略图；
+   * api 模式下遇到浏览器原生解不了的系统格式（如 Windows MKV/AVI/WMV/FLV、iPhone HEVC MOV、Android 3GP），
+   * 不再挡回，直接进入待云端转码态，发布时交给 C++20 video-worker（FFmpeg）统一转码并抽封面。
    */
   async function addVideo(file: File) {
     if (submitting) return
@@ -505,30 +510,46 @@ export function PostComposer({
     const stillDrafting = () => mounted.current && videoRef.current?.key === key
     let url: string | null = null
     try {
-      const prepared = await prepareVideo(file)
+      const prepared = await prepareVideo(file, { allowServerTranscode: remoteMode })
       // 处理期间草稿被清空或换了：不生成地址，免得没人释放
       if (!stillDrafting()) return
       url = URL.createObjectURL(prepared.blob)
-      const posterMs = defaultPosterMs(prepared.durationMs)
-      // 这时还没有选帧的界面，取不到画面一律按「放不了」说（不提示「换一帧」）
-      const thumb = await captureFrame(url, posterMs, THUMB_WIDTH_MAX).catch(() => {
-        throw new VideoPickError(UNPLAYABLE)
-      })
+      let browserPlayable = prepared.browserPlayable
+      let posterMs = browserPlayable ? defaultPosterMs(prepared.durationMs) : 0
+      let thumb: { url: string; ms: number; blob: Blob } | null = null
+      if (browserPlayable) {
+        try {
+          const captured = await captureFrame(url, posterMs, THUMB_WIDTH_MAX)
+          thumb = { url: URL.createObjectURL(captured.blob), ms: posterMs, blob: captured.blob }
+        } catch {
+          if (remoteMode) {
+            // 某些浏览器仅读出音频/容器头但解不出视频画面（如 HEVC 轨道），api 模式下回退给云端转码
+            browserPlayable = false
+            posterMs = 0
+          } else {
+            throw new VideoPickError(UNPLAYABLE)
+          }
+        }
+      }
       if (!stillDrafting()) {
         URL.revokeObjectURL(url)
+        if (thumb) URL.revokeObjectURL(thumb.url)
         return
       }
       setDraftVideo({
         key,
         status: 'ready',
         blob: prepared.blob,
+        contentType: prepared.contentType,
+        browserPlayable,
+        fileName: file.name,
         url,
         width: prepared.width,
         height: prepared.height,
         durationMs: prepared.durationMs,
         posterMs,
         focal: FOCAL_CENTER,
-        thumb: { url: URL.createObjectURL(thumb.blob), ms: posterMs, blob: thumb.blob },
+        thumb,
       })
     } catch (failure) {
       if (url) URL.revokeObjectURL(url)
@@ -566,13 +587,15 @@ export function PostComposer({
   /** 离开单个视频视图时，封面帧换过就重取网格缩略图；取不到就留着上一帧，发布时照样按所选时刻取 */
   async function refreshVideoThumb() {
     const current = videoRef.current
-    if (!current || current.status !== 'ready' || current.thumb.ms === current.posterMs) return
+    if (!current || current.status !== 'ready' || !current.browserPlayable || !current.thumb || current.thumb.ms === current.posterMs) {
+      return
+    }
     const ms = current.posterMs
     try {
       const frame = await captureFrame(current.url, ms, THUMB_WIDTH_MAX)
       const latest = videoRef.current
       if (!mounted.current || latest?.status !== 'ready' || latest.key !== current.key || latest.posterMs !== ms) return
-      URL.revokeObjectURL(latest.thumb.url)
+      if (latest.thumb) URL.revokeObjectURL(latest.thumb.url)
       setDraftVideo({ ...latest, thumb: { url: URL.createObjectURL(frame.blob), ms, blob: frame.blob } })
     } catch {
       // 网格里还是上一帧
@@ -689,7 +712,7 @@ export function PostComposer({
         .filter((image): image is ReadyImage => image.status === 'ready')
         .map(({ key, width, height, blob, thumb }) => ({ key, width, height, blob, thumb })),
       video:
-        current?.status === 'ready'
+        current?.status === 'ready' && current.thumb !== null && current.blob.size <= 50 * 1024 * 1024
           ? {
               key: current.key,
               width: current.width,
@@ -707,11 +730,12 @@ export function PostComposer({
   }
 
   function hasDraftContent(): boolean {
+    const current = videoRef.current
     return draftHasContent({
       title: postTitle,
       text,
       imageCount: imagesRef.current.filter((image) => image.status === 'ready').length,
-      hasVideo: videoRef.current?.status === 'ready',
+      hasVideo: current?.status === 'ready' && current.thumb !== null && current.blob.size <= 50 * 1024 * 1024,
     })
   }
 
@@ -858,6 +882,9 @@ export function PostComposer({
             key: loaded.video.key,
             status: 'ready',
             blob: loaded.video.blob,
+            contentType: resolveVideoMime(loaded.video.blob.type) ?? 'video/mp4',
+            browserPlayable: true,
+            fileName: '',
             url: URL.createObjectURL(loaded.video.blob),
             width: loaded.video.width,
             height: loaded.video.height,
@@ -1109,15 +1136,9 @@ export function PostComposer({
           const controller = new AbortController()
           apiVideoAbortRef.current = controller
           setVideoUploadLabel('正在上传视频…')
-          const rawType =
-            readyVideo.blob.type === 'video/quicktime'
-              ? 'video/quicktime'
-              : readyVideo.blob.type === 'video/webm'
-                ? 'video/webm'
-                : 'video/mp4'
           let uploadedVideo
           try {
-            uploadedVideo = await uploadApiVideo(visitorId, readyVideo.blob, rawType, {
+            uploadedVideo = await uploadApiVideo(visitorId, readyVideo.blob, readyVideo.contentType, {
               purpose: 'post',
               posterMs: readyVideo.posterMs,
               focalX: readyVideo.focal.x,
@@ -1146,19 +1167,21 @@ export function PostComposer({
             setError('视频处理未完成，请稍后重试')
             return
           }
+          const finalWidth = uploadedVideo.width || readyVideo.width
+          const finalHeight = uploadedVideo.height || readyVideo.height
           const post = await data.createPost(visitorId, {
             title: heading || null,
             text: body,
             video: {
               ref: uploadedVideo.ref,
               posterRef: uploadedVideo.posterRef,
-              width: uploadedVideo.width || readyVideo.width,
-              height: uploadedVideo.height || readyVideo.height,
+              width: finalWidth,
+              height: finalHeight,
               durationMs: uploadedVideo.durationMs || readyVideo.durationMs,
               focalX: readyVideo.focal.x,
               focalY: readyVideo.focal.y,
             },
-            aspect,
+            aspect: aspectChoice ?? closestPostAspect(finalWidth, finalHeight),
             slice,
             category: postCategory,
             ...placeInput,
@@ -1899,23 +1922,42 @@ export function PostComposer({
                       type="button"
                       data-testid="composer-video-thumb"
                       onClick={() => {
-                        if (submitting) return
+                        if (submitting || !video.browserPlayable) return
                         setViewing(video.key)
                       }}
-                      aria-label={`视频，${spokenDuration(video.durationMs)}，调整画面、选封面或删除`}
-                      className={cx('focus-ring relative block size-full cursor-pointer overflow-hidden rounded-card bg-subtle', press)}
+                      aria-label={
+                        video.browserPlayable
+                          ? `视频，${spokenDuration(video.durationMs)}，调整画面、选封面或删除`
+                          : `待云端转码视频 ${video.fileName}`
+                      }
+                      className={cx(
+                        'focus-ring relative block size-full overflow-hidden rounded-card bg-subtle',
+                        video.browserPlayable ? cx('cursor-pointer', press) : 'cursor-default',
+                      )}
                     >
-                      <img
-                        src={video.thumb.url}
-                        alt=""
-                        draggable={false}
-                        className="absolute inset-0 size-full object-cover select-none"
-                        style={{ objectPosition: focalPosition(video.focal.x, video.focal.y) }}
-                      />
-                      <MediaBadge className="absolute bottom-1.5 left-1.5 gap-1 pl-1.5 tnum">
-                        <Play size={10} strokeWidth={0} fill="currentColor" aria-hidden />
-                        {formatDuration(video.durationMs)}
-                      </MediaBadge>
+                      {video.thumb ? (
+                        <>
+                          <img
+                            src={video.thumb.url}
+                            alt=""
+                            draggable={false}
+                            className="absolute inset-0 size-full object-cover select-none"
+                            style={{ objectPosition: focalPosition(video.focal.x, video.focal.y) }}
+                          />
+                          <MediaBadge className="absolute bottom-1.5 left-1.5 gap-1 pl-1.5 tnum">
+                            <Play size={10} strokeWidth={0} fill="currentColor" aria-hidden />
+                            {formatDuration(video.durationMs)}
+                          </MediaBadge>
+                        </>
+                      ) : (
+                        <span className="flex size-full flex-col items-center justify-center gap-1.5 px-2 text-center text-text-secondary">
+                          <Video size={22} strokeWidth={1.5} aria-hidden />
+                          <span className="max-w-full truncate text-[11px] font-medium text-text">
+                            {video.fileName || '已选视频'}
+                          </span>
+                          <span className="text-[10px] text-text-secondary">发布时云端转码</span>
+                        </span>
+                      )}
                     </button>
                     <button
                       type="button"
@@ -2001,7 +2043,11 @@ export function PostComposer({
             <div className="mt-3 flex items-center justify-between gap-3">
               <AspectSwitch value={aspect} onChange={changeAspect} label={readyVideo ? '画面比例' : undefined} />
               <p className="min-w-0 text-xs text-text-secondary text-pretty">
-                {readyVideo ? '点视频可以调画面、选封面' : '点图片可以裁剪、排序'}
+                {readyVideo
+                  ? readyVideo.browserPlayable
+                    ? '点视频可以调画面、选封面'
+                    : '发布时将自动云端转码并生成封面'
+                  : '点图片可以裁剪、排序'}
               </p>
             </div>
           ) : null}

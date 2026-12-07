@@ -86,16 +86,10 @@ export function ChatMediaActions({ visitorId, disabled = false, onSendAttachment
     setBusyLabel('正在处理视频…')
     let objectUrl: string | null = null
     try {
-      const prepared = await prepareVideo(file)
-      const posterMs = defaultPosterMs(prepared.durationMs)
+      const prepared = await prepareVideo(file, { allowServerTranscode: Boolean(uploadApiVideo) })
+      const posterMs = prepared.browserPlayable ? defaultPosterMs(prepared.durationMs) : 0
       if (uploadApiVideo) {
-        const rawType =
-          prepared.blob.type === 'video/quicktime'
-            ? 'video/quicktime'
-            : prepared.blob.type === 'video/webm'
-              ? 'video/webm'
-              : 'video/mp4'
-        const result = await uploadApiVideo(visitorId, prepared.blob, rawType, {
+        const result = await uploadApiVideo(visitorId, prepared.blob, prepared.contentType, {
           purpose: 'chat',
           posterMs,
           signal: controller.signal,
@@ -113,6 +107,10 @@ export function ChatMediaActions({ visitorId, disabled = false, onSendAttachment
           },
         })
       } else {
+        // 本机演示模式在浏览器堆内存剥离位置元数据，限制 50MB 防大文件触发标签页 OOM
+        if (prepared.blob.size > 50 * 1024 * 1024) {
+          throw new VideoPickError('本机演示模式聊天视频不能超过 50MB')
+        }
         const bytes = new Uint8Array(await prepared.blob.arrayBuffer())
         const stripped = stripVideoLocation(bytes)
         const cleanBlob = new Blob([stripped.bytes.slice()], { type: prepared.blob.type || 'video/mp4' })

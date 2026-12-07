@@ -305,8 +305,8 @@ export interface PostImage {
   height: number
 }
 
-/** 视频最长（界面文案「最长 60 秒」）与手机拍摄的容差；数据层上限是两者之和（DATA §23.1） */
-export const POST_VIDEO_MAX_MS = 60_000
+/** 视频最长（界面文案「最长 60 分钟」）与手机拍摄的容差；数据层上限是两者之和（DATA §23.1） */
+export const POST_VIDEO_MAX_MS = 60 * 60 * 1000
 export const POST_VIDEO_TOLERANCE_MS = 1_000
 
 /** 帖子视频（DATA §23.1）。focalX/focalY 是画面内的 0–1 比例，不是位置 */

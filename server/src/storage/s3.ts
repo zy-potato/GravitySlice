@@ -20,27 +20,30 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import sharp from 'sharp'
 import { DataError } from '@/data/errors'
+import {
+  extensionForVideoMime,
+  isAllowedVideoMime,
+  normalizeVideoMime,
+  VIDEO_MAX_BYTES,
+  type AllowedVideoMime,
+} from '@/lib/videoFormats'
 
 import type { ServerConfig } from '../config'
 
 export const MEDIA_MAX_BYTES = 5 * 1024 * 1024
-export const VIDEO_MAX_BYTES = 50 * 1024 * 1024
 export const MEDIA_PRESIGN_TTL_SEC = 15 * 60
+/** 60 分钟大视频（最高 1GB）允许更长的预签名直传有效期 */
+export const VIDEO_PRESIGN_TTL_SEC = 30 * 60
 export const MEDIA_MAIN_MAX_SIDE = 2048
 export const MEDIA_THUMB_MAX_WIDTH = 480
 
 export type AllowedImageMime = 'image/webp' | 'image/jpeg' | 'image/png'
-export type AllowedVideoMime = 'video/mp4' | 'video/quicktime' | 'video/webm'
+export { extensionForVideoMime, isAllowedVideoMime, normalizeVideoMime, VIDEO_MAX_BYTES, type AllowedVideoMime }
 
 const ALLOWED_MIMES: ReadonlySet<string> = new Set(['image/webp', 'image/jpeg', 'image/png'])
-const ALLOWED_VIDEO_MIMES: ReadonlySet<string> = new Set(['video/mp4', 'video/quicktime', 'video/webm'])
 
 export function isAllowedImageMime(value: unknown): value is AllowedImageMime {
   return typeof value === 'string' && ALLOWED_MIMES.has(value)
-}
-
-export function isAllowedVideoMime(value: unknown): value is AllowedVideoMime {
-  return typeof value === 'string' && ALLOWED_VIDEO_MIMES.has(value)
 }
 
 function detectImageSignature(buf: Buffer): AllowedImageMime | null {
@@ -265,14 +268,18 @@ export function createS3Storage(config: ServerConfig) {
       return buildPublicCdnUrlFromBase(config.s3CdnBaseUrl, key)
     },
 
-    async presignStagingPut(key: string, contentType: AllowedImageMime | AllowedVideoMime): Promise<string> {
+    async presignStagingPut(
+      key: string,
+      contentType: AllowedImageMime | AllowedVideoMime,
+      expiresIn = MEDIA_PRESIGN_TTL_SEC,
+    ): Promise<string> {
       await ensureBucket()
       const cmd = new PutObjectCommand({
         Bucket: config.s3Bucket,
         Key: key,
         ContentType: contentType,
       })
-      return getSignedUrl(presignClient, cmd, { expiresIn: MEDIA_PRESIGN_TTL_SEC })
+      return getSignedUrl(presignClient, cmd, { expiresIn })
     },
 
     async getObjectStreamWithRange(

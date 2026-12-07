@@ -470,3 +470,23 @@
 4. **高频面试追问 + 回答框架**：
    - **Q1：在 Redis 限流中把「检查」和「扣减」拆成两步会出现并发穿透，除了合并成单个 Lua 脚本，还有哪些工程兜底手段？** 框架：① 在 Redis Cluster 跨 slot 无法单 Lua 覆盖多 Key 时，常用「前置只读快筛 + 核心资源写入 + 后置配额扣减失败时精确补偿回滚（按本次唯一 `member` `ZREM` + `DEL`）」，注意绝不能粗暴 `DEL` 整个滑窗 ZSet 以免抹掉历史计数；② 对关键账务或防超发场景则由 PG 事务内原子条件更新兜底。
    - **Q2：社交产品里「发帖 `@` 某人」后，对方后续拉黑、注销或被封禁，为什么不能只靠删表触发器清理，还必须在读路径做二次过滤？** 框架：临时封禁有 `ends_at` 自动到期、注销有 7 天冷静期可撤销、解除拉黑或申诉解封后历史合法内容需要可追溯；如果在写/处罚时硬删 `post_mentions` 会导致解封/撤销注销后数据永久丢失，而在读路径用窄部分索引做 `u.status = 'active'` + `NOT EXISTS (ban/blocks)` 既实时阻断暴露，又支持状态可逆恢复。
+
+
+### 视频模块全平台格式、60 分钟长视频与 C++20 提速升级研读卡（O(1) 流式 ISO-BMFF 审计、H.264 SEI 剥离快速重封装与长任务背压，2026-12-08）
+
+1. **必读源码**：
+   - [server/video-worker/src/mp4_privacy.cpp](file:///Users/zy/Personal/引力切片GravitySlice/server/video-worker/src/mp4_privacy.cpp#L207-L403)：基于 POSIX `pread`/`pwrite` + RAII `UniqueFd` 的流式 `scanMp4PrivacyFile` 与 `neutralizeMp4MetadataFile`（按盒头步进跳过 `mdat`、64 KiB 恒定缓冲清零、非 `vide/soun` `mdia/hdlr` 轨道拦截、`gpso`/`cmov`/`gps ` 不可中和拒收）。
+   - [server/video-worker/src/ffmpeg_cmd.cpp](file:///Users/zy/Personal/引力切片GravitySlice/server/video-worker/src/ffmpeg_cmd.cpp#L80-L330)：单次 `ffprobe` 解析（跳过 `attached_pic`、Display Matrix 旋转校正、`max(videoDur, formatDur)` 与 `std::llround` 浮点上界防 UB）、`canFastRemuxVideo`/`buildRemuxArgs`（`-c:v copy -bsf:v filter_units=remove_types=6 -map_metadata -1 -map_metadata:s -1`）与 `buildTranscodeArgs`（`-preset superfast -fps_mode vfr -ar 44100`）。
+   - [server/video-worker/src/worker.cpp](file:///Users/zy/Personal/引力切片GravitySlice/server/video-worker/src/worker.cpp#L165-L370)：快速重封装失败自动无缝回退全量转码、封面抽帧失败回退 0ms、成品 `int32` 体积守卫、`std::jthread` 并行上传成品与封面（内部 `try/catch` 防 `std::terminate`）、启动清扫孤儿目录与 `claimIdleMs = timeoutSec + 1500s` 对齐。
+2. **原理与取舍**：
+   - **O(1) `pread/pwrite` 流式盒子遍历 vs 全文件 `std::vector<std::byte>` 读入内存**：MP4 中 `mdat`（压缩音视频帧）占文件 99.9% 体积，隐私元数据集中在文件头尾仅数十 KB 的 `moov/udta/meta/uuid`。将 60 分钟（~1 GiB）视频整文件读入内存会立刻触发 512 MiB 容器 OOM；改用 `pread` 只读 8/16B 盒头并直接 `offset += boxSize` 跨过 `mdat`、按 64 KiB 块原地 `pwrite` 覆写 `free` + 零字节，既保证 100% 不偏移 `stco/co64`，又将内存复杂度从 `O(FileSize)` 降到 `O(1)`、审计耗时压到 `< 2ms`。
+   - **智能两级处理（Fast Remux + SEI BSF vs 总是软编 `libx264`）**：90%+ 手机与桌面导出的视频本就是 8-bit `h264/yuv420p`；无脑全量软编单线程处理 60 分钟视频需要 20–40 分钟。快速通道通过 `-c:v copy` 零重编码提速 50–300 倍，但绝不以牺牲隐私为代价——叠加 `-dn -sn`、`-map_metadata -1 -map_metadata:s -1` 与 `-bsf:v filter_units=remove_types=6` 剥离无人机/相机嵌入码流的 H.264 SEI（NAL type 6），并经流式 `mp4_privacy` 二次复检；任何非兼容码流（HEVC/HDR/VP9/AV1/AVI/WMV/FLV/3GP/4K）或封装异常自动回退 `libx264 -preset superfast` 兼容转码。
+   - **Redis Stream `XAUTOCLAIM` 窗口与客户端自适应轮询对齐**：长视频最坏链路为「S3 下载 600s + remux 回退 300s + 转码 1800s + 上传 600s」，若 `claimIdleMs` 小于最坏耗时，多副本部署下会被其它 Worker 误判崩溃而提前抢单覆盖对象；将 `claimIdleMs` 对齐为 `timeoutSec + 1500s`，同时前端改用 `250ms → 600ms → 1500ms` 自适应轮询，既让快速通道亚秒级返回，又避免长视频轮询打爆 API。
+3. **动手验证命令**：
+   - 真实容器全平台多格式（Windows AVI / MKV HEVC+Opus+GPS / Apple MOV HEVC+ISO6709 / Android 3GP / 75s 长视频）集成实测：`env -u ALIBABA_CLOUD_ACCESS_KEY_ID -u ALIBABA_CLOUD_ACCESS_KEY_SECRET -u ALI_SMS_SIGN_NAME -u ALI_SMS_TEMPLATE_CODE SMS_MODE=off pnpm exec vitest run --config vitest.api.config.ts tests/api/media-video.api.test.ts`
+   - C++20 ASan + UBSan + LSan 零泄漏与防 UB 核验：`docker run --rm gravityslice-video-worker:build-base sh -c 'cmake -S . -B /build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DGS_SANITIZE=address -DGS_DEPS_DIR=/opt/gs-deps && cmake --build /build-asan && ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ctest --test-dir /build-asan --output-on-failure'`
+   - 观察容器内 `mode=remux` / `mode=transcode` 真实日志：`docker compose logs --tail=20 video-worker`
+4. **高频面试追问 + 回答框架**：
+   - **Q1：如何在 512 MiB 内存限制的 C++ 容器里安全审计 1 GiB+ MP4 文件并剥离 GPS，而不会 OOM 或破坏播放？** 框架：利用 ISO-BMFF 盒式树结构（`size32/size64 + FourCC`）与 POSIX `pread/pwrite`，遍历顶层与容器盒时对 `mdat` 直接 `offset += boxSize` O(1) 跳过；违禁盒（`udta/meta/uuid`）原地改写为等长 `free` 并用 64 KiB 固定缓冲区清零，总文件长度与 `stco/co64` 块偏移零变动；同时对无法安全中和的 `cmov`/`gps `/`gpso` 与非 `vide/soun` 轨道直接拒收。
+   - **Q2：用 `ffmpeg -c:v copy` 给视频转码提速 100 倍，为什么不能只加 `-map_metadata -1`？可能漏掉哪些隐私数据？** 框架：存在三处隐蔽泄露面——① `-map_metadata -1` 只禁全局元数据拷贝，必须补 `-map_metadata:s -1` 清除流级元数据（如 `handler_name`）；② `-dn -sn` 必须显式丢弃 GPS 定时数据轨（如 `gpmd`/`tmcd`）和字幕轨；③ 无人机/运动相机常把 GPS 写进 H.264 码流 SEI（NAL type 6），`mdat` 不被容器扫描器解析，必须叠加 `-bsf:v filter_units=remove_types=6` 在零重编码前提下把 SEI 单元从码流中剔除。
+   - **Q3：在多副本 Redis Stream 消费组里，遇到耗时波动极大的长任务（0.2 秒到 30 分钟），怎么设计 `XAUTOCLAIM`、重试上限与防死循环？** 框架：① `XAUTOCLAIM` 闲置阈值必须覆盖单任务最坏全链路耗时（含下载/回退/转码/上传），或结合异步心跳续期；② 毒丸任务计数不能只放进程内存，必须读 `XPENDING` 持久化的 `times_delivered` 跨 OOM 重启计数，超过 3 次写 `failed` 并 `XACK`；③ 下游入库端（结果消费者）必须对数值做表字段边界校验（如 PG `int32`），防止单条异常回执抛 SQL `22003` 导致结果流无限重试。

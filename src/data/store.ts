@@ -581,7 +581,7 @@ function normalizeVideo(raw: unknown): PostVideo {
   if (typeof durationMs !== 'number' || !Number.isInteger(durationMs) || durationMs < 1) {
     throw new DataError(POST_INVALID, 'invalid_input')
   }
-  if (durationMs > POST_VIDEO_MAX_MS + POST_VIDEO_TOLERANCE_MS) throw new DataError('视频最长 60 秒', 'invalid_input')
+  if (durationMs > POST_VIDEO_MAX_MS + POST_VIDEO_TOLERANCE_MS) throw new DataError('视频最长 60 分钟', 'invalid_input')
   return { ref, posterRef, width, height, durationMs, focalX: focal(v.focalX), focalY: focal(v.focalY) }
 }
 

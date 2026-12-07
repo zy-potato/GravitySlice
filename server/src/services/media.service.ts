@@ -5,18 +5,21 @@ import crypto from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { POST_VIDEO_MAX_MS, POST_VIDEO_TOLERANCE_MS, type MediaPurpose, type VideoStatusView } from '@/data/constants'
 import { DataError } from '@/data/errors'
+import { UNSUPPORTED_VIDEO_TYPE_MESSAGE, VIDEO_MAX_SIZE_LABEL } from '@/lib/videoFormats'
 
 import type { ServerConfig } from '../config'
 import { withTransaction } from '../db/pool'
 import type { ModerationService } from '../moderation'
 import type { RedisClient } from '../redis/client'
 import {
+  extensionForVideoMime,
   isAllowedImageMime,
-  isAllowedVideoMime,
   MEDIA_MAX_BYTES,
   MEDIA_PRESIGN_TTL_SEC,
+  normalizeVideoMime,
   sanitizeAndThumbnailImage,
   VIDEO_MAX_BYTES,
+  VIDEO_PRESIGN_TTL_SEC,
   type S3Storage,
 } from '../storage/s3'
 import { cleanupOrphanImages, type PostImageRow } from './plaza.shared'
@@ -574,8 +577,9 @@ export function createMediaService(deps: MediaServiceDeps) {
         throw new DataError('账号正在注销冷静期，撤销注销后才能上传视频', 'forbidden')
       }
       const purpose = parsePurpose(input?.purpose)
-      if (!isAllowedVideoMime(input?.contentType)) {
-        throw new DataError('只支持 MP4、MOV、WebM 视频', 'invalid_input', 'video')
+      const canonicalMime = normalizeVideoMime(input?.contentType)
+      if (!canonicalMime) {
+        throw new DataError(UNSUPPORTED_VIDEO_TYPE_MESSAGE, 'invalid_input', 'video')
       }
       if (
         typeof input?.byteSize !== 'number' ||
@@ -585,7 +589,7 @@ export function createMediaService(deps: MediaServiceDeps) {
       ) {
         throw new DataError(
           input?.byteSize && typeof input.byteSize === 'number' && input.byteSize > VIDEO_MAX_BYTES
-            ? '视频不能超过 50MB'
+            ? `视频不能超过 ${VIDEO_MAX_SIZE_LABEL}`
             : '视频大小无效',
           input?.byteSize && typeof input.byteSize === 'number' && input.byteSize > VIDEO_MAX_BYTES
             ? 'payload_too_large'
@@ -605,8 +609,7 @@ export function createMediaService(deps: MediaServiceDeps) {
       )
 
       const mediaId = crypto.randomUUID()
-      const ext =
-        input.contentType === 'video/quicktime' ? 'mov' : input.contentType === 'video/webm' ? 'webm' : 'mp4'
+      const ext = extensionForVideoMime(canonicalMime)
       const stagingKey = `staging/videos/${mediaId}.${ext}`
       const nowIso = new Date(nowMs).toISOString()
 
@@ -615,7 +618,7 @@ export function createMediaService(deps: MediaServiceDeps) {
         await client.query(
           `INSERT INTO media_videos (id, uploader_id, purpose, status, mime_type, staging_key, byte_size, created_at)
            VALUES ($1, $2, $3, 'presigned', $4, $5, $6, $7::timestamptz)`,
-          [mediaId, visitorId, purpose, input.contentType, stagingKey, input.byteSize, nowIso],
+          [mediaId, visitorId, purpose, canonicalMime, stagingKey, input.byteSize, nowIso],
         )
         return keys
       })
@@ -624,12 +627,12 @@ export function createMediaService(deps: MediaServiceDeps) {
         void s3.deleteObjects(orphanKeys)
       }
 
-      const uploadUrl = await s3.presignStagingPut(stagingKey, input.contentType)
+      const uploadUrl = await s3.presignStagingPut(stagingKey, canonicalMime, VIDEO_PRESIGN_TTL_SEC)
       return {
         mediaId,
         uploadUrl,
-        expiresIn: MEDIA_PRESIGN_TTL_SEC,
-        requiredHeaders: { 'content-type': input.contentType },
+        expiresIn: VIDEO_PRESIGN_TTL_SEC,
+        requiredHeaders: { 'content-type': canonicalMime },
       }
     },
 
@@ -723,6 +726,9 @@ export function createMediaService(deps: MediaServiceDeps) {
         return
       }
       if (result.status === 'ready') {
+        const PG_INT32_MAX = 2_147_483_647
+        const safeInt = (v: number, min: number) =>
+          Number.isFinite(v) ? Math.min(PG_INT32_MAX, Math.max(min, Math.round(v))) : min
         await pool.query(
           `UPDATE media_videos
            SET status = 'ready',
@@ -740,10 +746,10 @@ export function createMediaService(deps: MediaServiceDeps) {
             result.mediaId,
             result.objectKey,
             result.posterKey,
-            Math.max(1, result.width),
-            Math.max(1, result.height),
-            Math.max(1, result.durationMs),
-            Math.max(0, result.byteSize),
+            safeInt(result.width, 1),
+            safeInt(result.height, 1),
+            safeInt(result.durationMs, 1),
+            safeInt(result.byteSize, 0),
             nowIso,
           ],
         )

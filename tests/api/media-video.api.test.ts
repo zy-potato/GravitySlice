@@ -30,7 +30,7 @@ const COMPOSE_NET = process.env.GS_DOCKER_NETWORK ?? 'gravityslice_default'
 const WORKER_IMAGE = process.env.GS_VIDEO_WORKER_IMAGE ?? 'gravityslice-video-worker:latest'
 
 function makeGpsMp4Buffer(): Buffer {
-  // 借助 video-worker 镜像内置 ffmpeg 现造一段 2 秒带位置元数据（+31.2304+121.4737/）的 H.264 MP4
+  // 借助 video-worker 镜像内置 ffmpeg 现造一段 2 秒带位置元数据（+31.2304+121.4737/）的 H.264 MP4（命中 C++ 快速重封装通道）
   const tmpName = `/tmp/gs-api-gps-${process.pid}-${Date.now()}.mp4`
   const script =
     `ffmpeg -v error -y -f lavfi -i testsrc=duration=2:size=480x854:rate=15 ` +
@@ -39,6 +39,14 @@ function makeGpsMp4Buffer(): Buffer {
     `-movflags +faststart+use_metadata_tags ${tmpName} && cat ${tmpName} && rm -f ${tmpName}`
   return execFileSync('docker', ['run', '--rm', '--entrypoint', 'sh', WORKER_IMAGE, '-c', script], {
     maxBuffer: 10 * 1024 * 1024,
+  })
+}
+
+function makeSampleVideoBuffer(ext: string, ffmpegArgs: string): Buffer {
+  const tmpName = `/tmp/gs-api-fmt-${process.pid}-${Date.now()}.${ext}`
+  const script = `ffmpeg -v error -y ${ffmpegArgs} ${tmpName} && cat ${tmpName} && rm -f ${tmpName}`
+  return execFileSync('docker', ['run', '--rm', '--entrypoint', 'sh', WORKER_IMAGE, '-c', script], {
+    maxBuffer: 20 * 1024 * 1024,
   })
 }
 
@@ -112,7 +120,7 @@ describe('V1.2-6 C++20 视频 Worker + 聊天富媒体真实容器集成测试',
         '-e',
         `GS_VID_S3_SECRET_KEY=${env.config.s3SecretKey}`,
         '-e',
-        'GS_VID_FFMPEG_THREADS=1',
+        'GS_VID_FFMPEG_THREADS=2',
         WORKER_IMAGE,
       ],
       { stdio: 'pipe' },
@@ -373,4 +381,85 @@ describe('V1.2-6 C++20 视频 Worker + 聊天富媒体真实容器集成测试',
     })
     expect(secondDm.message.type).toBe('video')
   }, 60_000)
+
+  it('全平台多格式（Windows AVI/MKV HEVC、Apple MOV HEVC、Android 3GP）与超 60 秒长视频（75 秒）均能转码剥离 GPS', async () => {
+    const { client, api, visitorId } = await createRegisteredClient(env, { nickname: '全格式达人' })
+    const uploadVideo = makeVideoUploader(env, client)
+
+    const samples: Array<{ label: string; mime: Parameters<typeof uploadVideo>[2]; buf: Buffer; minMs: number }> = [
+      {
+        label: 'Windows AVI (mpeg4+mp3)',
+        mime: 'video/x-msvideo',
+        buf: makeSampleVideoBuffer(
+          'avi',
+          '-f lavfi -i testsrc=duration=2:size=320x240:rate=15 -f lavfi -i sine=frequency=440:duration=2 -c:v mpeg4 -c:a libmp3lame',
+        ),
+        minMs: 1500,
+      },
+      {
+        label: 'Windows/Android MKV (HEVC+Opus+GPS)',
+        mime: 'video/x-matroska',
+        buf: makeSampleVideoBuffer(
+          'mkv',
+          '-f lavfi -i testsrc=duration=2:size=320x240:rate=15 -f lavfi -i sine=frequency=520:duration=2 -c:v libx265 -x265-params log-level=none -pix_fmt yuv420p -c:a libopus -metadata location=+31.2304+121.4737/',
+        ),
+        minMs: 1500,
+      },
+      {
+        label: 'iOS/macOS MOV (HEVC+AAC+ISO6709)',
+        mime: 'video/quicktime',
+        buf: makeSampleVideoBuffer(
+          'mov',
+          '-f lavfi -i testsrc=duration=2:size=320x240:rate=15 -f lavfi -i sine=frequency=600:duration=2 -c:v libx265 -x265-params log-level=none -pix_fmt yuv420p -c:a aac -metadata com.apple.quicktime.location.ISO6709=+31.2304+121.4737/',
+        ),
+        minMs: 1500,
+      },
+      {
+        label: 'Android 3GP (mpeg4+aac)',
+        mime: 'video/3gpp',
+        buf: makeSampleVideoBuffer(
+          '3gp',
+          '-f lavfi -i testsrc=duration=2:size=352x288:rate=15 -f lavfi -i sine=frequency=440:duration=2 -c:v mpeg4 -c:a aac -ar 44100',
+        ),
+        minMs: 1500,
+      },
+      {
+        label: '75 秒长视频（突破原 60 秒上限，走 H.264 快速重封装毫秒级完成）',
+        mime: 'video/mp4',
+        buf: makeSampleVideoBuffer(
+          'mp4',
+          '-f lavfi -i color=c=blue:s=160x90:r=5:d=75 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -movflags +faststart',
+        ),
+        minMs: 70_000,
+      },
+    ]
+
+    for (const s of samples) {
+      const status = await uploadVideo(visitorId, s.buf, s.mime, { purpose: 'post', posterMs: 300 })
+      expect(status.status, s.label).toBe('ready')
+      expect(status.ref, s.label).toMatch(/^\/api\/videos\//)
+      expect(status.durationMs, s.label).toBeGreaterThanOrEqual(s.minMs)
+      expect(status.width, s.label).toBeGreaterThan(0)
+      expect(status.height, s.label).toBeGreaterThan(0)
+
+      const post = await api.createPost(visitorId, {
+        text: `格式验证 ${s.label}`,
+        video: {
+          ref: status.ref!,
+          posterRef: status.posterRef!,
+          width: status.width,
+          height: status.height,
+          durationMs: status.durationMs,
+          focalX: 0.5,
+          focalY: 0.5,
+        },
+        slice: 'coffee',
+      })
+      const fullRes = await env.createClient().raw(post.video!.ref)
+      expect(fullRes.status, s.label).toBe(200)
+      const fullBuf = Buffer.from(await fullRes.arrayBuffer())
+      expect(fullBuf.includes(Buffer.from('31.2304')), `${s.label} 不含 GPS`).toBe(false)
+      expect(fullBuf.includes(Buffer.from('121.4737')), `${s.label} 不含 GPS`).toBe(false)
+    }
+  }, 120_000)
 })

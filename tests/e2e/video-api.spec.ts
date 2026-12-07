@@ -3,6 +3,7 @@
  * 1. 广场发视频（RustFS 预签名直传 -> C++20 Worker 异步安全转码 -> 详情页流畅播放）
  * 2. 私信双方互回后发送二期贴纸「切片精灵」与聊天图片（走 /api/chat-media/* 鉴权回放）
  */
+import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 
 import type { Browser, BrowserContext, Page, TestInfo } from '@playwright/test'
@@ -10,6 +11,17 @@ import type { Browser, BrowserContext, Page, TestInfo } from '@playwright/test'
 import { enterAsRegistered, expect, grantGeolocation, test } from './helpers'
 
 const CLIP = path.join(process.cwd(), 'tests', 'fixtures', 'plaza', 'clip-portrait-360x640.webm')
+const WORKER_IMAGE = process.env.GS_VIDEO_WORKER_IMAGE ?? 'gravityslice-video-worker:latest'
+
+function makeWindowsAviBuffer(): Buffer {
+  const tmpName = `/tmp/gs-e2e-win-${process.pid}-${Date.now()}.avi`
+  const script =
+    `ffmpeg -v error -y -f lavfi -i testsrc=duration=2:size=480x360:rate=15 ` +
+    `-f lavfi -i sine=frequency=440:duration=2 -c:v mpeg4 -c:a libmp3lame ${tmpName} && cat ${tmpName} && rm -f ${tmpName}`
+  return execFileSync('docker', ['run', '--rm', '--entrypoint', 'sh', WORKER_IMAGE, '-c', script], {
+    maxBuffer: 10 * 1024 * 1024,
+  })
+}
 const TINY_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAE0lEQVR4nGP4z8DwHwwZGBgYAAAm9gP9dB1mRwAAAABJRU5ErkJggg==',
   'base64',
@@ -121,5 +133,40 @@ test.describe('V1.2-6 api 模式视频转码与私域聊天媒体（真浏览器
     } finally {
       await peer.context.close()
     }
+  })
+
+  test('3. 浏览器无法原生解码的 Windows AVI 视频：不挡选片，自动交 C++20 Worker 云端转码并在详情流畅播放', async ({ page }, testInfo) => {
+    test.setTimeout(90_000)
+    const aviBuf = makeWindowsAviBuffer()
+    const tag = `${Date.now().toString(36)}${testInfo.workerIndex}`
+    await grantGeolocation(page.context())
+    await registerByEmail(page, `v6-avi-${tag}@example.com`)
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '广场', exact: true }).first().click()
+    await expect(page.getByRole('heading', { level: 1, name: '广场' })).toBeVisible()
+
+    await page.getByTestId('plaza-compose').click()
+    const composer = page.getByTestId('post-composer')
+    await expect(composer).toBeVisible()
+
+    await composer.getByTestId('composer-video-file').setInputFiles({
+      name: 'windows-capture.avi',
+      mimeType: 'video/x-msvideo',
+      buffer: aviBuf,
+    })
+    const thumb = composer.getByTestId('composer-video-thumb')
+    await expect(thumb).toBeVisible({ timeout: 20_000 })
+    await expect(thumb).toContainText('发布时云端转码')
+    await composer.getByTestId('composer-text').fill(`Windows-AVI云端转码-${tag}`)
+    await composer.getByTestId('composer-publish').click()
+
+    await expect(composer).toHaveCount(0, { timeout: 60_000 })
+    const card = page.getByTestId('post-card').filter({ hasText: `Windows-AVI云端转码-${tag}` }).first()
+    await expect(card).toBeVisible({ timeout: 15_000 })
+    await expect(card.getByTestId('post-video-duration')).toHaveText('0:02')
+
+    await card.click()
+    const player = page.getByTestId('post-video-player')
+    await expect(player).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => player.evaluate((v: HTMLVideoElement) => v.readyState >= 1 && v.videoWidth > 0), { timeout: 20_000 }).toBe(true)
   })
 })

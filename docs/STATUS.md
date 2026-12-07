@@ -11,7 +11,9 @@
 
 ## 当前待启动小里程碑
 
-> **当前最新进度：`V1.4-6a + V1.4-6b`（含迁移 `0013_v14_6_post_mentions.sql` 与 `V1.4` 封版）已于 2026-12-08 统一全栈发版至香港线上（`8084ed9`，仅本地提交未 `git push`）**；`code-v1.4-6b`（0 高，5 中 2 低已当轮清零）、`design-v1.4-6b`（H-1/H-2 与 M-1～M-4 一轮闭环复审通过）；门禁全绿（`typecheck`/`lint` 0 错 0 警、`test` 76/76 1,250 过、`test:api` 18/18 103 过、全量 `test:e2e` 667 过 17 跳 0 败、`smoke` 62/62、`test:e2e:api` 25/25，详见 [reports/test-v1.4-6b.md](../reports/test-v1.4-6b.md)）；线上备份 `gs-20261207T160922Z.dump`（`restore_check ok`）、迁移 `0013`（13/13）与全套冒烟均通过。**`V1.4` 全阶段已线上闭环**；下一步启动 **`V-AgentReviewer`**。
+> **当前最新进度（2026-12-08）**：在 `V1.4` 全栈发版基线（`8084ed9`，迁移 13/13）之上，完成了**视频上传与 C++20 `video-worker` 全面升级**（全平台 Windows/macOS/iOS/Android 14 类视频格式支持 + `api` 模式非浏览器解码格式云端转码直通 + 时长放宽至 60 分钟 / 体积 1 GiB + C++20 快速重封装/SEI 剥离/O(1) 流式 ISO-BMFF 隐私审计/多线程 `superfast` 提速与自适应轮询），独立 `code-reviewer` 4 高 5 中 2 低一轮清零复审 **`APPROVE`**（[reviews/code-video-upgrade.md](../reviews/code-video-upgrade.md)），C++20 Release + ASan/UBSan/LSan 5/5、`typecheck`/`lint` 0 错 0 警、`test` 77/77（1,254 过）、`test:api` 18/18（104 过）、受影响本地视频 E2E 36/36、`smoke` 62/62、`test:e2e:api` 27/27 全绿（仅本地提交，未 `git push`、未改动香港线上 `8084ed9`）。下一步：① 可选经用户确认后将本次视频升级发版至香港线上（无 DB 迁移，更新 `api`/`video-worker` 镜像、前端与 `deploy/Caddyfile` `1050MiB`）；② 或直接启动 **`V-AgentReviewer`**。
+>
+> *(上一发版 `V1.4-6a + V1.4-6b` 结论保留：2026-12-08 统一全栈发版香港线上 `8084ed9`，迁移 13/13 与全套冒烟通过，详见 [reports/test-v1.4-6b.md](../reports/test-v1.4-6b.md)。)*
 
 ---
 

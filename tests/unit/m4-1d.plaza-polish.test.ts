@@ -176,16 +176,17 @@ describe('useMinuteNow（M4-1d 分钟级共享时钟）', () => {
 })
 
 describe('posterMaxMs（M4-1d 视频封面滑杆上限封顶）', () => {
-  it('62_000ms（超 60 秒容差视频）封顶为 POST_VIDEO_MAX_MS - 100（59_900ms）', () => {
-    expect(POST_VIDEO_MAX_MS).toBe(60_000)
-    expect(posterMaxMs(62_000)).toBe(POST_VIDEO_MAX_MS - 100)
-    expect(posterMaxMs(62_000)).toBe(59_900)
-    expect(posterMaxMs(61_000)).toBe(59_900)
-    expect(posterMaxMs(60_000)).toBe(59_900)
+  it('超过 60 分钟容差视频封顶为 POST_VIDEO_MAX_MS - 100（3_599_900ms）', () => {
+    expect(POST_VIDEO_MAX_MS).toBe(3_600_000)
+    expect(posterMaxMs(3_602_000)).toBe(POST_VIDEO_MAX_MS - 100)
+    expect(posterMaxMs(3_602_000)).toBe(3_599_900)
+    expect(posterMaxMs(3_601_000)).toBe(3_599_900)
+    expect(posterMaxMs(3_600_000)).toBe(3_599_900)
   })
 
-  it('60 秒以内按 durationMs - 100，极短视频不小于 0', () => {
+  it('60 分钟以内按 durationMs - 100，极短视频不小于 0', () => {
     expect(posterMaxMs(20_000)).toBe(19_900)
+    expect(posterMaxMs(75_000)).toBe(74_900)
     expect(posterMaxMs(100)).toBe(0)
     expect(posterMaxMs(50)).toBe(0)
     expect(posterMaxMs(0)).toBe(0)

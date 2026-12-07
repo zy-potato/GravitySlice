@@ -249,8 +249,10 @@ export function PosterSlider({
   onChange: (ms: number) => void
 }) {
   const id = useId()
-  // 不到 0.2 秒的视频默认值不在格子上：按原生 range 的取法落到格子，三处显示才一致
-  const shown = Math.floor(Math.min(value, max) / POSTER_STEP_MS) * POSTER_STEP_MS
+  // 60 秒以内保持 0.1 秒精细步进；超过 60 秒按 1 秒步进，便于 60 分钟长视频选帧
+  const stepMs = max > 60_000 ? 1000 : POSTER_STEP_MS
+  // 不到一格的视频默认值按原生 range 取法落到格子，三处显示才一致
+  const shown = Math.floor(Math.min(value, max) / stepMs) * stepMs
   const fill = max > 0 ? (shown / max) * 100 : 0
   return (
     <div data-testid="composer-video-poster">
@@ -265,9 +267,9 @@ export function PosterSlider({
         type="range"
         min={0}
         max={max}
-        step={POSTER_STEP_MS}
+        step={stepMs}
         value={shown}
-        disabled={max < POSTER_STEP_MS}
+        disabled={max < stepMs}
         data-vaul-no-drag=""
         data-testid="composer-video-poster-range"
         aria-valuetext={`第 ${(shown / 1000).toFixed(1)} 秒`}

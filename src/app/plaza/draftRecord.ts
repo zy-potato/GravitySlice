@@ -3,6 +3,8 @@ import {
   POST_ASPECTS,
   POST_IMAGES_MAX,
   POST_MENTIONS_MAX,
+  POST_VIDEO_MAX_MS,
+  POST_VIDEO_TOLERANCE_MS,
   SLICES,
   isPostCategory,
   type PostAspect,
@@ -171,7 +173,14 @@ function parseVideo(value: unknown): DraftVideoRecord | null {
   const { key, width, height, durationMs, posterMs, focalX, focalY, type, thumbType } = value as Record<string, unknown>
   if (typeof key !== 'string' || !MEDIA_KEY.test(key)) return null
   if (!isSide(width) || !isSide(height)) return null
-  if (typeof durationMs !== 'number' || !Number.isInteger(durationMs) || durationMs < 1 || durationMs > 120_000) return null
+  if (
+    typeof durationMs !== 'number' ||
+    !Number.isInteger(durationMs) ||
+    durationMs < 1 ||
+    durationMs > POST_VIDEO_MAX_MS + POST_VIDEO_TOLERANCE_MS
+  ) {
+    return null
+  }
   if (typeof posterMs !== 'number' || !Number.isFinite(posterMs) || posterMs < 0 || posterMs > durationMs) return null
   if (!isUnit(focalX) || !isUnit(focalY)) return null
   if (typeof type !== 'string' || !VIDEO_TYPE.test(type)) return null

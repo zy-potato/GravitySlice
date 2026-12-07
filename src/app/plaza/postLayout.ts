@@ -24,12 +24,12 @@ export function canPanVideo(videoWidth: number, videoHeight: number, aspect: Pos
   return Math.abs(videoWidth / videoHeight / ASPECT_RATIO[aspect] - 1) > 0.002
 }
 
-/** 展示用的整秒：按秒四舍五入，不到半秒也记 1 秒；上限 60 秒（容差内的 60–61 秒不显示成 1:01） */
+/** 展示用的整秒：按秒四舍五入，不到半秒也记 1 秒；上限 60 分钟（容差内不显示成 60:01） */
 function displaySeconds(durationMs: number): number {
   return Math.min(POST_VIDEO_MAX_MS / 1000, Math.max(1, Math.round(durationMs / 1000)))
 }
 
-/** 视频时长「m:ss」（卡片右上角，DATA §23.2），封顶 1:00 */
+/** 视频时长「m:ss」（卡片右上角，DATA §23.2），封顶 60:00 */
 export function formatDuration(durationMs: number): string {
   const seconds = displaySeconds(durationMs)
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`

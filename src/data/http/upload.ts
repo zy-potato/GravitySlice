@@ -5,6 +5,7 @@
  */
 import type { ChatImageAttachment, MediaPurpose, PostImage, VideoStatusView } from '../constants'
 import { DataError } from '../errors'
+import { VIDEO_MAX_SIZE_LABEL, type AllowedVideoMime } from '@/lib/videoFormats'
 import { createHttpRequester, seg, type HttpApiOptions } from './client'
 
 export type PostImageBody = Blob | ArrayBuffer | Uint8Array
@@ -33,7 +34,7 @@ export interface ApiVideoUploadOptions {
 export type ApiVideoUploader = (
   visitorId: string,
   body: PostImageBody,
-  contentType: 'video/mp4' | 'video/quicktime' | 'video/webm',
+  contentType: AllowedVideoMime,
   options: ApiVideoUploadOptions,
 ) => Promise<VideoStatusView>
 
@@ -154,8 +155,8 @@ export function createApiVideoUploader(options: HttpApiOptions = {}): ApiVideoUp
       putRes = await doFetch(presign.uploadUrl, {
         method: 'PUT',
         headers: {
-          ...presign.requiredHeaders,
           'content-type': contentType,
+          ...presign.requiredHeaders,
         },
         body: blob,
         signal: uploadOptions.signal,
@@ -169,7 +170,7 @@ export function createApiVideoUploader(options: HttpApiOptions = {}): ApiVideoUp
 
     if (!putRes.ok) {
       throw new DataError(
-        putRes.status === 413 ? '视频不能超过 50MB' : '视频上传失败，请重试',
+        putRes.status === 413 ? `视频不能超过 ${VIDEO_MAX_SIZE_LABEL}` : '视频上传失败，请重试',
         putRes.status === 413 ? 'payload_too_large' : 'network',
       )
     }
@@ -185,12 +186,16 @@ export function createApiVideoUploader(options: HttpApiOptions = {}): ApiVideoUp
       signal: uploadOptions.signal,
     })
 
-    const deadline = Date.now() + 140_000
+    // 自适应轮询：前 5s 每 250ms 探测（配合 C++ 快速重封装毫秒级完成），5–30s 每 600ms，长视频转码期每 1500ms，上限 55 分钟
+    const pollStart = Date.now()
+    const deadline = pollStart + 55 * 60_000
     while (status.status === 'queued' || status.status === 'processing' || status.status === 'presigned') {
+      const elapsed = Date.now() - pollStart
       if (Date.now() >= deadline) {
         throw new DataError('视频处理超时，请稍后再试', 'network')
       }
-      await sleepAbortable(700, uploadOptions.signal)
+      const intervalMs = elapsed < 5_000 ? 250 : elapsed < 30_000 ? 600 : 1_500
+      await sleepAbortable(intervalMs, uploadOptions.signal)
       status = await requester.call<VideoStatusView>(
         'GET',
         `/media/video/${seg(presign.mediaId)}?visitorId=${seg(visitorId)}`,

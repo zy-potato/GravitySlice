@@ -32,8 +32,8 @@ const errOf = (fn: () => unknown): DataError => {
 }
 
 describe('常量', () => {
-  it('上限 60 秒，容差 1 秒', () => {
-    expect(POST_VIDEO_MAX_MS).toBe(60_000)
+  it('上限 60 分钟，容差 1 秒', () => {
+    expect(POST_VIDEO_MAX_MS).toBe(3_600_000)
     expect(POST_VIDEO_TOLERANCE_MS).toBe(1_000)
   })
 })
@@ -67,7 +67,7 @@ describe('seed 的 video（内存实现）', () => {
       [{ ...VID, ref: 'data:video/mp4;base64,AA' }, '内容有误，换一个再试'],
       [{ ...VID, posterRef: 'https://x.example/p.jpg' }, '内容有误，换一个再试'],
       [{ ...VID, focalX: 2 }, '内容有误，换一个再试'],
-      [{ ...VID, durationMs: 61_001 }, '视频最长 60 秒'],
+      [{ ...VID, durationMs: 3_601_001 }, '视频最长 60 分钟'],
     ]
     for (const [video, reason] of cases) {
       const e = errOf(() => store.seed({ posts: [{ id: 'bad', visitorId: 'a', video: video as PostVideo }] }))
@@ -118,7 +118,7 @@ describe('restoreLocalPosts 的 video（@/data 单例）', () => {
     const bad: unknown[] = [
       { ...VID, ref: 'blob:http://localhost/x' },
       { ...VID, posterRef: 'data:image/png;base64,AA' },
-      { ...VID, durationMs: 61_001 },
+      { ...VID, durationMs: 3_601_001 },
       { ...VID, durationMs: 0 },
       { ...VID, width: 0 },
       { ...VID, focalY: -0.1 },
