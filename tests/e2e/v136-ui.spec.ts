@@ -59,15 +59,17 @@ test.describe('V1.3-6b 公开注册：邀请码框随 inviteRequired 开关', ()
           body: JSON.stringify({ authProviders: ['email'], inviteRequired: required }),
         }),
       )
-      await page.goto('/')
-      await page.getByTestId('welcome-login-trigger').click()
-      const drawer = page.getByTestId('auth-drawer')
-      await expect(drawer).toBeVisible({ timeout: 10_000 })
-      await expect(drawer.getByTestId('auth-identifier-input')).toBeVisible()
-      await expect(drawer.getByTestId('auth-invite-code-input')).toHaveCount(required ? 1 : 0)
-      await expect(drawer).not.toContainText('邀请码')
+      await page.goto('/login')
+      const login = page.getByTestId('login-page')
+      await expect(login).toBeVisible({ timeout: 10_000 })
+      // 仅邮箱模式直接以「邮箱登录 / 注册」为主按钮，绝不出现手机号入口
+      await expect(login.getByTestId('login-entry-phone')).toHaveCount(0)
+      await login.getByTestId('login-entry-email').click()
+      await expect(login.getByTestId('auth-identifier-input')).toBeVisible()
+      await expect(login.getByTestId('auth-invite-code-input')).toHaveCount(required ? 1 : 0)
+      await expect(login).not.toContainText('邀请码')
         .catch(async () => {
-          if (!required) throw new Error('inviteRequired:false 时抽屉仍出现「邀请码」文案')
+          if (!required) throw new Error('inviteRequired:false 时登录页仍出现「邀请码」文案')
         })
     })
   }

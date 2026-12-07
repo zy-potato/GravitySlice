@@ -69,7 +69,7 @@ export function usePostToggles(visitorId: string, apply: (postId: string, patch:
       const on = !post.liked
       const go = () => run(post.id, 'like', on, () => data.setPostLike(visitorId, post.id, on), likePatch)
       if (!isRegistered) {
-        requireRegistered(() => void go(), '登录后就能给帖子同感。')
+        requireRegistered(() => go(), '登录后就能给帖子同感。')
         return Promise.resolve()
       }
       return go()
@@ -87,7 +87,7 @@ export function usePostToggles(visitorId: string, apply: (postId: string, patch:
           if (notice) toast('已收藏，作者会在通知里看到', { id: 'post-favorite-notice' })
         })
       if (!isRegistered) {
-        requireRegistered(() => void go(), '登录后就能收藏帖子。')
+        requireRegistered(() => go(), '登录后就能收藏帖子。')
         return Promise.resolve()
       }
       return go()

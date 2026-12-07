@@ -968,7 +968,7 @@ function useJoin(visitorId: string, feed: NearbyFeed, feedState: FeedState) {
   const join = useCallback(
     (signal: NearbySignal) => {
       if (isRegistered) return joinNow(signal)
-      requireRegistered(() => void joinNow(signal), '登录后就能回应这条信号。')
+      requireRegistered(() => joinNow(signal), '登录后就能回应这条信号。')
     },
     [isRegistered, requireRegistered, joinNow],
   )

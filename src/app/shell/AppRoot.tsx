@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { CloudOff } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -57,10 +57,11 @@ import { BrandMark } from '@/components/BrandMark'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
-import { AuthDrawer, ComposeActionSheet, ComposeDrawer, PlacePickerDrawer } from '@/app/lazySheets'
+import { ComposeActionSheet, ComposeDrawer, PlacePickerDrawer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
+import { buildLoginUrl, readLoginHint, readReturnTo, sanitizeReturnTo, type LoginRouteState } from '@/app/login/loginReturn'
 
-const Welcome = lazy(() => import('@/app/home/Welcome').then((m) => ({ default: m.Welcome })))
+const LoginPage = lazy(() => import('@/app/login/LoginPage').then((m) => ({ default: m.LoginPage })))
 const footprintPath = (highlight?: AchievementKey | null) =>
   highlight ? `/me/footprint?highlight=${encodeURIComponent(highlight)}` : '/me/footprint'
 
@@ -77,7 +78,7 @@ type PendingIntent =
   | { kind: 'compose' }
   | { kind: 'composeFromPost'; post: PostSource }
   | { kind: 'postComposer' }
-  | { kind: 'page'; action: () => void; visitorId: string | null }
+  | { kind: 'page'; action: () => void | Promise<void>; visitorId: string | null }
 
 function reasonOf(error: unknown, fallback: string): string {
   return error instanceof DataError ? error.reason : fallback
@@ -110,10 +111,10 @@ export function AppRoot() {
   /** 「转成信号」时按哪篇帖子预填；普通「发起」为 null */
   const [composePost, setComposePost] = useState<PostSource | null>(null)
   const [slice, setSliceState] = useState<SliceKey>(storage.getSlice)
-  /** 游客写拦截的全局登录抽屉与暂存动作（V1.3-3 §4.1，见下方 gate） */
+  /** 游客写拦截的暂存动作（V1.3-3 §4.1；V1.4-4 跳转 `/login` 全屏路由） */
   const [pending, setPending] = useState<PendingIntent | null>(null)
-  const [gateOpen, setGateOpen] = useState(false)
-  const [gateHint, setGateHint] = useState<string | undefined>(undefined)
+  /** 游客在 `/login` 登录成功后正等待原地续接写动作完成，期间暂缓 `<Navigate>` 抢跑（code-v1.4-4 H-1） */
+  const [completingGuestLogin, setCompletingGuestLogin] = useState(false)
   /** 登录 / 升级成功后要续接的意图：在事件回调里从 pending 移过来，提交渲染之后由 effect 执行一次 */
   const [resume, setResume] = useState<{ intent: PendingIntent } | null>(null)
 
@@ -163,8 +164,8 @@ export function AppRoot() {
         toast.dismiss()
         setComposeOpen(false)
         setPickerOpen(false)
-        setGateOpen(false)
         setPending(null)
+        setResume(null)
         setPhase({ kind: 'welcome' })
         setWelcomeNotice('这台设备上的身份已失效。重新进入就好，会换一个新代号。')
       }),
@@ -242,11 +243,27 @@ export function AppRoot() {
       void started.then((stop) => stop(), () => undefined)
     }
   }, [visitorId, isRegistered, refreshDmUnread, refreshNotificationUnread, refreshMeetRooms, refreshMySignals, apiMode])
-  const { pathname } = useLocation()
+  const routerLocation = useLocation()
+  const { pathname } = routerLocation
+  const isLoginRoute = pathname.toLowerCase() === '/login'
+  const currentPath = `${routerLocation.pathname}${routerLocation.search}`
+  const returnTo = readReturnTo(routerLocation.search, routerLocation.state)
+  const routeLoginHint = readLoginHint(routerLocation.state)
   const pathnameRef = useRef(pathname)
+  const currentPathRef = useRef(currentPath)
   useEffect(() => {
     pathnameRef.current = pathname
-  }, [pathname])
+    currentPathRef.current = currentPath
+  }, [pathname, currentPath])
+
+  // 从 `/login` 通过浏览器返回离开（未完成登录）时清理暂存的写拦截意图
+  const wasLoginRouteRef = useRef(isLoginRoute)
+  useEffect(() => {
+    if (wasLoginRouteRef.current && !isLoginRoute) {
+      setPending(null)
+    }
+    wasLoginRouteRef.current = isLoginRoute
+  }, [isLoginRoute])
 
   const showResponders = useCallback(
     (signalId: string, signalSlice: SliceKey) => {
@@ -302,6 +319,18 @@ export function AppRoot() {
    * 用户没登录就关掉抽屉时暂存的意图留着无害：下次拦截会覆盖，只有登录成功才会续接。
    * 这里不用 ref：这些函数经 ShellContext 下发，React Compiler 规则不允许渲染路径上可达的函数读 ref。
    */
+  const openLogin = useCallback(
+    (opts?: { hint?: string; from?: string }) => {
+      const from = opts?.from ?? currentPath
+      setPending(null)
+      toast.dismiss()
+      navigate(buildLoginUrl(from), {
+        state: { from: sanitizeReturnTo(from), hint: opts?.hint } satisfies LoginRouteState,
+      })
+    },
+    [currentPath, navigate],
+  )
+
   const gate = useCallback(
     (intent: PendingIntent, hint: string | undefined, run: () => void) => {
       if (isRegistered) {
@@ -309,14 +338,15 @@ export function AppRoot() {
         return
       }
       setPending(intent)
-      setGateHint(hint)
       toast.dismiss()
-      setGateOpen(true)
+      navigate(buildLoginUrl(currentPath), {
+        state: { from: sanitizeReturnTo(currentPath), hint, fromGate: true } satisfies LoginRouteState,
+      })
     },
-    [isRegistered],
+    [isRegistered, currentPath, navigate],
   )
   const requireRegistered = useCallback(
-    (action: () => void, hint?: string) => gate({ kind: 'page', action, visitorId }, hint, action),
+    (action: () => void | Promise<void>, hint?: string) => gate({ kind: 'page', action, visitorId }, hint, () => void action()),
     [gate, visitorId],
   )
   const openCompose = useCallback(
@@ -338,15 +368,12 @@ export function AppRoot() {
     () => gate({ kind: 'postComposer' }, '登录后就能在广场发帖。', openPostComposerNow),
     [gate, openPostComposerNow],
   )
-  const resumePending = useCallback(() => {
-    if (pending) setResume({ intent: pending })
-    setPending(null)
-  }, [pending])
   useEffect(() => {
-    if (!resume || !isRegistered) return
+    if (!resume || !isRegistered || isLoginRoute) return
     const intent = resume.intent
-    // 等登录抽屉退场动画走完再打开下一层抽屉，两个 vaul 不抢焦点（同 ComposeActionSheet）
     const timer = setTimeout(() => {
+      // 执行前立即清空 resume，防止本会话再次经过 /login 时误重放旧意图（code-v1.4-4 H-2）
+      setResume(null)
       switch (intent.kind) {
         case 'compose':
           openComposeNow()
@@ -358,23 +385,26 @@ export function AppRoot() {
           openPostComposerNow()
           return
         case 'page':
-          if (intent.visitorId === visitorId) intent.action()
+          if (intent.visitorId === visitorId) void intent.action()
           return
       }
     }, RESUME_AFTER_MS)
     return () => clearTimeout(timer)
     // 每个 resume 对象只续接一次；其余值取本次提交后的最新值
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resume])
+  }, [resume, isLoginRoute])
   useEffect(
     () =>
       onAuthRequired(() => {
         if (phaseKind.current !== 'entered') return
-        // 漏网的写入口：数据层已拒绝，这里只拉起登录抽屉，不暂存动作
+        if (pathnameRef.current.toLowerCase() === '/login') return
+        // 漏网的写入口：数据层已拒绝，这里跳转到全屏 `/login`，不暂存动作
         setPending(null)
-        setGateHint(undefined)
         toast.dismiss()
-        setGateOpen(true)
+        const from = currentPathRef.current
+        navigateRef.current(buildLoginUrl(from), {
+          state: { from: sanitizeReturnTo(from), fromGate: true } satisfies LoginRouteState,
+        })
       }),
     [],
   )
@@ -446,6 +476,8 @@ export function AppRoot() {
       toast.dismiss()
       setComposeOpen(false)
       setPickerOpen(false)
+      setPending(null)
+      setResume(null)
       setPhase({ kind: 'welcome' })
       setWelcomeNotice(DELETED_ACCOUNT_NOTICE)
       return
@@ -491,8 +523,10 @@ export function AppRoot() {
       toast.dismiss()
       setComposeOpen(false)
       setPickerOpen(false)
-      setWelcomeNotice('已退出当前账号。可以重新进入，或点右上角登录其他账号。')
-      navigate('/', { replace: true })
+      setPending(null)
+      setResume(null)
+      setWelcomeNotice('已退出当前账号，可以登录其他账号或先逛逛。')
+      navigate('/login', { replace: true })
       setPhase({ kind: 'welcome' })
     })
   }, [navigate])
@@ -519,6 +553,7 @@ export function AppRoot() {
             applyAccount,
             switchAccountSession,
             logoutAccount,
+            openLogin,
             location,
             radius,
             setRadius,
@@ -569,6 +604,7 @@ export function AppRoot() {
       applyAccount,
       switchAccountSession,
       logoutAccount,
+      openLogin,
       location,
       radius,
       setRadius,
@@ -634,6 +670,9 @@ export function AppRoot() {
       const renewed = identityRenewed.current
       identityRenewed.current = false
       setPhase({ kind: 'entered', me: entered, account: enteredAccount, fromWelcome: true })
+      if (isLoginRoute) {
+        navigate(returnTo, { replace: true })
+      }
       void location.locate()
       const nameText = renewed ? `${IDENTITY_RENEWED_TEXT}：${entered.name}` : `你的随机代号：${entered.name}`
       toast(nameText, {
@@ -654,6 +693,9 @@ export function AppRoot() {
     const nextMe = activateAccountSession(result.account)
     setWelcomeNotice(null)
     setPhase({ kind: 'entered', me: nextMe, account: result.account, fromWelcome: true })
+    if (isLoginRoute) {
+      navigate(returnTo, { replace: true })
+    }
     void location.locate()
     toast(
       result.restoredFromDeletion ? '欢迎回来，已为你自动撤销注销申请' : `已登录：${nextMe.name}`,
@@ -663,6 +705,36 @@ export function AppRoot() {
       },
     )
   }
+
+  const handleGuestLoginAuthenticated = useCallback(
+    async (result: AuthenticateResult) => {
+      const currentPending = pending
+      setPending(null)
+      // 置位期间暂缓 `<Navigate>` 抢跑，确保原地升级的写动作落库且缓存清掉后再回跳（code-v1.4-4 H-1）
+      setCompletingGuestLogin(true)
+      try {
+        await switchAccountSession(result)
+        if (currentPending) {
+          if (currentPending.kind === 'page') {
+            if (currentPending.visitorId === result.account.id) {
+              try {
+                await Promise.resolve(currentPending.action())
+              } catch {
+                // 页面级动作若已失败或原组件已卸载，交由回跳后页面重拉兜底
+              }
+              resetPlazaSession({ keepFilters: true })
+            }
+          } else {
+            setResume({ intent: currentPending })
+          }
+        }
+        navigate(returnTo, { replace: true })
+      } finally {
+        setCompletingGuestLogin(false)
+      }
+    },
+    [pending, switchAccountSession, navigate, returnTo],
+  )
 
   const { origin, locating, locate, choosePlace, chooseSearched } = location
   const dataMode = useDataMode()
@@ -678,7 +750,24 @@ export function AppRoot() {
 
   return (
     <>
-      {shell ? (
+      {shell && isLoginRoute ? (
+        isRegistered && !completingGuestLogin ? (
+          <Navigate to={returnTo} replace />
+        ) : (
+          <Suspense fallback={null}>
+            <LoginPage
+              context="guest"
+              visitorId={visitorId}
+              descriptionHint={routeLoginHint}
+              onCancel={() => {
+                setPending(null)
+                navigate(returnTo, { replace: true })
+              }}
+              onAuthenticated={handleGuestLoginAuthenticated}
+            />
+          </Suspense>
+        )
+      ) : shell ? (
         <ShellContext value={shell}>
           <AppShell focusTitleOnMount={phase.kind === 'entered' && phase.fromWelcome} />
           <LazySheet open={pickerOpen}>
@@ -717,24 +806,6 @@ export function AppRoot() {
               onPost={openPostComposer}
             />
           </LazySheet>
-          <LazySheet open={gateOpen}>
-            <AuthDrawer
-              open={gateOpen}
-              onOpenChange={setGateOpen}
-              target={{ mode: 'login', context: 'guest' }}
-              visitorId={visitorId}
-              currentName={me?.name ?? ''}
-              descriptionHint={gateHint ?? '游客可以浏览和分享；发信号、发帖、点赞评论与关注需要正式账号。'}
-              onAccountUpdated={(next) => {
-                applyAccount(next)
-                resumePending()
-              }}
-              onAuthenticated={async (result) => {
-                await switchAccountSession(result)
-                resumePending()
-              }}
-            />
-          </LazySheet>
           <LazySheet open={composeOpen}>
             <ComposeDrawer
               open={composeOpen}
@@ -747,9 +818,10 @@ export function AppRoot() {
         </ShellContext>
       ) : phase.kind === 'welcome' ? (
         <Suspense fallback={null}>
-          <Welcome
-            onEnter={() => void handleEnter()}
-            entering={entering}
+          <LoginPage
+            context="welcome"
+            onGuestEnter={() => void handleEnter()}
+            enteringGuest={entering}
             notice={welcomeNotice}
             onAuthenticated={handleWelcomeAuthenticated}
           />

@@ -394,14 +394,12 @@ test.describe('V1.1-6b 设置', () => {
     await expect(toasts(page).filter({ hasText: '登录密码已修改，其他设备已退出登录' })).toBeVisible()
     await assertPrivacy(page, undefined, [PASSWORD, NEW_PASSWORD])
 
-    // —— 退出 → 欢迎页引力号 + 密码一步直登 ——
+    // —— 退出 → 全屏登录页引力号 + 密码一步直登 ——
     await page.getByTestId('security-logout-button').click()
-    await expect(page.getByTestId('welcome-login-trigger')).toBeVisible()
-    await page.getByTestId('welcome-login-trigger').click()
-    const login = page.getByTestId('auth-drawer')
+    const login = page.getByTestId('login-page')
     await expect(login).toBeVisible()
-    await login.getByTestId('auth-switch-password').click()
-    await expect(login).toHaveAttribute('data-login-method', 'password')
+    await login.getByTestId('login-entry-password').click()
+    await expect(login).toHaveAttribute('data-step', 'password')
     await expect(login.getByTestId('auth-submit-button')).toHaveText('登录')
     // 旧密码已失效：统一「引力号或密码错误」，不泄露是哪一项错
     await login.getByTestId('auth-password-slice-id').fill(sliceId.toLowerCase())
@@ -422,14 +420,15 @@ test.describe('V1.1-6b 设置', () => {
     // —— 再退出，以新游客身份用密码直登（游客上下文可选合并本机数据）——
     await page.getByTestId('me-settings-gear').click()
     await page.getByTestId('security-logout-button').click()
-    await expect(page.getByTestId('welcome-login-trigger')).toBeVisible()
+    await expect(page.getByTestId('login-page')).toBeVisible()
     await confirmAndEnter(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await goMe(page)
     await page.getByTestId('me-login-trigger').click()
-    const guestLogin = page.getByTestId('auth-drawer')
+    await expect(page).toHaveURL(/\/login/)
+    const guestLogin = page.getByTestId('login-page')
     await expect(guestLogin).toBeVisible()
-    await guestLogin.getByTestId('auth-switch-password').click()
+    await guestLogin.getByTestId('login-entry-password').click()
     await expect(guestLogin.getByTestId('auth-merge-guest')).toBeVisible()
     await guestLogin.getByTestId('auth-password-slice-id').fill(sliceId)
     await guestLogin.getByTestId('auth-password-input').fill(NEW_PASSWORD)
@@ -444,10 +443,9 @@ test.describe('V1.1-6b 设置', () => {
     test.setTimeout(60_000)
     await context.grantPermissions([])
     await page.goto('/')
-    await page.getByTestId('welcome-login-trigger').click()
-    const login = page.getByTestId('auth-drawer')
+    const login = page.getByTestId('login-page')
     await expect(login).toBeVisible()
-    await login.getByTestId('auth-switch-password').click()
+    await login.getByTestId('login-entry-password').click()
 
     // V1.4-1：空输入时顶栏「登录」置灰，不发请求也不计入失败次数
     await expect(login.getByTestId('auth-submit-button')).toBeDisabled()
@@ -468,7 +466,7 @@ test.describe('V1.1-6b 设置', () => {
     // 改用验证码登录：回到手机号 / 邮箱表单
     await login.getByTestId('auth-switch-code').click()
     await expect(login.getByTestId('auth-identifier-input')).toBeVisible()
-    await expect(login).toHaveAttribute('data-login-method', 'code')
+    await expect(login).toHaveAttribute('data-step', 'phone')
     await assertPrivacy(page)
   })
 })

@@ -8,6 +8,7 @@ import {
   DataError,
   data,
   fetchPublicConfig,
+  peekPublicConfig,
   type AccountView,
   type ActiveAuthProvider,
   type AuthCodePurpose,
@@ -112,11 +113,9 @@ export function AuthDrawer({
   const ageHintId = useId()
 
   const dataMode = useDataMode()
-  const [publicConfig, setPublicConfig] = useState<PublicRuntimeConfig>({
-    authProviders: ['phone', 'email'],
-    inviteRequired: false,
-  })
-  const emailOnly = !publicConfig.authProviders.includes('phone')
+  const [publicConfig, setPublicConfig] = useState<PublicRuntimeConfig | null>(() => peekPublicConfig(dataMode))
+  const configReady = publicConfig !== null
+  const emailOnly = publicConfig ? !publicConfig.authProviders.includes('phone') : true
 
   const phoneTabRef = useRef<HTMLButtonElement>(null)
   const emailTabRef = useRef<HTMLButtonElement>(null)
@@ -255,8 +254,8 @@ export function AuthDrawer({
         ? 'email'
         : provider
   const identifier = effectiveProvider === 'phone' ? phoneValue : emailValue
-  const showTabs = !emailOnly && (mode === 'upgrade' || mode === 'login' || mode === 'bind')
-  const showInviteCode = publicConfig.inviteRequired && (mode === 'upgrade' || mode === 'login')
+  const showTabs = configReady && !emailOnly && (mode === 'upgrade' || mode === 'login' || mode === 'bind')
+  const showInviteCode = Boolean(publicConfig?.inviteRequired) && (mode === 'upgrade' || mode === 'login')
   const usesExistingIdentity =
     mode === 'unbind' || (mode === 'rebind' && rebindStep === 'verify_old')
   const isPasswordMode = activeTarget?.mode === 'login' && loginMethod === 'password'
@@ -603,7 +602,7 @@ export function AuthDrawer({
 
   /** 只有能切换页签的场景（登录 / 升级 / 绑定）才给「改用邮箱」；换绑、解绑手机号必须验证原号码 */
   const canSwitchToEmail = effectiveProvider === 'phone' && showTabs
-  const smsSignName = effectiveProvider === 'phone' ? publicConfig.smsSignName : undefined
+  const smsSignName = effectiveProvider === 'phone' ? publicConfig?.smsSignName : undefined
   const deliveryNoticeText =
     deliveryNotice === 'closed'
       ? '手机号验证暂未开放，请改用邮箱验证。'

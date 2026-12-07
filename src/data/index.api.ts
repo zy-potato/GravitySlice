@@ -8,6 +8,7 @@ import type {
   PostImage,
   PostView,
   PrivacySettings,
+  PublicRuntimeConfig,
   StoredAccountRecord,
   StoredComments,
   StoredDmState,
@@ -42,8 +43,26 @@ export type {
 export const loadRealtimeClient = (): Promise<import('./realtime').RealtimeClient | null> =>
   import('./realtime').then((m) => m.getApiRealtimeClient())
 
+let apiPublicConfigSnap: { value: PublicRuntimeConfig; fetchedAt: number } | null = null
+
+export function peekPublicConfig(mode: 'local' | 'api'): PublicRuntimeConfig | null {
+  if (mode !== 'api') return { authProviders: ['phone', 'email'], inviteRequired: false }
+  if (apiPublicConfigSnap && Date.now() - apiPublicConfigSnap.fetchedAt < 30_000) {
+    return apiPublicConfigSnap.value
+  }
+  return null
+}
+
 export const fetchPublicConfig = (mode: 'local' | 'api', baseUrl?: string) =>
-  import('./publicConfig').then((m) => m.fetchPublicConfig(mode, baseUrl))
+  import('./publicConfig').then(async (m) => {
+    const cfg = await m.fetchPublicConfig(mode, baseUrl)
+    // 仅在 publicConfig 成功拉取并写入缓存时同步轻量快照，不缓存失败回退值（code-v1.4-4 M-1）
+    if (mode === 'api') {
+      const verified = m.peekPublicConfig(mode)
+      if (verified) apiPublicConfigSnap = { value: verified, fetchedAt: Date.now() }
+    }
+    return cfg
+  })
 
 export const fetchActiveAnnouncement = (mode: 'local' | 'api', baseUrl?: string) =>
   import('./publicConfig').then((m) => m.fetchActiveAnnouncement(mode, baseUrl))

@@ -25,8 +25,10 @@ export interface ShellValue {
   applyAccount: (account: AccountView) => void
   /** 登录/注册切换账号会话（含游客数据合并落盘迁移） */
   switchAccountSession: (result: AuthenticateResult) => Promise<void>
-  /** 退出当前正式账号（清除当前会话 id/key/profile，保留 gs.accounts，回到首屏） */
+  /** 退出当前正式账号（清除当前会话 id/key/profile，保留 gs.accounts，回到 `/login`） */
   logoutAccount: () => void
+  /** 跳转到全屏 `/login` 路由（替代旧登录抽屉，登录后回跳原页，V1.4-4） */
+  openLogin: (opts?: { hint?: string; from?: string }) => void
   location: ReturnType<typeof useOrigin>
   radius: RadiusMeters
   setRadius: (radius: RadiusMeters) => void
@@ -45,11 +47,12 @@ export interface ShellValue {
   /** 当前是否为正式账号（游客只读 + 分享，V1.3-3 §2） */
   isRegistered: boolean
   /**
-   * 游客写拦截（V1.3-3 §4.1）：正式账号直接执行 action；游客暂存 action 并打开全局登录抽屉，
-   * 登录 / 升级成功后自动续接（换成另一个账号 id 时，为免拿旧身份写入，页面级动作不自动续接，需再点一次）。
-   * hint 写在登录抽屉说明前，如「登录后就能回应这条信号。」
+   * 游客写拦截（V1.3-3 §4.1；V1.4-4 改为跳转全屏 `/login`）：正式账号直接执行 action；
+   * 游客暂存 action 并跳转到 `/login`，登录 / 升级成功后回跳原页并自动续接
+   * （换成另一个账号 id 时，为免拿旧身份写入，页面级动作不自动续接，需再点一次）。
+   * hint 展示在 `/login` 操作区上方，如「登录后就能回应这条信号。」
    */
-  requireRegistered: (action: () => void, hint?: string) => void
+  requireRegistered: (action: () => void | Promise<void>, hint?: string) => void
   /**
    * 「转成信号」（DATA §27.5）：打开发起抽屉并按这篇帖子预填（有切片直达第 ③ 步，没有停在第 ① 步），发出时带 sourcePostId。
    * 与 openCompose 分开：openCompose 常直接当 onClick 用，不能多收一个参数

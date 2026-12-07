@@ -41,8 +41,18 @@ const row =
  * 页头右上角齿轮与底部「设置」行同去 `/me/settings`。编辑资料只在「我的主页」里；找人统一在广场搜索。
  */
 export function MePage() {
-  const { visitorId, me, account, location, refreshAccount, applyAccount, switchAccountSession, socialTick, blockTick } =
-    useShell()
+  const {
+    visitorId,
+    me,
+    account,
+    location,
+    refreshAccount,
+    applyAccount,
+    switchAccountSession,
+    openLogin,
+    socialTick,
+    blockTick,
+  } = useShell()
 
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
   const originPoint = location.origin?.point ?? null
@@ -105,7 +115,7 @@ export function MePage() {
           socialCounts={socialCounts}
           pendingReservedSliceId={pendingReservedSliceId}
           onUpgrade={() => openAuth({ mode: 'upgrade' })}
-          onLogin={() => openAuth({ mode: 'login', context: 'guest' })}
+          onLogin={() => openLogin()}
         />
 
         <PlazaMarksSection />

@@ -26,7 +26,7 @@ test('精确坐标在任何时刻都不出现在存储、DOM、URL 与请求里'
 
   // 进入 → 定位成功
   await ageCheckbox(page).check()
-  await page.getByRole('button', { name: '进入' }).click()
+  await page.getByTestId('login-guest-enter').click()
   await expect(demoRows(page).first()).toBeVisible({ timeout: 10_000 })
   await expect(locationButton(page)).toHaveAccessibleName(/当前位置附近/)
   await assertPrivacy(page)

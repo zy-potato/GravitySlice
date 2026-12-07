@@ -45,8 +45,17 @@ const THEME_OPTIONS = [
  */
 export function SettingsPage() {
   const navigate = useNavigate()
-  const { visitorId, me, account, refreshAccount, applyAccount, switchAccountSession, logoutAccount, refreshMySignals } =
-    useShell()
+  const {
+    visitorId,
+    me,
+    account,
+    refreshAccount,
+    applyAccount,
+    switchAccountSession,
+    logoutAccount,
+    openLogin,
+    refreshMySignals,
+  } = useShell()
   const apiMode = useDataMode() === 'api'
   const isRegistered = Boolean(account?.isRegistered)
   const pendingReservedSliceId = usePendingReservedSliceId()
@@ -61,6 +70,10 @@ export function SettingsPage() {
   }, [refreshAccount])
 
   function openAuth(target: AuthDrawerTarget) {
+    if (target.mode === 'login') {
+      openLogin()
+      return
+    }
     setAuthTarget(target)
     setAuthOpen(true)
   }

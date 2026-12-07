@@ -19,6 +19,7 @@ import { prepareLocalSocialData } from '@/app/profile/profileHelpers'
 import { useSocialRelations } from '@/app/profile/useSocialRelations'
 import { useRealtime } from '@/app/shell/realtimeWire'
 import { useShell } from '@/app/shell/ShellContext'
+import { useTabReselect } from '@/app/shell/tabReselect'
 import { Button } from '@/components/Button'
 import { DemoBadge, QuietTag } from '@/components/DemoBadge'
 import { EmptyState } from '@/components/EmptyState'
@@ -86,6 +87,7 @@ export function DmListPanel({
     refreshDmUnread,
     applyAccount,
     switchAccountSession,
+    openLogin,
     socialTick,
     blockTick,
   } = useShell()
@@ -176,6 +178,13 @@ export function DmListPanel({
   // 实时 dm 事件：列表静默合并刷新（未读数不变的新消息也能顶上来，如对方连发、我在别处回复）
   useRealtime(
     'dm',
+    useCallback(() => {
+      if (isActiveFormal && latestRef.current.ready) void latestRef.current.load('merge')
+    }, [isActiveFormal]),
+  )
+  // 顶部再点「消息」Tab：静默合并刷新私信会话列表（收口 code-v1.4-3 L-2）
+  useTabReselect(
+    'messages',
     useCallback(() => {
       if (isActiveFormal && latestRef.current.ready) void latestRef.current.load('merge')
     }, [isActiveFormal]),
@@ -294,11 +303,7 @@ export function DmListPanel({
                   type="button"
                   variant="text"
                   data-testid="dm-guest-login"
-                  onClick={() => {
-                    toast.dismiss()
-                    setAuthTarget({ mode: 'login', context: 'guest' })
-                    setAuthOpen(true)
-                  }}
+                  onClick={() => openLogin()}
                 >
                   登录已有账号
                 </Button>

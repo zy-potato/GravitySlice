@@ -445,7 +445,7 @@ function PostBody({
 
   function toggleFollowAuthor() {
     if (!isRegistered) {
-      requireRegistered(() => void toggleFollowAuthorNow(), '登录后就能关注作者。')
+      requireRegistered(() => toggleFollowAuthorNow(), '登录后就能关注作者。')
       return
     }
     void toggleFollowAuthorNow()
@@ -606,7 +606,7 @@ function PostBody({
 
   function submitComment() {
     if (!isRegistered) {
-      requireRegistered(() => void submitCommentNow(), '登录后就能发出评论。')
+      requireRegistered(() => submitCommentNow(), '登录后就能发出评论。')
       return
     }
     void submitCommentNow()

@@ -222,7 +222,7 @@ export function FollowListPage({ selfMode = false }: { selfMode?: boolean }) {
   // 游客先登录；续接只调 toggleFollowItemNow，避免闭包里升级前的 isRegistered 二次弹登录（design-v1.3-3 H-1）
   function handleToggleFollow(item: FollowItemView) {
     if (!isRegistered) {
-      requireRegistered(() => void toggleFollowItemNow(item), '登录后就能关注。')
+      requireRegistered(() => toggleFollowItemNow(item), '登录后就能关注。')
       return
     }
     void toggleFollowItemNow(item)

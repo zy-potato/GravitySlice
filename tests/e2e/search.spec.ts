@@ -219,7 +219,7 @@ test.describe('V1.1-5 搜索', () => {
     await spaGo(page, '/me/settings')
     await expect(page.getByTestId('settings-page')).toBeVisible()
     await page.getByTestId('security-logout-button').click()
-    await expect(page.getByTestId('welcome-login-trigger')).toBeVisible()
+    await expect(page.getByTestId('login-page')).toBeVisible()
     await confirmAndEnter(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     await spaGo(page, '/search')

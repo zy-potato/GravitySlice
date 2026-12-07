@@ -5,7 +5,7 @@
 import { ageCheckbox, expect, readLocalStorage, rows, shot, test, toasts, wide } from './helpers'
 
 const OLD_ID = '3f2b8c1e-5d4a-4b6c-8a9d-0e1f2a3b4c5d'
-const enterButton = (page: import('@playwright/test').Page) => page.getByRole('button', { name: '进入' })
+const enterButton = (page: import('@playwright/test').Page) => page.getByTestId('login-guest-enter')
 const identityToast = (page: import('@playwright/test').Page) => toasts(page).filter({ hasText: '你的随机代号：' })
 const meSection = (page: import('@playwright/test').Page) => page.locator('section[aria-label="我的代号"]')
 const railIdentity = (page: import('@playwright/test').Page) => page.getByRole('link', { name: /^我的代号：/ })

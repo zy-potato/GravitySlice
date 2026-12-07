@@ -89,7 +89,7 @@ export async function loadRealtimeClient(): Promise<import('./realtime').Realtim
   return null
 }
 
-export { fetchActiveAnnouncement, fetchPublicConfig, submitUnauthAppeal } from './publicConfig'
+export { fetchActiveAnnouncement, fetchPublicConfig, peekPublicConfig, submitUnauthAppeal } from './publicConfig'
 export { fetchPlazaCollectionDetail, fetchPlazaCollections, suggestSignalFromPost } from './v13Curation'
 
 /** 默认单例：同步 store 只给 src/demo 与 tests 使用 */

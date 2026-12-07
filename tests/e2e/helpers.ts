@@ -123,16 +123,16 @@ export async function delayGeolocation(
 /** 勾选首屏「我已年满 18 岁」（DATA §11.2 第 1 步） */
 export const ageCheckbox = (page: Page) => page.getByRole('checkbox', { name: '我已年满 18 岁' })
 
-/** 勾选年满 18 岁后点「进入」（页面须已在首屏） */
+/** 勾选年满 18 岁后点页底次级文字链「先逛逛」（V1.4-4 登录页降级游客入口） */
 export async function confirmAndEnter(page: Page): Promise<void> {
   await ageCheckbox(page).check()
-  await page.getByRole('button', { name: '进入' }).click()
+  await page.getByTestId('login-guest-enter').click()
 }
 
-/** 打开首屏并点「进入」，返回点击时刻（ms） */
+/** 打开首屏并点「先逛逛」，返回点击时刻（ms） */
 export async function enter(page: Page): Promise<number> {
   await page.goto('/')
-  const button = page.getByRole('button', { name: '进入' })
+  const button = page.getByTestId('login-guest-enter')
   await expect(button).toBeVisible()
   await ageCheckbox(page).check()
   const clickedAt = Date.now()
@@ -216,14 +216,20 @@ export async function otpFromSmsMockLog(phone: string, after: number, purpose = 
 }
 
 /**
- * 在已打开的登录 / 升级抽屉里切到指定方式。
- * api 模式抽屉先按「手机号 + 邮箱」缺省渲染 Tab，公开配置回来若仅邮箱则 Tab 被移除——
- * 因此 Tab 存在时尽力点击（被移除则忽略），再以输入框 type 落定为准。
+ * 在已打开的登录页（`/login`）或账号抽屉（`AuthDrawer`）里切到指定方式，以输入框 type 落定为准。
+ * api 模式登录页在 `/api/config/public` 返回前展示等高占位（零闪帧），需等待入口按钮出现再点。
  */
-export async function chooseAuthProvider(drawer: Locator, provider: 'phone' | 'email'): Promise<void> {
-  const tab = drawer.getByTestId(provider === 'email' ? 'auth-tab-email' : 'auth-tab-phone')
-  if ((await tab.count()) > 0) await tab.click({ timeout: 3_000 }).catch(() => {})
-  await expect(drawer.getByTestId('auth-identifier-input')).toHaveAttribute(
+export async function chooseAuthProvider(container: Locator, provider: 'phone' | 'email'): Promise<void> {
+  const step = await container.getAttribute('data-step')
+  if (step === 'entry') {
+    const entry = container.getByTestId(provider === 'email' ? 'login-entry-email' : 'login-entry-phone')
+    await expect(entry).toBeVisible({ timeout: 10_000 })
+    await entry.click()
+  } else {
+    const tab = container.getByTestId(provider === 'email' ? 'auth-tab-email' : 'auth-tab-phone')
+    if ((await tab.count()) > 0) await tab.click({ timeout: 3_000 }).catch(() => {})
+  }
+  await expect(container.getByTestId('auth-identifier-input')).toHaveAttribute(
     'type',
     provider === 'email' ? 'email' : 'tel',
     { timeout: 10_000 },
@@ -261,8 +267,8 @@ export interface RegisteredEntry {
 }
 
 /**
- * 以正式账号进入（V1.3-3 游客只读后，所有写流程的入口）：走首屏「账号登录」真实抽屉，
- * 新账号验证码注册（勾年满 18 岁），不加任何生产后门。进入后落在「附近」。
+ * 以正式账号进入（V1.4-4 全屏 `/login` 入口）：走真实全屏登录页，
+ * 新账号验证码注册（勾年满 18 岁），不加任何生产后门。进入后落在目标路径（默认「附近」）。
  * - local：手机号 + 本机演示码；api：唯一邮箱 + Mailpit。
  * - opts.identifier 指定账号时可用于「再次登录同一账号」。
  */
@@ -271,17 +277,13 @@ export async function enterAsRegistered(
   opts: { provider?: 'phone' | 'email'; identifier?: string; path?: string } = {},
 ): Promise<RegisteredEntry> {
   await page.goto(opts.path ?? '/')
-  const trigger = page.getByTestId('welcome-login-trigger')
-  await expect(trigger).toBeVisible()
-  await trigger.click()
-  const drawer = page.getByTestId('auth-drawer')
-  await expect(drawer).toBeVisible({ timeout: 10_000 })
-  await expect(drawer).toHaveAttribute('data-mode', 'login')
-  const used = await fillAuthDrawer(drawer, opts)
-  const age = drawer.getByTestId('auth-age-checkbox')
-  if ((await age.count()) > 0) await age.check()
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0, { timeout: 15_000 })
+  const loginPage = page.getByTestId('login-page')
+  await expect(loginPage).toBeVisible({ timeout: 10_000 })
+  const used = await fillAuthDrawer(loginPage, opts)
+  const age = loginPage.getByTestId('auth-age-checkbox')
+  if ((await age.count()) > 0 && !(await age.isChecked())) await age.check()
+  await loginPage.getByTestId('auth-submit-button').click()
+  await expect(loginPage).toHaveCount(0, { timeout: 15_000 })
   await expect(page.getByRole('navigation', { name: '主导航' }).first()).toBeVisible({ timeout: 15_000 })
   return used
 }

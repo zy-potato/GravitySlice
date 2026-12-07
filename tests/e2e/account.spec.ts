@@ -319,17 +319,17 @@ test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
     await goSettings(page)
     await expect(page.getByTestId('me-deletion-banner')).toHaveCount(0)
     await page.getByTestId('security-logout-button').click()
-    await expect(page.getByTestId('welcome-login-trigger')).toBeVisible()
+    await expect(page.getByTestId('login-page')).toBeVisible()
     const lsAfterLogout = await readLocalStorage(page)
     expect(lsAfterLogout['gs.visitorId']).toBeUndefined()
     expect(lsAfterLogout['gs.visitorKey']).toBeUndefined()
     expect(lsAfterLogout['gs.profile']).toBeUndefined()
     expect(lsAfterLogout['gs.accounts']).toBeTruthy()
 
-    // 4) 首屏点登录入口用手机号验证码找回同一引力号
-    await page.getByTestId('welcome-login-trigger').click()
-    const loginDrawer = page.getByTestId('auth-drawer')
+    // 4) 全屏登录页用手机号验证码找回同一引力号
+    const loginDrawer = page.getByTestId('login-page')
     await expect(loginDrawer).toBeVisible()
+    await loginDrawer.getByTestId('login-entry-phone').click()
     await loginDrawer.getByTestId('auth-identifier-input').fill('13800138104')
     await sendAndFillAuthCode(loginDrawer)
     await loginDrawer.getByTestId('auth-submit-button').click()
@@ -372,12 +372,11 @@ test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
     await expect(sheet).toHaveCount(0)
     await expect(toasts(page).filter({ hasText: '登录密码已设置' })).toBeVisible()
 
-    // 退出 → 欢迎页 → 引力号密码登录 → 忘记密码
+    // 退出 → 全屏登录页 → 引力号密码登录 → 忘记密码
     await page.getByTestId('security-logout-button').click()
-    await page.getByTestId('welcome-login-trigger').click()
-    const drawer = page.getByTestId('auth-drawer')
+    const drawer = page.getByTestId('login-page')
     await expect(drawer).toBeVisible()
-    await drawer.getByTestId('auth-switch-password').click()
+    await drawer.getByTestId('login-entry-password').click()
     await expect(drawer.getByTestId('auth-password-slice-id')).toBeVisible()
     await drawer.getByTestId('auth-forgot-password').click()
     await expect(drawer.getByTestId('auth-forgot-form')).toBeVisible()

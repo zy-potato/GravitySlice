@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { fetchPublicConfig, resetPublicConfigCache } from '@/data/publicConfig'
+import { fetchPublicConfig, peekPublicConfig, resetPublicConfigCache } from '@/data/publicConfig'
 
 function mockFetch(impl: () => Promise<Response>) {
   vi.stubGlobal('fetch', vi.fn(impl))
@@ -52,5 +52,21 @@ describe('fetchPublicConfig（V1.3-5 手机号灰度联动）', () => {
     await fetchPublicConfig('api')
     mockFetch(() => Promise.resolve(new Response('', { status: 502 })))
     await expect(fetchPublicConfig('api')).resolves.toMatchObject({ authProviders: ['phone', 'email'] })
+  })
+
+  it('V1.4-4 peekPublicConfig：local 同步返回缺省，api 冷启动返回 null 防闪帧、拉取后命中缓存且并发请求去重', async () => {
+    expect(peekPublicConfig('local')).toEqual({ authProviders: ['phone', 'email'], inviteRequired: false })
+    expect(peekPublicConfig('api')).toBeNull()
+
+    let calls = 0
+    mockFetch(async () => {
+      calls += 1
+      return Response.json({ authProviders: ['email'], inviteRequired: false })
+    })
+    const [a, b] = await Promise.all([fetchPublicConfig('api'), fetchPublicConfig('api')])
+    expect(calls).toBe(1)
+    expect(a).toEqual({ authProviders: ['email'], inviteRequired: false })
+    expect(b).toEqual(a)
+    expect(peekPublicConfig('api')).toEqual({ authProviders: ['email'], inviteRequired: false })
   })
 })

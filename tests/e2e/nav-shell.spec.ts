@@ -56,7 +56,7 @@ test('直接打开 /plaza /messages /me 也能渲染并高亮对应项', async (
     await page.goto(route.path)
     // Welcome 是懒加载分块（V1.2-6 首包瘦身），goto 后立刻 isVisible 可能读到空首屏：
     // 先等「进入」按钮或外壳导航任一出现，再判断走新访客还是回访者分支。
-    const enterButton = page.getByRole('button', { name: '进入' })
+    const enterButton = page.getByTestId('login-guest-enter')
     await expect
       .poll(async () => {
         const welcome = await enterButton.isVisible().catch(() => false)
@@ -124,7 +124,7 @@ test('在「广场」点发起也打开发起抽屉；发出后回到附近页�
 
 test('首屏（新访客）没有导航', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByRole('button', { name: '进入' })).toBeVisible()
+  await expect(page.getByTestId('login-guest-enter')).toBeVisible()
   await expect(page.getByRole('navigation')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '发起', exact: true })).toHaveCount(0)
 })
@@ -132,10 +132,10 @@ test('首屏（新访客）没有导航', async ({ page }) => {
 test('未知路径跳回 /：新访客立即回 /并显示首屏，回访者同样', async ({ page }) => {
   await page.goto('/no-such-page')
   await expect(page).toHaveURL(/\/$/)
-  await expect(page.getByRole('button', { name: '进入' })).toBeVisible()
+  await expect(page.getByTestId('login-guest-enter')).toBeVisible()
   await expect(page.getByRole('navigation')).toHaveCount(0)
   await ageCheckbox(page).check()
-  await page.getByRole('button', { name: '进入' }).click()
+  await page.getByTestId('login-guest-enter').click()
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await page.goto('/also/missing')
   await expect(page).toHaveURL(/\/$/)

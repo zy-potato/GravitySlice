@@ -87,6 +87,7 @@ export function App() {
           {/* 通配跳转放在外壳之外：新访客打开未知路径也立即 replace 回 /，再由首屏判断（K-1） */}
           <Route path="*" element={<Navigate to="/" replace />} />
           <Route element={<AppRoot />}>
+            <Route path="login" element={null} />
             <Route index element={<NearbyPage />} />
             <Route path="plaza" element={<PlazaPage />} />
             <Route path="plaza/collections/:slug" element={<CollectionDetailPage />} />

@@ -45,18 +45,19 @@ async function logout(page: Page) {
   await nav(page).getByRole('link', { name: '我的', exact: true }).first().click()
   await page.getByTestId('me-settings-gear').click()
   await page.getByTestId('security-logout-button').click()
-  await expect(page.getByTestId('welcome-login-trigger')).toBeVisible()
+  await expect(page.getByTestId('login-page')).toBeVisible()
 }
 
 async function sendAuthCodeAndLogin(page: Page, phone: string) {
-  await page.getByTestId('welcome-login-trigger').click()
-  const drawer = page.getByTestId('auth-drawer')
-  await drawer.getByTestId('auth-identifier-input').fill(phone)
-  await drawer.getByTestId('auth-send-code').click()
-  await expect(drawer.getByTestId('auth-demo-code')).toBeVisible()
-  await drawer.getByTestId('auth-fill-demo-code').click()
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0)
+  const login = page.getByTestId('login-page')
+  await expect(login).toBeVisible()
+  await login.getByTestId('login-entry-phone').click()
+  await login.getByTestId('auth-identifier-input').fill(phone)
+  await login.getByTestId('auth-send-code').click()
+  await expect(login.getByTestId('auth-demo-code')).toBeVisible()
+  await login.getByTestId('auth-fill-demo-code').click()
+  await login.getByTestId('auth-submit-button').click()
+  await expect(login).toHaveCount(0)
 }
 
 async function submitFirstReportReason(dialog: Locator) {

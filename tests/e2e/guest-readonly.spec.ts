@@ -23,7 +23,7 @@ import {
 } from './helpers'
 import { cards, noOverflow, openPlaza } from './plaza-helpers'
 
-const authDrawer = (page: Page): Locator => page.getByTestId('auth-drawer')
+const loginPage = (page: Page): Locator => page.getByTestId('login-page')
 const nav = (page: Page): Locator => page.getByRole('navigation', { name: '主导航' })
 
 async function enterNearby(page: Page): Promise<void> {
@@ -32,24 +32,25 @@ async function enterNearby(page: Page): Promise<void> {
   await expect(rows(page).first()).toBeVisible()
 }
 
-/** 断言弹出的是全局登录抽屉（验证码登录模式），然后点「取消」关掉 */
+/** 断言已跳转到全屏 `/login` 登录页（guest 上下文），点「返回」回到原页 */
 async function expectGateThenCancel(page: Page): Promise<void> {
-  const drawer = authDrawer(page)
-  await expect(drawer).toBeVisible()
-  await expect(drawer).toHaveAttribute('data-mode', 'login')
-  await expect(drawer.getByTestId('auth-identifier-input')).toBeVisible()
-  await drawer.getByRole('button', { name: '取消', exact: true }).click()
-  await expect(drawer).toHaveCount(0)
+  await expect(page).toHaveURL(/\/login/)
+  const login = loginPage(page)
+  await expect(login).toBeVisible()
+  await expect(login).toHaveAttribute('data-context', 'guest')
+  await login.getByTestId('login-back-button').click()
+  await expect(login).toHaveCount(0)
 }
 
-/** 在已弹出的拦截抽屉里用新手机号 / 邮箱原地升级 */
+/** 在已跳转到的 `/login` 全屏页用新手机号 / 邮箱原地升级 */
 async function upgradeInGate(page: Page): Promise<void> {
-  const drawer = authDrawer(page)
-  await expect(drawer).toBeVisible()
-  await expect(drawer).toHaveAttribute('data-mode', 'login')
-  await fillAuthDrawer(drawer)
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0, { timeout: 15_000 })
+  await expect(page).toHaveURL(/\/login/)
+  const login = loginPage(page)
+  await expect(login).toBeVisible()
+  await expect(login).toHaveAttribute('data-context', 'guest')
+  await fillAuthDrawer(login)
+  await login.getByTestId('auth-submit-button').click()
+  await expect(login).toHaveCount(0, { timeout: 15_000 })
 }
 
 async function openFirstPostDetail(page: Page): Promise<void> {
@@ -87,7 +88,8 @@ test.describe('V1.3-3 游客只读与登录续接', () => {
     await page.getByTestId('search-submit').click()
     await expect(page).toHaveURL(/q=/)
 
-    await expect(authDrawer(page)).toHaveCount(0)
+    await expect(loginPage(page)).toHaveCount(0)
+    await expect(page.getByTestId('auth-drawer')).toHaveCount(0)
     await shot(page, testInfo, 'v1.3-3-guest-browse')
     await noOverflow(page)
     await assertPrivacy(page)

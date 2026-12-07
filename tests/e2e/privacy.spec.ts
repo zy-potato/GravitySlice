@@ -72,20 +72,17 @@ async function logoutFromMe(page: Page): Promise<void> {
   await page.getByTestId('me-settings-gear').click()
   await expect(page.getByTestId('settings-page')).toBeVisible()
   await page.getByTestId('security-logout-button').click()
-  await expect(page.getByTestId('welcome-login-trigger')).toBeVisible()
+  await expect(page.getByTestId('login-page')).toBeVisible()
 }
 
 async function loginFromWelcome(page: Page, identifier: string, provider: 'phone' | 'email' = 'phone'): Promise<void> {
-  await page.getByTestId('welcome-login-trigger').click()
-  const drawer = page.getByTestId('auth-drawer')
-  await expect(drawer).toBeVisible()
-  if (provider === 'email') {
-    await drawer.getByTestId('auth-tab-email').click()
-  }
-  await drawer.getByTestId('auth-identifier-input').fill(identifier)
-  await sendAndFillAuthCode(drawer)
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0)
+  const login = page.getByTestId('login-page')
+  await expect(login).toBeVisible()
+  await login.getByTestId(provider === 'email' ? 'login-entry-email' : 'login-entry-phone').click()
+  await login.getByTestId('auth-identifier-input').fill(identifier)
+  await sendAndFillAuthCode(login)
+  await login.getByTestId('auth-submit-button').click()
+  await expect(login).toHaveCount(0)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 }
 
