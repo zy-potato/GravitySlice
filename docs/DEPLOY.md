@@ -2,6 +2,7 @@
 
 > 适用环境：香港 CN2 轻量云服务器（2C2G / Ubuntu 24.04 LTS / `x86_64` / 2Gi `/swapfile`）、阿里云香港 ACR 私有仓库、域名 `gravityslice.cn`（免 ICP 备案）、方案 A（轻量 RustFS 持久化卷 + Caddy 同域 HTTPS 预签名反代）、Resend SMTP（`465 TLS`）。
 > 安全红线：**绝不把 `.env` 提交 Git，绝不在服务器本机编译 Node/C++20 源码，绝不对线上压测。**
+> 日常发版速查：已上线后的常规迭代请直接看 **[§9 日常发版标准流程（按改动类型速查）](#9-日常发版标准流程按改动类型速查)**。
 
 ---
 
@@ -230,3 +231,126 @@ ssh gs-hk 'cd /opt/gravityslice \
 15. 收尾：观察 24 小时（`docker stats` 常驻内存 < 1.1Gi，错误率健康条正常）；确认第二天 04:00 的 cron 备份输出 `restore_check ok`；把本清单回写进 `DEPLOY.md` §2.2（M-4），`dist-a18de08` 保留到下次发版。
 
 **回滚（任一冒烟项失败且无法前向修复时）**：`.env` 改回 `GS_IMAGE_TAG=a18de08`，执行 `rm -rf dist && mv dist-a18de08 dist`，再执行 `docker compose -f docker-compose.prod.yml up -d --wait`。schema 保持新版即可（前向兼容，见上文）；只有在数据损坏时才用第 5 步的备份执行 §4.3 恢复，并接受丢失发版之后写入的数据。回滚后仍保留 `COMPOSE_PROFILES=local-s3`。
+
+---
+
+## 9. 日常发版标准流程（按改动类型速查）
+
+> 适用场景：香港服务器已初始化完成后的所有日常代码迭代上线。原则：**Mac 本机构建产物/跨架构 `linux/amd64` 镜像 → 推送阿里云香港 ACR + `rsync` 前端 → 香港服务器 `gs-hk` 拉取平滑重启**。
+
+### 9.1 发版前统一准备（所有改动必做）
+
+1. **先过门禁并本地 `git commit`**（`scripts/build-push-prod.sh` 会取 `HEAD` 短提交号作 `TAG`，构建路径有未提交改动会被拦截）：
+   ```bash
+   pnpm typecheck && pnpm lint && pnpm test
+   git status -s   # 确认 src/ server/ admin/ deploy/ 等构建路径已提交
+   ```
+2. **发版前快速备份**（只改前端只需备份旧 `dist`；涉及后端或数据库迁移时同时跑库备份）：
+   ```bash
+   TAG="$(git rev-parse --short HEAD)"
+   PREV="$(ssh gs-hk "grep '^GS_IMAGE_TAG=' /opt/gravityslice/.env | cut -d= -f2")"
+   echo "线上当前 TAG=${PREV}，即将发版 TAG=${TAG}"
+
+   # 备份当前前端（用于秒级回滚）
+   ssh gs-hk "cd /opt/gravityslice && rm -rf dist-pre-${TAG} && cp -a dist dist-pre-${TAG}"
+
+   # 涉及后端 / 数据库迁移时先做逻辑备份，必须确认输出 restore_check ok
+   ssh gs-hk "GS_COMPOSE_FILE=docker-compose.prod.yml /opt/gravityslice/scripts/backup.sh"
+   ```
+
+### 9.2 按改动类型选择发版路径
+
+#### 情况 A：只改了前端（`src/`、`admin/`、`public/`、`index.html`）
+
+不需要重建 Docker 镜像、不需要重启后端容器，零停机上线：
+
+```bash
+# 1. 本机构建 dist/（VITE_DATA_MODE=api + 自动密钥泄漏扫描）
+bash scripts/build-push-prod.sh --only web
+
+# 2. 增量同步到服务器（严禁加 --delete，必加 --no-times）
+rsync -rvz --no-times dist/ gs-hk:/opt/gravityslice/dist/
+
+# 3. 隔版清理 7 天前的旧分块
+ssh gs-hk "find /opt/gravityslice/dist/assets -type f -mtime +7 -delete"
+```
+
+#### 情况 B：改了后端代码（`server/`、C++ 实时网关或视频 Worker）——无新 SQL 迁移
+
+```bash
+# 1. 本机跨架构构建 linux/amd64 镜像并推送到阿里云香港 ACR
+export GS_ACR_REGISTRY="registry.cn-hongkong.aliyuncs.com/<你的命名空间>"
+bash scripts/build-push-prod.sh
+# 或按需单模块构建：--only api / --only realtime / --only video-worker
+
+# 2. 按需同步前端、编排与反代配置
+rsync -rvz --no-times dist/ gs-hk:/opt/gravityslice/dist/
+rsync -avz docker-compose.prod.yml gs-hk:/opt/gravityslice/
+rsync -avz deploy/Caddyfile gs-hk:/opt/gravityslice/deploy/
+
+# 3. 服务器拉取业务镜像并平滑重建（只拉 api / realtime / video-worker，不拉 rustfs / caddy）
+TAG="$(git rev-parse --short HEAD)"
+ssh gs-hk "cd /opt/gravityslice \
+  && sed -i 's/^GS_IMAGE_TAG=.*/GS_IMAGE_TAG=${TAG}/' .env \
+  && docker compose -f docker-compose.prod.yml pull api realtime video-worker \
+  && docker compose -f docker-compose.prod.yml up -d --wait"
+```
+
+> 若本次修改了 `deploy/Caddyfile`，额外执行热重载：
+> `ssh gs-hk "cd /opt/gravityslice && docker compose -f docker-compose.prod.yml exec caddy caddy reload --config /etc/caddy/Caddyfile"`
+
+#### 情况 C：新增了数据库迁移（`server/migrations/*.sql`）
+
+先完成「情况 B」第 1～2 步，再在第 3 步的 `pull` 与 `up -d` 之间插入**停写 → 显式迁移**：
+
+```bash
+TAG="$(git rev-parse --short HEAD)"
+ssh gs-hk "cd /opt/gravityslice \
+  && sed -i 's/^GS_IMAGE_TAG=.*/GS_IMAGE_TAG=${TAG}/' .env \
+  && docker compose -f docker-compose.prod.yml pull api realtime video-worker \
+  && docker compose -f docker-compose.prod.yml stop api video-worker \
+  && docker compose -f docker-compose.prod.yml run --rm --no-deps api node server/dist/migrate.mjs \
+  && docker compose -f docker-compose.prod.yml up -d --wait"
+```
+
+> 若 `migrate.mjs` 执行失败：**不要执行 `up -d`**；先把 `.env` 的 `GS_IMAGE_TAG` 改回 `${PREV}` 再 `up -d` 恢复服务，排查后再重试（如已写入脏数据再按 §4.3 恢复备份）。
+
+#### 情况 D：只改了线上环境变量（开关、限额、第三方 Key）
+
+无需构建和推送镜像；由本人 `ssh gs-hk` 直接编辑 `/opt/gravityslice/.env`（切勿经命令行参数或 Git 传递密钥），然后只重建受影响容器：
+
+```bash
+ssh gs-hk "cd /opt/gravityslice && docker compose -f docker-compose.prod.yml up -d --no-deps --wait api"
+```
+
+### 9.3 上线后 30 秒必跑冒烟
+
+```bash
+curl -fsS https://gravityslice.cn/api/health                                # 期望 {"ok":true,"db":"ok","redis":"ok",...}
+curl -fsS https://gravityslice.cn/api/config/public                         # 核对登录方式与开关
+curl -s -o /dev/null -w '%{http_code}\n' https://gravityslice.cn/gs-media/  # 期望 403
+ssh gs-hk "cd /opt/gravityslice && docker compose -f docker-compose.prod.yml ps && docker compose -f docker-compose.prod.yml logs --since 5m api | tail -n 30"
+```
+
+确认日志零 `error`、零坐标、零邮箱/手机号/Token 明文，并在浏览器打开主站与 `/admin/` 验证核心流程。
+
+### 9.4 快速回滚
+
+- **仅回滚前端**：
+  ```bash
+  ssh gs-hk "cd /opt/gravityslice && rm -rf dist && cp -a dist-pre-<本次TAG> dist"
+  ```
+- **前后端整体回滚到上一个稳定版本 `<PREV>`**：
+  ```bash
+  ssh gs-hk "cd /opt/gravityslice \
+    && sed -i 's/^GS_IMAGE_TAG=.*/GS_IMAGE_TAG=<PREV>/' .env \
+    && rm -rf dist && cp -a dist-pre-<本次TAG> dist \
+    && docker compose -f docker-compose.prod.yml up -d --wait"
+  ```
+
+### 9.5 关键避坑清单
+
+1. **绝不给 `rsync dist/` 加 `--delete`，必加 `--no-times`**：保留旧 hash 分块防止仍停留在旧页面的用户懒加载 404 白屏；`--no-times` 让远端 mtime 等于同步时间，避免 `find -mtime +7 -delete` 误删刚同步的在用分块。
+2. **拉镜像固定指定 `api realtime video-worker`**：不顺带拉 `rustfs` / `caddy`，且 `up -d` 不加 `--remove-orphans`，防止版本漂移或误停 RustFS。
+3. **长命令防 SSH 断连**：`gs-hk` 偶发 `Connection closed`，耗时拉镜像或备份命令可在服务器包一层 `nohup ... > /tmp/deploy.log 2>&1 &` 后轮询日志。
+4. **线上操作守卫**：未经明确同意不执行 `git push` 或修改线上服务器。
