@@ -31,10 +31,10 @@ test.describe('新访客 10 秒看到附近信号', () => {
     await grantGeolocation(context)
     const openedAt = Date.now()
     await page.goto('/')
-    await expect(page.getByTestId('login-guest-enter')).toBeVisible()
+    await expect(page.getByTestId('login-demo-account')).toBeVisible()
     const welcomeAt = Date.now()
     await ageCheckbox(page).check()
-    await page.getByTestId('login-guest-enter').click()
+    await page.getByTestId('login-demo-account').click()
     const clickedAt = Date.now()
     await expect(demoRows(page).first()).toBeVisible({ timeout: TEN_SECONDS })
     const seenAt = Date.now()
@@ -100,7 +100,7 @@ test.describe('新访客 10 秒看到附近信号', () => {
 
     // 回访：刷新后不再出现「进入」，直接回到上次选的地标
     await page.reload()
-    await expect(page.getByTestId('login-guest-enter')).toHaveCount(0)
+    await expect(page.getByTestId('login-page')).toHaveCount(0)
     await expect(locationButton(page)).toHaveAccessibleName(/北京 · 国贸/)
     await expect(demoRows(page).first()).toBeVisible({ timeout: TEN_SECONDS })
   })

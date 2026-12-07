@@ -7,9 +7,8 @@ import path from 'node:path'
 
 import type { Browser, BrowserContext, Page, TestInfo } from '@playwright/test'
 
-import { chooseAuthProvider, enter, expect, grantGeolocation, test } from './helpers'
+import { enterAsRegistered, expect, grantGeolocation, test } from './helpers'
 
-const MAILPIT = (process.env.MAILPIT_URL ?? 'http://127.0.0.1:8025').replace(/\/+$/, '')
 const CLIP = path.join(process.cwd(), 'tests', 'fixtures', 'plaza', 'clip-portrait-360x640.webm')
 const TINY_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAE0lEQVR4nGP4z8DwHwwZGBgYAAAm9gP9dB1mRwAAAABJRU5ErkJggg==',
@@ -36,39 +35,9 @@ async function openPeer(browser: Browser, testInfo: TestInfo): Promise<{ context
   return { context, page, errors }
 }
 
-async function otpFromMailpit(email: string): Promise<string> {
-  const target = email.toLowerCase()
-  let code = ''
-  await expect
-    .poll(
-      async () => {
-        const res = await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:${target}`)}&limit=5`)
-        if (!res.ok) return ''
-        const list = (await res.json()) as { messages?: { ID: string }[] }
-        const id = list.messages?.[0]?.ID
-        if (!id) return ''
-        const detail = (await (await fetch(`${MAILPIT}/api/v1/message/${id}`)).json()) as { Subject?: string; Text?: string }
-        code = /\b(\d{6})\b/.exec(`${detail.Subject ?? ''} ${detail.Text ?? ''}`)?.[1] ?? ''
-        return code
-      },
-      { timeout: 15_000 },
-    )
-    .toMatch(/^\d{6}$/)
-  return code
-}
-
-async function upgradeByEmail(page: Page, email: string, nickname: string): Promise<string> {
+async function registerByEmail(page: Page, email: string): Promise<string> {
+  await enterAsRegistered(page, { provider: 'email', identifier: email })
   await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '我的', exact: true }).first().click()
-  await page.getByTestId('me-upgrade-trigger').click()
-  const drawer = page.getByTestId('auth-drawer')
-  await expect(drawer).toBeVisible()
-  await chooseAuthProvider(drawer, 'email')
-  await drawer.getByTestId('auth-identifier-input').fill(email)
-  await drawer.getByTestId('auth-send-code').click()
-  await drawer.getByTestId('auth-code-input').fill(await otpFromMailpit(email))
-  await drawer.getByTestId('auth-upgrade-nickname').fill(nickname)
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0, { timeout: 15_000 })
   const text = (await page.getByTestId('me-slice-id').innerText()).trim()
   const sliceId = /((?:XL|GS)\d{8})$/.exec(text)?.[1] ?? ''
   expect(sliceId).toBeTruthy()
@@ -80,8 +49,7 @@ test.describe('V1.2-6 api 模式视频转码与私域聊天媒体（真浏览器
     test.setTimeout(90_000)
     const tag = `${Date.now().toString(36)}${testInfo.workerIndex}`
     await grantGeolocation(page.context())
-    await enter(page)
-    await upgradeByEmail(page, `v6-post-${tag}@example.com`, `视频主${tag.slice(-3)}`)
+    await registerByEmail(page, `v6-post-${tag}@example.com`)
     await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '广场', exact: true }).first().click()
     await expect(page.getByRole('heading', { level: 1, name: '广场' })).toBeVisible()
 
@@ -109,13 +77,11 @@ test.describe('V1.2-6 api 模式视频转码与私域聊天媒体（真浏览器
     test.setTimeout(90_000)
     const tag = `${Date.now().toString(36)}${testInfo.workerIndex}`
     await grantGeolocation(page.context())
-    await enter(page)
-    await upgradeByEmail(page, `v6-a-${tag}@example.com`, `媒体甲${tag.slice(-3)}`)
+    await registerByEmail(page, `v6-a-${tag}@example.com`)
 
     const peer = await openPeer(browser, testInfo)
     try {
-      await enter(peer.page)
-      const sliceB = await upgradeByEmail(peer.page, `v6-b-${tag}@example.com`, `媒体乙${tag.slice(-3)}`)
+      const sliceB = await registerByEmail(peer.page, `v6-b-${tag}@example.com`)
 
       await page.goto(`/u/${sliceB}`)
       await page.getByTestId('profile-dm-btn').click()
@@ -126,7 +92,7 @@ test.describe('V1.2-6 api 模式视频转码与私域聊天媒体（真浏览器
       await peer.page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: /^消息/ }).first().click()
       await peer.page.getByTestId('messages-tab-dm').click()
       await peer.page.getByTestId('dm-requests-entry').click()
-      await peer.page.getByTestId('dm-conversation-row').filter({ hasText: `媒体甲${tag.slice(-3)}` }).click()
+      await peer.page.getByTestId('dm-conversation-row').filter({ hasText: `请求聊聊-${tag}` }).click()
       await peer.page.getByTestId('dm-input').fill('好呀')
       await peer.page.getByTestId('dm-send').click()
       await expect(peer.page.getByTestId('dm-message')).toHaveCount(2)

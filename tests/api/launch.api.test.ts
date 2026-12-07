@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { createTestServer, TEST_ADMIN_TOKEN, type TestServerContext } from './helpers'
+import { createTestServer, seedLegacyGuestClient, TEST_ADMIN_TOKEN, type TestServerContext } from './helpers'
 
 describe('V1.3-1 Launch API (email-only, invites, M-3 ban precheck, announcements, receipts, profile-reset)', () => {
   let server: TestServerContext
@@ -209,16 +209,9 @@ describe('V1.3-1 Launch API (email-only, invites, M-3 ban precheck, announcement
     })
     expect(banRes.status).toBe(200)
 
-    // 创建游客 G
-    const guestClient = server.createClient()
-    const guestEnsure = await guestClient.fetch('/api/visitors/ensure', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-gs-requested-with': 'fetch' },
-      body: JSON.stringify({ ageConfirmedAt: server.isoNow() }),
-    })
-    expect(guestEnsure.status).toBe(200)
-    const guestId = ((await guestEnsure.json()) as { id: string }).id
-    const guestCsrf = guestEnsure.headers.get('x-gs-csrf-token') ?? ''
+    // V1.4-5 D2：模拟存量游客 G
+    const { client: guestClient, visitorId: guestId } = await seedLegacyGuestClient(server, { name: '存量游客G' })
+    const guestCsrf = guestClient.getCookie('gs_csrf') ?? ''
 
     // 游客携带 guestVisitorId 登录被封禁账号 A → 应直接 403，不合并游客且不吊销游客会话
     server.advance(65_000)

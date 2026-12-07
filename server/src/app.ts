@@ -69,6 +69,8 @@ export interface BuildServerDeps {
   enableVideoConsumer?: boolean
   /** V1.3-4 大屏 5 分钟定时汇总；API 测试关闭，改由用例显式触发 */
   enableMetricsRollup?: boolean
+  /** V1.4-5 D2 存量游客 30 天到期定时清理；API 测试关闭，改由用例显式触发 */
+  enableGuestCleanup?: boolean
 }
 
 const CODE_TO_STATUS: Record<string, number> = {
@@ -296,14 +298,48 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   registerMeetRoutes(app, { meetService, redis, config })
   registerSafetyRoutes(app, { safetyService, redis, config })
   registerMediaRoutes(app, { mediaService, redis, config })
-  registerPlazaRoutes(app, { plazaService, commentService, collectionsService, suggestSignalService, redis, config })
+  registerPlazaRoutes(app, { plazaService, commentService, collectionsService, suggestSignalService, redis, config, now })
   registerSocialRoutes(app, { socialService, redis, config })
   registerNotificationRoutes(app, { notificationService, redis, config })
   registerDmRoutes(app, { dmService, redis, config })
   registerSearchRoutes(app, { searchService, trendingService, redis, config })
   registerRealtimeRoutes(app, { redis, config, now })
 
+  // V1.4-5 D2：每小时执行一次存量未并入游客 30 天到期清理（Redis SET NX PX 分布式锁多实例互斥，异常静默不拖垮服务）
+  const GUEST_CLEANUP_LOCK_KEY = 'gs:lock:guest_cleanup'
+  const GUEST_CLEANUP_LOCK_MS = 5 * 60_000
+  const GUEST_CLEANUP_INTERVAL_MS = 60 * 60_000
+  let guestCleanupTimer: ReturnType<typeof setInterval> | null = null
+  if (deps.enableGuestCleanup !== false) {
+    const runGuestCleanupOnce = async () => {
+      const lockToken = `${process.pid}:${Date.now()}:${Math.random().toString(36).slice(2)}`
+      const acquired = await redis
+        .set(GUEST_CLEANUP_LOCK_KEY, lockToken, 'PX', GUEST_CLEANUP_LOCK_MS, 'NX')
+        .catch(() => null)
+      if (acquired !== 'OK') return
+      try {
+        const { deletedCount } = await accountService.purgeExpiredGuests(100)
+        if (deletedCount > 0) {
+          app.log.info({ deletedCount, retentionDays: config.guestRetentionDays }, 'Purged expired legacy guest accounts')
+        }
+      } catch (err) {
+        app.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Expired guest cleanup tick failed')
+      } finally {
+        // 仅释放本人持有的锁，防止超时后误删其他实例的新锁
+        const cur = await redis.get(GUEST_CLEANUP_LOCK_KEY).catch(() => null)
+        if (cur === lockToken) {
+          await redis.del(GUEST_CLEANUP_LOCK_KEY).catch(() => undefined)
+        }
+      }
+    }
+    guestCleanupTimer = setInterval(() => {
+      void runGuestCleanupOnce()
+    }, GUEST_CLEANUP_INTERVAL_MS)
+    guestCleanupTimer.unref()
+  }
+
   app.addHook('onClose', async () => {
+    if (guestCleanupTimer) clearInterval(guestCleanupTimer)
     metricsService.stop()
     unbindRealtime()
     unbindClock()

@@ -57,10 +57,8 @@ async function registerUser(env: TestServerContext, phone: string, nickname: str
 }
 
 async function makeGuest(env: TestServerContext, name: string) {
-  const client = env.createClient()
-  const api = client.api()
-  const visitor = await api.ensureVisitor({ name, ageConfirmedAt: env.isoNow() })
-  return { client, api, id: visitor.id }
+  const { client, api, visitorId } = await createRegisteredClient(env, { nickname: name })
+  return { client, api, id: visitorId }
 }
 
 describe('V1.2-5 实时票据与事件发布（真实 PG + Redis）', () => {

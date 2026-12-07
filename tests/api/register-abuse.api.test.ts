@@ -14,7 +14,7 @@ import { loadConfig } from '../../server/src/config'
 import type { Mailer } from '../../server/src/mailer'
 import { ipBucket } from '../../server/src/security/ipBucket'
 import type { SmsSender } from '../../server/src/sms'
-import { createRegisteredClient, createTestServer, type TestServerContext } from './helpers'
+import { createRegisteredClient, createTestServer, seedLegacyGuestClient, type TestServerContext } from './helpers'
 
 async function catchDataError(p: Promise<unknown>): Promise<DataError> {
   try {
@@ -87,11 +87,12 @@ describe('V1.3-6b 邮箱发码与注册防刷', () => {
     })
     env.config.emailIpHourlyLimit = 3
 
-    const attacker = viaIp(env, '203.0.113.7').api()
-    const guest = await attacker.ensureVisitor({ ageConfirmedAt: env.isoNow() })
+    const { api: attacker, visitorId: guestId } = await seedLegacyGuestClient(env, {
+      client: viaIp(env, '203.0.113.7'),
+    })
     // 额度内：已注册地址走 upgrade 会得到冲突提示（占 1 次）
     const conflict = await catchDataError(
-      attacker.sendAuthCode({ visitorId: guest.id, provider: 'email', identifier: owner.email, purpose: 'upgrade' }),
+      attacker.sendAuthCode({ visitorId: guestId, provider: 'email', identifier: owner.email, purpose: 'upgrade' }),
     )
     expect(conflict.code).toBe('conflict')
     await attacker.sendAuthCode({ provider: 'email', identifier: 'x1-6b@gs-test.example.com', purpose: 'login_or_register' })
@@ -99,10 +100,10 @@ describe('V1.3-6b 邮箱发码与注册防刷', () => {
 
     // 超额后：已注册与未注册地址回包完全一致，冲突提示不再可用于探测
     const registered = await catchDataError(
-      attacker.sendAuthCode({ visitorId: guest.id, provider: 'email', identifier: owner.email, purpose: 'upgrade' }),
+      attacker.sendAuthCode({ visitorId: guestId, provider: 'email', identifier: owner.email, purpose: 'upgrade' }),
     )
     const unregistered = await catchDataError(
-      attacker.sendAuthCode({ visitorId: guest.id, provider: 'email', identifier: 'nobody-6b@gs-test.example.com', purpose: 'upgrade' }),
+      attacker.sendAuthCode({ visitorId: guestId, provider: 'email', identifier: 'nobody-6b@gs-test.example.com', purpose: 'upgrade' }),
     )
     expect([registered.code, registered.field, registered.message]).toEqual(['rate_limited', 'code', '获取验证码太频繁，请稍后再试'])
     expect([unregistered.code, unregistered.field, unregistered.message]).toEqual([registered.code, registered.field, registered.message])

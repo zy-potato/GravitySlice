@@ -53,17 +53,7 @@ async function catchDataError(p: Promise<unknown>): Promise<DataError> {
 }
 
 async function makeFormalUser(env: TestServerContext, name: string, email: string) {
-  const client = env.createClient()
-  const api = client.api()
-  const guest = await api.ensureVisitor({ name, ageConfirmedAt: env.isoNow() })
-  await api.sendAuthCode({ visitorId: guest.id, provider: 'email', identifier: email, purpose: 'upgrade' })
-  const otp = env.lastOtpFor(email, 'upgrade')
-  const account = await api.upgradeGuestAccount(guest.id, {
-    provider: 'email',
-    identifier: email,
-    code: otp.code,
-    nickname: name,
-  })
+  const { client, api, account } = await createRegisteredClient(env, { email, nickname: name })
   return { client, api, account }
 }
 

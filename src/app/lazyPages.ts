@@ -9,6 +9,9 @@ export const CollectionDetailPage = lazyWithPreload(() =>
   import('@/app/plaza/CollectionDetailPage').then((m) => m.CollectionDetailPage),
 )
 export const PostDetailPage = lazyWithPreload(() => import('@/app/plaza/PostDetailPage').then((m) => m.PostDetailPage))
+export const PublicPostPreviewPage = lazyWithPreload(() =>
+  import('@/app/plaza/PublicPostPreviewPage').then((m) => m.PublicPostPreviewPage),
+)
 export const SearchPage = lazyWithPreload(() => import('@/app/search/SearchPage').then((m) => m.SearchPage))
 export const MessagesPage = lazyWithPreload(() => import('@/app/messages/MessagesPage').then((m) => m.MessagesPage))
 export const DmRoomRoute = lazyWithPreload(() => import('@/app/messages/DmRoomPage').then((m) => m.DmRoomRoute))

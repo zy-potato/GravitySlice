@@ -224,16 +224,27 @@ describe('首包预算（VITE_DATA_MODE=api，DATA §41.5）', () => {
     expect(adminExclusive, adminMsg).toBeLessThan(60 * 1024)
     expect(adminFirst.total, adminMsg).toBeLessThan(100 * 1024)
 
-    // 全产物与源码安全守卫：禁止任何 VITE_ADMIN_* 或默认管理员口令泄露进前端构建产物
+    // 全产物与源码安全守卫：禁止任何 VITE_ADMIN_* 或默认管理员口令泄露进前端构建产物；
+    // V1.4-5 D3 守卫：api 产物严禁包含「本机演示账号」一键登录与已移除的「先逛逛」游客入口
     for (const f of allFiles.filter((p) => /\.(js|html|css)$/.test(p))) {
       const content = readFileSync(f, 'utf8')
       expect(content, `构建产物不得泄露 VITE_ADMIN：${f}`).not.toContain('VITE_ADMIN')
       expect(content, `构建产物不得打包服务端默认管理员口令：${f}`).not.toContain('dev-local-admin-token')
       expect(content, `构建产物不得泄露 GS_ADMIN_TOKEN：${f}`).not.toContain('GS_ADMIN_TOKEN')
+      if (f.endsWith('.js') || f.endsWith('.html')) {
+        expect(content, `api 构建产物严禁包含 D3 本机演示登录入口：${f}`).not.toContain('login-demo-account')
+        expect(content, `api 构建产物严禁包含 D3 本机演示登录文案：${f}`).not.toContain('本机演示账号一键登录')
+        expect(content, `api 构建产物严禁残留游客「先逛逛」入口：${f}`).not.toContain('login-guest-enter')
+        expect(content, `api 构建产物严禁残留「先逛逛」文案：${f}`).not.toContain('先逛逛')
+      }
     }
     for (const srcFile of walkFiles(path.join(ROOT, 'src')).filter((p) => /\.(ts|tsx)$/.test(p))) {
       const srcContent = readFileSync(srcFile, 'utf8')
       expect(srcContent, `src/ 源码严禁读取 VITE_ADMIN：${srcFile}`).not.toContain('VITE_ADMIN')
+      if (srcFile.startsWith(path.join(ROOT, 'src', 'app') + path.sep)) {
+        expect(srcContent, `src/app/ 严禁调用已退役的 ensureVisitor：${srcFile}`).not.toMatch(/\bensureVisitor\s*\(/)
+        expect(srcContent, `src/app/ 严禁残留 enterAsNewVisitor：${srcFile}`).not.toContain('enterAsNewVisitor')
+      }
     }
   }, 60_000)
 })

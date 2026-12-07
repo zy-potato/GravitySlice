@@ -8,7 +8,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { assertPrivacy, confirmAndEnter, enter, expect, readLocalStorage, shot, test, toasts, wide } from './helpers'
+import { assertPrivacy, enterAsRegistered, expect, fillAuthDrawer, readLocalStorage, shot, storeCall, test, toasts, wide } from './helpers'
 import { noOverflow } from './plaza-helpers'
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
@@ -30,20 +30,26 @@ async function sendAndFillAuthCode(drawer: Locator): Promise<void> {
   await drawer.getByTestId('auth-fill-demo-code').click()
 }
 
-async function upgradeWithPhone(
+const TEST_PASSWORD = 'DmPass2026!'
+
+async function registerPhoneUser(
   page: Page,
   phone: string,
   nickname: string,
+  opts: { backupEmail?: string; withPassword?: boolean } = {},
 ): Promise<{ sliceId: string; visitorId: string }> {
-  await page.getByTestId('me-upgrade-trigger').click()
-  const drawer = page.getByTestId('auth-drawer')
-  await expect(drawer).toBeVisible()
-  await drawer.getByTestId('auth-identifier-input').fill(phone)
-  await sendAndFillAuthCode(drawer)
-  await drawer.getByTestId('auth-upgrade-nickname').fill(nickname)
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0)
-
+  const loginPage = page.getByTestId('login-page')
+  if (await loginPage.isVisible().catch(() => false)) {
+    await fillAuthDrawer(loginPage, { provider: 'phone', identifier: phone })
+    const age = loginPage.getByTestId('auth-age-checkbox')
+    if ((await age.count()) > 0 && !(await age.isChecked())) await age.check()
+    await loginPage.getByTestId('auth-submit-button').click()
+    await expect(loginPage).toHaveCount(0, { timeout: 15_000 })
+  } else {
+    await enterAsRegistered(page, { provider: 'phone', identifier: phone })
+  }
+  await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible({ timeout: 15_000 })
+  await goMe(page)
   const sliceEl = page.getByTestId('me-slice-id')
   await expect(sliceEl).toBeVisible()
   const text = (await sliceEl.innerText()).trim()
@@ -51,22 +57,41 @@ async function upgradeWithPhone(
   expect(match, `未展示合法引力号：${text}`).not.toBeNull()
   const visitorId = await page.evaluate(() => localStorage.getItem('gs.visitorId') ?? '')
   expect(visitorId).toBeTruthy()
+  await page.getByTestId('me-open-profile').click()
+  await expect(page.getByTestId('user-profile')).toBeVisible()
+  await page.getByTestId('profile-edit-btn').click()
+  const sheet = page.getByTestId('profile-edit-sheet')
+  await expect(sheet).toBeVisible()
+  await sheet.getByTestId('profile-name-input').fill(nickname)
+  await sheet.getByTestId('profile-save-button').click()
+  await expect(sheet).toHaveCount(0)
+  await goMe(page)
+  if (opts.backupEmail || opts.withPassword) {
+    await page.getByTestId('me-settings-gear').click()
+    await expect(page.getByTestId('settings-page')).toBeVisible()
+    if (opts.backupEmail) {
+      await page.getByTestId('security-email-bind').click()
+      const drawer = page.getByTestId('auth-drawer')
+      await expect(drawer).toBeVisible()
+      await drawer.getByTestId('auth-identifier-input').fill(opts.backupEmail)
+      await sendAndFillAuthCode(drawer)
+      await drawer.getByTestId('auth-submit-button').click()
+      await expect(drawer).toHaveCount(0)
+    }
+    if (opts.withPassword) {
+      await page.getByTestId('settings-password-row').click()
+      const pwSheet = page.getByTestId('password-sheet')
+      await expect(pwSheet).toBeVisible()
+      await pwSheet.getByTestId('password-new-input').fill(TEST_PASSWORD)
+      await pwSheet.getByTestId('password-confirm-input').fill(TEST_PASSWORD)
+      await sendAndFillAuthCode(pwSheet)
+      await pwSheet.getByTestId('password-submit').click()
+      await expect(pwSheet).toHaveCount(0)
+    }
+    await page.getByTestId('settings-back').click()
+    await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
+  }
   return { sliceId: match![1]!, visitorId }
-}
-
-async function bindEmail(page: Page, email: string): Promise<void> {
-  // V1.1-6b：账号与安全搬到设置页（/me → 齿轮），绑完回「我的」
-  await page.getByTestId('me-settings-gear').click()
-  await expect(page.getByTestId('settings-page')).toBeVisible()
-  await page.getByTestId('security-email-bind').click()
-  const drawer = page.getByTestId('auth-drawer')
-  await expect(drawer).toBeVisible()
-  await drawer.getByTestId('auth-identifier-input').fill(email)
-  await sendAndFillAuthCode(drawer)
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0)
-  await page.getByTestId('settings-back').click()
-  await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
 }
 
 async function logoutFromMe(page: Page): Promise<void> {
@@ -83,6 +108,17 @@ async function loginFromWelcome(page: Page, identifier: string, provider: 'phone
   await login.getByTestId(provider === 'email' ? 'login-entry-email' : 'login-entry-phone').click()
   await login.getByTestId('auth-identifier-input').fill(identifier)
   await sendAndFillAuthCode(login)
+  await login.getByTestId('auth-submit-button').click()
+  await expect(login).toHaveCount(0)
+  await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+}
+
+async function loginWithPassword(page: Page, sliceId: string, password = TEST_PASSWORD): Promise<void> {
+  const login = page.getByTestId('login-page')
+  await expect(login).toBeVisible()
+  await login.getByTestId('login-entry-password').click()
+  await login.getByTestId('auth-password-slice-id').fill(sliceId)
+  await login.getByTestId('auth-password-input').fill(password)
   await login.getByTestId('auth-submit-button').click()
   await expect(login).toHaveCount(0)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
@@ -106,48 +142,18 @@ async function waitForDmPersisted(page: Page, needle?: string): Promise<void> {
 }
 
 test.describe('V1.1-3 文字私信与消息请求梯度', () => {
-  test('1. 游客引导 + 请求拦截（链接/联系方式）+ 单条锁定与删会话防绕过 + 接收方无红点与忽略静默', async ({
+  test('1. 请求拦截（链接/联系方式）+ 单条锁定与删会话防绕过 + 接收方无红点与忽略静默', async ({
     page,
     context,
   }, testInfo) => {
     test.setTimeout(90_000)
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
-    // 1) 游客打开 /messages?tab=dm 展示升级引导卡
-    await page.goto('/messages?tab=dm')
-    await expect(page.getByTestId('messages-tab-dm')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByTestId('dm-guest-card')).toBeVisible()
-    await expect(page.getByTestId('dm-guest-login')).toBeVisible()
-    await page.getByTestId('dm-guest-upgrade').click()
-    const guestDrawer = page.getByTestId('auth-drawer')
-    await expect(guestDrawer).toBeVisible()
-    await shot(page, testInfo, 'v1.1-3-dm-guest-card')
-    await guestDrawer.getByRole('button', { name: '取消' }).click()
-    await expect(guestDrawer).toHaveCount(0)
-
-    // 先升级出正式账号 B，再退出让新游客访问 B 的主页点「私信」
-    await goMe(page)
-    const userB = await upgradeWithPhone(page, '13800138601', '私信乙')
-    await bindEmail(page, 'dm-b1@example.com')
+    // 1) 注册正式账号 B（绑定备用邮箱供切回，不触发密码安全通知）后退出，再注册正式账号 A
+    const userB = await registerPhoneUser(page, '13800138601', '私信乙', { backupEmail: 'dm-b1@example.com' })
     await logoutFromMe(page)
 
-    // 2) 新游客访问 B 的主页点击「私信」→ 弹出升级提示抽屉
-    await confirmAndEnter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-    await page.goto(`/u/${userB.sliceId}`)
-    await expect(page.getByTestId('user-profile')).toBeVisible()
-    await page.getByTestId('profile-dm-btn').click()
-    await expect(page.getByTestId('auth-drawer')).toBeVisible()
-    await expect(page.getByTestId('auth-drawer')).toContainText('升级正式账号后才能发私信')
-    await page.getByTestId('auth-drawer').getByRole('button', { name: '取消' }).click()
-    await expect(page.getByTestId('auth-drawer')).toHaveCount(0)
-
-    // 3) 游客原地升级为正式账号 A，绑定备用邮箱供同分钟切回
-    await goMe(page)
-    await upgradeWithPhone(page, '13800138602', '私信甲')
-    await bindEmail(page, 'dm-a1@example.com')
+    await registerPhoneUser(page, '13800138602', '私信甲', { backupEmail: 'dm-a1@example.com' })
 
     // A 进入 B 的主页点击「私信」进 /dm/peer/:id
     await page.goto(`/u/${userB.sliceId}`)
@@ -217,7 +223,7 @@ test.describe('V1.1-3 文字私信与消息请求梯度', () => {
     // 7) 切到账号 B：主导航红点不因陌生人请求亮起；进入「私信 → 消息请求」可见并忽略
     await page.getByTestId('dm-back').click()
     await logoutFromMe(page)
-    await loginFromWelcome(page, '13800138601')
+    await loginFromWelcome(page, 'dm-b1@example.com', 'email')
     await expect(badge(page)).toHaveCount(0)
 
     await goMessages(page)
@@ -259,19 +265,12 @@ test.describe('V1.1-3 文字私信与消息请求梯度', () => {
   }, testInfo) => {
     test.setTimeout(90_000)
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
-    // 1) 注册账号 B 与 A
-    await goMe(page)
-    const userB = await upgradeWithPhone(page, '13800138611', '回复乙')
-    await bindEmail(page, 'dm-b2@example.com')
+    // 1) 注册账号 B 与 A（绑定备用邮箱供切回）
+    const userB = await registerPhoneUser(page, '13800138611', '回复乙', { backupEmail: 'dm-b2@example.com' })
     await logoutFromMe(page)
 
-    await confirmAndEnter(page)
-    await goMe(page)
-    await upgradeWithPhone(page, '13800138612', '回复甲')
-    await bindEmail(page, 'dm-a2@example.com')
+    await registerPhoneUser(page, '13800138612', '回复甲', { backupEmail: 'dm-a2@example.com' })
 
     // 2) A 给 B 发 1 条消息请求
     await page.goto(`/u/${userB.sliceId}`)
@@ -283,7 +282,7 @@ test.describe('V1.1-3 文字私信与消息请求梯度', () => {
     await logoutFromMe(page)
 
     // 3) B 进入请求对话页 → 展示 dm-request-banner → 回复 1 条 → 横幅消失并升级正常会话
-    await loginFromWelcome(page, '13800138611')
+    await loginFromWelcome(page, 'dm-b2@example.com', 'email')
     await expect(badge(page)).toHaveCount(0)
     await goMessages(page)
     await page.getByTestId('messages-tab-dm').click()
@@ -368,26 +367,27 @@ test.describe('V1.1-3 文字私信与消息请求梯度', () => {
   }) => {
     test.setTimeout(90_000)
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
-    // 1) A 与 B 建立互关
-    await goMe(page)
-    const userA = await upgradeWithPhone(page, '13800138621', '互关甲')
-    await bindEmail(page, 'dm-a3@example.com')
+    // 1) A 与 B 建立互关（各绑备用邮箱 + 设密码支持同分钟两次重登）
+    const userA = await registerPhoneUser(page, '13800138621', '互关甲', {
+      backupEmail: 'dm-a3@example.com',
+      withPassword: true,
+    })
     await logoutFromMe(page)
 
-    await confirmAndEnter(page)
-    await goMe(page)
-    const userB = await upgradeWithPhone(page, '13800138622', '互关乙')
-    await bindEmail(page, 'dm-b3@example.com')
+    const userB = await registerPhoneUser(page, '13800138622', '互关乙', {
+      backupEmail: 'dm-b3@example.com',
+      withPassword: true,
+    })
 
     await page.goto(`/u/${userA.sliceId}`)
     await page.getByTestId('profile-follow-btn').click()
     await expect(page.getByTestId('profile-follow-btn')).toHaveText('已关注')
     await logoutFromMe(page)
 
-    await loginFromWelcome(page, '13800138621')
+    await loginWithPassword(page, userA.sliceId)
+    // 仅清掉密码设置/登录产生的系统安全通知，保留 B 的关注通知未读以供步骤 4 校验总未读=2
+    await storeCall(page, 'markNotificationsRead', userA.visitorId, 'system')
     await page.goto(`/u/${userB.sliceId}`)
     await page.getByTestId('profile-follow-btn').click()
     await expect(page.getByTestId('profile-follow-btn')).toHaveText('互相关注')
@@ -427,7 +427,7 @@ test.describe('V1.1-3 文字私信与消息请求梯度', () => {
     await expect(page.getByTestId('dm-inbox-empty')).toBeVisible()
     await logoutFromMe(page)
 
-    await loginFromWelcome(page, '13800138622')
+    await loginFromWelcome(page, 'dm-b3@example.com', 'email')
     await goMessages(page)
     await page.getByTestId('messages-tab-dm').click()
     const bRowA = page.getByTestId('dm-conversation-row').filter({ hasText: '互关甲' })
@@ -473,7 +473,7 @@ test.describe('V1.1-3 文字私信与消息请求梯度', () => {
     await expect(page.getByTestId('dm-inbox-empty')).toBeVisible()
     await logoutFromMe(page)
 
-    await loginFromWelcome(page, 'dm-b3@example.com', 'email')
+    await loginWithPassword(page, userB.sliceId)
     await goMessages(page)
     await page.getByTestId('messages-tab-dm').click()
     await expect(page.getByTestId('dm-inbox-empty')).toBeVisible()
@@ -488,16 +488,11 @@ test.describe('V1.1-3 文字私信与消息请求梯度', () => {
   test('4. 消息请求横幅「拉黑」(dm-request-block) 后双方私信立即双向清空', async ({ page, context }) => {
     test.setTimeout(90_000)
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
-    await goMe(page)
-    const userB = await upgradeWithPhone(page, '13800138631', '横幅乙')
+    const userB = await registerPhoneUser(page, '13800138631', '横幅乙', { backupEmail: 'dm-b4@example.com' })
     await logoutFromMe(page)
 
-    await confirmAndEnter(page)
-    await goMe(page)
-    await upgradeWithPhone(page, '13800138632', '横幅甲')
+    await registerPhoneUser(page, '13800138632', '横幅甲', { backupEmail: 'dm-a4@example.com' })
     await page.goto(`/u/${userB.sliceId}`)
     await page.getByTestId('profile-dm-btn').click()
     await page.getByTestId('dm-input').fill('陌生人打扰消息')
@@ -507,7 +502,7 @@ test.describe('V1.1-3 文字私信与消息请求梯度', () => {
     await logoutFromMe(page)
 
     // B 进请求详情页直接点 dm-request-block 拉黑
-    await loginFromWelcome(page, '13800138631')
+    await loginFromWelcome(page, 'dm-b4@example.com', 'email')
     await goMessages(page)
     await page.getByTestId('messages-tab-dm').click()
     await page.getByTestId('dm-requests-entry').click()
@@ -524,7 +519,7 @@ test.describe('V1.1-3 文字私信与消息请求梯度', () => {
     await logoutFromMe(page)
 
     // A 侧也立即双向清空，进入原对方私信地址呈中性不可见态
-    await loginFromWelcome(page, '13800138632')
+    await loginFromWelcome(page, 'dm-a4@example.com', 'email')
     await goMessages(page)
     await page.getByTestId('messages-tab-dm').click()
     await expect(page.getByTestId('dm-inbox-empty')).toBeVisible()

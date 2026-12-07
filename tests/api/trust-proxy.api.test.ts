@@ -13,6 +13,7 @@ describe('V1.2-7 trustProxy anti-spoofing (code-v1.2-1 M-1)', () => {
 
   it('ignores spoofed X-Forwarded-For and X-Forwarded-Proto when trustProxy is disabled', async () => {
     const ctx = await createTestServer({
+      withOtpObserver: true,
       configOverrides: {
         trustProxy: false,
         cookieSecureOverride: undefined,
@@ -22,7 +23,9 @@ describe('V1.2-7 trustProxy anti-spoofing (code-v1.2-1 M-1)', () => {
     await ctx.resetState()
 
     // 1. 伪造 X-Forwarded-Proto: https 不应使明文直连 Cookie 附带 Secure 属性
-    const ensureRes = await fetch(`${ctx.baseUrl}/api/visitors/ensure`, {
+    const email = 'trust-off@gs-test.example.com'
+    await ctx.createClient().api().sendAuthCode({ provider: 'email', identifier: email, purpose: 'login_or_register' })
+    const loginRes = await fetch(`${ctx.baseUrl}/api/auth/login-code`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -31,10 +34,15 @@ describe('V1.2-7 trustProxy anti-spoofing (code-v1.2-1 M-1)', () => {
         'x-forwarded-for': '203.0.113.99',
         'x-forwarded-proto': 'https',
       },
-      body: JSON.stringify({}),
+      body: JSON.stringify({
+        provider: 'email',
+        identifier: email,
+        code: ctx.lastOtpFor(email, 'login_or_register').code,
+        ageConfirmed: true,
+      }),
     })
-    expect(ensureRes.status).toBe(200)
-    const setCookies = ensureRes.headers.getSetCookie()
+    expect(loginRes.status).toBe(200)
+    const setCookies = loginRes.headers.getSetCookie()
     expect(setCookies.length).toBeGreaterThanOrEqual(2)
     for (const cookieStr of setCookies) {
       expect(cookieStr.toLowerCase()).not.toContain('; secure')
@@ -57,6 +65,7 @@ describe('V1.2-7 trustProxy anti-spoofing (code-v1.2-1 M-1)', () => {
 
   it('honors rightmost untrusted IP and proto only from trusted loopback proxy', async () => {
     const ctx = await createTestServer({
+      withOtpObserver: true,
       configOverrides: {
         trustProxy: 'loopback',
         cookieSecureOverride: undefined,
@@ -66,7 +75,9 @@ describe('V1.2-7 trustProxy anti-spoofing (code-v1.2-1 M-1)', () => {
     await ctx.resetState()
 
     // 1. 经受信 loopback 代理携带 X-Forwarded-Proto: https → req.protocol === 'https' → Cookie 带 Secure
-    const ensureRes = await fetch(`${ctx.baseUrl}/api/visitors/ensure`, {
+    const email = 'trust-on@gs-test.example.com'
+    await ctx.createClient().api().sendAuthCode({ provider: 'email', identifier: email, purpose: 'login_or_register' })
+    const loginRes = await fetch(`${ctx.baseUrl}/api/auth/login-code`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -75,10 +86,15 @@ describe('V1.2-7 trustProxy anti-spoofing (code-v1.2-1 M-1)', () => {
         'x-forwarded-for': '203.0.113.10',
         'x-forwarded-proto': 'https',
       },
-      body: JSON.stringify({}),
+      body: JSON.stringify({
+        provider: 'email',
+        identifier: email,
+        code: ctx.lastOtpFor(email, 'login_or_register').code,
+        ageConfirmed: true,
+      }),
     })
-    expect(ensureRes.status).toBe(200)
-    const setCookies = ensureRes.headers.getSetCookie()
+    expect(loginRes.status).toBe(200)
+    const setCookies = loginRes.headers.getSetCookie()
     expect(setCookies.length).toBeGreaterThanOrEqual(2)
     for (const cookieStr of setCookies) {
       expect(cookieStr.toLowerCase()).toContain('; secure')

@@ -223,6 +223,7 @@ import {
   type PostAspect,
   type PostFeedbackReason,
   type PostImage,
+  type PublicPostPreview,
   type PostMarkKind,
   type PostPage,
   type PostQuery,
@@ -370,6 +371,11 @@ export interface MemoryStoreFootprint {
 /** 内存实现专属能力：按帖子 id 导出完整可持久化字段（DATA §38.5）；演示帖、已删帖、不存在返回 null */
 export interface MemoryStorePostRecord {
   exportStoredPost(postId: string): StoredPost | null
+}
+
+/** 内存实现专属能力：V1.4-5 D1 单帖只读分享落地公开视图（零坐标、零 authorId/sliceId、零评论互动） */
+export interface MemoryStorePublicPreview {
+  getPublicPostPreview(postId: string): PublicPostPreview | null
 }
 
 /** 内存实现专属能力：本机浏览去重记录的导出与导入（DATA §38.2） */
@@ -1005,7 +1011,8 @@ export function createMemoryStore(
   MemoryStorePrivacy &
   MemoryStoreFootprint &
   MemoryStorePostViews &
-  MemoryStorePostRecord {
+  MemoryStorePostRecord &
+  MemoryStorePublicPreview {
   const now = options.now ?? ((): number => Date.now())
   const iso = (): string => new Date(now()).toISOString()
 
@@ -8211,6 +8218,51 @@ export function createMemoryStore(
         promoteTrustedDmBetween(followerId, followeeId)
       }
       return { visitors: createdVisitors, signals: createdSignals, posts: createdPosts, comments: createdComments }
+    },
+
+    getPublicPostPreview(postId: string): PublicPostPreview | null {
+      settleOverdueDeletions()
+      if (typeof postId !== 'string' || !postId) return null
+      const post = posts.get(postId)
+      if (!post) return null
+      if (postReporterCount(post.id) >= POST_AUTO_HIDE_REPORTS) return null
+      const author = visitors.get(post.authorId)
+      if (!author) return null
+      const acc = accounts.get(post.authorId)
+      if (acc?.status === 'pending_deletion') return null
+      if (!post.isDemo && !author.isDemo && !acc?.isRegistered) return null
+
+      const city = post.cityId ? CITIES.find((item) => item.id === post.cityId) : undefined
+      const place = post.placeId ? PLACES.find((item) => item.id === post.placeId) : undefined
+      const searchedCity = city?.name ?? post.placeCity
+      const placeLabel = post.placeName
+        ? searchedCity
+          ? `${searchedCity} · ${post.placeName}`
+          : post.placeName
+        : city
+          ? place
+            ? `${city.name} · ${place.name}`
+            : city.name
+          : null
+      const tags = extractPostTags(post.text)
+      return {
+        id: post.id,
+        authorName: author.name,
+        authorAvatarSeed: author.avatarSeed,
+        authorAvatarUrl: acc?.avatarUrl ?? null,
+        title: post.title,
+        text: post.text,
+        images: post.images.map((image) => ({ ...image })),
+        video: post.video ? { ...post.video } : null,
+        category: post.category,
+        slice: post.slice,
+        placeLabel,
+        aspect: post.aspect,
+        ...(tags.length > 0 ? { tags } : {}),
+        isDemo: post.isDemo,
+        createdAt: post.createdAt,
+        editedAt: post.editedAt,
+      }
     },
   }
 }

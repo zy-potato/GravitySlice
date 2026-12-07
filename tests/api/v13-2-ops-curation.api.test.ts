@@ -410,8 +410,9 @@ describe('V1.3-2 CDN offload, cloud moderation, observability, R4 funnel, P7 col
     })
     expect(putPostsRes.status).toBe(200)
 
-    // 公开专题列表
-    const pubListRes = await fetch(`${ctx.baseUrl}/api/plaza/collections`)
+    // V1.4-5：专题列表收口至正式账号会话（未登录返回 401，已登录返回正常列表）
+    expect((await fetch(`${ctx.baseUrl}/api/plaza/collections`)).status).toBe(401)
+    const pubListRes = await viewer.client.fetch(`${ctx.baseUrl}/api/plaza/collections`)
     expect(pubListRes.status).toBe(200)
     const pubList = (await pubListRes.json()) as { items: Array<{ slug: string; postCount: number }> }
     expect(pubList.items).toHaveLength(1)

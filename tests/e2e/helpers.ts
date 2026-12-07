@@ -123,17 +123,38 @@ export async function delayGeolocation(
 /** 勾选首屏「我已年满 18 岁」（DATA §11.2 第 1 步） */
 export const ageCheckbox = (page: Page) => page.getByRole('checkbox', { name: '我已年满 18 岁' })
 
-/** 勾选年满 18 岁后点页底次级文字链「先逛逛」（V1.4-4 登录页降级游客入口） */
+/**
+ * V1.4-5：在当前 `/login` 页完成登录进入主壳（已取消游客「先逛逛」）：
+ * - local 档：勾选 18 岁并点 D3「本机演示账号一键登录」（走真实注册契约，分配正式引力号）；
+ * - api 档：走邮箱验证码注册正式账号（Mailpit 取码）。
+ */
 export async function confirmAndEnter(page: Page): Promise<void> {
+  if (isApiScope()) {
+    const loginPage = page.getByTestId('login-page')
+    await expect(loginPage).toBeVisible({ timeout: 10_000 })
+    await fillAuthDrawer(loginPage)
+    const age = loginPage.getByTestId('auth-age-checkbox')
+    if ((await age.count()) > 0 && !(await age.isChecked())) await age.check()
+    await loginPage.getByTestId('auth-submit-button').click()
+    await expect(loginPage).toHaveCount(0, { timeout: 15_000 })
+    return
+  }
+  // 退出后若上一条 toast 正处于退场动画，先等其消失，避免遮挡手机端底部 18 岁勾选框
+  await expect(toasts(page)).toHaveCount(0)
   await ageCheckbox(page).check()
-  await page.getByTestId('login-guest-enter').click()
+  await page.getByTestId('login-demo-account').click()
 }
 
-/** 打开首屏并点「先逛逛」，返回点击时刻（ms） */
+/** 打开首屏并登录进入主壳（local 走 D3 一键演示正式账号，api 走邮箱 OTP 正式账号），返回点击登录时刻（ms） */
 export async function enter(page: Page): Promise<number> {
+  if (isApiScope()) {
+    const clickedAt = Date.now()
+    await enterAsRegistered(page)
+    return clickedAt
+  }
   await page.goto('/')
-  const button = page.getByTestId('login-guest-enter')
-  await expect(button).toBeVisible()
+  const button = page.getByTestId('login-demo-account')
+  await expect(button).toBeVisible({ timeout: 10_000 })
   await ageCheckbox(page).check()
   const clickedAt = Date.now()
   await button.click()

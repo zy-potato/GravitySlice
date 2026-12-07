@@ -7,6 +7,7 @@ import { inputClass } from '@/app/me/authCode'
 import { PasswordField } from '@/app/me/authFields'
 import { ForgotPassword, type AuthSubModalConfig } from '@/app/me/ForgotPassword'
 import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import type { LegacyGuestInfo } from '@/app/shell/identity'
 import { Button } from '@/components/Button'
 
 export type { AuthSubModalConfig }
@@ -19,6 +20,7 @@ export type { AuthSubModalConfig }
 export function PasswordLogin({
   context,
   visitorId,
+  legacyGuest = null,
   onAuthenticated,
   onClose,
   onSwitchToCode,
@@ -29,6 +31,8 @@ export function PasswordLogin({
   emailOnly?: boolean
   context: 'welcome' | 'guest'
   visitorId: string | null
+  /** V1.4-5 D2：本设备检测到存量游客会话时传入，登录已有账号时可勾选并入 */
+  legacyGuest?: LegacyGuestInfo | null
   onAuthenticated?: (result: AuthenticateResult) => Promise<void> | void
   onClose: () => void
   onSwitchToCode: () => void
@@ -59,7 +63,8 @@ export function PasswordLogin({
   /** 找回密码成功后回到登录视图时的一句状态说明 */
   const [notice, setNotice] = useState<string | null>(null)
 
-  const isGuestLogin = context === 'guest' && Boolean(visitorId)
+  const guestIdToMerge = legacyGuest?.id ?? (context === 'guest' ? visitorId : null)
+  const isGuestLogin = Boolean(guestIdToMerge)
   const hasSliceId = Boolean(sliceId.trim())
   const canSubmit = Boolean(hasSliceId && password && !submitting)
   const dirty = Boolean(password || (hasSliceId && !notice))
@@ -138,11 +143,11 @@ export function PasswordLogin({
     setShowPassword(false)
     setSubmitting(true)
     try {
-      if (isGuestLogin && visitorId && mergeGuest) await restoreLocalPostsOnce(visitorId)
+      if (guestIdToMerge && mergeGuest) await restoreLocalPostsOnce(guestIdToMerge)
       const result = await data.loginWithPassword({
         sliceId,
         password: secret,
-        guestVisitorId: isGuestLogin ? visitorId : undefined,
+        guestVisitorId: guestIdToMerge ?? undefined,
         mergeGuestData: isGuestLogin ? mergeGuest : undefined,
       })
       await onAuthenticated?.(result)
@@ -266,7 +271,11 @@ export function PasswordLogin({
           >
             <Check size={14} strokeWidth={2.5} />
           </span>
-          <span className="text-sm text-pretty">将当前设备上的信号、搭子与帖子合并到登录账号</span>
+          <span className="text-sm text-pretty">
+            {legacyGuest
+              ? `并入此前游客「${legacyGuest.name}」的历史数据（未并入数据将在 30 天后清理）`
+              : '将当前设备上的信号、搭子与帖子合并到登录账号'}
+          </span>
         </label>
       ) : null}
 

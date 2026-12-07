@@ -7,7 +7,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { assertPrivacy, confirmAndEnter, enter, expect, readLocalStorage, shot, test, toasts } from './helpers'
+import { assertPrivacy, enterAsRegistered, expect, readLocalStorage, shot, test, toasts } from './helpers'
 import { noOverflow } from './plaza-helpers'
 
 async function spaGo(page: Page, path: string): Promise<void> {
@@ -28,20 +28,17 @@ async function sendAndFillAuthCode(drawer: Locator): Promise<void> {
   await drawer.getByTestId('auth-fill-demo-code').click()
 }
 
-async function upgradeWithPhone(
+const TEST_PASSWORD = 'PrivPass2026!'
+
+async function registerPhoneUser(
   page: Page,
   phone: string,
   nickname: string,
+  withPassword = true,
 ): Promise<{ sliceId: string; visitorId: string }> {
-  await page.getByTestId('me-upgrade-trigger').click()
-  const drawer = page.getByTestId('auth-drawer')
-  await expect(drawer).toBeVisible()
-  await drawer.getByTestId('auth-identifier-input').fill(phone)
-  await sendAndFillAuthCode(drawer)
-  await drawer.getByTestId('auth-upgrade-nickname').fill(nickname)
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0)
-
+  await enterAsRegistered(page, { provider: 'phone', identifier: phone })
+  await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+  await goMe(page)
   const sliceEl = page.getByTestId('me-slice-id')
   await expect(sliceEl).toBeVisible()
   const text = (await sliceEl.innerText()).trim()
@@ -49,22 +46,30 @@ async function upgradeWithPhone(
   expect(match, `未展示合法引力号：${text}`).not.toBeNull()
   const visitorId = await page.evaluate(() => localStorage.getItem('gs.visitorId') ?? '')
   expect(visitorId).toBeTruthy()
+  await page.getByTestId('me-open-profile').click()
+  await expect(page.getByTestId('user-profile')).toBeVisible()
+  await page.getByTestId('profile-edit-btn').click()
+  const sheet = page.getByTestId('profile-edit-sheet')
+  await expect(sheet).toBeVisible()
+  await sheet.getByTestId('profile-name-input').fill(nickname)
+  await sheet.getByTestId('profile-save-button').click()
+  await expect(sheet).toHaveCount(0)
+  await goMe(page)
+  if (withPassword) {
+    await page.getByTestId('me-settings-gear').click()
+    await expect(page.getByTestId('settings-page')).toBeVisible()
+    await page.getByTestId('settings-password-row').click()
+    const pwSheet = page.getByTestId('password-sheet')
+    await expect(pwSheet).toBeVisible()
+    await pwSheet.getByTestId('password-new-input').fill(TEST_PASSWORD)
+    await pwSheet.getByTestId('password-confirm-input').fill(TEST_PASSWORD)
+    await sendAndFillAuthCode(pwSheet)
+    await pwSheet.getByTestId('password-submit').click()
+    await expect(pwSheet).toHaveCount(0)
+    await page.getByTestId('settings-back').click()
+    await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
+  }
   return { sliceId: match![1]!, visitorId }
-}
-
-async function bindEmail(page: Page, email: string): Promise<void> {
-  // V1.1-6b：账号与安全搬到设置页（/me → 齿轮），绑完回「我的」
-  await page.getByTestId('me-settings-gear').click()
-  await expect(page.getByTestId('settings-page')).toBeVisible()
-  await page.getByTestId('security-email-bind').click()
-  const drawer = page.getByTestId('auth-drawer')
-  await expect(drawer).toBeVisible()
-  await drawer.getByTestId('auth-identifier-input').fill(email)
-  await sendAndFillAuthCode(drawer)
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0)
-  await page.getByTestId('settings-back').click()
-  await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
 }
 
 async function logoutFromMe(page: Page): Promise<void> {
@@ -75,12 +80,12 @@ async function logoutFromMe(page: Page): Promise<void> {
   await expect(page.getByTestId('login-page')).toBeVisible()
 }
 
-async function loginFromWelcome(page: Page, identifier: string, provider: 'phone' | 'email' = 'phone'): Promise<void> {
+async function loginWithPassword(page: Page, sliceId: string, password = TEST_PASSWORD): Promise<void> {
   const login = page.getByTestId('login-page')
   await expect(login).toBeVisible()
-  await login.getByTestId(provider === 'email' ? 'login-entry-email' : 'login-entry-phone').click()
-  await login.getByTestId('auth-identifier-input').fill(identifier)
-  await sendAndFillAuthCode(login)
+  await login.getByTestId('login-entry-password').click()
+  await login.getByTestId('auth-password-slice-id').fill(sliceId)
+  await login.getByTestId('auth-password-input').fill(password)
   await login.getByTestId('auth-submit-button').click()
   await expect(login).toHaveCount(0)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
@@ -102,13 +107,9 @@ test.describe('V1.1-4 隐私与安全中心', () => {
   }, testInfo) => {
     test.setTimeout(90_000)
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
-    // 1) 注册正式账号 A（绑定备用邮箱以支持同分钟二次切回）
-    await goMe(page)
-    const userA = await upgradeWithPhone(page, '13800138701', '策略甲')
-    await bindEmail(page, 'priv-a1@example.com')
+    // 1) 注册正式账号 A（设登录密码供同分钟多次切回）
+    const userA = await registerPhoneUser(page, '13800138701', '策略甲')
 
     // A 从 /me 点 me-privacy-entry 进入 /me/privacy，切换策略为 none 并刷新验证持久保留
     await openPrivacyFromMe(page)
@@ -132,12 +133,8 @@ test.describe('V1.1-4 隐私与安全中心', () => {
     await noOverflow(page)
     await logoutFromMe(page)
 
-    // 2) 注册正式账号 B（直接处于已登录态，省去一次 login 冷却）→ 访问 A 主页点私信
-    await confirmAndEnter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-    await goMe(page)
-    const userB = await upgradeWithPhone(page, '13800138702', '策略乙')
-    await bindEmail(page, 'priv-b1@example.com')
+    // 2) 注册正式账号 B → 访问 A 主页点私信
+    const userB = await registerPhoneUser(page, '13800138702', '策略乙')
 
     await spaGo(page, `/u/${userA.sliceId}`)
     await expect(page.getByTestId('user-profile')).toBeVisible()
@@ -149,7 +146,7 @@ test.describe('V1.1-4 隐私与安全中心', () => {
     await logoutFromMe(page)
 
     // 3) 切回 A：改为「仅我关注的人」
-    await loginFromWelcome(page, '13800138701')
+    await loginWithPassword(page, userA.sliceId)
     await openPrivacyFromMe(page)
     const policyFollowing = page.getByTestId('privacy-dm-policy-following')
     await policyFollowing.click()
@@ -165,7 +162,7 @@ test.describe('V1.1-4 隐私与安全中心', () => {
     await logoutFromMe(page)
 
     // 4) 切回 B：A 尚未关注 B，仍不可发送
-    await loginFromWelcome(page, '13800138702')
+    await loginWithPassword(page, userB.sliceId)
     await spaGo(page, `/u/${userA.sliceId}`)
     await expect(page.getByTestId('user-profile')).toBeVisible()
     await page.getByTestId('profile-dm-btn').click()
@@ -174,14 +171,14 @@ test.describe('V1.1-4 隐私与安全中心', () => {
     await logoutFromMe(page)
 
     // 5) 切回 A 关注 B → 再切回 B 可成功发出 1 条消息请求
-    await loginFromWelcome(page, 'priv-a1@example.com', 'email')
+    await loginWithPassword(page, userA.sliceId)
     await spaGo(page, `/u/${userB.sliceId}`)
     await expect(page.getByTestId('user-profile')).toBeVisible()
     await page.getByTestId('profile-follow-btn').click()
     await expect(page.getByTestId('profile-follow-btn')).toHaveText('已关注')
     await logoutFromMe(page)
 
-    await loginFromWelcome(page, 'priv-b1@example.com', 'email')
+    await loginWithPassword(page, userB.sliceId)
     await spaGo(page, `/u/${userA.sliceId}`)
     await expect(page.getByTestId('user-profile')).toBeVisible()
     await page.getByTestId('profile-dm-btn').click()
@@ -201,20 +198,12 @@ test.describe('V1.1-4 隐私与安全中心', () => {
   test('2. 隐藏关注/粉丝列表 + 昵称搜索与隐藏闭环', async ({ page, context }, testInfo) => {
     test.setTimeout(90_000)
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
     // 1) 注册 B 与 A；A 关注 B 确保有关注数与关系
-    await goMe(page)
-    const userB = await upgradeWithPhone(page, '13800138711', '检索乙')
-    await bindEmail(page, 'priv-b2@example.com')
+    const userB = await registerPhoneUser(page, '13800138711', '检索乙')
     await logoutFromMe(page)
 
-    await confirmAndEnter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-    await goMe(page)
-    const userA = await upgradeWithPhone(page, '13800138712', '青柠漫步甲')
-    await bindEmail(page, 'priv-a2@example.com')
+    const userA = await registerPhoneUser(page, '13800138712', '青柠漫步甲')
 
     await spaGo(page, `/u/${userB.sliceId}`)
     await expect(page.getByTestId('user-profile')).toBeVisible()
@@ -222,8 +211,8 @@ test.describe('V1.1-4 隐私与安全中心', () => {
     await expect(page.getByTestId('profile-follow-btn')).toHaveText('已关注')
     await logoutFromMe(page)
 
-    // 2) B 在 /me 用昵称搜到 A → 点进 A 主页 → 可正常打开 A 的关注列表
-    await loginFromWelcome(page, '13800138711')
+    // 2) B 在 /search 用昵称搜到 A → 点进 A 主页 → 可正常打开 A 的关注列表
+    await loginWithPassword(page, userB.sliceId)
     // V1.1-6b：「我的」不再有找人，统一在 /search 的用户栏按昵称搜
     await goMe(page)
     await expect(page.getByTestId('me-find-slice-id-input')).toHaveCount(0)
@@ -248,7 +237,7 @@ test.describe('V1.1-4 隐私与安全中心', () => {
     await logoutFromMe(page)
 
     // 3) A 进 /me/privacy 开启 hideFollowLists 与 hideFromNicknameSearch，刷新确认保持开启
-    await loginFromWelcome(page, '13800138712')
+    await loginWithPassword(page, userA.sliceId)
     await openPrivacyFromMe(page)
     const hideFollows = page.getByTestId('privacy-hide-follows')
     const hideSearch = page.getByTestId('privacy-hide-search')
@@ -275,7 +264,7 @@ test.describe('V1.1-4 隐私与安全中心', () => {
     await logoutFromMe(page)
 
     // 4) 切回 B：昵称搜不到 A → 改用引力号直达 A 主页 → 保留计数 + 显示 profile-follows-hidden → 直访 /follows 显示 follows-hidden
-    await loginFromWelcome(page, 'priv-b2@example.com', 'email')
+    await loginWithPassword(page, userB.sliceId)
     await spaGo(page, '/search')
     await expect(page.getByTestId('search-page')).toBeVisible()
     await page.getByTestId('search-input').fill('青柠漫步')
@@ -310,18 +299,12 @@ test.describe('V1.1-4 隐私与安全中心', () => {
   }, testInfo) => {
     test.setTimeout(90_000)
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
     // 1) 注册 B 与 A；A 关注 B 并给 B 发 1 条私信
-    await goMe(page)
-    const userB = await upgradeWithPhone(page, '13800138721', '黑名单乙')
+    const userB = await registerPhoneUser(page, '13800138721', '黑名单乙', false)
     await logoutFromMe(page)
 
-    await confirmAndEnter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-    await goMe(page)
-    const userA = await upgradeWithPhone(page, '13800138722', '黑名单甲')
+    const userA = await registerPhoneUser(page, '13800138722', '黑名单甲', false)
 
     await spaGo(page, `/u/${userB.sliceId}`)
     await expect(page.getByTestId('user-profile')).toBeVisible()

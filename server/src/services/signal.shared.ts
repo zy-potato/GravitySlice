@@ -161,8 +161,11 @@ export interface ActiveUserOptions {
   write?: boolean
   /**
    * V1.3-3：为 true 时强制正式账号（游客抛 403 auth_required），但允许 mute 用户执行自清理写操作（删帖/删评/折叠/撤回/退房/拉黑等）。
+   * V1.4-5 起取消游客访问，requireActiveUser 默认强制正式账号，除非显式传 allowGuest: true。
    */
   registered?: boolean
+  /** V1.4-5：仅允许存量游客过渡路径显式开启，业务读写默认 false */
+  allowGuest?: boolean
 }
 
 export async function requireActiveUser(
@@ -194,7 +197,7 @@ export async function requireActiveUser(
   if (!user) {
     throw new DataError('身份校验失败，请重新进入', 'unauthorized')
   }
-  if ((options?.write === true || options?.registered === true) && !user.is_registered) {
+  if (!options?.allowGuest && !user.is_registered) {
     throw new DataError('请先登录正式账号', 'auth_required')
   }
   if (user.active_penalty_kind) {

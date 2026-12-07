@@ -27,6 +27,7 @@ import {
   type PostPage,
   type PostQuery,
   type PostView,
+  type PublicPostPreview,
   type PrivacySettings,
   type PrivacySettingsPatch,
   type SliceKey,
@@ -66,7 +67,17 @@ import {
   type PostRow,
   type PostViewRow,
 } from './plaza.shared'
-import { consumeRateBucket, isUuid, type Queryable, lazyExpireSignals, requireActiveUser, requireRegisteredUser, requireWritableUser } from './signal.shared'
+import {
+  consumeRateBucket,
+  isUuid,
+  type Queryable,
+  lazyExpireSignals,
+  requireActiveUser,
+  requireRegisteredUser,
+  requireWritableUser,
+  toIso,
+  toIsoRequired,
+} from './signal.shared'
 
 const MARK_WINDOW_MS = 10 * 60_000
 const MARK_LIMIT = 120
@@ -737,6 +748,77 @@ export function createPlazaService(deps: PlazaServiceDeps) {
     async getPost(viewerId: string, postId: string): Promise<PostView | null> {
       await requireActiveUser(pool, viewerId)
       return loadSinglePostView(viewerId, postId)
+    },
+
+    /**
+     * V1.4-5 D1 单帖只读分享落地视图（无会话可访问）：
+     * - 严格只返 PublicPostPreview 最小字段（无坐标、无 authorId/sliceId、无评论/点赞/收藏/浏览计数）；
+     * - 仅放行未隐藏且作者为正常活跃正式账号（非冷静期、未处于生效封禁）的帖子，其余一律返回 null（外层 404 防状态枚举）。
+     */
+    async getPublicPostPreview(postId: string): Promise<PublicPostPreview | null> {
+      if (!isUuid(postId)) return null
+      const nowIso = new Date(now()).toISOString()
+      const res = await pool.query<{
+        id: string
+        title: string | null
+        text: string
+        aspect: PostRow['aspect']
+        slice: PostRow['slice']
+        category: PostRow['category']
+        place_label: string | null
+        is_demo: boolean
+        created_at: Date | string
+        edited_at: Date | string | null
+        author_name: string
+        author_avatar_seed: string
+        author_avatar_url: string | null
+      }>(
+        `SELECT p.id, p.title, p.text, p.aspect, p.slice, p.category, p.place_label, p.is_demo, p.created_at, p.edited_at,
+                u.name AS author_name,
+                u.avatar_seed AS author_avatar_seed,
+                u.avatar_url AS author_avatar_url
+         FROM posts p
+         JOIN users u ON u.id = p.author_id
+         WHERE p.id = $1
+           AND p.auto_hidden = false
+           AND u.is_registered = true
+           AND u.is_demo = false
+           AND u.status = 'active'
+           AND NOT EXISTS (
+             SELECT 1 FROM admin_penalties ap
+             WHERE ap.user_id = u.id
+               AND ap.status = 'active'
+               AND ap.kind = 'ban'
+               AND (ap.ends_at IS NULL OR ap.ends_at > $2::timestamptz)
+           )`,
+        [postId, nowIso],
+      )
+      const row = res.rows[0]
+      if (!row) return null
+      const [imagesMap, videosMap, tagsMap] = await Promise.all([
+        loadPostImagesMap(pool, [row.id]),
+        loadPostVideosMap(pool, [row.id]),
+        loadPostTagsMap(pool, [row.id]),
+      ])
+      const tags = tagsMap.get(row.id)
+      return {
+        id: row.id,
+        authorName: row.author_name,
+        authorAvatarSeed: row.author_avatar_seed,
+        authorAvatarUrl: row.author_avatar_url ?? null,
+        title: row.title,
+        text: row.text,
+        images: imagesMap.get(row.id) ?? [],
+        video: videosMap.get(row.id) ?? null,
+        category: row.category,
+        slice: row.slice,
+        placeLabel: row.place_label,
+        aspect: row.aspect,
+        ...(tags && tags.length > 0 ? { tags } : {}),
+        isDemo: row.is_demo,
+        createdAt: toIsoRequired(row.created_at),
+        editedAt: toIso(row.edited_at),
+      }
     },
 
     async deletePost(visitorId: string, postId: string): Promise<void> {

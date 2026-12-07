@@ -1,37 +1,29 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**无**。`V1.4-4`（登录页全屏重设计 F3 · 方案 A「轨道刻度」：`/login` 全屏路由替代登录抽屉与旧首屏，手机 375 轨道品牌+沉底操作栈与全屏步进表单、电脑 1280 55:45 左右分栏+静态「示例」切片卡零坐标零真用户、本轮游客入口降为页底次级文字链「先逛逛」、开放重定向防御与回跳原页、公开配置等高骨架零闪帧 + 5s 超时；顺手收口 `code-v1.4-3 L-2` 私信 Tab 再点刷新）**已完成、本地提交并纯前端发版香港**（2026-12-07，前端 `5fe765f` 含 `V1.4-1`～`V1.4-4`，**未 `git push`**）。下一棒：**`V1.4-5` 取消游客访问**（F2，高风险，D1–D4 已定），其后 `V1.4-6` 候选池，V1.4 全部完成后再启动 `V-AgentReviewer`。
+> 当前接棒：**无**。`V1.4-5`（取消游客访问 F2，高风险：前端全局路由守卫 + 移除「先逛逛」+ 后端退役 `/api/visitors/ensure` 403 与双层正式账号门禁 + D1 单帖只读分享落地 + D2 存量游客并入与 `0012` 迁移 30 天清理 + D3 仅 `local` 构建本机演示一键登录 + 全量 E2E 夹具迁移；顺手关闭 `code-v1.3-6b-register` M-4）**已完成本地开发、全量门禁与独立双审并本地提交**（2026-12-07，**未 `git push`，未发版香港——含后端与 `0012` 迁移，待用户确认后再执行香港全栈发版**）。下一步：**用户确认发版香港** → 其后勾选启动 **`V1.4-6` 候选池**，V1.4 全部完成后再启动 `V-AgentReviewer`。
 
-## 一、本轮 `V1.4-4` 结论（2026-12-07，Antigravity）
+## 一、本轮 `V1.4-5` 结论（2026-12-07，Antigravity）
 
-- **核心交付**：
-  1. **全屏 `/login` 路由与方案 A「轨道刻度」**（`src/app/login/LoginPage.tsx`、`LoginCodeForm.tsx`、`loginReturn.ts`，经 `React.lazy` 独立成块 `7.79KB` gzip，**零首包增量**；移除旧 `src/app/home/Welcome.tsx`）：
-     - **手机（`<1024px`）**：`min-h-dvh` 单列全屏，上半屏 1px 开口轨道线 + `BrandLockup (lg)` + 宣言 + 7 切片中性胶囊横带（仅图标上色），下半屏沉底操作栈（主按钮「手机号登录 / 注册」、次按钮「邮箱登录 / 注册」、文字按钮「密码登录」、22px 18 岁与协议悬挂缩进勾选行、页底次级文字链「先逛逛 · 账号申诉」）。
-     - **电脑（`≥1024px`）**：`55% : 45%` 全屏左右分栏，左栏 `--bg` 暖灰底 + 1px 轨道几何标尺 + 3 条带「示例」徽章的静态聚合切片卡（模糊距离档位，零真实坐标与真实用户）+ 底部产品边界声明；右栏 `--surface` 无框居中登录区。
-     - **步进表单与回跳**：点入手机号 / 邮箱 / 密码登录进入正常文档流全屏步进（顶栏返回、右上快捷切换手机/邮箱、17px 输入、`tel`/`email`/`one-time-code`/`current-password` 语义齐全，延迟聚焦不抢已聚焦输入）；站内所有登录入口与游客写拦截（`requireRegistered`）统一跳 `/login?from=...`，登录后回跳原页并续接意图（`completingGuestLogin` 防 `<Navigate>` 抢跑、`resume` 消费即清且登出/401/注销同步清理）；`sanitizeReturnTo` 大小写不敏感拦外部 URL / `//` / `/\` / 控制字符 / `/login` 死循环。账号安全页的「升级 / 绑定 / 换绑 / 解绑」保留 `AuthDrawer`（`FormModal`）。
-  2. **顺手闭环两项遗留**：
-     - **`reports/test-v1.3-6b.md` 公开配置仅邮箱闪帧**：`src/data/publicConfig.ts` 与 `src/data/index.api.ts` 新增 `peekPublicConfig`、并发请求合并与 5s `AbortController` 超时（不缓存失败回退值），`LoginPage` 在配置未就绪前渲染等高骨架占位，`AuthDrawer` 配置就绪后再展示页签。
-     - **`code-v1.4-3 L-2`**：`src/app/messages/DmListPanel.tsx` 接入 `useTabReselect('messages', ...)`，`/messages?tab=dm` 处于顶部时再点「消息」Tab 同步静默合并刷新会话列表。
-  3. **同步文档**：更新 `docs/DESIGN.md`（§19.2、§20）、`docs/DECISIONS.md`、`docs/STATUS.md`、`reports/test-v1.4-4.md`。
-- **门禁与双审**：`pnpm typecheck && pnpm lint` 0 错 0 警；`pnpm test` 73/73 组 1,237 过（首包预算 `bundle-budget.test.ts` 5/5 过）；新增 `v144-login.spec.ts` 10/10 过；本机全量 `test:e2e:local` 655 过 17 跳 0 败；冒烟 62/62 过；真后端 `test:e2e:api` 19 过 2 跳 0 败；独立 `design-reviewer`（`reviews/design-v1.4-4.md`）0 高可合并（4 中 2 低当轮闭环）、独立 `code-reviewer`（`reviews/code-v1.4-4.md`）H-1/H-2/M-1/M-2/L-1/L-2 一轮复审通过可合并可发版。
+- **核心交付**（契约 [docs/data/v1.4-5-no-guest.md](data/v1.4-5-no-guest.md)）：
+  1. **前端全局路由守卫与移除「先逛逛」**：`AppRoot.tsx` 除 `/login`、`/legal/*`、`/appeal`、DEV `/design` 与 D1 `/plaza/:postId` 外一律重定向 `/login?from=<原路径>`（沿用 `sanitizeReturnTo` 防开放重定向；显式退出登录经 `logoutFrom` 避免携带 `/me/settings`）；`LoginPage.tsx` 彻底移除 `login-guest-enter` /「先逛逛」；`identity.ts` 退役 `enterAsNewVisitor` 与 `ensureVisitor` 调用，改为返回 `registered` / `legacy-guest` / `none`。
+  2. **后端游客票据退役与双层正式账号门禁**：`POST /api/visitors/ensure` 无条件返回 `403 auth_required`（零写库零签发 Cookie，顺手闭环 `code-v1.3-6b-register` M-4）；`helpers.ts`（`requireReadSession`/`requireWriteSession`）与 `signal.shared.ts`（`requireActiveUser`）双层强制 `isRegistered === true`；收口 `GET /api/visitors/:id`、`GET /api/slice-id/check`（同步修复 `src/admin/client.ts` 携带管理员 Token）、`GET /api/plaza/collections*` 与 `POST /api/realtime/ticket`。
+  3. **D1 单帖只读分享落地**：复用 `/plaza/:postId`（已有二维码零失效）；新增 `GET /api/public/posts/:id`（最小 `PublicPostPreview` DTO 零坐标零 `authorId`/`sliceId` 零评论互动，IPv6 `/64` 滑窗 60/min 限频，`Cache-Control: private, no-store`，隐藏/删除/封禁/注销冷静期作者统一 404）与独立懒加载 `PublicPostPreviewPage.tsx`（含无登录依赖图片查看器 + 底部「登录查看更多」回跳完整详情，零首包增量）；公域图片读取补 `p.auto_hidden = false`。
+  4. **D2 存量游客并入与 30 天清理**：存量游客设备落 `/login` 展示提示横幅 `login-legacy-guest-banner` 且步进表单默认勾选 `auth-merge-guest` 走现有 `verifyGuestClaimIfPresent` + `mergeGuestTx` 无损并入/升级；新增迁移 `server/migrations/0012_v14_5_guest_cleanup.sql`（部分索引 `idx_users_guest_cleanup`）+ `accountService.purgeExpiredGuests()`（`GS_GUEST_RETENTION_DAYS=30`，`FOR UPDATE SKIP LOCKED` + 原子 `WHERE is_registered = false AND status = 'guest'` + 事务外吊销 Redis 会话与清 S3）+ `server/src/app.ts` 每小时 Redis 分布式锁调度。
+  5. **D3 仅 `local` 构建本机演示一键登录**：仅当 `VITE_DATA_MODE !== 'api'` 时 `/login` 渲染虚线 `login-demo-account`（`<DemoBadge />` + 校验 18 岁，走标准注册契约）；`bundle-budget.test.ts` 静态断言 `api` 产物零泄漏且 `< 150KB gzip`。
+  6. **全量测试夹具迁移与文档同步**：迁移 `tests/api/*` 与全部 16+ `tests/e2e/*.spec.ts`，新增 `public-post-preview.test.ts` 与真后端 `api-smoke.spec.ts` 用例 4；同步更新 `docs/DATA.md`、`docs/PRODUCT.md`、`docs/DESIGN.md §21`、`docs/DECISIONS.md`、`docs/STATUS.md`、`docs/LEARNING.md §5` 与 `reports/test-v1.4-5.md`。
+- **门禁与双审**：`pnpm typecheck && pnpm lint` 0 错 0 警；`pnpm test` 74/74 文件 1,240 过；真容器 `pnpm test:api` 17/17 文件 99 过 1 跳；本机全量 `pnpm test:e2e:local` 655 过 17 跳 0 败；冒烟 `pnpm test:e2e:smoke` 62/62 过；真后端 `pnpm test:e2e:api` 21/21 过 2 跳（`SMS_MODE=mock`）；独立 `code-reviewer`（[reviews/code-v1.4-5.md](../reviews/code-v1.4-5.md)）0 高 / 4 中 / 3 低放行、独立 `design-reviewer`（[reviews/design-v1.4-5.md](../reviews/design-v1.4-5.md)）0 高 / 2 中 / 4 低放行（中/低项已记入 `docs/STATUS.md`「遗留小项」）。
 
-## 二、线上现状（2026-12-07 `V1.4-4` 纯前端发版香港，零停机）
+## 二、线上现状（香港服务器仍停在 `V1.4-4`，待用户确认发版 `V1.4-5`）
 
-- 镜像：api / realtime / video-worker = `e3f9282`（`e3f9282..5fe765f` 零后端/DB 迁移改动，未重启容器）；rustfs digest 未变（`69bd3c4d8d79`）；caddy / postgres / redis 未动；仍 11 条迁移。
-- 前端：**`5fe765f`**（连带 `V1.4-1` 输入三分法与 F6/F7、`V1.4-2` 创作与对话输入、`V1.4-3` 全屏媒体查看器与回到顶部、`V1.4-4` 全屏 `/login` 方案 A 同步上线）；备份 `dist-pre-5fe765f`（= `e3f9282`，秒级回滚目标）；库备份仍 `backups/gs-20261204T075831Z.dump`（`restore_check ok`）。
-- 冒烟实测：`/api/health` ok、`/api/config/public` = `{"authProviders":["phone","email"],"inviteRequired":false,"smsSignName":"恒创联众"}`、9 路由（含 `/login`、`/admin/`）200、`/gs-media/` 403、`index.html` 与本机 `dist` 字节级一致、`LoginPage-BY_MhcDi.js` 200、7 容器全 healthy、api 日志零 error / 零 PII / 零坐标。
-- 仅前端秒级回滚：`ssh gs-hk "cd /opt/gravityslice && rm -rf dist && cp -a dist-pre-5fe765f dist"`。
-- SSH 到 `gs-hk` 偶发 `Connection closed`；长命令用服务器端 `nohup … > /tmp/*.log` 再轮询。
+- 线上后端镜像：api / realtime / video-worker = `e3f9282`（仍 11 条迁移，**尚未执行 `0012_v14_5_guest_cleanup.sql`**）。
+- 线上前端：`5fe765f`（`V1.4-1`～`V1.4-4`）；备份 `dist-pre-5fe765f`；库备份 `backups/gs-20261204T075831Z.dump`。
+- **发版 `V1.4-5` 注意事项**：本轮改动了后端 `api` 代码、新增 `0012_v14_5_guest_cleanup.sql` 迁移以及前端 `dist/` 与 `/admin/`，上线前须先 `pg_dump` 备库，按 `docs/DEPLOY.md` 构建推送 `api` 镜像 + `dist/`，上线后冒烟验证 `POST /api/visitors/ensure` 403、`/login` 无「先逛逛」与 D3、匿名打开真实分享帖落地页与 `/admin/` 靓号查重。
 
 ## 三、下一步（按顺序）
 
-1. **用户真机矩阵体验 `https://gravityslice.cn`（已含 `V1.4-1`～`V1.4-4`）**：在 iPhone Safari / iPhone 微信 / 安卓 Chrome / 安卓微信上直接打开线上核验全屏 `/login`（375/1280 浅深色、手机短信一键填入）、全屏表单输入三分法、全屏媒体查看器与悬浮回顶。
-2. **`V1.4-5` 取消游客访问（F2，高风险，D1–D4 已定，见 `docs/V1.4-UX-ITERATION.md §6`）**：
-   - 前端路由守卫（除 `/login`、`/legal/*`、`/appeal` 与 D1 单帖只读分享落地页外全部需正式账号登录），移除 `/login` 页底「先逛逛」文字链；
-   - 后端业务接口统一要求正式账号会话（退役游客票据，同步清理 `code-v1.3-6b-register` M-4 `/api/visitors/ensure` 遗留）；
-   - D1 单帖只读预览 + 底部「登录查看更多」、D2 存量游客登录提示并入与 30 天清理、D3 仅 `local` 构建登录页提供「本机演示账号」一键登录；
-   - E2E 夹具从 `enter(page)` 迁至登录态夹具；同步改写 `docs/PRODUCT.md` / `docs/DATA.md` 口径。
-3. 其后 `V1.4-6` 候选池（开工前用户勾选），V1.4 全部完成后再启动 `V-AgentReviewer`。
+1. **征求用户确认后发版香港 `V1.4-5`（含前端 + `api` 镜像 + `0012` 迁移）**，并做线上全链路冒烟与手机真机核验（未登录拦截、分享链接单帖只读落地、登录回跳）。
+2. **`V1.4-6` 对标体验补齐（候选池，开工前由用户勾选）**：双击点赞、长按帖子快捷菜单、下拉刷新、顶部「N 条新帖」胶囊、评论楼中楼折叠、@ 提及、发帖自动存草稿、个人主页 Tab 吸顶、个人主页「搭子数」，以及顺手收口 `code-v1.4-5` M-1～M-4 与 `design-v1.4-5` M-1～M-2。
+3. V1.4 全部完成后启动 **`V-AgentReviewer`**。
 
 ## 四、未决与提醒
 

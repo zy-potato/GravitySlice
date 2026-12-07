@@ -56,7 +56,7 @@ test('直接打开 /plaza /messages /me 也能渲染并高亮对应项', async (
     await page.goto(route.path)
     // Welcome 是懒加载分块（V1.2-6 首包瘦身），goto 后立刻 isVisible 可能读到空首屏：
     // 先等「进入」按钮或外壳导航任一出现，再判断走新访客还是回访者分支。
-    const enterButton = page.getByTestId('login-guest-enter')
+    const enterButton = page.getByTestId('login-demo-account')
     await expect
       .poll(async () => {
         const welcome = await enterButton.isVisible().catch(() => false)
@@ -67,14 +67,14 @@ test('直接打开 /plaza /messages /me 也能渲染并高亮对应项', async (
         return welcome || shell
       })
       .toBe(true)
-    // 直接访问深链：新访客先到首屏则点进入后回到该页，二者都接受
+    // 直接访问深链：未登录会重定向到 /login?from=...，登录后自动回到该页
     if (await enterButton.isVisible().catch(() => false)) {
-      await page.goto('/')
       await ageCheckbox(page).check()
       await enterButton.click()
-      await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: route.label, exact: true }).click()
     }
     await expect(page.getByRole('navigation', { name: '主导航' }).locator('[aria-current="page"]')).toHaveText(route.label)
+    // 等懒加载目标页标题渲染完再跳下一个路由，避免 WebKit 中断尚未下完的 ES 模块脚本
+    await expect(page.getByRole('heading', { level: 1, name: route.label })).toBeVisible()
   }
 })
 
@@ -122,20 +122,21 @@ test('在「广场」点发起也打开发起抽屉；发出后回到附近页�
   await expect(page.getByText('广场发起').first()).toBeVisible()
 })
 
-test('首屏（新访客）没有导航', async ({ page }) => {
+test('首屏（未登录）没有导航且重定向到 /login', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByTestId('login-guest-enter')).toBeVisible()
+  await expect(page).toHaveURL(/\/login$/)
+  await expect(page.getByTestId('login-demo-account')).toBeVisible()
   await expect(page.getByRole('navigation')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '发起', exact: true })).toHaveCount(0)
 })
 
-test('未知路径跳回 /：新访客立即回 /并显示首屏，回访者同样', async ({ page }) => {
+test('未知路径跳回 /：未登录最终落 /login，登录后未知路径回 /', async ({ page }) => {
   await page.goto('/no-such-page')
-  await expect(page).toHaveURL(/\/$/)
-  await expect(page.getByTestId('login-guest-enter')).toBeVisible()
+  await expect(page).toHaveURL(/\/login$/)
+  await expect(page.getByTestId('login-demo-account')).toBeVisible()
   await expect(page.getByRole('navigation')).toHaveCount(0)
   await ageCheckbox(page).check()
-  await page.getByTestId('login-guest-enter').click()
+  await page.getByTestId('login-demo-account').click()
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   await page.goto('/also/missing')
   await expect(page).toHaveURL(/\/$/)

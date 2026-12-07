@@ -620,9 +620,9 @@ export function createAdminClient(getToken: () => string, onUnauthorized?: () =>
     },
     checkSliceId(sliceId) {
       const normalized = normalizeSliceId(sliceId)
+      // V1.4-5：/api/slice-id/check 收口为需管理员 Token 或正式账号会话，管理后台请求携带管理员 Token
       return requestJson<AdminSliceIdCheckView>(
         `/slice-id/check?sliceId=${encodeURIComponent(normalized)}`,
-        { includeAdminToken: false },
       )
     },
     assignSliceId(input) {

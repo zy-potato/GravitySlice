@@ -22,6 +22,8 @@ import { sha256HexNode } from '../../server/src/security/crypto'
 import {
   TEST_ALLOWED_ORIGIN,
   createTestServer,
+  createRegisteredClient,
+  seedLegacyGuestClient,
   type TestHttpClient,
   type TestServerContext,
 } from './helpers'
@@ -47,15 +49,7 @@ async function setupAccountWithPassword(
   password = PW1,
   clientOverride?: TestHttpClient,
 ) {
-  const client = clientOverride ?? env.createClient()
-  const api = client.api()
-  const guest = await api.ensureVisitor({ ageConfirmedAt: env.isoNow() })
-  await api.sendAuthCode({ visitorId: guest.id, provider: 'email', identifier: email, purpose: 'upgrade' })
-  const upgraded = await api.upgradeGuestAccount(guest.id, {
-    provider: 'email',
-    identifier: email,
-    code: env.lastOtpFor(email, 'upgrade').code,
-  })
+  const { client, api, account: upgraded } = await createRegisteredClient(env, { email, client: clientOverride })
   const identityId = upgraded.identities[0]!.id
   env.advance(AUTH_CODE_COOLDOWN_SECONDS * 1000)
   await api.sendAuthCode({ visitorId: upgraded.id, provider: 'email', identityId, purpose: 'set_password' })
@@ -192,14 +186,7 @@ describe('V1.3-3 密码安全与会话/CSRF 防线（真实 PG + Redis）', () =
 
   it('3. loginWithPassword 防枚举、指数退避锁（5/6/7→5m, 8→15m）、零 PII 安全通知、IP 30 次/15m 喷洒锁与冷静期恢复', async () => {
     const { api: ownerApi, account: withPw, identityId } = await setupAccountWithPassword(env, 'lock-target@example.com', PW1)
-    const guestNoPw = env.createClient().api()
-    const g = await guestNoPw.ensureVisitor({ ageConfirmedAt: env.isoNow() })
-    await guestNoPw.sendAuthCode({ visitorId: g.id, provider: 'email', identifier: 'no-pw@example.com', purpose: 'upgrade' })
-    const noPwAcc = await guestNoPw.upgradeGuestAccount(g.id, {
-      provider: 'email',
-      identifier: 'no-pw@example.com',
-      code: env.lastOtpFor('no-pw@example.com', 'upgrade').code,
-    })
+    const { account: noPwAcc } = await createRegisteredClient(env, { email: 'no-pw@example.com' })
 
     const client = env.createClient({ extraHeaders: { 'x-forwarded-for': '203.0.113.1' } })
     const api = client.api()
@@ -555,15 +542,13 @@ describe('V1.3-3 密码安全与会话/CSRF 防线（真实 PG + Redis）', () =
   it('6. H-1 回归：loginWithPassword 传入 guestVisitorId 强制校验会话归属与 CSRF', async () => {
     const { account: targetAcc } = await setupAccountWithPassword(env, 'pw-h1@example.com', PW1)
 
-    const guestClient = env.createClient()
-    const guestApi = guestClient.api()
-    const existingGuest = await guestApi.ensureVisitor({ name: '密码合并游客', ageConfirmedAt: env.isoNow() })
+    const { client: guestClient, api: guestApi, guest: existingGuest } = await seedLegacyGuestClient(env, {
+      name: '密码合并游客',
+    })
     await env.pool.query('UPDATE users SET bio = $2 WHERE id = $1', [existingGuest.id, '密码合并游客简介'])
     const guestToken = guestClient.getCookie('gs_session')!
 
-    const otherClient = env.createClient()
-    const otherApi = otherClient.api()
-    await otherApi.ensureVisitor({ name: '其他访客' })
+    const { api: otherApi } = await seedLegacyGuestClient(env, { name: '其他访客' })
 
     const anonApi = env.createClient().api()
 

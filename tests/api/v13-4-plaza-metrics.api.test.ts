@@ -17,6 +17,7 @@ import {
   TEST_ALLOWED_ORIGIN,
   createRegisteredClient,
   createTestServer,
+  seedLegacyGuestClient,
   type TestServerContext,
 } from './helpers'
 
@@ -201,12 +202,13 @@ describe('V1.3-4a 广场分区 / 精选 / 热榜 / 数据大屏（真实 PG + Re
     const afterBlock = await d.api.getSearchTrending(d.visitorId)
     expect(afterBlock.posts.map((p) => p.id)).not.toContain(p2.id)
 
-    // 游客可读；城市非法当作未传
-    const guestApi = env.createClient().api()
-    const guest = await guestApi.ensureVisitor({ ageConfirmedAt: env.isoNow() })
-    const guestRes = await guestApi.getSearchTrending(guest.id, { cityId: '31.23,121.47' })
-    expect(guestRes.citySignals).toBeNull()
-    expect(guestRes.posts.length).toBeGreaterThan(0)
+    // V1.4-5：城市非法当作未传（正式账号可读）；存量游客调热榜返回 403 auth_required
+    const badCityRes = await d.api.getSearchTrending(d.visitorId, { cityId: '31.23,121.47' })
+    expect(badCityRes.citySignals).toBeNull()
+    expect(badCityRes.posts.length).toBeGreaterThan(0)
+    const { api: guestApi, visitorId: guestId } = await seedLegacyGuestClient(env)
+    const guestErr = await catchDataError(guestApi.getSearchTrending(guestId, { cityId: '31.23,121.47' }))
+    expect(guestErr.code).toBe('auth_required')
   })
 
   it('4. 数据大屏：HLL 日活、汇总落表、城市级聚合、区间校验与管理员鉴权', async () => {
@@ -260,18 +262,17 @@ describe('V1.3-4a 广场分区 / 精选 / 热榜 / 数据大屏（真实 PG + Re
     expect(week.series).toHaveLength(7)
   })
 
-  it('5. M-3：游客改通知 / 隐私 / 私信请求设置统一 403 auth_required', async () => {
-    const guestApi = env.createClient().api()
-    const guest = await guestApi.ensureVisitor({ ageConfirmedAt: env.isoNow() })
+  it('5. M-3 / V1.4-5：存量游客改通知 / 隐私 / 私信请求设置统一 403 auth_required', async () => {
+    const { api: guestApi, visitorId: guestId } = await seedLegacyGuestClient(env)
     for (const run of [
-      () => guestApi.setNotificationSettings(guest.id, { comments: false } as never),
-      () => guestApi.setPrivacySettings(guest.id, { hideFollowLists: true }),
-      () => guestApi.setDmRequestPolicy(guest.id, 'none'),
+      () => guestApi.setNotificationSettings(guestId, { comments: false } as never),
+      () => guestApi.setPrivacySettings(guestId, { hideFollowLists: true }),
+      () => guestApi.setDmRequestPolicy(guestId, 'none'),
     ]) {
       const err = await catchDataError(run())
       expect([err.code, err.reason]).toEqual(['auth_required', '请先登录正式账号'])
     }
-    const rows = await env.pool.query('SELECT 1 FROM user_privacy_settings WHERE user_id = $1', [guest.id])
+    const rows = await env.pool.query('SELECT 1 FROM user_privacy_settings WHERE user_id = $1', [guestId])
     expect(rows.rows).toHaveLength(0)
   })
 

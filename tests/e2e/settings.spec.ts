@@ -11,9 +11,9 @@
  * 7. 连续 5 次密码错误后锁定提示（不存在的引力号同样锁定，防枚举）
  * mobile（375×812 WebKit）与 desktop（1280×800 Chromium）各跑一遍；零 console error 自动断言。
  */
-import type { Locator, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
-import { assertPrivacy, confirmAndEnter, enter, enterAsRegistered, expect, pickPlace, readLocalStorage, shot, test, toasts, wide } from './helpers'
+import { assertPrivacy, enter, enterAsRegistered, expect, pickPlace, readLocalStorage, shot, test, toasts, wide } from './helpers'
 import { noOverflow } from './plaza-helpers'
 
 async function openPlacePicker(page: Page): Promise<void> {
@@ -47,14 +47,8 @@ async function spaGo(page: Page, path: string): Promise<void> {
   }, path)
 }
 
-async function sendAndFillAuthCode(drawer: Locator): Promise<void> {
-  await drawer.getByTestId('auth-send-code').click()
-  await expect(drawer.getByTestId('auth-demo-code')).toBeVisible()
-  await drawer.getByTestId('auth-fill-demo-code').click()
-}
-
 test.describe('V1.1-6b 设置', () => {
-  test('1. 入口与分组：齿轮与设置行都进 /me/settings；游客 7 组、正式账号 8 组；游客可从设置升级', async ({ page, context }, testInfo) => {
+  test('1. 入口与分组：齿轮与设置行都进 /me/settings；正式账号 8 组（含引力号、登录密码、退出与注销）', async ({ page, context }, testInfo) => {
     await context.grantPermissions([])
     await enter(page)
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
@@ -68,38 +62,21 @@ test.describe('V1.1-6b 设置', () => {
     await page.getByTestId('me-settings-gear').click()
     await expect(page.getByTestId('settings-page')).toBeVisible()
 
-    // 游客：账号（升级 / 登录）、隐私、提醒、外观、动效、本机数据、关于；没有登录密码与退出 / 注销
+    // V1.4-5：主壳内均为正式账号，直接展示全部 7 个带标题分组 + 第 8 组（退出登录 / 注销账号）
     const headings = page.getByTestId('settings-page').locator('h2')
     await expect(headings).toHaveText(['账号与安全', '隐私', '提醒', '外观', '动效', '本机数据', '关于'])
     for (const id of ['settings-account', 'settings-privacy', 'settings-appearance', 'settings-motion', 'settings-local', 'settings-about']) {
       await expect(page.getByTestId(id)).toBeVisible()
     }
-    await expect(page.getByTestId('settings-upgrade-trigger')).toBeVisible()
-    await expect(page.getByTestId('settings-login-trigger')).toBeVisible()
-    await expect(page.getByTestId('settings-password-row')).toHaveCount(0)
-    await expect(page.getByTestId('security-logout-button')).toHaveCount(0)
-    await expect(page.getByTestId('security-delete-account-trigger')).toHaveCount(0)
-    await expect(page.getByTestId('me-privacy-entry')).toBeVisible()
-    await expect(page.getByTestId('me-system-notify')).toBeVisible()
-    await noOverflow(page)
-    await shot(page, testInfo, 'v1.1-6b-settings-guest')
-
-    // 从设置里升级正式账号：多出引力号行、登录密码行、退出与注销，共 8 组
-    await page.getByTestId('settings-upgrade-trigger').click()
-    const drawer = page.getByTestId('auth-drawer')
-    await expect(drawer).toBeVisible()
-    await drawer.getByTestId('auth-identifier-input').fill('13800138601')
-    await sendAndFillAuthCode(drawer)
-    await drawer.getByTestId('auth-submit-button').click()
-    await expect(drawer).toHaveCount(0)
     await expect(page.getByTestId('settings-slice-id')).toHaveText(/^(XL|GS)\d{8}$/)
     await expect(page.getByTestId('settings-upgrade-trigger')).toHaveCount(0)
+    await expect(page.getByTestId('settings-login-trigger')).toHaveCount(0)
     await expect(page.getByTestId('settings-password-row')).toBeVisible()
     await expect(page.getByTestId('settings-password-state')).toHaveText('未设置')
     await expect(page.getByTestId('security-logout-button')).toBeVisible()
     await expect(page.getByTestId('security-delete-account-trigger')).toBeVisible()
-    // 七个带标题的分组 + 第八组（退出登录 / 注销账号，无标题）
-    await expect(headings).toHaveCount(7)
+    await expect(page.getByTestId('me-privacy-entry')).toBeVisible()
+    await expect(page.getByTestId('me-system-notify')).toBeVisible()
     await expect(page.getByTestId('security-logout-button').locator('xpath=ancestor::ul[1]/li')).toHaveCount(2)
     await noOverflow(page)
     await shot(page, testInfo, 'v1.1-6b-settings-registered')
@@ -417,23 +394,31 @@ test.describe('V1.1-6b 设置', () => {
     await expect(page.getByTestId('me-slice-id')).toHaveText(`引力号：${sliceId}`)
     await assertPrivacy(page, undefined, [PASSWORD, NEW_PASSWORD])
 
-    // —— 再退出，以新游客身份用密码直登（游客上下文可选合并本机数据）——
+    // —— 再退出，模拟 D2 存量游客设备落 /login，用密码直登并默认勾选并入本机游客数据 ——
     await page.getByTestId('me-settings-gear').click()
     await page.getByTestId('security-logout-button').click()
     await expect(page.getByTestId('login-page')).toBeVisible()
-    await confirmAndEnter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-    await goMe(page)
-    await page.getByTestId('me-login-trigger').click()
-    await expect(page).toHaveURL(/\/login/)
+    await page.evaluate(() => {
+      localStorage.setItem('gs.visitorId', '5b4c3d2e-1f0a-4b9c-8d7e-6f5a4b3c2d1e')
+      localStorage.setItem('gs.visitorKey', 'legacy-guest-key-placeholder-43chars-654321')
+      localStorage.setItem(
+        'gs.profile',
+        JSON.stringify({ name: '老设备合并鹅', avatarSeed: 'legacypw', ageConfirmedAt: '2026-12-01T00:00:00.000Z' }),
+      )
+    })
+    await page.goto('/login')
     const guestLogin = page.getByTestId('login-page')
     await expect(guestLogin).toBeVisible()
+    await expect(guestLogin.getByTestId('login-legacy-guest-banner')).toContainText('老设备合并鹅')
     await guestLogin.getByTestId('login-entry-password').click()
     await expect(guestLogin.getByTestId('auth-merge-guest')).toBeVisible()
+    await expect(guestLogin.getByTestId('auth-merge-guest')).toBeChecked()
     await guestLogin.getByTestId('auth-password-slice-id').fill(sliceId)
     await guestLogin.getByTestId('auth-password-input').fill(NEW_PASSWORD)
     await guestLogin.getByTestId('auth-submit-button').click()
     await expect(guestLogin).toHaveCount(0)
+    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+    await goMe(page)
     await expect(page.getByTestId('me-slice-id')).toHaveText(`引力号：${sliceId}`)
     await noOverflow(page)
     await assertPrivacy(page, undefined, [PASSWORD, NEW_PASSWORD])

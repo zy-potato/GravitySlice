@@ -10,7 +10,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { assertPrivacy, enter, enterAsRegistered, expect, openEmitSignal, readLocalStorage, shot, test, toasts } from './helpers'
+import { assertPrivacy, enterAsRegistered, expect, openEmitSignal, readLocalStorage, shot, test, toasts } from './helpers'
 import { IMAGES, cards, noOverflow, openPlaza } from './plaza-helpers'
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
@@ -57,15 +57,10 @@ async function sendAndFillAuthCode(drawer: Locator): Promise<void> {
   await drawer.getByTestId('auth-fill-demo-code').click()
 }
 
-async function upgradeWithPhone(page: Page, phone: string): Promise<string> {
-  await page.getByTestId('me-upgrade-trigger').click()
-  const drawer = page.getByTestId('auth-drawer')
-  await expect(drawer).toBeVisible()
-  await drawer.getByTestId('auth-identifier-input').fill(phone)
-  await sendAndFillAuthCode(drawer)
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0)
-
+async function registerWithPhone(page: Page, phone: string): Promise<string> {
+  await enterAsRegistered(page, { provider: 'phone', identifier: phone })
+  await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+  await goMe(page)
   const sliceEl = page.getByTestId('me-slice-id')
   await expect(sliceEl).toBeVisible()
   const text = (await sliceEl.innerText()).trim()
@@ -75,18 +70,13 @@ async function upgradeWithPhone(page: Page, phone: string): Promise<string> {
 }
 
 test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
-  test('1. 游客升级正式账号 → 发信号并点广场同感 → 资产与引力号刷新保留', async ({ page, context }, testInfo) => {
+  test('1. 手机号验证码注册正式账号 → 发信号并点广场同感 → 资产与引力号刷新保留', async ({ page, context }, testInfo) => {
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-    const guestId = (await readLocalStorage(page))['gs.visitorId']
 
-    // 1) 去我的页原地升级为正式账号（visitorId 不变）
-    await goMe(page)
-    const sliceId = await upgradeWithPhone(page, '13800138101')
+    // 1) 首屏手机号验证码注册正式账号
+    const sliceId = await registerWithPhone(page, '13800138101')
     expect(sliceId).toMatch(/^(XL|GS)\d{8}$/)
     await expect(page.getByTestId('me-upgrade-trigger')).toHaveCount(0)
-    expect((await readLocalStorage(page))['gs.visitorId']).toBe(guestId)
 
     // 2) 正式账号发一条信号
     await emitCoffeeSignal(page, '升级后发的拿铁信号', '星巴克门口')
@@ -119,10 +109,7 @@ test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
 
   test('2. 资料编辑：1:1 裁剪上传自定义头像 + 改昵称简介 → 刷新保留头像 + 正式号改名 2 次限频拦截', async ({ page, context }, testInfo) => {
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-    await goMe(page)
-    await upgradeWithPhone(page, '13800138102')
+    await registerWithPhone(page, '13800138102')
 
     // 「我的」不再有编辑入口；去主页点「编辑资料」，上传图片走 1:1 裁剪确认 + 改昵称（第 1 次）与简介
     await expect(page.getByTestId('me-edit-profile')).toHaveCount(0)
@@ -205,10 +192,7 @@ test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
 
   test('3. 账号安全与靓号：补绑邮箱 → 两步换绑手机 → 解绑邮箱 → 单凭证禁解绑 → 管理员分配 GS88888888', async ({ page, context }, testInfo) => {
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-    await goMe(page)
-    await upgradeWithPhone(page, '13800138103')
+    await registerWithPhone(page, '13800138103')
 
     // 账号与安全已搬到设置页
     await expect(page.getByTestId('security-phone-row')).toHaveCount(0)
@@ -278,12 +262,18 @@ test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
 
   test('4. 注销冷静期撤销 + 登出回首屏验证码找回同一引力号 + 暗色模式无溢出 + 隐私守卫', async ({ page, context }, testInfo) => {
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
-    // 先升级正式账号（游客只读），再发一条进行中信号
-    await goMe(page)
-    const sliceId = await upgradeWithPhone(page, '13800138104')
+    // 注册正式账号并补绑备用邮箱（供同分钟内登出后二次验证码找回），再发一条进行中信号
+    const sliceId = await registerWithPhone(page, '13800138104')
+    await goSettings(page)
+    await page.getByTestId('security-email-bind').click()
+    const bindDrawer = page.getByTestId('auth-drawer')
+    await expect(bindDrawer).toBeVisible()
+    await bindDrawer.getByTestId('auth-identifier-input').fill('acct-4@example.com')
+    await sendAndFillAuthCode(bindDrawer)
+    await bindDrawer.getByTestId('auth-submit-button').click()
+    await expect(bindDrawer).toHaveCount(0)
+    await page.getByTestId('settings-back').click()
     await emitCoffeeSignal(page, '申请注销时应收起', '中庭')
     await goMe(page)
     await expect(liveTab(page)).toHaveText('进行中 1')
@@ -307,6 +297,8 @@ test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
     await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
     await expect(page.getByTestId('me-deletion-banner')).toBeVisible()
     await expect(liveTab(page)).toHaveText('进行中 0')
+    // 等「已提交注销申请」toast 退场，避免手机端底部浮层挡住历史分段按钮
+    await expect(toasts(page)).toHaveCount(0)
     await page.getByTestId('me-signals-tab-history').click()
     await expect(page.getByRole('region', { name: '我发起的' }).getByText(/^已结束/)).toHaveCount(1)
     await shot(page, testInfo, 'v1.0-2-deletion-banner')
@@ -326,11 +318,11 @@ test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
     expect(lsAfterLogout['gs.profile']).toBeUndefined()
     expect(lsAfterLogout['gs.accounts']).toBeTruthy()
 
-    // 4) 全屏登录页用手机号验证码找回同一引力号
+    // 4) 全屏登录页用已绑定的邮箱验证码找回同一引力号（避开同分钟手机号 60s 冷却）
     const loginDrawer = page.getByTestId('login-page')
     await expect(loginDrawer).toBeVisible()
-    await loginDrawer.getByTestId('login-entry-phone').click()
-    await loginDrawer.getByTestId('auth-identifier-input').fill('13800138104')
+    await loginDrawer.getByTestId('login-entry-email').click()
+    await loginDrawer.getByTestId('auth-identifier-input').fill('acct-4@example.com')
     await sendAndFillAuthCode(loginDrawer)
     await loginDrawer.getByTestId('auth-submit-button').click()
     await expect(loginDrawer).toHaveCount(0)
@@ -346,6 +338,7 @@ test.describe('V1.0-2 账号体系与不可改专属引力号', () => {
     // 最终隐私守卫：localStorage 零明文手机号、零未脱敏邮箱、零坐标
     const ls = await readLocalStorage(page)
     expect(JSON.stringify(ls)).not.toContain('13800138104')
+    expect(JSON.stringify(ls)).not.toContain('acct-4@example.com')
     await assertPrivacy(page)
   })
   test('5. 引力号 + 密码一步直登与忘记密码：中立提示 → 引力号找回重置 → 「密码已重置」并回填引力号 → 新密码直登', async ({ page, context }, testInfo) => {

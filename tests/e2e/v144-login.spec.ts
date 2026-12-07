@@ -6,7 +6,7 @@
  * 4. 游客从站内（私信 / 设置 / 我的）进 `/login` 点返回无写入、登录后回跳原页
  * 5. code-v1.4-3 L-2：`/messages?tab=dm` 顶部再点「消息」Tab 同步重拉私信会话列表
  */
-import { ageCheckbox, assertPrivacy, enter, enterAsRegistered, expect, shot, storeCall, test, uniquePhone, wide } from './helpers'
+import { ageCheckbox, assertPrivacy, enterAsRegistered, expect, shot, storeCall, test, uniquePhone, wide } from './helpers'
 import { noOverflow } from './plaza-helpers'
 
 test.describe('V1.4-4 /login 全屏登录页（方案 A · 轨道刻度）', () => {
@@ -20,19 +20,20 @@ test.describe('V1.4-4 /login 全屏登录页（方案 A · 轨道刻度）', () 
     await expect(login).toHaveAttribute('data-step', 'entry')
     await expect(page.getByRole('navigation')).toHaveCount(0)
 
-    // 主按钮是手机号登录/注册，次按钮是邮箱，文字链是密码登录，页底次级文字链才是「先逛逛」
+    // V1.4-5：主按钮是手机号登录/注册，次按钮是邮箱，文字链是密码登录；彻底移除「先逛逛」；local 展示 D3 本机演示一键登录
     const phoneBtn = login.getByTestId('login-entry-phone')
     const emailBtn = login.getByTestId('login-entry-email')
     const pwdBtn = login.getByTestId('login-entry-password')
-    const guestBtn = login.getByTestId('login-guest-enter')
+    const demoBtn = login.getByTestId('login-demo-account')
     await expect(phoneBtn).toHaveText('手机号登录 / 注册')
     await expect(emailBtn).toHaveText('邮箱登录 / 注册')
     await expect(pwdBtn).toHaveText('密码登录')
-    await expect(guestBtn).toHaveText('先逛逛')
+    await expect(login.getByTestId('login-guest-enter')).toHaveCount(0)
+    await expect(demoBtn).toBeVisible()
 
     // 等待入场 state-in（200ms scale 0.96→1）收敛后再测触控热区 ≥ 44px
     await page.waitForTimeout(260)
-    for (const loc of [phoneBtn, emailBtn, pwdBtn, guestBtn]) {
+    for (const loc of [phoneBtn, emailBtn, pwdBtn, demoBtn]) {
       const box = await loc.boundingBox()
       expect(box && box.height >= 44, '按钮高度应 ≥ 44px').toBe(true)
     }
@@ -139,34 +140,22 @@ test.describe('V1.4-4 /login 全屏登录页（方案 A · 轨道刻度）', () 
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
   })
 
-  test('4. 游客从站内点「登录已有账号」跳 /login，点返回回到原页；完成登录回跳原页', async ({ page, context }) => {
+  test('4. 未登录直达 /messages?tab=dm 重定向到 /login?from=...，完成登录后自动回跳私信面板', async ({ page, context }) => {
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-
     await page.goto('/messages?tab=dm')
-    await expect(page.getByTestId('dm-guest-login')).toBeVisible()
-    await page.getByTestId('dm-guest-login').click()
 
     await expect(page).toHaveURL(/\/login\?from=/)
     const login = page.getByTestId('login-page')
-    await expect(login).toHaveAttribute('data-context', 'guest')
+    await expect(login).toBeVisible()
     await expect(login.getByTestId('login-guest-enter')).toHaveCount(0)
 
-    // 返回原页不写任何数据
-    await login.getByTestId('login-back-button').click()
-    await expect(page).toHaveURL(/\/messages\?tab=dm/)
-    await expect(page.getByTestId('dm-guest-card')).toBeVisible()
-
-    // 再次进入并完成登录 → 回跳 /messages?tab=dm 且已展示正式私信面板
-    await page.getByTestId('dm-guest-login').click()
+    await ageCheckbox(page).check()
     await login.getByTestId('login-entry-phone').click()
     await login.getByTestId('auth-identifier-input').fill(uniquePhone())
     await login.getByTestId('auth-send-code').click()
     await login.getByTestId('auth-fill-demo-code').click()
     await login.getByTestId('auth-submit-button').click()
     await expect(page).toHaveURL(/\/messages\?tab=dm/)
-    await expect(page.getByTestId('dm-guest-card')).toHaveCount(0)
     await expect(page.getByTestId('dm-panel')).toBeVisible()
   })
 

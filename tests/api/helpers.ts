@@ -1,11 +1,14 @@
+import crypto from 'node:crypto'
 import { createHttpApi, type HttpApiOptions, type HttpDataApi } from '@/data/http'
-import type { AccountView } from '@/data'
+import type { AccountView, Visitor } from '@/data'
 
 import { buildServer } from '../../server/src/app'
 import { loadConfig, type ServerConfig } from '../../server/src/config'
 import { runMigrations } from '../../server/src/db/migrate'
 import { createPool } from '../../server/src/db/pool'
 import { createMailer, type Mailer, type OtpDispatchPayload, type OtpObserver } from '../../server/src/mailer'
+import { createSession } from '../../server/src/security/session'
+import { createAccountService } from '../../server/src/services/account.service'
 import type { SmsSender } from '../../server/src/sms'
 import { createRedisClient } from '../../server/src/redis/client'
 
@@ -195,6 +198,7 @@ export interface TestServerContext {
   otps: OtpDispatchPayload[]
   lastOtpFor: (target: string, purpose?: string) => OtpDispatchPayload
   createClient: (options?: HttpClientOptions) => TestHttpClient
+  purgeExpiredGuests: (batchLimit?: number) => Promise<{ deletedCount: number }>
   resetState: () => Promise<void>
   close: () => Promise<void>
 }
@@ -210,6 +214,8 @@ export async function createTestServer(
     configOverrides?: Partial<ServerConfig>
     /** V1.3-4：大屏定时汇总缺省关闭，用例通过管理接口按需触发 */
     enableMetricsRollup?: boolean
+    /** V1.4-5：存量游客定时清理缺省关闭，用例通过 env.purgeExpiredGuests() 显式触发 */
+    enableGuestCleanup?: boolean
     /** V1.3-4：替换真实 Mailpit 投递（如注入慢邮件测发码时序侧信道） */
     mailerOverride?: Mailer
     /** V1.3-5：注入假短信通道，测试手机号发码 / 登录闭环（不真发阿里云） */
@@ -271,8 +277,11 @@ export async function createTestServer(
     smsSender: options.smsSender,
     logger: false,
     enableMetricsRollup: options.enableMetricsRollup ?? false,
+    enableGuestCleanup: options.enableGuestCleanup ?? false,
     ...(options.mailerOverride ? { mailer: options.mailerOverride } : {}),
   })
+
+  const cleanupAccountService = createAccountService({ pool, redis, config, now })
 
   const address = await app.listen({ host: '127.0.0.1', port: 0 })
 
@@ -303,6 +312,9 @@ export async function createTestServer(
     },
     createClient(clientOptions?: HttpClientOptions) {
       return createHttpClient(address, clientOptions)
+    },
+    purgeExpiredGuests(batchLimit = 100) {
+      return cleanupAccountService.purgeExpiredGuests(batchLimit)
     },
     async resetState() {
       nowMs = Date.now()
@@ -374,9 +386,9 @@ export async function createTestServer(
 let registeredSeq = 0
 
 /**
- * V1.3-3 API 测试登录底座（docs/data/v1.3-3-auth-guest-slices.md §4.4）：游客只读之后，要写的测试先用它拿一个正式账号会话。
- * 只走公开接口：ensureVisitor（游客会话）→ sendAuthCode(upgrade) → 从 otpObserver 取码 → upgradeGuestAccount（原地升级，visitorId 不变）。
- * 需要 createTestServer 开着 otpObserver（缺省开）；每次生成不冲突的测试邮箱。
+ * V1.4-5 API 测试登录底座（docs/data/v1.4-5-no-guest.md §1）：取消游客后直接走正式注册链路。
+ * 走公开接口：sendAuthCode('login_or_register') → 从 otpObserver 取码 → authenticateWithCode({ ageConfirmed: true })，
+ * 若指定 nickname 再调 updateProfile 更新昵称。
  */
 export async function createRegisteredClient(
   env: TestServerContext,
@@ -385,9 +397,65 @@ export async function createRegisteredClient(
   const client = opts.client ?? env.createClient(opts.clientOptions)
   const api = client.api()
   const email = (opts.email ?? `reg-${Date.now().toString(36)}-${(registeredSeq += 1)}@gs-test.example.com`).toLowerCase()
-  const guest = await api.ensureVisitor({ ageConfirmedAt: env.isoNow() })
-  await api.sendAuthCode({ visitorId: guest.id, provider: 'email', identifier: email, purpose: 'upgrade' })
-  const code = env.lastOtpFor(email, 'upgrade').code
-  const account = await api.upgradeGuestAccount(guest.id, { provider: 'email', identifier: email, code, nickname: opts.nickname })
+  await api.sendAuthCode({ provider: 'email', identifier: email, purpose: 'login_or_register' })
+  const code = env.lastOtpFor(email, 'login_or_register').code
+  const auth = await api.authenticateWithCode({ provider: 'email', identifier: email, code, ageConfirmed: true })
+  let account = auth.account
+  if (opts.nickname && opts.nickname !== account.name) {
+    account = await api.updateProfile(account.id, { name: opts.nickname })
+  }
   return { client, api, account, visitorId: account.id, email }
+}
+
+/**
+ * V1.4-5 D2 测试专用夹具：直写 DB 插入存量未转正游客行并签发 isRegistered=false 的旧 Redis 会话，
+ * 仅用于模拟 V1.4-5 上线前已存在的老设备游客，验证 403 业务拦截、登录并入（mergeGuestTx）与 30 天定时清理。
+ */
+export async function seedLegacyGuestClient(
+  env: TestServerContext,
+  opts: {
+    id?: string
+    name?: string
+    avatarSeed?: string
+    ageConfirmedAt?: string | null
+    createdAt?: string
+    updatedAt?: string
+    client?: TestHttpClient
+    clientOptions?: HttpClientOptions
+  } = {},
+): Promise<{ client: TestHttpClient; api: HttpDataApi; guest: Visitor; visitorId: string }> {
+  const id = opts.id ?? crypto.randomUUID()
+  const name = opts.name ?? '存量游客'
+  const avatarSeed = opts.avatarSeed ?? `seed-${id.slice(0, 8)}`
+  const createdAt = opts.createdAt ?? env.isoNow()
+  const updatedAt = opts.updatedAt ?? createdAt
+  const ageConfirmedAt = opts.ageConfirmedAt === undefined ? env.isoNow() : opts.ageConfirmedAt
+
+  await env.pool.query(
+    `INSERT INTO users (
+       id, is_registered, status, slice_id, name, avatar_seed, avatar_url, bio,
+       age_confirmed_at, is_demo, created_at, updated_at
+     ) VALUES ($1, false, 'guest', NULL, $2, $3, NULL, '', $4::timestamptz, false, $5::timestamptz, $6::timestamptz)`,
+    [id, name, avatarSeed, ageConfirmedAt, createdAt, updatedAt],
+  )
+  const created = await createSession(env.redis, id, false, createdAt)
+  const client = opts.client ?? env.createClient(opts.clientOptions)
+  client.cookies.set('gs_session', created.token)
+  client.cookies.set('gs_csrf', created.record.csrfToken)
+  const api = client.api()
+  // 经 D2 允许的 GET /api/account/me 预热 HttpApi 内存中的 CSRF 令牌缓存
+  await api.getAccount(id)
+  return {
+    client,
+    api,
+    visitorId: id,
+    guest: {
+      id,
+      name,
+      avatarSeed,
+      ageConfirmedAt,
+      isDemo: false,
+      createdAt,
+    },
+  }
 }

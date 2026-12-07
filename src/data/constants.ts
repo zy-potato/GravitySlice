@@ -447,6 +447,29 @@ export interface PostView {
   tags?: string[]
 }
 
+/**
+ * V1.4-5 D1 单帖只读分享落地最小视图（docs/data/v1.4-5-no-guest.md §2.2）：
+ * 仅展示图文/视频与作者昵称；严禁包含坐标、author.id、author.sliceId、评论、点赞/收藏/浏览计数与任何互动状态。
+ */
+export interface PublicPostPreview {
+  id: string
+  authorName: string
+  authorAvatarSeed: string
+  authorAvatarUrl: string | null
+  title: string | null
+  text: string
+  images: PostImage[]
+  video: PostVideo | null
+  category: PostCategory
+  slice: SliceKey | null
+  placeLabel: string | null
+  aspect: PostAspect
+  tags?: string[]
+  isDemo: boolean
+  createdAt: string
+  editedAt: string | null
+}
+
 export type PostFeedbackReason = 'not_interested' | 'less_like_this'
 export const POST_FEEDBACK_REASONS: readonly PostFeedbackReason[] = ['not_interested', 'less_like_this']
 
@@ -1462,6 +1485,7 @@ export type ViewsContainNoCoordinates = AssertTrue<
     | keyof Report
     | keyof Block
     | keyof PostView
+    | keyof PublicPostPreview
     | keyof PostImage
     | keyof PostVideo
     | keyof PostPage
@@ -1814,6 +1838,7 @@ export interface SeedResult {
 }
 
 export interface DataStore {
+  /** @deprecated V1.4-5：生产 api 模式已退役（403 auth_required）；仅保留给 local 单测夹具与 D2 本机旧游客恢复 */
   ensureVisitor(input?: EnsureVisitorInput): Visitor
   getVisitor(visitorId: string): Visitor | null
   updateVisitorName(visitorId: string, name: string): Visitor

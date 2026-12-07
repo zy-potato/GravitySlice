@@ -14,11 +14,17 @@ import { DataError } from '@/data/errors'
 
 import type { ServerConfig } from '../config'
 import type { RedisClient } from '../redis/client'
+import { hmacSha256Hex } from '../security/crypto'
+import { ipBucket } from '../security/ipBucket'
 import type { CollectionsService } from '../services/collections.service'
 import type { CommentService } from '../services/comment.service'
 import type { PlazaService } from '../services/plaza.service'
+import { consumeRateBucket } from '../services/signal.shared'
 import type { SuggestSignalService } from '../services/suggestSignal.service'
 import { parseBody, requireReadSession, requireWriteSession } from './helpers'
+
+const PUBLIC_POST_IP_WINDOW_MS = 60_000
+const PUBLIC_POST_IP_LIMIT = 60
 
 const createPostSchema = z.object({
   visitorId: z.string().optional(),
@@ -80,9 +86,10 @@ export function registerPlazaRoutes(
     suggestSignalService: SuggestSignalService
     redis: RedisClient
     config: ServerConfig
+    now: () => number
   },
 ): void {
-  const { plazaService, commentService, collectionsService, suggestSignalService, redis, config } = deps
+  const { plazaService, commentService, collectionsService, suggestSignalService, redis, config, now } = deps
   const authDeps = { redis, config }
 
   app.post('/api/posts', async (req, reply) => {
@@ -161,24 +168,40 @@ export function registerPlazaRoutes(
     return reply.status(204).send()
   })
 
-  // V1.3-2 P7：广场官方精选专题公开接口
-  app.get('/api/plaza/collections', async (_req, reply) => {
+  // V1.4-5 D1：单帖只读分享落地公开接口（无会话可访问；IP 归桶滑窗限频 60/min，最小脱敏视图，不缓存）
+  app.get('/api/public/posts/:id', async (req, reply) => {
+    const { id } = req.params as { id: string }
+    const ipHash = hmacSha256Hex(config.authPepper, `public_post:${ipBucket(req.ip)}`)
+    await consumeRateBucket(
+      redis,
+      `gs:rl:public_post:${ipHash}`,
+      now(),
+      PUBLIC_POST_IP_WINDOW_MS,
+      PUBLIC_POST_IP_LIMIT,
+      '访问太频繁，请稍后再试',
+    )
+    const preview = await plazaService.getPublicPostPreview(id)
+    if (!preview) {
+      throw new DataError('帖子不存在或暂不可查看', 'not_found')
+    }
+    reply.header('Cache-Control', 'private, no-store')
+    return reply.status(200).send(preview)
+  })
+
+  // V1.3-2 P7 / V1.4-5：广场官方精选专题接口收口至正式账号会话
+  app.get('/api/plaza/collections', async (req, reply) => {
+    const query = req.query as { visitorId?: string }
+    await requireReadSession(req, reply, authDeps, query.visitorId)
     const items = await collectionsService.listActiveCollections()
-    reply.header('Cache-Control', 'public, max-age=30')
+    reply.header('Cache-Control', 'private, max-age=30')
     return reply.status(200).send({ items })
   })
 
   app.get('/api/plaza/collections/:slug', async (req, reply) => {
     const { slug } = req.params as { slug: string }
     const query = req.query as { visitorId?: string }
-    let viewerId: string | null
-    try {
-      const session = await requireReadSession(req, reply, authDeps, query.visitorId)
-      viewerId = session.userId
-    } catch {
-      viewerId = null
-    }
-    const detail = await collectionsService.getPublicCollectionBySlug(slug, viewerId)
+    const session = await requireReadSession(req, reply, authDeps, query.visitorId)
+    const detail = await collectionsService.getPublicCollectionBySlug(slug, session.userId)
     return reply.status(200).send(detail)
   })
 

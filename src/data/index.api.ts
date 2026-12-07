@@ -73,6 +73,13 @@ export const submitUnauthAppeal = (
   baseUrl?: string,
 ) => import('./publicConfig').then((m) => m.submitUnauthAppeal(input, mode, baseUrl))
 
+export const fetchPublicPostPreview = (
+  postId: string,
+  _mode: 'local' | 'api',
+  baseUrl?: string,
+): Promise<import('./constants').PublicPostPreview | null> =>
+  import('./publicPost').then((m) => m.fetchApiPublicPostPreview(postId, baseUrl))
+
 export const fetchPlazaCollections = (mode: 'local' | 'api', baseUrl?: string) =>
   import('./v13Curation').then((m) => m.fetchPlazaCollections(mode, baseUrl))
 
@@ -105,6 +112,15 @@ export const localData: DataApi = new Proxy({} as DataApi, {
 })
 
 export async function ensureLocalViewer(_visitorId: string): Promise<void> {}
+
+export function restoreLocalLegacyGuest(_input: {
+  id: string
+  name: string
+  avatarSeed: string
+  ageConfirmedAt: string | null
+}): { id: string; name: string } | null {
+  return null
+}
 
 export function exportLocalAccounts(): StoredAccountRecord[] {
   return []

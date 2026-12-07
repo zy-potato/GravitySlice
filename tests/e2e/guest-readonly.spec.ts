@@ -1,200 +1,205 @@
 /**
- * V1.3-3 游客只读 + 登录拦截续接 E2E（docs/data/v1.3-3-auth-guest-slices.md §2.2 / §3 / §4）：
- * 1. 游客能浏览附近 / 广场 / 帖子详情 / 作者主页 / 搜索，能分享（复制链接），全程不弹登录抽屉；切片栏有「其他」
- * 2. 游客点「发起 → 发起信号」、举手、点赞、评论、关注都被拦到全局登录抽屉（data-mode=login），取消后无任何写入
- * 3. 游客点赞被拦 → 抽屉内验证码原地升级（visitorId 不变）→ 点赞自动续接生效
- * 4. 游客「发起 → 发起信号」被拦 → 原地升级 → 发起抽屉自动打开 → 发一条「其他」切片信号 → 附近「其他」里可见
- * mobile（375×812 WebKit）与 desktop（1280×800 Chromium）各跑一遍；零 console error 自动断言；隐私守卫。
+ * V1.4-5 取消游客访问（F2 + D1–D3）核心 E2E（docs/data/v1.4-5-no-guest.md）：
+ * 1. 全局路由守卫：未登录访问受保护路由一律跳转 /login?from=...，登录页彻底移除「先逛逛」，白名单 /legal/* /appeal 直达；
+ * 2. D1 单帖只读分享落地：未登录访问 /plaza/:postId 渲染 PublicPostPreviewPage（图文 + 纯文本作者昵称，无导航/无评论/无互动/不可进主页），
+ *    点「登录查看更多」跳 /login?from=/plaza/:postId，登录后自动回跳完整 PostDetailPage；缺失帖展示空态；
+ * 3. D2 存量游客检测与并入：本设备残留未注册游客时自动落 /login 展示并入提示与默认勾选，登录/注册后无损并入进入主壳；
+ * 4. D3 本机演示账号一键登录（带「演示」标识、校验 18 岁门槛）→ 拥有正式引力号，可用第 7 切片「其他」发信号。
+ * mobile（375×812 WebKit）与 desktop（1280×800 Chromium）各跑一遍；零 console error；隐私守卫。
  */
-import type { Locator, Page } from '@playwright/test'
-
 import {
+  ageCheckbox,
   assertPrivacy,
-  composeButton,
-  composeSheet,
   enter,
   expect,
-  fillAuthDrawer,
+  openEmitSignal,
   readLocalStorage,
   rows,
   shot,
   test,
-  toasts,
+  uniquePhone,
 } from './helpers'
 import { cards, noOverflow, openPlaza } from './plaza-helpers'
 
-const loginPage = (page: Page): Locator => page.getByTestId('login-page')
-const nav = (page: Page): Locator => page.getByRole('navigation', { name: '主导航' })
+test.describe('V1.4-5 取消游客访问、D1 分享落地、D2 并入与 D3 本机演示', () => {
+  test('1. 路由守卫拦截所有受保护页面并保留 from，彻底无「先逛逛」，法律与申诉白名单直达', async ({ page, context }) => {
+    await context.grantPermissions([])
 
-async function enterNearby(page: Page): Promise<void> {
-  await enter(page)
-  await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-  await expect(rows(page).first()).toBeVisible()
-}
+    for (const protectedPath of ['/', '/plaza', '/messages', '/me', '/search', '/u/GS12345678']) {
+      await page.goto(protectedPath)
+      await expect(page.getByTestId('login-page'), protectedPath).toBeVisible()
+      await expect(page.getByRole('navigation')).toHaveCount(0)
+      await expect(page.getByTestId('login-guest-enter')).toHaveCount(0)
+      await expect(page.getByText('先逛逛')).toHaveCount(0)
+      if (protectedPath === '/') {
+        await expect(page).toHaveURL(/\/login$/)
+      } else {
+        await expect(page).toHaveURL(new RegExp(`/login\\?from=${encodeURIComponent(protectedPath).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
+      }
+    }
 
-/** 断言已跳转到全屏 `/login` 登录页（guest 上下文），点「返回」回到原页 */
-async function expectGateThenCancel(page: Page): Promise<void> {
-  await expect(page).toHaveURL(/\/login/)
-  const login = loginPage(page)
-  await expect(login).toBeVisible()
-  await expect(login).toHaveAttribute('data-context', 'guest')
-  await login.getByTestId('login-back-button').click()
-  await expect(login).toHaveCount(0)
-}
+    // 公开白名单：法律条款与无会话申诉页无需登录直接可访问
+    for (const [path, heading] of [
+      ['/legal/terms', '用户服务协议'],
+      ['/legal/privacy', '隐私政策'],
+      ['/appeal', '账号处罚申诉'],
+    ] as const) {
+      await page.goto(path)
+      await expect(page.getByTestId('login-page')).toHaveCount(0)
+      await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible()
+    }
 
-/** 在已跳转到的 `/login` 全屏页用新手机号 / 邮箱原地升级 */
-async function upgradeInGate(page: Page): Promise<void> {
-  await expect(page).toHaveURL(/\/login/)
-  const login = loginPage(page)
-  await expect(login).toBeVisible()
-  await expect(login).toHaveAttribute('data-context', 'guest')
-  await fillAuthDrawer(login)
-  await login.getByTestId('auth-submit-button').click()
-  await expect(login).toHaveCount(0, { timeout: 15_000 })
-}
-
-async function openFirstPostDetail(page: Page): Promise<void> {
-  await openPlaza(page)
-  await cards(page).first().click()
-  await expect(page.getByTestId('post-detail')).toBeVisible()
-}
-
-test.describe('V1.3-3 游客只读与登录续接', () => {
-  test('1. 游客可浏览附近 / 广场 / 详情 / 主页 / 搜索并复制链接，切片栏含「其他」，全程不弹登录', async ({ page, context, browserName }, testInfo) => {
-    if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-    await enterNearby(page)
-
-    // 切片栏第 7 个切片「其他」，能切过去看演示信号
-    const other = page.getByRole('tab', { name: /^其他/ })
-    await expect(other).toBeVisible()
-    await other.click()
-    await expect(other).toHaveAttribute('aria-selected', 'true')
-    await expect(rows(page).first()).toBeVisible()
-
-    // 广场 → 详情 → 复制链接
-    await openFirstPostDetail(page)
-    await page.getByTestId('post-share').click()
-    await expect(toasts(page).filter({ hasText: '链接已复制' })).toBeVisible()
-
-    // 作者主页
-    await page.getByTestId('post-author-link').click()
-    await expect(page.getByTestId('user-profile')).toBeVisible()
-    await expect(page.getByTestId('profile-name')).not.toHaveText('')
-
-    // 搜索
-    await page.goto('/search')
-    await expect(page.getByTestId('search-page')).toBeVisible()
-    await page.getByTestId('search-input').fill('咖啡')
-    await page.getByTestId('search-submit').click()
-    await expect(page).toHaveURL(/q=/)
-
-    await expect(loginPage(page)).toHaveCount(0)
-    await expect(page.getByTestId('auth-drawer')).toHaveCount(0)
-    await shot(page, testInfo, 'v1.3-3-guest-browse')
-    await noOverflow(page)
     await assertPrivacy(page)
   })
 
-  test('2. 游客发起信号 / 举手 / 点赞 / 评论 / 关注都被拦到登录抽屉，取消后无写入', async ({ page }, testInfo) => {
-    await enterNearby(page)
+  test('2. D1 单帖只读分享落地（浅深色截图）→ 无评论无互动不可进主页 → 点「登录查看更多」登录后回跳完整详情', async ({
+    page,
+    context,
+  }, testInfo) => {
+    await context.grantPermissions([])
 
-    // 发起 → 双选面板 → 发起信号 → 登录抽屉（不出发起抽屉）
-    await composeButton(page).click()
-    await expect(composeSheet(page)).toBeVisible()
-    await page.getByTestId('compose-action-signal').click()
-    await expectGateThenCancel(page)
-    await expect(page.getByRole('list', { name: '话题' })).toHaveCount(0)
-
-    // 发起 → 发广场帖子 → 登录抽屉（不出发帖抽屉）
-    await composeButton(page).click()
-    await page.getByTestId('compose-action-post').click()
-    await expectGateThenCancel(page)
-    await expect(page.getByTestId('post-composer')).toHaveCount(0)
-
-    // 举手
-    const row = rows(page).first()
-    await row.getByTestId('join-button').click()
-    await expectGateThenCancel(page)
-    await expect(row.getByTestId('my-response')).toHaveCount(0)
-
-    // 广场卡片点赞
+    // 先拿一条有效演示帖的 postId，再清空登录态以未登录身份访问分享链接 /plaza/:postId
+    await enter(page)
     await openPlaza(page)
-    const like = cards(page).first().locator('xpath=..').getByTestId('post-card-like')
-    await expect(like).toHaveAttribute('aria-pressed', 'false')
-    await like.click()
-    await expectGateThenCancel(page)
-    await expect(like).toHaveAttribute('aria-pressed', 'false')
-
-    // 详情：评论、关注作者
     await cards(page).first().click()
     await expect(page.getByTestId('post-detail')).toBeVisible()
-    await page.getByTestId('post-comment').click()
-    await expectGateThenCancel(page)
-    await expect(page.getByTestId('post-author-follow')).toHaveText('关注')
-    await page.getByTestId('post-author-follow').click()
-    await expectGateThenCancel(page)
-    await expect(page.getByTestId('post-author-follow')).toHaveText('关注')
+    const sharePath = new URL(page.url()).pathname
+    expect(sharePath).toMatch(/^\/plaza\/[^/]+$/)
 
-    // 作者主页：关注、「更多」（举报 / 拉黑）
-    await page.getByTestId('post-author-link').click()
-    await expect(page.getByTestId('user-profile')).toBeVisible()
-    await page.getByTestId('profile-follow-btn').click()
-    await shot(page, testInfo, 'v1.3-3-guest-gate')
-    await expectGateThenCancel(page)
-    await expect(page.getByTestId('profile-follow-btn')).toHaveAttribute('aria-pressed', 'false')
-    await page.getByTestId('profile-more').click()
-    await expectGateThenCancel(page)
+    // 清除全部登录态，模拟外部扫码未登录直达分享链接
+    await page.evaluate(() => localStorage.clear())
+    await page.goto(sharePath)
 
-    // 仍是游客：「我的」有升级入口
-    await nav(page).getByRole('link', { name: '我的', exact: true }).first().click()
-    await expect(page.getByTestId('me-upgrade-trigger')).toBeVisible()
+    const preview = page.getByTestId('public-post-preview')
+    await expect(preview).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0)
+    await expect(page.getByTestId('post-detail')).toHaveCount(0)
+
+    // 作者区域纯展示，不可点击进主页（无链接/按钮）
+    const authorBox = preview.getByTestId('public-post-author')
+    await expect(authorBox).toBeVisible()
+    await expect(authorBox.locator('a, button')).toHaveCount(0)
+
+    // 严禁出现评论、点赞、收藏、转信号等互动控件
+    await expect(page.getByTestId('post-comment')).toHaveCount(0)
+    await expect(page.getByTestId('post-like')).toHaveCount(0)
+    await expect(page.getByTestId('post-favorite')).toHaveCount(0)
+    await expect(page.getByTestId('post-convert')).toHaveCount(0)
+
+    // 底部吸底「登录查看更多」触控高度 ≥ 44px，浅深色均无横向溢出
+    const cta = preview.getByTestId('public-post-login-cta')
+    await expect(cta).toBeVisible()
+    const ctaBox = await cta.boundingBox()
+    expect(ctaBox && ctaBox.height >= 44).toBe(true)
+    await noOverflow(page)
+    await shot(page, testInfo, 'v1.4-5-public-post-light')
+
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.waitForTimeout(160)
+    await noOverflow(page)
+    await shot(page, testInfo, 'v1.4-5-public-post-dark')
+    await page.emulateMedia({ colorScheme: 'light' })
+
+    // 点「登录查看更多」→ 跳 /login?from=/plaza/:postId → 手机号验证码登录后自动回跳完整帖子详情
+    await cta.click()
+    await expect(page).toHaveURL(new RegExp(`/login\\?from=${encodeURIComponent(sharePath).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
+    const login = page.getByTestId('login-page')
+    await expect(login).toBeVisible()
+    await ageCheckbox(page).check()
+    await login.getByTestId('login-entry-phone').click()
+    await login.getByTestId('auth-identifier-input').fill(uniquePhone())
+    await login.getByTestId('auth-send-code').click()
+    await login.getByTestId('auth-fill-demo-code').click()
+    await login.getByTestId('auth-submit-button').click()
+
+    await expect(page).toHaveURL(new RegExp(`${sharePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`), { timeout: 15_000 })
+    await expect(page.getByTestId('post-detail')).toBeVisible()
+    await expect(page.getByTestId('public-post-preview')).toHaveCount(0)
+    await assertPrivacy(page)
+
+    // 不存在的帖子链接：未登录展示友好空态
+    await page.evaluate(() => localStorage.clear())
+    await page.goto('/plaza/non-existent-share-id')
+    await expect(page.getByTestId('public-post-preview')).toBeVisible()
+    await expect(page.getByText('这篇帖子暂不可查看或已删除')).toBeVisible()
+  })
+
+  test('3. D2 存量游客设备自动落 /login 展示并入提示，默认勾选并入后升级为正式账号', async ({ page, context }, testInfo) => {
+    await context.grantPermissions([])
+    await page.goto('/login')
+    const legacyId = '4a3b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d'
+    await page.evaluate((id) => {
+      localStorage.setItem('gs.visitorId', id)
+      localStorage.setItem('gs.visitorKey', 'legacy-guest-key-placeholder-43chars-123456')
+      localStorage.setItem(
+        'gs.profile',
+        JSON.stringify({ name: '老设备散步鹅', avatarSeed: 'legacys1', ageConfirmedAt: '2026-12-01T00:00:00.000Z' }),
+      )
+    }, legacyId)
+
+    // 刷新访问 /：不再直接放行进入主壳，而是重定向到 /login 并显示 D2 存量游客并入提示
+    await page.goto('/')
+    await expect(page).toHaveURL(/\/login$/)
+    const login = page.getByTestId('login-page')
+    await expect(login).toBeVisible()
+    await expect(page.getByRole('navigation')).toHaveCount(0)
+    await expect(login.getByTestId('login-legacy-guest-banner')).toContainText('老设备散步鹅')
+    await expect(login.getByTestId('login-legacy-guest-banner')).toContainText('30 天')
+    await shot(page, testInfo, 'v1.4-5-legacy-guest-banner')
+
+    // 进入手机号步进表单：默认勾选并入复选框，注册完成后无损升级（保留同一 visitorId 且分配引力号）
+    await ageCheckbox(page).check()
+    await login.getByTestId('login-entry-phone').click()
+    const mergeBox = login.getByTestId('auth-merge-guest')
+    await expect(mergeBox).toBeChecked()
+    await login.getByTestId('auth-identifier-input').fill(uniquePhone())
+    await login.getByTestId('auth-send-code').click()
+    await login.getByTestId('auth-fill-demo-code').click()
+    await login.getByTestId('auth-submit-button').click()
+
+    await expect(login).toHaveCount(0, { timeout: 15_000 })
+    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+    expect((await readLocalStorage(page))['gs.visitorId']).toBe(legacyId)
+    await page.goto('/me')
+    await expect(page.getByTestId('me-slice-id')).toContainText(/引力号：(XL|GS)\d{8}/)
     await assertPrivacy(page)
   })
 
-  test('3. 游客点赞被拦 → 抽屉内原地升级（visitorId 不变）→ 点赞自动续接生效', async ({ page }, testInfo) => {
-    await enterNearby(page)
-    const before = (await readLocalStorage(page))['gs.visitorId']
-    expect(before).toBeTruthy()
+  test('4. D3 本机演示账号一键登录（带演示标识、校验 18 岁）→ 正式账号可切第 7 切片「其他」并发信号', async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions([])
+    await page.goto('/login')
+    const login = page.getByTestId('login-page')
+    await expect(login).toBeVisible()
 
-    await openPlaza(page)
-    const like = cards(page).first().locator('xpath=..').getByTestId('post-card-like')
-    await expect(like).toHaveAttribute('aria-pressed', 'false')
-    await like.click()
-    await upgradeInGate(page)
-    await expect(like).toHaveAttribute('aria-pressed', 'true', { timeout: 10_000 })
-    await shot(page, testInfo, 'v1.3-3-resume-like')
+    const demoBtn = login.getByTestId('login-demo-account')
+    await expect(demoBtn).toBeVisible()
+    await expect(demoBtn).toContainText('演示')
+    await expect(demoBtn).toContainText('本机演示账号一键登录')
 
-    const after = (await readLocalStorage(page))['gs.visitorId']
-    expect(after, '原地升级 visitorId 不变').toBe(before)
-    await nav(page).getByRole('link', { name: '我的', exact: true }).first().click()
-    await expect(page.getByTestId('me-upgrade-trigger')).toHaveCount(0)
-    await expect(page.getByTestId('me-slice-id')).toHaveText(/(XL|GS)\d{8}$/)
-    await expect(page.getByTestId('me-liked-entry')).toContainText('1')
-    await assertPrivacy(page)
-  })
+    // 未勾选 18 岁拦截
+    await demoBtn.click()
+    await expect(page.getByText('年满 18 岁才能使用，请先勾选')).toBeVisible()
+    await expect(ageCheckbox(page)).toBeFocused()
 
-  test('4. 游客「发起信号」被拦 → 原地升级 → 发起抽屉自动打开 → 发一条「其他」信号', async ({ page }, testInfo) => {
-    await enterNearby(page)
-    await composeButton(page).click()
-    await page.getByTestId('compose-action-signal').click()
-    await upgradeInGate(page)
+    // 勾选后一键进入，拥有正式引力号且可直接发「其他」切片信号
+    await ageCheckbox(page).check()
+    await demoBtn.click()
+    await expect(login).toHaveCount(0, { timeout: 15_000 })
+    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+    await expect(rows(page).first()).toBeVisible()
 
-    const dialog = page.getByRole('dialog')
-    await expect(dialog).toBeVisible({ timeout: 10_000 })
-    await expect(dialog.getByRole('list', { name: '话题' })).toBeVisible()
-    await dialog.getByRole('list', { name: '话题' }).getByRole('button', { name: /^其他/ }).click()
-    await dialog.getByRole('textbox', { name: /^说一句/ }).fill('一起拼个桌游')
-    await dialog.getByRole('textbox', { name: /^约在哪/ }).fill('小区门口')
-    await dialog.getByRole('button', { name: '下一步' }).click()
-    await dialog.getByRole('button', { name: '发出信号' }).click()
-    await expect(dialog).toHaveCount(0)
+    const drawer = await openEmitSignal(page)
+    await drawer.getByRole('list', { name: '话题' }).getByRole('button', { name: /^其他/ }).click()
+    await drawer.getByRole('textbox', { name: /^说一句/ }).fill('一起去美术馆看展')
+    await drawer.getByRole('textbox', { name: /^约在哪/ }).fill('当代艺术馆门口')
+    await drawer.getByRole('button', { name: '下一步' }).click()
+    await drawer.getByRole('button', { name: '发出信号' }).click()
+    await expect(drawer).toHaveCount(0)
+    await expect(page.getByText('一起去美术馆看展').first()).toBeVisible()
 
-    const other = page.getByRole('tab', { name: /^其他/ })
-    await other.click()
-    await expect(other).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByText('一起拼个桌游').first()).toBeVisible()
-    await expect(rows(page).filter({ hasText: '一起拼个桌游' })).toHaveCount(0)
-    await shot(page, testInfo, 'v1.3-3-other-signal')
     await noOverflow(page)
     await assertPrivacy(page)
   })

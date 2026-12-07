@@ -11,6 +11,7 @@ import {
   type PublicRuntimeConfig,
 } from '@/data'
 import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
+import type { LegacyGuestInfo } from '@/app/shell/identity'
 import { Button } from '@/components/Button'
 import { InlineButton } from '@/components/InlineButton'
 import { useNow } from '@/components/useNow'
@@ -18,10 +19,12 @@ import { useNow } from '@/components/useNow'
 type DeliveryNotice = 'failed' | 'closed'
 
 export interface LoginCodeFormProps {
-  context: 'welcome' | 'guest'
+  context?: 'welcome' | 'guest'
   provider: ActiveAuthProvider
   publicConfig: PublicRuntimeConfig
-  visitorId: string | null
+  visitorId?: string | null
+  /** V1.4-5 D2：本设备检测到存量游客会话时传入，供登录/注册时一并并入历史数据 */
+  legacyGuest?: LegacyGuestInfo | null
   ageConfirmed: boolean
   onAgeConfirmedChange: (checked: boolean) => void
   reservedSliceId?: string | null
@@ -37,10 +40,11 @@ export interface LoginCodeFormProps {
  * - 组件卸载即清空账号与验证码草稿，不在内存滞留。
  */
 export function LoginCodeForm({
-  context,
+  context = 'welcome',
   provider,
   publicConfig,
-  visitorId,
+  visitorId = null,
+  legacyGuest = null,
   ageConfirmed,
   onAgeConfirmedChange,
   reservedSliceId = null,
@@ -108,7 +112,8 @@ export function LoginCodeForm({
   const smsSignName = isPhone ? publicConfig.smsSignName : undefined
   const showInviteCode = publicConfig.inviteRequired
   const showReservedChip = Boolean(reservedSliceId)
-  const isGuestContext = context === 'guest' && Boolean(visitorId)
+  const guestIdToMerge = legacyGuest?.id ?? (context === 'guest' ? visitorId : null)
+  const hasMergeableGuest = Boolean(guestIdToMerge)
 
   const deliveryNoticeText =
     deliveryNotice === 'closed'
@@ -168,7 +173,7 @@ export function LoginCodeForm({
     setSending(true)
     try {
       const result = await data.sendAuthCode({
-        visitorId: isGuestContext ? (visitorId ?? undefined) : undefined,
+        visitorId: guestIdToMerge ?? undefined,
         provider,
         identifier: trimmed,
         purpose: 'login_or_register',
@@ -218,16 +223,16 @@ export function LoginCodeForm({
     }
     setSubmitting(true)
     try {
-      if (isGuestContext && visitorId && mergeGuest) {
-        await restoreLocalPostsOnce(visitorId)
+      if (guestIdToMerge && mergeGuest) {
+        await restoreLocalPostsOnce(guestIdToMerge)
       }
       const result = await data.authenticateWithCode({
         provider,
         identifier: trimmed,
         code,
         ageConfirmed: context === 'welcome' ? ageConfirmed : true,
-        guestVisitorId: isGuestContext ? (visitorId ?? undefined) : undefined,
-        mergeGuestData: isGuestContext ? mergeGuest : undefined,
+        guestVisitorId: guestIdToMerge ?? undefined,
+        mergeGuestData: hasMergeableGuest ? mergeGuest : undefined,
         adminReservedSliceId: reservedSliceId ?? undefined,
         ...(showInviteCode && inviteCode.trim() ? { inviteCode: inviteCode.trim() } : {}),
       })
@@ -408,8 +413,8 @@ export function LoginCodeForm({
         ) : null}
       </div>
 
-      {isGuestContext ? (
-        <label className="group relative flex min-h-11 cursor-pointer items-center gap-3 rounded-card bg-surface px-3 py-2.5 select-none lg:bg-bg">
+      {hasMergeableGuest ? (
+        <label className="group relative flex min-h-11 cursor-pointer items-center gap-3 rounded-card border border-line bg-surface px-3 py-2.5 select-none lg:bg-bg">
           <input
             type="checkbox"
             data-testid="auth-merge-guest"
@@ -430,7 +435,11 @@ export function LoginCodeForm({
           >
             <Check size={14} strokeWidth={2.5} />
           </span>
-          <span className="text-sm text-pretty">将当前设备上的信号、搭子与帖子合并到登录账号</span>
+          <span className="text-sm text-pretty">
+            {legacyGuest
+              ? `并入此前游客「${legacyGuest.name}」的历史数据（未并入数据将在 30 天后清理）`
+              : '将当前设备上的信号、搭子与帖子合并到登录账号'}
+          </span>
         </label>
       ) : null}
 

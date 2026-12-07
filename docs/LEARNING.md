@@ -408,3 +408,26 @@
    - **Q1：IPv6 下按 IP 限流有什么坑？** 框架：地址空间巨大、用户整段分配 → 按前缀（/64，必要时 /56、/48 多级）聚合；处理 IPv4-mapped 与 zone id；注意 CGNAT 下 IPv4 反而多人共享，限额不能太紧。
    - **Q2：第三方计费通道怎么防被刷爆？** 框架：来源维度（IP 段）+ 目标维度（收件人）+ 全局日帽三层；全局帽做熔断并分级告警；统一出口集中计量；超限响应与正常失败同形，避免给攻击者反馈。
    - **Q3：限额计数先扣还是后扣？** 框架：先扣防并发穿透但会被「连点重发」白耗（本轮记为遗留 L-1）；后扣体验好但并发下可超额；常见折中是先扣 + 同地址冷却命中时不扣，或用 Lua 把「冷却判断 + 扣减」放进同一原子操作。
+
+### `V1.4-5` 研读卡（PostgreSQL 部分索引 + `FOR UPDATE SKIP LOCKED` 有界清理、Redis 分布式锁防重入、公开最小 DTO 与双层鉴权防线，2026-12-07）
+
+1. **必读源码**：
+   - `server/migrations/0012_v14_5_guest_cleanup.sql`（部分索引 `idx_users_guest_cleanup`）
+   - `server/src/services/account.service.ts` 的 `purgeExpiredGuests`（有界批量扫描 + `FOR UPDATE SKIP LOCKED` + 原子 `DELETE ... WHERE is_registered = false AND status = 'guest'` + 事务外吊销 Redis 会话与清 S3）
+   - `server/src/app.ts`（每小时清理定时器的 Redis `SET ... PX 300000 NX` 分布式锁）
+   - `server/src/routes/helpers.ts` + `server/src/services/signal.shared.ts`（Redis 会话层 + DB 层双层 `isRegistered` 门禁）
+   - `server/src/services/plaza.service.ts` 的 `getPublicPostPreview` + `server/src/routes/plaza.ts`（D1 公开单帖最小 DTO、IPv6 `/64` 滑窗 60/min 限频与 `private, no-store`）
+   - `tests/api/guest-readonly.api.test.ts`（5 例端到端契约与并发保护验证）
+2. **原理与取舍**：
+   - **部分索引（Partial Index）**：正式产品中 99%+ 行都是 `is_registered = true`，全表建 `(updated_at)` 索引既膨胀空间又拖慢常规更新；加 `WHERE is_registered = false AND is_demo = false AND status = 'guest'` 后索引只覆盖待清理的极少量历史游客，清理完索引自然趋近于零，写放大几乎为零。
+   - **单行短事务 + `FOR UPDATE SKIP LOCKED` + 原子删行条件**：不用一条大 `DELETE` 锁全表（避免长事务阻塞线上登录/注册）；逐条在短事务中用 `FOR UPDATE SKIP LOCKED` 跳过正被「存量游客登录并入 / 原地升级」锁住的行，且 `DELETE` 语句自身再次带上 `WHERE is_registered = false AND is_demo = false AND status = 'guest'`，即使极端并发下该行刚转正也零误删。
+   - **事务边界与外部副作用解耦**：先在 DB 事务内收集媒体 Key 并删行提交，再在事务外吊销 Redis 会话与删 S3 对象——避免对象存储慢请求拉长 PG 行锁持有时间，也不会因事务回滚把还在用的图片误删。
+   - **双层鉴权 + 最小公开 DTO**：Redis 会话层（`requireReadSession`/`requireWriteSession`）快速拦掉历史游客免打 DB，DB 层（`requireActiveUser`）兜底防 Redis 与 DB 状态漂移；D1 分享落地单独开 `GET /api/public/posts/:id`，绝不复用完整 `PostView` 再前端隐藏，从服务端 DTO 源头掐断 `authorId`/`sliceId`/坐标/评论泄露。
+3. **动手验证命令**：
+   - `env -u ALIBABA_CLOUD_ACCESS_KEY_ID -u ALIBABA_CLOUD_ACCESS_KEY_SECRET -u ALI_SMS_SIGN_NAME -u ALI_SMS_TEMPLATE_CODE SMS_MODE=off pnpm exec vitest run --config vitest.api.config.ts tests/api/guest-readonly.api.test.ts`
+   - `docker compose exec -T postgres psql -U gs -d gravityslice -c "\d+ users"`（核验 `idx_users_guest_cleanup` 部分索引定义）
+4. **高频面试追问 + 回答框架**：
+   - **Q1：PostgreSQL 定期清理过期数据，怎么避免锁表、长事务和并发误删？** 框架：部分索引缩小扫描面 + `LIMIT` 有界分批 + `FOR UPDATE SKIP LOCKED` 避开活跃事务行 + 删行 `WHERE` 带业务终态前置条件 + 外部 I/O（Redis/S3）放事务提交后执行（若要零泄漏配补偿表/定时孤儿扫描）。
+   - **Q2：Redis `SET NX PX` 分布式锁有什么坑？怎么正确释放？** 框架：① 单点 TTL 续期/超时问题（任务超 TTL 会被并发重入）；② 释放锁不能直接 `DEL`，也不能非原子 `GET + DEL`（本轮 `code-v1.4-5` M-2 已指明，应用 Lua 脚本原子比对随机 UUID token 后再 `DEL`）；③ 关键金融一致性不能仅靠 Redis 锁，需 DB 侧幂等/原子条件兜底。
+   - **Q3：取消游客访问后，如何兼顾站外分享链接打开率与最小权限安全边界？** 框架：前后端路由守卫默认全拒（deny-by-default）+ 仅对单帖落地开独立只读接口与独立最小 DTO + 统一 404 防内容存在性探测 + IP 段限频防爬取 + `Cache-Control: private, no-store` 防公共代理缓存残留 + 登录后经 `sanitizeReturnTo` 安全回跳原帖。
+

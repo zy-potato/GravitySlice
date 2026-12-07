@@ -140,4 +140,59 @@ test.describe('V1.2-4b 真 API 浏览器烟雾（Docker 8787）', () => {
       }
     }
   })
+
+  test('4. V1.4-5 真后端取消游客：登录页无「先逛逛」与 D3 演示按钮 + D1 单帖只读分享落地与回跳', async ({
+    page,
+    browser,
+    context,
+  }) => {
+    test.setTimeout(90_000)
+    await context.grantPermissions([])
+
+    // 1. 未登录访问 /plaza 重定向到 /login?from=%2Fplaza；api 构建绝不出现「先逛逛」与 D3 本机演示登录按钮
+    await page.goto('/plaza')
+    await expect(page).toHaveURL(/\/login\?from=%2Fplaza/)
+    const login = page.getByTestId('login-page')
+    await expect(login).toBeVisible()
+    await expect(login.getByTestId('login-guest-enter')).toHaveCount(0)
+    await expect(login.getByTestId('login-demo-account')).toHaveCount(0)
+    await expect(page.getByText('先逛逛')).toHaveCount(0)
+
+    // 2. 正式账号发一篇帖子，取其分享路径 /plaza/:postId
+    await enterAsRegistered(page)
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '广场', exact: true }).click()
+    const tag = `分享${Date.now().toString().slice(-5)}`
+    const c = await openComposer(page)
+    await c.getByTestId('composer-title').fill(`D1 真后端分享 ${tag}`)
+    await c.getByTestId('composer-text').fill(`验证未登录只读落地页 #${tag}`)
+    await c.getByTestId('composer-publish').click()
+    await expect(composer(page)).toHaveCount(0, { timeout: 15_000 })
+    const createdCard = cards(page).filter({ hasText: tag }).first()
+    await expect(createdCard).toBeVisible({ timeout: 15_000 })
+    await createdCard.click()
+    await expect(page.getByTestId('post-detail')).toBeVisible()
+    const sharePath = new URL(page.url()).pathname
+
+    // 3. 另开完全无 Cookie / 无 localStorage 的匿名上下文打开分享链接 → D1 只读落地页
+    const anonCtx = await browser.newContext({ viewport: page.viewportSize() ?? { width: 375, height: 812 } })
+    try {
+      const anonPage = await anonCtx.newPage()
+      await anonPage.goto(`${new URL(page.url()).origin}${sharePath}`)
+      const preview = anonPage.getByTestId('public-post-preview')
+      await expect(preview).toBeVisible({ timeout: 15_000 })
+      await expect(preview).toContainText(`D1 真后端分享 ${tag}`)
+      await expect(preview.getByTestId('public-post-author').locator('a, button')).toHaveCount(0)
+      await expect(anonPage.getByRole('navigation', { name: '主导航' })).toHaveCount(0)
+      await expect(anonPage.getByTestId('post-comment')).toHaveCount(0)
+      await preview.getByTestId('public-post-login-cta').click()
+      await expect(anonPage).toHaveURL(new RegExp(`/login\\?from=${encodeURIComponent(sharePath).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
+    } finally {
+      await anonCtx.close()
+    }
+
+    // 4. 清理测试帖子
+    await page.getByTestId('post-delete').click()
+    await page.getByTestId('post-delete-confirm').click()
+    await expect(page).toHaveURL(/\/plaza/)
+  })
 })

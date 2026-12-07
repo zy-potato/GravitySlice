@@ -71,6 +71,10 @@ export async function requireReadSession(
   if (invalidBearer || !session) {
     throw new DataError('身份校验失败，请重新进入', 'unauthorized')
   }
+  // V1.4-5：取消游客访问，所有业务读接口统一要求正式账号会话（存量游客仅可走 GET /api/account/me 与登录并入接口）
+  if (!session.isRegistered) {
+    throw new DataError('请先登录正式账号', 'auth_required')
+  }
   if (expectedVisitorId !== undefined && expectedVisitorId !== '' && expectedVisitorId !== session.userId) {
     throw new DataError('身份校验失败，请重新进入', 'unauthorized')
   }
@@ -90,6 +94,10 @@ export async function requireWriteSession(
   const { session, invalidBearer } = await resolveRequestSession(req, deps.redis)
   if (invalidBearer || !session) {
     throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+  }
+  // V1.4-5：取消游客访问，所有业务写接口与实时票据统一要求正式账号会话
+  if (!session.isRegistered) {
+    throw new DataError('请先登录正式账号', 'auth_required')
   }
   assertCsrfToken(req, session)
   if (expectedVisitorId !== undefined && expectedVisitorId !== '' && expectedVisitorId !== session.userId) {

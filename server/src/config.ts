@@ -59,6 +59,8 @@ export interface ServerConfig {
   authEmailOnly: boolean
   /** V1.3-1：新账号注册与游客升级强制要求有效内测邀请码开关（老用户登录免填） */
   inviteRequired: boolean
+  /** V1.4-5 D2：未并入存量游客保留天数（GS_GUEST_RETENTION_DAYS，默认 30 天，到期后定时分批清理） */
+  guestRetentionDays: number
   s3Endpoint: string
   s3PublicEndpoint: string
   s3Bucket: string
@@ -293,6 +295,10 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
       overrides.inviteRequired !== undefined
         ? overrides.inviteRequired
         : parseBoolEnv(process.env.GS_INVITE_REQUIRED, false),
+    guestRetentionDays: Math.min(
+      365,
+      overrides.guestRetentionDays ?? parseIntEnv(process.env.GS_GUEST_RETENTION_DAYS, 30, 1),
+    ),
     s3Endpoint,
     s3PublicEndpoint,
     s3Bucket: overrides.s3Bucket ?? process.env.S3_BUCKET?.trim() ?? 'gs-media',

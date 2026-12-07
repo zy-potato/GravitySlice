@@ -5,7 +5,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { enter, enterAsRegistered, expect, shot, storeCall, test } from './helpers'
+import { enterAsRegistered, expect, shot, storeCall, test } from './helpers'
 import { noOverflow } from './plaza-helpers'
 
 // 1x1 PNG 像素（最小合法图片字节）
@@ -23,21 +23,38 @@ const spaGo = (page: Page, path: string) =>
     window.dispatchEvent(new PopStateEvent('popstate'))
   }, path)
 
-async function upgradePhone(page: Page, phone: string, nickname: string): Promise<{ sliceId: string; visitorId: string }> {
+async function registerPhone(
+  page: Page,
+  phone: string,
+  nickname: string,
+  backupEmail?: string,
+): Promise<{ sliceId: string; visitorId: string }> {
+  await enterAsRegistered(page, { provider: 'phone', identifier: phone })
   await nav(page).getByRole('link', { name: '我的', exact: true }).first().click()
-  await page.getByTestId('me-upgrade-trigger').click()
-  const drawer = page.getByTestId('auth-drawer')
-  await expect(drawer).toBeVisible()
-  await drawer.getByTestId('auth-identifier-input').fill(phone)
-  await drawer.getByTestId('auth-send-code').click()
-  await expect(drawer.getByTestId('auth-demo-code')).toBeVisible()
-  await drawer.getByTestId('auth-fill-demo-code').click()
-  await drawer.getByTestId('auth-upgrade-nickname').fill(nickname)
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0)
   const text = (await page.getByTestId('me-slice-id').innerText()).trim()
   const sliceId = /((?:XL|GS)\d{8})$/.exec(text)?.[1] ?? ''
   expect(sliceId).toBeTruthy()
+  await page.getByTestId('me-open-profile').click()
+  await page.getByTestId('profile-edit-btn').click()
+  const sheet = page.getByTestId('profile-edit-sheet')
+  await expect(sheet).toBeVisible()
+  await sheet.getByTestId('profile-name-input').fill(nickname)
+  await sheet.getByTestId('profile-save-button').click()
+  await expect(sheet).toHaveCount(0)
+  await nav(page).getByRole('link', { name: '我的', exact: true }).first().click()
+  if (backupEmail) {
+    await page.getByTestId('me-settings-gear').click()
+    await page.getByTestId('security-email-bind').click()
+    const drawer = page.getByTestId('auth-drawer')
+    await expect(drawer).toBeVisible()
+    await drawer.getByTestId('auth-identifier-input').fill(backupEmail)
+    await drawer.getByTestId('auth-send-code').click()
+    await expect(drawer.getByTestId('auth-demo-code')).toBeVisible()
+    await drawer.getByTestId('auth-fill-demo-code').click()
+    await drawer.getByTestId('auth-submit-button').click()
+    await expect(drawer).toHaveCount(0)
+    await page.getByTestId('settings-back').click()
+  }
   return { sliceId, visitorId: await myId(page) }
 }
 
@@ -48,11 +65,11 @@ async function logout(page: Page) {
   await expect(page.getByTestId('login-page')).toBeVisible()
 }
 
-async function sendAuthCodeAndLogin(page: Page, phone: string) {
+async function sendAuthCodeAndLogin(page: Page, identifier: string, provider: 'phone' | 'email' = 'phone') {
   const login = page.getByTestId('login-page')
   await expect(login).toBeVisible()
-  await login.getByTestId('login-entry-phone').click()
-  await login.getByTestId('auth-identifier-input').fill(phone)
+  await login.getByTestId(provider === 'email' ? 'login-entry-email' : 'login-entry-phone').click()
+  await login.getByTestId('auth-identifier-input').fill(identifier)
   await login.getByTestId('auth-send-code').click()
   await expect(login.getByTestId('auth-demo-code')).toBeVisible()
   await login.getByTestId('auth-fill-demo-code').click()
@@ -68,16 +85,12 @@ async function submitFirstReportReason(dialog: Locator) {
 
 test.describe('V1.2-6 聊天图片与贴纸（local）', () => {
   test('1. 私信：请求态隐藏媒体与贴纸，回复后可发贴纸/图片并支持消息级举报', async ({ page }, testInfo) => {
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-
-    // B 账号先注册再退回
-    const userB = await upgradePhone(page, '13900139001', '贴纸乙')
+    // B 账号先注册（绑定备用邮箱供同分钟二次切回）再退出
+    const userB = await registerPhone(page, '13900139001', '贴纸乙', 'sticker-b@example.com')
     await logout(page)
 
-    // A 重新进入并升级
-    await enter(page)
-    await upgradePhone(page, '13900139002', '贴纸甲')
+    // A 注册并改昵称
+    await registerPhone(page, '13900139002', '贴纸甲')
 
     // A 访问 B 主页并发起私信（请求态）
     await spaGo(page, `/u/${userB.sliceId}`)
@@ -100,7 +113,7 @@ test.describe('V1.2-6 聊天图片与贴纸（local）', () => {
     // 切到 B 回复一条，会话升为 normal（手机端在私信页隐藏了主导航，先返回主页）
     await page.getByTestId('dm-back').click()
     await logout(page)
-    await sendAuthCodeAndLogin(page, '13900139001')
+    await sendAuthCodeAndLogin(page, 'sticker-b@example.com', 'email')
     await nav(page).getByRole('link', { name: /^消息/ }).first().click()
     await page.getByTestId('messages-tab-dm').click()
     await page.getByTestId('dm-requests-entry').click()

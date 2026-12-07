@@ -566,4 +566,16 @@ Tailwind v4 用 `@theme inline` 把语义变量映射成 `bg-bg`、`text-text-se
   - **电脑（`≥1024px`，1280×800）**：`55% : 45%` 全屏左右分栏。左栏 `--bg` 暖灰底 + 1px 建筑感轨道标尺 + `BrandLockup (lg)` + 3 条带「示例」徽章的静态聚合切片卡（仅模糊距离档位，零真实坐标与真实用户）+ 底部中性产品边界声明；右栏 `--surface` 无框居中登录区（`max-w-[360px]`），步进表单在右栏原地 `fade-in` 切换。
 - **步进表单与零闪帧**：点入手机号 / 邮箱 / 密码登录即切入全屏步进（顶栏左返回、右上角快捷切换手机/邮箱、正常文档流无 fixed 底部栏、17px 输入、`tel`/`email`/`one-time-code`/`current-password` 语义齐全，延迟聚焦不抢已聚焦输入）。`api` 模式在 `/api/config/public` 返回前渲染等高骨架占位（5 秒超时安全降级），杜绝仅邮箱模式下闪现手机号入口。
 
+## 21. V1.4-5 取消游客访问与单帖只读分享落地（F2，2026-12-07）
+
+- **登录页 `/login` 更新（移除「先逛逛」+ D2 / D3）**：
+  - 页底彻底移除「先逛逛」（`login-guest-enter`），仅保留居中次级文字链「账号申诉」（`/appeal`）。
+  - **D2 存量游客提示**：当历史游客设备打开受保护路由并落至 `/login` 时，在操作栈上方以 `rounded-card border border-line-strong` 展示克制的内联提示（`login-legacy-guest-banner`），告知可一并并入历史数据且未并入数据 30 天后自动清理；手机号 / 邮箱 / 密码步进表单默认勾选「并入本设备游客数据」（`auth-merge-guest`）。
+  - **D3 仅 `local` 构建一键演示**：仅在 `import.meta.env.VITE_DATA_MODE !== 'api'` 构建中，登录页行动栈底部以虚线边框 + `<DemoBadge />` 展示次级按钮「本机演示账号一键登录」（`login-demo-account`，校验 18 岁勾选，走标准注册契约）；`api` 生产构建经编译期 Tree-Shaking 零字节残留。
+- **D1 单帖只读分享落地页（`PublicPostPreviewPage`，`/plaza/:postId` 未登录态）**：
+  - 复用原 `/plaza/:postId` 路径（已有二维码零失效），独立 `React.lazy` 成块（零首包增量），不挂 `AppShell` 导航与右栏。
+  - 顶栏仅保留 `BrandLockup (md)` 与轻量「登录 / 注册」入口；主体仅展示媒体（支持独立 `MediaViewer` 放大查看，无登录态依赖）、不可点击的作者头像与昵称、相对时间、模糊地点/分类/话题标签、标题与正文；**不展示**评论区、点赞/收藏/转信号按钮、互动计数与作者主页跳转。
+  - 底部固定单主按钮「登录查看更多」（`public-post-login-cta`，信号橙主钮，跳 `/login?from=/plaza/:postId`，登录后自动回跳完整帖子详情），正文底部预留 `env(safe-area-inset-bottom)+108px` 安全间隙，375/1280 浅深色均零溢出。
+
+
 

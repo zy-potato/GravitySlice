@@ -5,8 +5,8 @@
 import { ageCheckbox, expect, readLocalStorage, rows, shot, test, toasts, wide } from './helpers'
 
 const OLD_ID = '3f2b8c1e-5d4a-4b6c-8a9d-0e1f2a3b4c5d'
-const enterButton = (page: import('@playwright/test').Page) => page.getByTestId('login-guest-enter')
-const identityToast = (page: import('@playwright/test').Page) => toasts(page).filter({ hasText: '你的随机代号：' })
+const enterButton = (page: import('@playwright/test').Page) => page.getByTestId('login-demo-account')
+const identityToast = (page: import('@playwright/test').Page) => toasts(page).filter({ hasText: '已登录：' })
 const meSection = (page: import('@playwright/test').Page) => page.locator('section[aria-label="我的代号"]')
 const railIdentity = (page: import('@playwright/test').Page) => page.getByRole('link', { name: /^我的代号：/ })
 
@@ -138,7 +138,7 @@ test.describe('进入后的身份', () => {
     const shown = (await toast.textContent()) ?? ''
     await openMe(page)
     const name = await codename(page)
-    expect(shown).toContain(`你的随机代号：${name}`)
+    expect(shown).toContain(`已登录：${name}`)
     // 同一次进入只有一条（固定 id，不叠加）
     await expect(identityToast(page)).toHaveCount(1)
     // 过一会儿自动消失
@@ -196,7 +196,7 @@ test.describe('本机数据迁移与损坏', () => {
     expect(ls['gs.profile']).toBeTruthy()
   })
 
-  test('合法 id + 合法密钥：进入后两者原样复用', async ({ page }) => {
+  test('残留旧 id + 密钥（无已注册账号记录）：仍需经 /login 登录，登录后签发正式账号身份', async ({ page }) => {
     const KEY = 'A'.repeat(43)
     await page.addInitScript(
       ([id, key]) => {
@@ -208,12 +208,14 @@ test.describe('本机数据迁移与损坏', () => {
       [OLD_ID, KEY],
     )
     await page.goto('/')
+    await expect(page).toHaveURL(/\/login$/)
     await ageCheckbox(page).check()
     await enterButton(page).click()
     await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
     const ls = await readLocalStorage(page)
-    expect(ls['gs.visitorId']).toBe(OLD_ID)
-    expect(ls['gs.visitorKey']).toBe(KEY)
+    expect(ls['gs.visitorId']).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    expect(ls['gs.visitorKey']).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(ls['gs.profile']).toBeTruthy()
   })
 
   const CORRUPT: [string, string][] = [

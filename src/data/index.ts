@@ -92,6 +92,19 @@ export async function loadRealtimeClient(): Promise<import('./realtime').Realtim
 export { fetchActiveAnnouncement, fetchPublicConfig, peekPublicConfig, submitUnauthAppeal } from './publicConfig'
 export { fetchPlazaCollectionDetail, fetchPlazaCollections, suggestSignalFromPost } from './v13Curation'
 
+/** V1.4-5 D1：单帖只读分享落地读取（api 走公开接口，local 走内存 store 同口径脱敏映射） */
+export async function fetchPublicPostPreview(
+  postId: string,
+  mode: 'local' | 'api',
+  baseUrl?: string,
+): Promise<import('./constants').PublicPostPreview | null> {
+  if (mode === 'api') {
+    const mod = await import('./publicPost')
+    return mod.fetchApiPublicPostPreview(postId, baseUrl)
+  }
+  return store.getPublicPostPreview(postId)
+}
+
 /** 默认单例：同步 store 只给 src/demo 与 tests 使用 */
 export const store = createMemoryStore()
 
@@ -118,6 +131,33 @@ export async function ensureLocalViewer(visitorId: string): Promise<void> {
     })
   } catch {
     // 站点读不到：本次不恢复，刷新后再试
+  }
+}
+
+/** V1.4-5 D2：仅 local 模式把本机残留的存量游客档案恢复到内存 store，供登录/注册时一并并入 */
+export function restoreLocalLegacyGuest(input: {
+  id: string
+  name: string
+  avatarSeed: string
+  ageConfirmedAt: string | null
+}): { id: string; name: string } {
+  const existing = store.getVisitor(input.id)
+  if (existing) return { id: existing.id, name: existing.name }
+  try {
+    const restored = store.ensureVisitor({
+      id: input.id,
+      name: input.name,
+      avatarSeed: input.avatarSeed,
+      ageConfirmedAt: input.ageConfirmedAt,
+    })
+    return { id: restored.id, name: restored.name }
+  } catch {
+    const restored = store.ensureVisitor({
+      id: input.id,
+      avatarSeed: input.avatarSeed,
+      ageConfirmedAt: input.ageConfirmedAt,
+    })
+    return { id: restored.id, name: restored.name }
   }
 }
 

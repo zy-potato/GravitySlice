@@ -15,7 +15,7 @@ import { DataError, SIGNAL_EXTEND_MINUTES, createHttpApi } from '@/data'
 import { snapToGrid } from '@/lib/grid'
 import { PLACES } from '@/lib/places'
 
-import { createRegisteredClient, createTestServer, type TestHttpClient, type TestServerContext } from './helpers'
+import { createRegisteredClient, createTestServer, seedLegacyGuestClient, type TestHttpClient, type TestServerContext } from './helpers'
 
 const PRECISE_ORIGIN = { lat: 31.234567, lng: 121.478912 }
 const PRECISE_NEAR = { lat: 31.235123, lng: 121.479345 }
@@ -30,17 +30,15 @@ async function catchDataError(p: Promise<unknown>): Promise<DataError> {
   throw new Error('预期 reject DataError')
 }
 
-/** V1.3-3：已确认 18 岁的参与者用正式账号（游客只读）；未确认的只能是游客 */
+/** V1.4-5：正式参与者用 createRegisteredClient；未确认 18 岁用例用存量游客夹具 */
 async function createVisitorClient(env: TestServerContext, name: string, ageConfirmed = true) {
   if (ageConfirmed) {
     const { client, api, visitorId } = await createRegisteredClient(env, { nickname: name })
     const visitor = (await api.getVisitor(visitorId))!
     return { client, api, visitor }
   }
-  const client = env.createClient()
-  const api = client.api()
-  const visitor = await api.ensureVisitor({ name, ageConfirmedAt: null })
-  return { client, api, visitor }
+  const { client, api, guest } = await seedLegacyGuestClient(env, { name, ageConfirmedAt: null })
+  return { client, api, visitor: guest }
 }
 
 function assertJsonHasNoCoordinates(payload: unknown, rawText: string) {
@@ -570,15 +568,8 @@ describe('V1.2-2 独立后端真实容器契约测试（PG + PostGIS + Redis）'
 
   it('8. code-v1.2-1 M-2（GET /account/me 跨 visitorId 仍下发 CSRF）与 M-3（单次票据原子消费防重放）回归', async () => {
     // M-2：已登录用户查非本人 visitorId 时，GET /api/account/me 返回 null 但仍下发 X-GS-CSRF-Token
-    const client = env.createClient()
-    const api = client.api()
-    const guest = await api.ensureVisitor({ ageConfirmedAt: env.isoNow() })
-    await api.sendAuthCode({ visitorId: guest.id, provider: 'email', identifier: 'm2m3@example.com', purpose: 'upgrade' })
-    const upgCode = env.lastOtpFor('m2m3@example.com', 'upgrade').code
-    const acc = await api.upgradeGuestAccount(guest.id, {
-      provider: 'email',
-      identifier: 'm2m3@example.com',
-      code: upgCode,
+    const { client, api, account: acc } = await createRegisteredClient(env, {
+      email: 'm2m3@example.com',
       nickname: 'M2M3用户',
     })
 

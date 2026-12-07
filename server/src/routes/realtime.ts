@@ -35,7 +35,7 @@ export function registerRealtimeRoutes(
 
   app.post('/api/realtime/ticket', async (req, reply) => {
     reply.header('Cache-Control', 'no-store')
-    // 既有会话（Cookie + CSRF 或 Bearer）；游客会话同样可申请（信号/接头对游客开放）
+    // V1.4-5：requireWriteSession 统一校验正式账号会话（Cookie + CSRF 或 Bearer），游客会话直接 403 auth_required
     const session = await requireWriteSession(req, reply, authDeps)
     await consumeRateBucket(
       redis,

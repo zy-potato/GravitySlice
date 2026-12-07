@@ -2368,6 +2368,66 @@ export function createAccountService(deps: AccountServiceDeps) {
       // 重置密码踢出全部旧会话并经 gs:rt:kick 断开在线 WS 连接
       await revokeUserSessions(redis, found.user.id)
     },
+
+    /**
+     * V1.4-5 D2 存量游客 30 天自动清理（docs/data/v1.4-5-no-guest.md §3.2）：
+     *
+     * 设计说明（LEARNING §2）：
+     * 1. 仅扫描极窄部分索引 idx_users_guest_cleanup（WHERE is_registered = false AND is_demo = false AND status = 'guest'），
+     *    并按单次上限 batchLimit（默认 100）限批，避免 2C2G 节点产生长事务或全表扫描。
+     * 2. 逐条事务内以 FOR UPDATE SKIP LOCKED 抢锁后二次核对 is_registered = false AND status = 'guest' 再执行 DELETE，
+     *    既避免多实例/并发任务互相阻塞，又绝对防止误删恰好正在并入/转正的存量游客。
+     * 3. 事务提交后（onCommit）再异步吊销 Redis 会话并最佳努力删除 S3/RustFS 孤儿媒体对象，避免回滚后对象被误删或长外部 I/O 拖住事务锁。
+     */
+    async purgeExpiredGuests(batchLimit = 100): Promise<{ deletedCount: number }> {
+      const limit = Math.max(1, Math.min(500, Math.floor(batchLimit)))
+      const cutoffIso = new Date(now() - config.guestRetentionDays * DAY_MS).toISOString()
+      const candidates = await pool.query<{ id: string }>(
+        `SELECT id
+         FROM users
+         WHERE is_registered = false
+           AND is_demo = false
+           AND status = 'guest'
+           AND GREATEST(created_at, updated_at) <= $1::timestamptz
+         ORDER BY updated_at ASC
+         LIMIT $2`,
+        [cutoffIso, limit],
+      )
+      let deletedCount = 0
+      for (const row of candidates.rows) {
+        const result = await withTransaction(pool, async (client) => {
+          const locked = await client.query<{ id: string }>(
+            `SELECT id
+             FROM users
+             WHERE id = $1
+               AND is_registered = false
+               AND is_demo = false
+               AND status = 'guest'
+               AND GREATEST(created_at, updated_at) <= $2::timestamptz
+             FOR UPDATE SKIP LOCKED`,
+            [row.id, cutoffIso],
+          )
+          if (locked.rows.length === 0) return null
+          const mediaKeys = await collectUserMediaKeys(client, row.id)
+          const deleted = await client.query<{ id: string }>(
+            `DELETE FROM users
+             WHERE id = $1 AND is_registered = false AND is_demo = false AND status = 'guest'
+             RETURNING id`,
+            [row.id],
+          )
+          if (deleted.rows.length === 0) return null
+          return { userId: row.id, mediaKeys }
+        })
+        if (result) {
+          deletedCount += 1
+          await revokeUserSessions(redis, result.userId).catch(() => undefined)
+          if (s3 && result.mediaKeys.length > 0) {
+            void s3.deleteObjects(result.mediaKeys).catch(() => undefined)
+          }
+        }
+      }
+      return { deletedCount }
+    },
   }
 }
 

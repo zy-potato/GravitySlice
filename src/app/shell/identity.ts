@@ -1,13 +1,13 @@
 import {
-  DataError,
   data,
   exportLocalAccounts,
   exportLocalFollows,
   restoreLocalAccounts,
   restoreLocalFollows,
+  restoreLocalLegacyGuest,
   type AccountView,
 } from '@/data'
-import { newId, newVisitorKey } from '@/lib/id'
+import { newVisitorKey } from '@/lib/id'
 import { getDataMode, logoutApiSession } from '@/app/dataMode'
 import { emitLocalWrite } from '@/app/shell/localWrites'
 import { purgeDeletedVisitorLocalData } from '@/app/plaza/localPosts'
@@ -60,10 +60,20 @@ export interface ReturningVisitor {
 
 export interface RestoredIdentity {
   me: Me
-  account: AccountView | null
+  account: AccountView
 }
 
-export const DELETED_ACCOUNT_NOTICE = '原账号已完成注销，你可以重新进入或注册新账号'
+export interface LegacyGuestInfo {
+  id: string
+  name: string
+}
+
+export type RestoreResult =
+  | { kind: 'registered'; me: Me; account: AccountView }
+  | { kind: 'legacy-guest'; guest: LegacyGuestInfo }
+  | { kind: 'none' }
+
+export const DELETED_ACCOUNT_NOTICE = '原账号已完成注销，你可以登录其他账号或注册新账号。'
 
 export class DeletedAccountError extends Error {
   constructor(message = DELETED_ACCOUNT_NOTICE) {
@@ -136,8 +146,8 @@ export function meFromAccount(account: AccountView): Me {
 }
 
 /**
- * 回访者判定（DATA §11.2 第 3 步）：gs.visitorId 合法且 gs.profile 合法（含 ageConfirmedAt）才算回访者，直接进入；
- * 否则显示首屏（进入时 id 与密钥都合法才复用，见 enterAsNewVisitor）。
+ * 回访者判定（V1.4-5）：gs.visitorId 合法且 gs.profile 合法（含 ageConfirmedAt）时尝试恢复身份；
+ * 正式账号直接进入主壳，存量游客进入登录页提示并入（D2），其余均重定向至 `/login`。
  */
 export function readReturningVisitor(): ReturningVisitor | null {
   const id = storage.getVisitorId()
@@ -211,15 +221,14 @@ export function cleanupCompletedAccountDeletion(visitorId: string, oldAvatarUrl?
 }
 
 /**
- * 回访者幂等重建：
- * - api 模式先查 data.getAccount(id)：若返回已注册账号直接同步 gs.profile 返回；
- *   若返回 null 且本地存在 priorRegistered 标记则清理本机身份并抛 DeletedAccountError；
- *   普通游客或无 priorRegistered 时走 data.ensureVisitor 逻辑重建/刷新会话 Cookie。
- * - local / site / fallback 模式：若本机 id 曾是 gs.accounts 中的正式账号，先查 data.getAccount(id)：
- *   返回 null 说明 7 天注销冷静期已满并彻底清理，立即清掉本机身份与残留并抛 DeletedAccountError 回到首屏提示，绝不误调 ensureVisitor 重建成新游客！
- * - 普通游客按缓存的代号与头像种子幂等重建。
+ * 回访者身份恢复（V1.4-5 取消游客访问，docs/data/v1.4-5-no-guest.md §3.1）：
+ * - 严禁再调用 data.ensureVisitor 新建游客或签发游客会话；
+ * - 正式账号：直接恢复并返回 `{ kind: 'registered', me, account }`；
+ * - 存量游客（D2）：不进入主壳，返回 `{ kind: 'legacy-guest', guest }`，由登录页提示在登录/注册时一并并入；
+ * - 已完成 7 天注销的正式账号：清理残留并抛 DeletedAccountError；
+ * - 过期/失效会话：清理本地键并返回 `{ kind: 'none' }`。
  */
-export async function restoreVisitor({ id, profile }: ReturningVisitor): Promise<RestoredIdentity> {
+export async function restoreVisitor({ id, profile }: ReturningVisitor): Promise<RestoreResult> {
   const mode = getDataMode()
   if (mode === 'api') {
     const existingAccount = await data.getAccount(id)
@@ -229,88 +238,47 @@ export async function restoreVisitor({ id, profile }: ReturningVisitor): Promise
       }
       ensureVisitorKey()
       persistLocalAccounts(existingAccount)
-      return { me: meFromAccount(existingAccount), account: existingAccount }
+      return { kind: 'registered', me: meFromAccount(existingAccount), account: existingAccount }
     }
-    if (!existingAccount) {
-      const priorRegistered = storage.getAccounts().find((acc) => acc.id === id && acc.isRegistered) ?? null
-      const hasRegisteredHint = storage.getRegisteredHint() === id
-      if (priorRegistered || hasRegisteredHint) {
-        cleanupCompletedAccountDeletion(id, priorRegistered?.avatarUrl ?? null)
-        throw new DeletedAccountError()
-      }
+    if (existingAccount && !existingAccount.isRegistered) {
+      // D2 存量游客会话（Cookie 仍有效）：保留本地 id 与 Cookie 供登录并入，绝不进入主壳
+      return { kind: 'legacy-guest', guest: { id: existingAccount.id, name: existingAccount.name } }
     }
-  } else {
-    bootstrapLocalAccounts()
     const priorRegistered = storage.getAccounts().find((acc) => acc.id === id && acc.isRegistered) ?? null
-
-    if (priorRegistered) {
-      const existingAccount = await data.getAccount(id)
-      if (!existingAccount) {
-        cleanupCompletedAccountDeletion(id, priorRegistered.avatarUrl)
-        throw new DeletedAccountError()
-      }
-      ensureVisitorKey()
-      persistLocalAccounts(existingAccount)
-      return { me: meFromAccount(existingAccount), account: existingAccount }
+    const hasRegisteredHint = storage.getRegisteredHint() === id
+    if (priorRegistered || hasRegisteredHint) {
+      cleanupCompletedAccountDeletion(id, priorRegistered?.avatarUrl ?? null)
+      throw new DeletedAccountError()
     }
+    storage.clearIdentity()
+    return { kind: 'none' }
   }
 
-  ensureVisitorKey()
-  const base = { id, avatarSeed: profile.avatarSeed, ageConfirmedAt: profile.ageConfirmedAt }
-  let visitor
-  try {
-    visitor = await data.ensureVisitor({ ...base, name: profile.name })
-  } catch (error) {
-    if (!(error instanceof DataError && error.reason.startsWith('代号'))) throw error
-    visitor = await data.ensureVisitor(base)
-  }
-  if (visitor.name !== profile.name || visitor.avatarSeed !== profile.avatarSeed) {
-    saveProfile(visitor.name, visitor.avatarSeed, visitor.ageConfirmedAt ?? profile.ageConfirmedAt)
-  }
-  const account = await data.getAccount(visitor.id).catch(() => null)
-  return {
-    me: account
-      ? meFromAccount(account)
-      : {
-          id: visitor.id,
-          name: visitor.name,
-          avatarSeed: visitor.avatarSeed,
-          avatarUrl: null,
-          sliceId: null,
-        },
-    account,
-  }
-}
-
-/**
- * 新访客点「进入」（已勾选年满 18 岁，DATA §11.2 第 2 步）：
- * 本机 id 与密钥两者都在且合法才复用，否则两者一起重新生成；先写 id/key，再登记访客，成功后写 gs.profile。
- */
-export async function enterAsNewVisitor(): Promise<RestoredIdentity> {
   bootstrapLocalAccounts()
-  const storedId = storage.getVisitorId()
-  const storedKey = storage.getVisitorKey()
-  const reuse = storedId !== null && storedKey !== null
-  const id = reuse ? storedId : newId()
-  const key = reuse ? storedKey : newVisitorKey()
-  storage.setVisitorId(id)
-  storage.setVisitorKey(key)
-  const ageConfirmedAt = new Date().toISOString()
-  const visitor = await data.ensureVisitor({ id, ageConfirmedAt })
-  saveProfile(visitor.name, visitor.avatarSeed, visitor.ageConfirmedAt ?? ageConfirmedAt)
-  const account = await data.getAccount(visitor.id).catch(() => null)
-  return {
-    me: account
-      ? meFromAccount(account)
-      : {
-          id: visitor.id,
-          name: visitor.name,
-          avatarSeed: visitor.avatarSeed,
-          avatarUrl: null,
-          sliceId: null,
-        },
-    account,
+  const priorRegistered = storage.getAccounts().find((acc) => acc.id === id && acc.isRegistered) ?? null
+  if (priorRegistered) {
+    const existingAccount = await data.getAccount(id)
+    if (!existingAccount || !existingAccount.isRegistered) {
+      cleanupCompletedAccountDeletion(id, priorRegistered.avatarUrl)
+      throw new DeletedAccountError()
+    }
+    ensureVisitorKey()
+    persistLocalAccounts(existingAccount)
+    return { kind: 'registered', me: meFromAccount(existingAccount), account: existingAccount }
   }
+
+  // local 模式存量未注册游客（D2）：在内存恢复供登录并入，但不直接进入主壳
+  const restoredGuest = restoreLocalLegacyGuest({
+    id,
+    name: profile.name,
+    avatarSeed: profile.avatarSeed,
+    ageConfirmedAt: profile.ageConfirmedAt,
+  })
+  if (restoredGuest) {
+    return { kind: 'legacy-guest', guest: restoredGuest }
+  }
+  storage.clearIdentity()
+  return { kind: 'none' }
 }
 
 /**

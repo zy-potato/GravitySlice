@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { DataError } from '@/data'
 
-import { createTestServer, TEST_ADMIN_TOKEN, type TestServerContext } from './helpers'
+import { createTestServer, seedLegacyGuestClient, TEST_ADMIN_TOKEN, type TestServerContext } from './helpers'
 
 async function catchDataError(p: Promise<unknown>): Promise<DataError> {
   try {
@@ -52,10 +52,8 @@ async function registerUser(
 }
 
 async function makeGuest(env: TestServerContext, name: string) {
-  const client = env.createClient()
-  const api = client.api()
-  const visitor = await api.ensureVisitor({ name, ageConfirmedAt: env.isoNow() })
-  return { client, api, id: visitor.id, visitor }
+  const { client, api, guest } = await seedLegacyGuestClient(env, { name })
+  return { client, api, id: guest.id, visitor: guest }
 }
 
 describe('V1.2-4 独立后端社交/通知/私信/隐私/搜索/P5-P6 真实容器契约测试', () => {

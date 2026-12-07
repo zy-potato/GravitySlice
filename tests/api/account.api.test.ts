@@ -20,6 +20,8 @@ import {
   TEST_ENC_KEY_HEX,
   createTestServer,
   waitForMailpitOtp,
+  createRegisteredClient,
+  seedLegacyGuestClient,
   type TestHttpClient,
   type TestServerContext,
 } from './helpers'
@@ -39,15 +41,9 @@ async function registerEmailAccount(
   email: string,
   opts: { client?: TestHttpClient; nickname?: string } = {},
 ) {
-  const client = opts.client ?? env.createClient()
-  const api = client.api()
-  const guest = await api.ensureVisitor({ ageConfirmedAt: env.isoNow() })
-  await api.sendAuthCode({ visitorId: guest.id, provider: 'email', identifier: email, purpose: 'upgrade' })
-  const code = env.lastOtpFor(email.trim().toLowerCase(), 'upgrade').code
-  const account = await api.upgradeGuestAccount(guest.id, {
-    provider: 'email',
-    identifier: email,
-    code,
+  const { client, api, account } = await createRegisteredClient(env, {
+    email,
+    client: opts.client,
     nickname: opts.nickname,
   })
   return { client, api, account }
@@ -143,20 +139,14 @@ describe('2. 账号体系完整契约与数据库/Redis 安全集成', () => {
     await env.close()
   })
 
-  it('访客创建、查询与代号修改（游客不限频、敏感词拦截、正式账号 30 天 2 次限频与恢复）', async () => {
-    const client = env.createClient()
-    const api = client.api()
-
-    const v = await api.ensureVisitor({ name: '初来乍到', ageConfirmedAt: env.isoNow() })
+  it('V1.4-5 存量游客转正与正式账号查询、代号敏感词拦截、30 天 2 次改名配额与恢复', async () => {
+    const { api, guest: v } = await seedLegacyGuestClient(env, { name: '初来乍到' })
     expect(v.name).toBe('初来乍到')
     expect(v.isDemo).toBe(false)
-    expect(await api.getVisitor(v.id)).toEqual(v)
-    expect(await api.getVisitor('00000000-0000-4000-8000-000000000999')).toBeNull()
 
-    // 幂等复用
-    expect(await api.ensureVisitor({ id: v.id })).toEqual(v)
-
-    // V1.3-3：游客改名被拒 403 auth_required（敏感词校验在正式账号改名路径上执行）
+    // V1.4-5：ensureVisitor 退役返回 403 auth_required；存量游客查 getVisitor / 改名同样被拒 403 auth_required
+    expect((await catchDataError(api.ensureVisitor({ id: v.id }))).code).toBe('auth_required')
+    expect((await catchDataError(api.getVisitor(v.id))).code).toBe('auth_required')
     const guestRenameErr = await catchDataError(api.updateVisitorName(v.id, '游客一'))
     expect(guestRenameErr.code).toBe('auth_required')
 
@@ -168,6 +158,8 @@ describe('2. 账号体系完整契约与数据库/Redis 安全集成', () => {
       nickname: '正式初始名',
     })
     expect(upgraded.nicknameQuota).toEqual({ limit: 2, remaining: 2, nextAvailableAt: null })
+    expect((await api.getVisitor(v.id))?.name).toBe('正式初始名')
+    expect(await api.getVisitor('00000000-0000-4000-8000-000000000999')).toBeNull()
 
     // 正式账号敏感词拒收（不耗配额）
     const badName = await catchDataError(api.updateVisitorName(v.id, '来赌博吗'))
@@ -282,14 +274,9 @@ describe('2. 账号体系完整契约与数据库/Redis 安全集成', () => {
     expect(rejected).toHaveLength(5)
   })
 
-  it('游客原地升级（不耗改名配额、VisitorPublic 兼容）与登录无损合并游客资料并作废旧会话', async () => {
-    // 1. 游客原地升级 & VisitorPublic 4 键 / 可选键兼容
-    const guestClient = env.createClient()
-    const guestApi = guestClient.api()
-    const guest = await guestApi.ensureVisitor({ name: '老游客', ageConfirmedAt: env.isoNow() })
-
-    const guestProfileBefore = await guestApi.getUserProfile(guest.id, guest.id)
-    expect(Object.keys(guestProfileBefore!.visitor).sort()).toEqual(['avatarSeed', 'id', 'isDemo', 'name'])
+  it('存量游客原地升级（不耗改名配额）与登录无损合并游客资料并作废旧会话', async () => {
+    // 1. 存量游客原地升级
+    const { api: guestApi, guest } = await seedLegacyGuestClient(env, { name: '老游客' })
 
     await guestApi.sendAuthCode({
       visitorId: guest.id,
@@ -318,10 +305,8 @@ describe('2. 账号体系完整契约与数据库/Redis 安全集成', () => {
     expect(targetAcc.bio).toBe('')
     expect(targetAcc.avatarUrl).toBeNull()
 
-    const g2Client = env.createClient()
-    const g2Api = g2Client.api()
-    const g2 = await g2Api.ensureVisitor({ ageConfirmedAt: env.isoNow() })
-    // V1.3-3：新游客不可调用 updateProfile（403 auth_required）；直插历史游客资料验证 mergeGuestTx 向后兼容迁移
+    const { client: g2Client, api: g2Api, guest: g2 } = await seedLegacyGuestClient(env)
+    // V1.4-5：存量游客不可调用 updateProfile（403 auth_required）；直插历史游客资料验证 mergeGuestTx 向后兼容迁移
     expect((await catchDataError(g2Api.updateProfile(g2.id, { bio: '被拦' }))).code).toBe('auth_required')
     await env.pool.query('UPDATE users SET bio = $2, avatar_url = $3 WHERE id = $1', [g2.id, '合并过来的简介', 'idb:avatar-g2'])
 
@@ -329,6 +314,7 @@ describe('2. 账号体系完整契约与数据库/Redis 安全集成', () => {
     const g2Token = g2Client.getCookie('gs_session')!
     const g2OldBearerApi = env.createClient({ sendCookies: false }).api({ getBearerToken: () => g2Token })
 
+    env.advance(AUTH_CODE_COOLDOWN_SECONDS * 1000)
     await g2Api.sendAuthCode({ provider: 'email', identifier: 'merge-target@example.com', purpose: 'login_or_register' })
     const merged = await g2Api.authenticateWithCode({
       provider: 'email',
@@ -350,9 +336,7 @@ describe('2. 账号体系完整契约与数据库/Redis 安全集成', () => {
     expect(oldSessErr.code).toBe('unauthorized')
 
     // 3. mergeGuestData: false 不合并也不删游客
-    const g3Client = env.createClient()
-    const g3Api = g3Client.api()
-    const g3 = await g3Api.ensureVisitor({ ageConfirmedAt: env.isoNow() })
+    const { api: g3Api, guest: g3 } = await seedLegacyGuestClient(env)
     env.advance(AUTH_CODE_COOLDOWN_SECONDS * 1000)
     await g3Api.sendAuthCode({ provider: 'email', identifier: 'merge-target@example.com', purpose: 'login_or_register' })
     const noMerge = await g3Api.authenticateWithCode({
@@ -601,9 +585,9 @@ describe('2. 账号体系完整契约与数据库/Redis 安全集成', () => {
 
     env.advance(ACCOUNT_DELETION_COOLING_MS)
 
-    // 惰性触发清理
+    // 惰性触发清理：旧会话已被吊销，getAccount 返回 null，getVisitor 统一拒绝 401 unauthorized
     expect(await api.getAccount(account.id)).toBeNull()
-    expect(await api.getVisitor(account.id)).toBeNull()
+    expect((await catchDataError(api.getVisitor(account.id))).code).toBe('unauthorized')
 
     // Redis 会话与 DB 行全部清理
     expect(await env.redis.get(`gs:sess:${sha256HexNode(sessionToken)}`)).toBeNull()
@@ -633,9 +617,7 @@ describe('2. 账号体系完整契约与数据库/Redis 安全集成', () => {
     )
     expect([loginReserveErr.code, loginReserveErr.field]).toEqual(['forbidden', 'sliceId'])
 
-    const gClient = env.createClient()
-    const gApi = gClient.api()
-    const guest = await gApi.ensureVisitor({ ageConfirmedAt: env.isoNow() })
+    const { api: gApi, guest } = await seedLegacyGuestClient(env)
     const upgradeReserveErr = await catchDataError(
       gApi.upgradeGuestAccount(guest.id, {
         provider: 'email',
@@ -710,31 +692,29 @@ describe('2. 账号体系完整契约与数据库/Redis 安全集成', () => {
     expect(decryptText(TEST_ENC_KEY_HEX, row.identifier_enc)).toBe(normalizedEmail)
   })
 
-  it('H-1 回归：ensureVisitor 与 login-code 合并游客强制校验会话归属与 CSRF，防未授权认领或篡改他人游客', async () => {
-    // 1. 准备目标游客（未确认年满 18 岁）与合法正式账号
-    const guestClient = env.createClient()
-    const guestApi = guestClient.api()
-    const existingGuest = await guestApi.ensureVisitor({ name: '原生游客', ageConfirmedAt: null })
-    // V1.3-3：直插历史游客简介以保持 H-1 回归断言完整
+  it('H-1 回归：ensureVisitor 退役拒签与 login-code 合并存量游客强制校验会话归属与 CSRF，防未授权认领他人游客', async () => {
+    // 1. 准备目标存量游客（未确认年满 18 岁）与合法正式账号
+    const { client: guestClient, api: guestApi, guest: existingGuest } = await seedLegacyGuestClient(env, {
+      name: '原生游客',
+      ageConfirmedAt: null,
+    })
     await env.pool.query('UPDATE users SET bio = $2 WHERE id = $1', [existingGuest.id, '原生游客简介'])
     const guestToken = guestClient.getCookie('gs_session')!
     expect(guestToken).toBeTruthy()
 
     const { account: targetAcc } = await registerEmailAccount(env, 'h1-login-target@example.com')
 
-    // 2. ensureVisitor：未登录 & 持有其他访客会话时尝试认领/改写 ageConfirmedAt -> 401
+    // 2. V1.4-5：ensureVisitor 统一退役返回 403 auth_required（既不认领也不篡改原游客）
     const anonEnsureErr = await catchDataError(
       env.createClient().api().ensureVisitor({ id: existingGuest.id, ageConfirmedAt: env.isoNow() }),
     )
-    expect(anonEnsureErr.code).toBe('unauthorized')
+    expect(anonEnsureErr.code).toBe('auth_required')
 
-    const otherClient = env.createClient()
-    const otherApi = otherClient.api()
-    await otherApi.ensureVisitor({ name: '旁观者' })
+    const { api: otherApi } = await seedLegacyGuestClient(env, { name: '旁观者' })
     const otherEnsureErr = await catchDataError(
       otherApi.ensureVisitor({ id: existingGuest.id, ageConfirmedAt: env.isoNow() }),
     )
-    expect(otherEnsureErr.code).toBe('unauthorized')
+    expect(otherEnsureErr.code).toBe('auth_required')
 
     // 原游客 age_confirmed_at 与 Redis 会话完好无损
     const dbGuestRow = (

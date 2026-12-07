@@ -199,17 +199,12 @@ test.describe('V1.1-5 搜索', () => {
     await page.goto('/search') // 整页重载（不带 q）：历史仍为空，没有从存储里长回来
     await expect(page.getByTestId('search-history-empty')).toBeVisible()
 
-    // 换账号不可见：账号 A 搜「独家词甲」→ 退出 → 新游客看不到
-    await spaGo(page, '/me')
-    await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
-    await page.getByTestId('me-upgrade-trigger').click()
-    const drawer = page.getByTestId('auth-drawer')
-    await drawer.getByTestId('auth-identifier-input').fill('13800138801')
-    await drawer.getByTestId('auth-send-code').click()
-    await drawer.getByTestId('auth-fill-demo-code').click()
-    await drawer.getByTestId('auth-upgrade-nickname').fill('检索甲')
-    await drawer.getByTestId('auth-submit-button').click()
-    await expect(drawer).toHaveCount(0)
+    // 换账号不可见：账号 A 搜「独家词甲」→ 退出 → 切回本机演示账号看不到
+    await spaGo(page, '/me/settings')
+    await expect(page.getByTestId('settings-page')).toBeVisible()
+    await page.getByTestId('security-logout-button').click()
+    await expect(page.getByTestId('login-page')).toBeVisible()
+    await enterAsRegistered(page, { provider: 'phone', identifier: '13800138801' })
     await spaGo(page, '/search')
     await submitSearch(page, '独家词甲')
     await expect(page.getByTestId('search-tabs')).toBeVisible()

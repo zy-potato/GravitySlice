@@ -6,6 +6,7 @@ import { DataError } from '@/data/errors'
 import type { ServerConfig } from '../config'
 import type { RedisClient } from '../redis/client'
 import {
+  ADMIN_TOKEN_HEADER,
   assertCsrfToken,
   assertWriteOriginAndHeader,
   attachSessionCookies,
@@ -15,6 +16,7 @@ import {
   revokeSession,
   type ActiveSession,
 } from '../security/session'
+import { constantTimeEqualStr } from '../security/crypto'
 import type { AccountService } from '../services/account.service'
 import type { AdminService } from '../services/admin.service'
 
@@ -54,13 +56,6 @@ function parseBody<T>(schema: ZodSchema<T>, raw: unknown): T {
   }
   return parsed.data
 }
-
-const ensureVisitorSchema = z.object({
-  id: z.string().optional(),
-  name: z.string().optional(),
-  avatarSeed: z.string().optional(),
-  ageConfirmedAt: z.string().nullable().optional(),
-})
 
 const updateVisitorNameSchema = z.object({
   visitorId: z.string().optional(),
@@ -180,10 +175,17 @@ export function registerAuthRoutes(
   const { accountService, adminService, redis, config, now, phoneAuthEnabled = false } = deps
   const iso = () => new Date(now()).toISOString()
 
-  async function requireAuthSession(req: FastifyRequest, expectedVisitorId?: string): Promise<ActiveSession> {
-    const { session } = await resolveRequestSession(req, redis)
-    if (!session) {
+  async function requireAuthSession(
+    req: FastifyRequest,
+    expectedVisitorId?: string,
+    options?: { allowGuest?: boolean },
+  ): Promise<ActiveSession> {
+    const { session, invalidBearer } = await resolveRequestSession(req, redis)
+    if (invalidBearer || !session) {
       throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+    }
+    if (!options?.allowGuest && !session.isRegistered) {
+      throw new DataError('请先登录正式账号', 'auth_required')
     }
     assertCsrfToken(req, session)
     if (expectedVisitorId !== undefined && expectedVisitorId !== session.userId) {
@@ -233,37 +235,22 @@ export function registerAuthRoutes(
     })
   })
 
-  // 1. POST /api/visitors/ensure
-  app.post('/api/visitors/ensure', async (req, reply) => {
-    assertWriteOriginAndHeader(req, config)
-    const body = parseBody(ensureVisitorSchema, req.body ?? {})
-    const { session, invalidBearer } = await resolveRequestSession(req, redis)
-    if (invalidBearer) {
-      throw new DataError('身份校验失败，请重新进入', 'unauthorized')
-    }
-    if (session && body.id && body.id === session.userId) {
-      assertCsrfToken(req, session)
-    }
-
-    const result = await accountService.ensureVisitor(body, session?.userId ?? null)
-    if (result.isRegistered && session?.userId !== result.visitor.id) {
-      throw new DataError('身份校验失败，请重新进入', 'unauthorized')
-    }
-
-    if (session && session.userId === result.visitor.id) {
-      reply.header('X-GS-CSRF-Token', session.csrfToken)
-      return reply.status(200).send(result.visitor)
-    }
-
-    await issueSessionForReply(req, reply, result.visitor.id, result.isRegistered)
-    return reply.status(200).send(result.visitor)
+  // 1. POST /api/visitors/ensure（V1.4-5 正式退役：不再新建游客行或签发游客会话，同步关闭 code-v1.3-6b-register M-4）
+  app.post('/api/visitors/ensure', async () => {
+    throw new DataError('游客访问已关闭，请登录或注册正式账号', 'auth_required')
   })
 
-  // 2. GET /api/visitors/:id
+  // 2. GET /api/visitors/:id（V1.4-5 收口为正式账号会话只读，防止未登录按 UUID 枚举用户）
   app.get('/api/visitors/:id', async (req, reply) => {
     const { id } = req.params as { id: string }
-    const { session } = await resolveRequestSession(req, redis)
-    if (session) reply.header('X-GS-CSRF-Token', session.csrfToken)
+    const { session, invalidBearer } = await resolveRequestSession(req, redis)
+    if (invalidBearer || !session) {
+      throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+    }
+    if (!session.isRegistered) {
+      throw new DataError('请先登录正式账号', 'auth_required')
+    }
+    reply.header('X-GS-CSRF-Token', session.csrfToken)
     const visitor = await accountService.getVisitor(id)
     if (!visitor) {
       return reply.status(404).send({ error: { code: 'not_found', reason: '访客不存在' } })
@@ -320,13 +307,17 @@ export function registerAuthRoutes(
 
     let authenticatedVisitorId: string | null = null
     if (purpose !== 'login_or_register' && purpose !== 'reset_password') {
-      const { session } = await resolveRequestSession(req, redis)
-      if (!session) {
+      const { session, invalidBearer } = await resolveRequestSession(req, redis)
+      if (invalidBearer || !session) {
         const msg =
           purpose === 'upgrade' || purpose === 'bind' || purpose === 'rebind_bind_new'
             ? '请先登录后再操作'
             : '身份校验失败，请重新进入'
         throw new DataError(msg, 'unauthorized')
+      }
+      // V1.4-5：除存量游客 D2 升级（purpose === 'upgrade'）外，其余账号变更发码均要求正式账号会话
+      if (purpose !== 'upgrade' && !session.isRegistered) {
+        throw new DataError('请先登录正式账号', 'auth_required')
       }
       assertCsrfToken(req, session)
       authenticatedVisitorId = session.userId
@@ -349,11 +340,11 @@ export function registerAuthRoutes(
     return reply.status(200).send(result)
   })
 
-  // 7. POST /api/auth/upgrade
+  // 7. POST /api/auth/upgrade（V1.4-5 D2 过渡保留：仅允许存量游客会话原地转正）
   app.post('/api/auth/upgrade', async (req, reply) => {
     assertWriteOriginAndHeader(req, config)
     const body = parseBody(upgradeGuestSchema, req.body)
-    const session = await requireAuthSession(req, body.visitorId)
+    const session = await requireAuthSession(req, body.visitorId, { allowGuest: true })
     const account = await accountService.upgradeGuestAccount(session.userId, body as never, req.ip)
     await revokeSession(redis, session.tokenHash, session.userId, { deferKickMs: 800 })
     await issueSessionForReply(req, reply, account.id, true)
@@ -411,8 +402,23 @@ export function registerAuthRoutes(
     return reply.status(200).send(account)
   })
 
-  // 13. GET /api/slice-id/check
+  // 13. GET /api/slice-id/check（V1.4-5 收口：仅允许管理员 Token 或已登录正式账号查询，防未登录枚举引力号）
   app.get('/api/slice-id/check', async (req, reply) => {
+    const rawAdminToken = req.headers[ADMIN_TOKEN_HEADER]
+    const isAdmin =
+      Boolean(config.adminToken) &&
+      typeof rawAdminToken === 'string' &&
+      constantTimeEqualStr(rawAdminToken, config.adminToken)
+    if (!isAdmin) {
+      const { session, invalidBearer } = await resolveRequestSession(req, redis)
+      if (invalidBearer || !session) {
+        throw new DataError('身份校验失败，请重新进入', 'unauthorized')
+      }
+      if (!session.isRegistered) {
+        throw new DataError('请先登录正式账号', 'auth_required')
+      }
+      reply.header('X-GS-CSRF-Token', session.csrfToken)
+    }
     const query = req.query as { sliceId?: string }
     const result = await accountService.checkSliceIdAvailability(query.sliceId ?? '')
     return reply.status(200).send(result)

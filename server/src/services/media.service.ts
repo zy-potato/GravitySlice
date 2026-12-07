@@ -461,8 +461,13 @@ export function createMediaService(deps: MediaServiceDeps) {
       if (!isUuid(mediaId)) {
         throw new DataError('图片不存在', 'not_found')
       }
+      // V1.4-5 D1 加固：附着于帖子的图片同步核对 posts.auto_hidden = false（头像 post_id IS NULL 照常放行），
+      // 防止未登录侧持 UUID 访问已被举报或机审隐藏的帖子图片
       const res = await pool.query<{ status: string; object_key: string | null; thumb_key: string | null }>(
-        `SELECT status, object_key, thumb_key FROM post_images WHERE id = $1`,
+        `SELECT pi.status, pi.object_key, pi.thumb_key
+         FROM post_images pi
+         LEFT JOIN posts p ON p.id = pi.post_id
+         WHERE pi.id = $1 AND (pi.post_id IS NULL OR p.auto_hidden = false)`,
         [mediaId],
       )
       const row = res.rows[0]
@@ -483,8 +488,13 @@ export function createMediaService(deps: MediaServiceDeps) {
       if (!isUuid(mediaId)) {
         throw new DataError('图片不存在', 'not_found')
       }
+      // V1.4-5 D1 加固：附着于帖子的图片同步核对 posts.auto_hidden = false（头像 post_id IS NULL 照常放行），
+      // 防止未登录侧持 UUID 访问已被举报或机审隐藏的帖子图片
       const res = await pool.query<{ status: string; object_key: string | null; thumb_key: string | null }>(
-        `SELECT status, object_key, thumb_key FROM post_images WHERE id = $1`,
+        `SELECT pi.status, pi.object_key, pi.thumb_key
+         FROM post_images pi
+         LEFT JOIN posts p ON p.id = pi.post_id
+         WHERE pi.id = $1 AND (pi.post_id IS NULL OR p.auto_hidden = false)`,
         [mediaId],
       )
       const row = res.rows[0]

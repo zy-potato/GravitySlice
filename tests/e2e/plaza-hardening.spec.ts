@@ -88,9 +88,10 @@ test.describe('pending 提示（权限弹窗挂着、还没有原点）', () => 
 })
 
 test('D-3：?simulate=error 只显示内联错误，不弹 toast；重试仍不弹', async ({ page }, testInfo) => {
+  await enter(page)
+  await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
+  // 先完成登录，再带 ?simulate=error 进入，避免登录成功欢迎 toast 与本用例的「加载报错不弹 toast」断言竞态
   await page.goto('/?simulate=error')
-  await ageCheckbox(page).check()
-  await page.getByTestId('login-guest-enter').click()
   await expect(errorState(page)).toBeVisible({ timeout: 10_000 })
   await expect(page.getByRole('button', { name: '重试' })).toBeVisible()
   await page.waitForTimeout(800)
@@ -129,7 +130,7 @@ test.describe('L-1 gs.origin 篡改容错', () => {
       if (!hasProfile) {
         await expect(ageCheckbox(page)).toBeVisible()
         await ageCheckbox(page).check()
-        await page.getByTestId('login-guest-enter').click()
+        await page.getByTestId('login-demo-account').click()
       }
       await expect(demoRows(page).first(), bad).toBeVisible({ timeout: 10_000 })
       await expect(locationButton(page), bad).toHaveAccessibleName(new RegExp(DEFAULT_PLACE.name))
@@ -163,7 +164,7 @@ test.describe('L-2 gs.visitorId 篡改容错', () => {
 
       // M2-1：只有 gs.visitorId、没有 gs.profile 不算回访者 → 出首屏，勾选后进入；非法 id 被换成新 UUID
       await ageCheckbox(page).check()
-      await page.getByTestId('login-guest-enter').click()
+      await page.getByTestId('login-demo-account').click()
       await expect(demoRows(page).first()).toBeVisible({ timeout: 10_000 })
       const id = (await readLocalStorage(page))['gs.visitorId']!
       expect(id).toMatch(UUID)
@@ -195,7 +196,7 @@ test.describe('L-2 gs.visitorId 篡改容错', () => {
 test('键盘：聚焦「进入」按 Enter，进入广场后焦点落在 h1', async ({ page }) => {
   await page.goto('/')
   await ageCheckbox(page).check()
-  await page.getByTestId('login-guest-enter').focus()
+  await page.getByTestId('login-demo-account').focus()
   await page.keyboard.press('Enter')
   const h1 = page.getByRole('heading', { level: 1, name: '附近' })
   await expect(h1).toBeFocused()
@@ -230,7 +231,7 @@ test.describe('半径控件', () => {
     // 拒绝定位进入：定位提示条插入会让半径控件整体下移
     await page.goto('/')
     await ageCheckbox(page).check()
-    await page.getByTestId('login-guest-enter').click()
+    await page.getByTestId('login-demo-account').click()
     const sample = () =>
       page.evaluate(() => {
         const group = document.querySelector('[role=radiogroup]')

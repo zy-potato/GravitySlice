@@ -7,7 +7,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 
-import { assertPrivacy, confirmAndEnter, enter, enterAsRegistered, expect, openEmitSignal, shot, test, toasts } from './helpers'
+import { assertPrivacy, enterAsRegistered, expect, fillAuthDrawer, openEmitSignal, shot, test, toasts } from './helpers'
 import { cards, noOverflow, openPlaza, publish } from './plaza-helpers'
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '主导航' })
@@ -39,15 +39,22 @@ async function sendAndFillAuthCode(drawer: Locator): Promise<void> {
   await drawer.getByTestId('auth-fill-demo-code').click()
 }
 
-async function upgradeWithPhone(page: Page, phone: string): Promise<string> {
-  await page.getByTestId('me-upgrade-trigger').click()
-  const drawer = page.getByTestId('auth-drawer')
-  await expect(drawer).toBeVisible()
-  await drawer.getByTestId('auth-identifier-input').fill(phone)
-  await sendAndFillAuthCode(drawer)
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0)
+const TEST_PASSWORD = 'SgPass2026!'
 
+async function registerWithPhone(page: Page, phone: string): Promise<string> {
+  const loginPage = page.getByTestId('login-page')
+  if (await loginPage.isVisible().catch(() => false)) {
+    // 已停在退出后的 /login 页：就地完成注册，不触发整页 reload，保留 local 内存 store 中的他人活动信号
+    await fillAuthDrawer(loginPage, { provider: 'phone', identifier: phone })
+    const age = loginPage.getByTestId('auth-age-checkbox')
+    if ((await age.count()) > 0 && !(await age.isChecked())) await age.check()
+    await loginPage.getByTestId('auth-submit-button').click()
+    await expect(loginPage).toHaveCount(0, { timeout: 15_000 })
+  } else {
+    await enterAsRegistered(page, { provider: 'phone', identifier: phone })
+  }
+  await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible({ timeout: 15_000 })
+  await goMe(page)
   const sliceEl = page.getByTestId('me-slice-id')
   await expect(sliceEl).toBeVisible()
   const text = (await sliceEl.innerText()).trim()
@@ -56,27 +63,27 @@ async function upgradeWithPhone(page: Page, phone: string): Promise<string> {
   return match![1]!
 }
 
-async function bindEmail(page: Page, email: string): Promise<void> {
-  // V1.1-6b：账号与安全搬到设置页（/me → 齿轮），绑完回「我的」
+async function setPassword(page: Page, password = TEST_PASSWORD): Promise<void> {
   await page.getByTestId('me-settings-gear').click()
   await expect(page.getByTestId('settings-page')).toBeVisible()
-  await page.getByTestId('security-email-bind').click()
-  const drawer = page.getByTestId('auth-drawer')
-  await expect(drawer).toBeVisible()
-  await drawer.getByTestId('auth-identifier-input').fill(email)
-  await sendAndFillAuthCode(drawer)
-  await drawer.getByTestId('auth-submit-button').click()
-  await expect(drawer).toHaveCount(0)
+  await page.getByTestId('settings-password-row').click()
+  const sheet = page.getByTestId('password-sheet')
+  await expect(sheet).toBeVisible()
+  await sheet.getByTestId('password-new-input').fill(password)
+  await sheet.getByTestId('password-confirm-input').fill(password)
+  await sendAndFillAuthCode(sheet)
+  await sheet.getByTestId('password-submit').click()
+  await expect(sheet).toHaveCount(0)
   await page.getByTestId('settings-back').click()
   await expect(page.getByRole('heading', { level: 1, name: '我的' })).toBeVisible()
 }
 
-async function loginFromWelcome(page: Page, identifier: string, provider: 'phone' | 'email' = 'phone'): Promise<void> {
+async function loginWithPassword(page: Page, sliceId: string, password = TEST_PASSWORD): Promise<void> {
   const login = page.getByTestId('login-page')
   await expect(login).toBeVisible()
-  await login.getByTestId(provider === 'email' ? 'login-entry-email' : 'login-entry-phone').click()
-  await login.getByTestId('auth-identifier-input').fill(identifier)
-  await sendAndFillAuthCode(login)
+  await login.getByTestId('login-entry-password').click()
+  await login.getByTestId('auth-password-slice-id').fill(sliceId)
+  await login.getByTestId('auth-password-input').fill(password)
   await login.getByTestId('auth-submit-button').click()
   await expect(login).toHaveCount(0)
   await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
@@ -208,12 +215,10 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
   test('2. 双正式账号闭环：A 设简介发帖 → B 小写引力号直达关注 → A 回关成立互关 1/1/1', async ({ page, context }, testInfo) => {
     test.setTimeout(60_000)
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
-    // 1) 账号 A 升级拿 sliceIdA、设简介、验证本人主页空态与分享、发一篇真实帖子 → 登出
-    await goMe(page)
-    const sliceIdA = await upgradeWithPhone(page, '13800138901')
+    // 1) 账号 A 注册拿 sliceIdA、设密码与简介、验证本人主页空态与分享、发一篇真实帖子 → 登出
+    const sliceIdA = await registerWithPhone(page, '13800138901')
+    await setPassword(page)
     await editProfile(page, { name: '账号甲', bio: '喜欢手冲和周末城市漫步' })
     await page.getByTestId('me-open-profile').click()
     await expect(page).toHaveURL(new RegExp(`/u/${sliceIdA}$`))
@@ -226,11 +231,8 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
     await publish(page, { text: '账号甲的真实咖啡切片' })
     await logoutFromMe(page)
 
-    // 2) 新访客进入并升级为账号 B → 直接导航小写 /u/${sliceIdA.toLowerCase()}
-    await confirmAndEnter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
-    await goMe(page)
-    const sliceIdB = await upgradeWithPhone(page, '13800138902')
+    // 2) 注册账号 B → 直接导航小写 /u/${sliceIdA.toLowerCase()}
+    const sliceIdB = await registerWithPhone(page, '13800138902')
     await editProfile(page, { name: '账号乙', bio: '羽毛球双打和夜跑' })
 
     await page.goto(`/u/${sliceIdA.toLowerCase()}`)
@@ -257,7 +259,7 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
     await logoutFromMe(page)
 
     // 3) 首屏重登账号 A → 回归校验 plazaSession 跨账号隔离（不残留 B 的「关注」Tab 或缓存列表）
-    await loginFromWelcome(page, '13800138901')
+    await loginWithPassword(page, sliceIdA)
     await openPlaza(page)
     await expect(page.getByTestId('plaza-tab-local')).toHaveAttribute('aria-selected', 'true')
     await page.getByTestId('plaza-tab-following').click()
@@ -313,13 +315,10 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
   test('3. 双层标识「搭子 + 互关」并排分层展示 + 主页拉黑双向清零与中性不可见', async ({ page, context }, testInfo) => {
     test.setTimeout(90_000)
     await context.grantPermissions([])
-    await enter(page)
-    await expect(page.getByRole('heading', { level: 1, name: '附近' })).toBeVisible()
 
-    // 1) A 升级并绑定邮箱（供同一分钟内二次登录），改较长昵称，发一篇广场帖并发起咖啡信号（need=2），登出
-    await goMe(page)
-    const sliceIdA = await upgradeWithPhone(page, '13800138911')
-    await bindEmail(page, 'buddy-a@example.com')
+    // 1) A 注册并设登录密码（供同分钟内多次切回），改较长昵称，发一篇广场帖并发起咖啡信号（need=2），登出
+    const sliceIdA = await registerWithPhone(page, '13800138911')
+    await setPassword(page)
     await editProfile(page, { name: '长名字甲搭子测试' })
     await openPlaza(page)
     await publish(page, { text: '搭子互关几何校验贴' })
@@ -327,11 +326,9 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
     await emitCoffeeSignal(page, '双人搭子互关信号', '静安寺星巴克', 2)
     await logoutFromMe(page)
 
-    // 2) B 进入并升级 + 绑定邮箱 → 在附近找到 A 的信号点「想加入」→ 登出
-    await confirmAndEnter(page)
-    await goMe(page)
-    const sliceIdB = await upgradeWithPhone(page, '13800138912')
-    await bindEmail(page, 'buddy-b@example.com')
+    // 2) B 注册并设登录密码 → 在附近找到 A 的信号点「想加入」→ 登出
+    const sliceIdB = await registerWithPhone(page, '13800138912')
+    await setPassword(page)
     await editProfile(page, { name: '乙搭子' })
     await goNearby(page)
     await page.getByRole('tab', { name: '咖啡' }).click()
@@ -341,8 +338,8 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
     await expect(signalCard.getByTestId('my-response')).toHaveText('等对方同意')
     await logoutFromMe(page)
 
-    // 3) A 首次用手机号登录 → 同意 B 的加入请求 → 进接头房间发一句 → 返回附近 → 登出
-    await loginFromWelcome(page, '13800138911')
+    // 3) A 登录 → 同意 B 的加入请求 → 进接头房间发一句 → 返回附近 → 登出
+    await loginWithPassword(page, sliceIdA)
     const responderB = page.getByTestId('responder').filter({ hasText: '乙搭子' }).first()
     await expect(responderB).toBeVisible({ timeout: 10_000 })
     await responderB.getByRole('button', { name: '同意' }).click()
@@ -355,8 +352,8 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
     await page.getByRole('button', { name: '返回', exact: true }).click()
     await logoutFromMe(page)
 
-    // 4) B 首次用手机号登录 → 进「消息」打开接头房间 → 发一句 → 点「下次还约」→ 返回消息 → 登出
-    await loginFromWelcome(page, '13800138912')
+    // 4) B 登录 → 进「消息」打开接头房间 → 发一句 → 点「下次还约」→ 返回消息 → 登出
+    await loginWithPassword(page, sliceIdB)
     await goMessages(page)
     await page.getByTestId('messages-tab-rooms').click()
     const roomRowForB = page.getByTestId('meet-room-row').filter({ hasText: '甲搭子' }).first()
@@ -372,8 +369,8 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
     await expect(page.getByRole('heading', { level: 1, name: '消息' })).toBeVisible()
     await logoutFromMe(page)
 
-    // 5) A 改用已绑定的邮箱登录 → 进「消息」打开接头房间 → 点「下次还约」成立搭子
-    await loginFromWelcome(page, 'buddy-a@example.com', 'email')
+    // 5) A 登录 → 进「消息」打开接头房间 → 点「下次还约」成立搭子
+    await loginWithPassword(page, sliceIdA)
     await goMessages(page)
     await page.getByTestId('messages-tab-rooms').click()
     const roomRowForA = page.getByTestId('meet-room-row').filter({ hasText: '乙搭子' }).first()
@@ -399,8 +396,8 @@ test.describe('V1.1-1 个人主页与关注 / 粉丝 / 互关', () => {
     await expect(page.getByTestId('footprint-buddies-page')).toBeVisible()
     await logoutFromMe(page)
 
-    // 6) B 改用已绑定的邮箱登录 → 从「我的 → 粉丝」回关 A → 成立「搭子 + 互关」双层关系
-    await loginFromWelcome(page, 'buddy-b@example.com', 'email')
+    // 6) B 登录 → 从「我的 → 粉丝」回关 A → 成立「搭子 + 互关」双层关系
+    await loginWithPassword(page, sliceIdB)
     await goMe(page)
     await expect(page.getByTestId('me-count-followers')).toContainText('1')
     await page.getByTestId('me-count-followers').click()
