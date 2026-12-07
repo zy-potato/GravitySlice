@@ -452,3 +452,21 @@
    - **Q1：用 Redis `SET NX PX` 实现分布式锁，客户端释放锁时为什么必须用 Lua 脚本而不能写 `if (get(k) == token) del(k)`？** 框架：`get` 与 `del` 非原子，存在典型 TOCTOU 窗口（锁在 `get` 返回后恰好过期并被另一节点重新加锁，旧节点紧接着 `del` 删掉的是新节点的锁），必须用 CSPRNG 随机令牌 + Lua 单线程原子 compare-and-del；同时锁超时重入还需配合续期（Watchdog）或业务层 DB 幂等/行锁（如 `FOR UPDATE SKIP LOCKED`）兜底。
    - **Q2：发验证码接口既要防「借冲突报错枚举已注册账号」，又要避免真实用户 60s 内连点重发把 IP 额度耗光，怎么设计校验顺序？** 框架：把限流拆成「只读 `check`」和「原子 `consume`」——入口最前先 `check` IP 额度（已满统一 429，不暴露任何存在性分支），命中冲突分支前 `consume` 一次计入探测成本，而正常进入目标 60s 冷却被拦时不扣 IP 额度，真正签发成功才 `consume`；如要连并发穿透也归零，可进一步把 IP 滑窗检查与目标冷却合并进单个 Redis Lua 脚本。
    - **Q3：为什么「隐藏关注列表」这种隐私开关要在服务端直接把敏感衍生计数（如搭子数）归零，而不是只靠前端隐藏 UI？** 框架：前端隐藏只防普通浏览，任何打开 DevTools / 抓包或直调 `/api/social/counts`、`/api/users/:handle` 的请求仍能拿到真实数字，构成隐私侧信道；隐私边界必须在数据层/服务层统一收口（后端归零 + 前端隐藏展示），确保前后端零越权暴露。
+
+
+### `V1.4-6b` 研读卡（Redis 发码并发回滚补偿、PG `post_mentions` 读时封禁/冷静期过滤与无序集合幂等编辑，2026-12-07）
+
+1. **必读源码**：
+   - [server/src/services/account.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/account.service.ts#L1506-L1545)：`sendAuthCode` 并发越过只读 `check` 触发 `consumeIpBudget()` 拒绝后，立即原子回滚 `otpCoolUnconsumedKey`、`otpCoolPurposeKey`、`challengeRedisKey` 与 `ZREM otpHourlyKey` 成员（收口 `code-v1.4-6a` M-1）。
+   - [server/src/services/plaza.shared.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/plaza.shared.ts#L546-L586)：`loadPostMentionsMap` 读时追加 `u.status = 'active'` 与 `NOT EXISTS (admin_penalties active ban)`，全仓 4 处 `buildPostView` 调用点统一透传注入时钟 `nowIso`（收口 `code-v1.4-6a` M-2）。
+   - [server/src/services/plaza.service.ts](file:///Users/zy/Personal/引力切片GravitySlice/server/src/services/plaza.service.ts#L985-L1008)：`editPost` 在 `FOR UPDATE` 行锁事务内对 `post_mentions` 改为无序 `Set` 等价比对，消除同秒 `created_at` 按 UUID 排序导致的误判变更与误扣 `edit_count`（收口 `code-v1.4-6a` L-2）。
+2. **原理与取舍**：
+   - **两段式限流（只读 `check` → `gsIssueOtp` → `consumeIpBudget`）的补偿回滚 vs 单大 Lua 合并**：把 IP 滑窗、目标 60s 冷却、目标小时窗合并进单个超大 Lua 脚本在 Redis Cluster 下会跨 slot 报错，而在单实例下拆成两段式便于按用途复用独立限流原语；唯一代价是极窄并发窗口可能穿透只读 `check`，在 `consumeIpBudget()` 捕获拒绝后立刻 `DEL` 刚写入的冷却/OTP 并 `ZREM` 本次 `otpMember`，即可在零跨 key 耦合的前提下避免误锁无辜目标邮箱/手机号 60 秒。
+   - **关联表读时状态二次过滤（写时校验 + 读时过滤双重防线）**：`post_mentions` 仅在发帖/编辑写时校验目标用户是正常活跃态，无法预知发帖数天后目标用户被封禁或进入注销冷静期；在批量 `JOIN users` 读回时复用 `u.status = 'active'` 与 `NOT EXISTS (admin_penalties ban)`（走 `idx_admin_penalties_active_user` 部分唯一索引），让历史帖的被提及人列表实时收敛，与公域媒体和评论提及保持同一隐私口径。
+   - **无序集合幂等比对（`Set`）vs 有序数组逐项比对**：关系库同事务批量插入共享同一时间戳 `nowIso` 时，`ORDER BY created_at ASC, mentioned_user_id ASC` 会按 UUID 字典序重排；若编辑接口按数组下标逐项比对，前端按原始顺序重提交未改动数据会误判变更并消耗有限编辑次数；对本质无序的关联集合（如 `@` 提及、标签）始终用 `Set` 判等才能保证真正的幂等性。
+3. **动手验证命令**：
+   - `env -u ALIBABA_CLOUD_ACCESS_KEY_ID -u ALIBABA_CLOUD_ACCESS_KEY_SECRET -u ALI_SMS_SIGN_NAME -u ALI_SMS_TEMPLATE_CODE SMS_MODE=off pnpm exec vitest run --config vitest.api.config.ts tests/api/v14-6a.api.test.ts`
+   - `pnpm test tests/unit/v14-6b.test.ts tests/unit/bundle-budget.test.ts`
+4. **高频面试追问 + 回答框架**：
+   - **Q1：在 Redis 限流中把「检查」和「扣减」拆成两步会出现并发穿透，除了合并成单个 Lua 脚本，还有哪些工程兜底手段？** 框架：① 在 Redis Cluster 跨 slot 无法单 Lua 覆盖多 Key 时，常用「前置只读快筛 + 核心资源写入 + 后置配额扣减失败时精确补偿回滚（按本次唯一 `member` `ZREM` + `DEL`）」，注意绝不能粗暴 `DEL` 整个滑窗 ZSet 以免抹掉历史计数；② 对关键账务或防超发场景则由 PG 事务内原子条件更新兜底。
+   - **Q2：社交产品里「发帖 `@` 某人」后，对方后续拉黑、注销或被封禁，为什么不能只靠删表触发器清理，还必须在读路径做二次过滤？** 框架：临时封禁有 `ends_at` 自动到期、注销有 7 天冷静期可撤销、解除拉黑或申诉解封后历史合法内容需要可追溯；如果在写/处罚时硬删 `post_mentions` 会导致解封/撤销注销后数据永久丢失，而在读路径用窄部分索引做 `u.status = 'active'` + `NOT EXISTS (ban/blocks)` 既实时阻断暴露，又支持状态可逆恢复。

@@ -22,6 +22,8 @@ import { EmptyState } from '@/components/EmptyState'
 import { CITY_RADIUS, formatDistanceBand, formatRadius } from '@/components/format'
 import { LocateNoticeBar } from '@/components/LocateNoticeBar'
 import { PageHeader } from '@/components/PageHeader'
+import { PullToRefreshIndicator } from '@/components/PullToRefreshIndicator'
+import { usePullToRefresh } from '@/components/usePullToRefresh'
 import { RadiusSwitch } from '@/components/RadiusSwitch'
 import { SignalCard } from '@/components/SignalCard'
 import { SignalListSkeleton } from '@/components/SignalListSkeleton'
@@ -29,7 +31,7 @@ import { SliceBar } from '@/components/SliceBar'
 import { sliceMeta, sliceTabId } from '@/components/slices'
 import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
-import { SafetyDrawer } from '@/app/lazySheets'
+import { SafetyDrawer } from '@/app/shell/entrySheets'
 import { LazySheet } from '@/components/LazySheet'
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary'
 import { lazyWithPreload, useIdlePreload } from '@/components/lazyLoad'
@@ -140,6 +142,25 @@ export function NearbyPage() {
   })
   const feedState = useSyncExternalStore(feed.subscribe, feed.getSnapshot)
   useTabReselect('nearby', feed.refresh)
+  // B3：复用顶部下拉刷新至「附近信号」
+  const [pullRefreshing, setPullRefreshing] = useState(false)
+  const pullTimerRef = useRef<number | null>(null)
+  useEffect(
+    () => () => {
+      if (pullTimerRef.current !== null) clearTimeout(pullTimerRef.current)
+    },
+    [],
+  )
+  const handlePullRefresh = useCallback(() => {
+    setPullRefreshing(true)
+    feed.refresh()
+    if (pullTimerRef.current !== null) clearTimeout(pullTimerRef.current)
+    pullTimerRef.current = window.setTimeout(() => {
+      pullTimerRef.current = null
+      setPullRefreshing(false)
+    }, 500)
+  }, [feed])
+  const pull = usePullToRefresh({ onRefresh: handlePullRefresh, refreshing: pullRefreshing })
   const { marks, joining, join, withdrawing, withdraw, announcement } = useJoin(visitorId, feed, feedState)
   const freshBuddy = useBuddySignalAlerts(feedState)
   const { joinSettledTick, blockTick, requireRegistered } = useShell()
@@ -213,7 +234,7 @@ export function NearbyPage() {
   ) : null
 
   return (
-    <div>
+    <div {...pull.bind}>
       <PageHeader title="附近">
         <button
           type="button"
@@ -232,6 +253,15 @@ export function NearbyPage() {
         onChange={setSlice}
         panelId={PANEL_ID}
         className="sticky top-0 z-20 border-b border-line px-2"
+      />
+
+      <PullToRefreshIndicator
+        pullOffset={pull.pullOffset}
+        refreshing={pullRefreshing}
+        pullLabel="下拉刷新附近信号"
+        releaseLabel="松手刷新"
+        refreshingLabel="正在刷新附近信号…"
+        testId="nearby-refresh-indicator"
       />
 
       {/* 电脑宽度下演示提示条隐藏（右栏有演示说明）；退回本机演示时 <1024 外壳顶部已有 LocalOnlyNote，不再叠 DemoBanner（M2-4 A-2）。

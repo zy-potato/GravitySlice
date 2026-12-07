@@ -220,13 +220,14 @@ export function createSocialService(deps: SocialServiceDeps) {
       const hasMore = res.rows.length > limit
       const pageRows = hasMore ? res.rows.slice(0, limit) : res.rows
       const postIds = pageRows.map((r) => r.id)
+      const nowMs = now()
+      const nowIso = new Date(nowMs).toISOString()
       const [imagesMap, videosMap, tagsMap, mentionsMap] = await Promise.all([
         loadPostImagesMap(pool, postIds),
         loadPostVideosMap(pool, postIds),
         loadPostTagsMap(pool, postIds),
-        loadPostMentionsMap(pool, postIds, viewerId),
+        loadPostMentionsMap(pool, postIds, viewerId, nowIso),
       ])
-      const nowMs = now()
       const items = pageRows.map((row) =>
         buildPostView(
           row,

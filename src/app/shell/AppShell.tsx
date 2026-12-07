@@ -4,7 +4,7 @@ import { Images, MessageCircle, Plus, Radar, type LucideIcon } from 'lucide-reac
 import { clsx as cx } from 'clsx'
 import { useDataMode } from '@/app/dataMode'
 import { NAV_PRELOAD } from '@/app/lazyPages'
-import { ComposeActionSheet, ComposeDrawer, MediaViewer } from '@/app/lazySheets'
+import { ComposeActionSheet, ComposeDrawer, MediaViewer } from '@/app/shell/entrySheets'
 import { useShell } from '@/app/shell/ShellContext'
 import { emitTabReselect, tabKeyForPath } from '@/app/shell/tabReselect'
 import { closeMediaViewer, getMediaViewerSnapshot, subscribeMediaViewer } from '@/components/mediaViewerBus'

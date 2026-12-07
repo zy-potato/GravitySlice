@@ -195,4 +195,60 @@ test.describe('V1.2-4b 真 API 浏览器烟雾（Docker 8787）', () => {
     await page.getByTestId('post-delete-confirm').click()
     await expect(page).toHaveURL(/\/plaza/)
   })
+
+  test('5. V1.4-6b C3 真后端广场顶部「有 N 条新帖」胶囊检测与一键合并', async ({ page, browser, context }) => {
+    test.setTimeout(90_000)
+    await context.grantPermissions([])
+
+    // 1. 账号 A 登录进广场并先发一条基线帖，保证同城列表非空
+    await enterAsRegistered(page)
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '广场', exact: true }).click()
+    const baseTag = `基线${Date.now().toString().slice(-5)}`
+    const c1 = await openComposer(page)
+    await c1.getByTestId('composer-title').fill(`C3 基线帖 ${baseTag}`)
+    await c1.getByTestId('composer-text').fill(`基线内容 ${baseTag}`)
+    await c1.getByTestId('composer-publish').click()
+    await expect(composer(page)).toHaveCount(0, { timeout: 15_000 })
+    await expect(cards(page).filter({ hasText: baseTag }).first()).toBeVisible({ timeout: 15_000 })
+
+    // 2. 账号 B 在独立上下文发一条新帖
+    const newTag = `新帖${Date.now().toString().slice(-5)}`
+    const ctxB = await browser.newContext({ viewport: page.viewportSize() ?? { width: 375, height: 812 } })
+    try {
+      const pageB = await ctxB.newPage()
+      await pageB.goto(new URL(page.url()).origin)
+      await enterAsRegistered(pageB)
+      await pageB.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '广场', exact: true }).click()
+      const c2 = await openComposer(pageB)
+      await c2.getByTestId('composer-title').fill(`C3 实时新帖 ${newTag}`)
+      await c2.getByTestId('composer-text').fill(`验证顶部胶囊出现 ${newTag}`)
+      await c2.getByTestId('composer-publish').click()
+      await expect(composer(pageB)).toHaveCount(0, { timeout: 15_000 })
+      await expect(cards(pageB).filter({ hasText: newTag }).first()).toBeVisible({ timeout: 15_000 })
+
+      // 3. 账号 A 触发页面回到前台检查新帖 → 顶部出现「有 N 条新帖」胶囊，点击后新帖立即合并到顶部
+      await page.evaluate(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      const pill = page.getByTestId('plaza-new-posts-pill')
+      await expect(pill).toBeVisible({ timeout: 10_000 })
+      await expect(pill).toContainText('新帖')
+      await pill.click()
+      await expect(pill).toBeHidden()
+      await expect(cards(page).filter({ hasText: newTag }).first()).toBeVisible({ timeout: 10_000 })
+
+      // 清理账号 B 的测试帖
+      await cards(pageB).filter({ hasText: newTag }).first().click()
+      await pageB.getByTestId('post-delete').click()
+      await pageB.getByTestId('post-delete-confirm').click()
+    } finally {
+      await ctxB.close()
+    }
+
+    // 清理账号 A 的基线帖
+    await cards(page).filter({ hasText: baseTag }).first().click()
+    await page.getByTestId('post-delete').click()
+    await page.getByTestId('post-delete-confirm').click()
+    await expect(page).toHaveURL(/\/plaza/)
+  })
 })

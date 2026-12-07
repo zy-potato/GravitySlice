@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { DataError, data, type CommentThread, type CommentView } from '@/data'
+import { COMMENT_REPLIES_PREVIEW, DataError, data, type CommentThread, type CommentView } from '@/data'
 import { persistComments } from '@/app/plaza/localPosts'
 
 export const COMMENTS_TITLE_ID = 'post-comments-title'
@@ -19,6 +19,8 @@ export interface ThreadState {
   replyCount: number
   /** 调过 listReplies 没有：第一次展开从第 1 条取（含预览），整体替换 */
   expanded: boolean
+  /** B2：展开后用户手动收起回复；收起时仅展示预览条数（保留缓存，再展开免重复请求） */
+  collapsed: boolean
   replyCursor: string | null
   repliesState: 'idle' | 'loading' | 'error'
 }
@@ -50,6 +52,8 @@ export interface CommentsController {
   loadMore: () => Promise<string | null>
   /** 展开一组的其余回复；返回新出现的第一条回复的 id */
   expandReplies: (topId: string) => Promise<string | null>
+  /** B2：收起已展开的回复列表，回到预览条数 */
+  collapseReplies: (topId: string) => void
   /** 发评论：成功返回新评论（已插到正确位置），失败抛出 DataError 由调用方按 field / code 处理 */
   create: (text: string, replyTo: CommentView | null, mentionIds?: string[]) => Promise<CommentView>
   /** 点赞 / 取消点赞评论（V1.2-4 P5） */
@@ -71,19 +75,32 @@ function toState(thread: CommentThread): ThreadState {
     added: [],
     replyCount: thread.replyCount,
     expanded: false,
+    collapsed: false,
     replyCursor: null,
     repliesState: 'idle',
   }
 }
 
-/** 这组还有多少条回复没显示 */
-export function remainingOf(thread: ThreadState): number {
-  return Math.max(0, thread.replyCount - thread.replies.length - thread.added.length)
+/** 当前在界面上展示的回复列表（收起态仅展示前 COMMENT_REPLIES_PREVIEW 条 + 本次新发） */
+export function visibleRepliesOf(thread: ThreadState): CommentView[] {
+  const base = thread.collapsed ? thread.replies.slice(0, COMMENT_REPLIES_PREVIEW) : thread.replies
+  return [...base, ...thread.added]
 }
 
-/** 还能不能往下展开：展开过且游标到头了就不再给按钮（数量对不上时也不给一个点了没反应的按钮） */
+/** 这组还有多少条回复没显示 */
+export function remainingOf(thread: ThreadState): number {
+  return Math.max(0, thread.replyCount - visibleRepliesOf(thread).length)
+}
+
+/** 还能不能往下展开：收起态只要还有剩余就可直接重展；展开态游标到头后不再给按钮 */
 export function canExpand(thread: ThreadState): boolean {
+  if (thread.collapsed) return remainingOf(thread) > 0
   return remainingOf(thread) > 0 && !(thread.expanded && thread.replyCursor === null)
+}
+
+/** B2：是否可以显示「收起回复」（已展开或定位展开超过预览条数，且当前未收起） */
+export function canCollapse(thread: ThreadState): boolean {
+  return !thread.collapsed && thread.replies.length > COMMENT_REPLIES_PREVIEW
 }
 
 /** 从一组里去掉一条（一级评论连带整组），返回新的列表 */
@@ -94,7 +111,14 @@ function without(threads: ThreadState[], comment: CommentView): ThreadState[] {
     const replies = thread.replies.filter((reply) => reply.id !== comment.id)
     const added = thread.added.filter((reply) => reply.id !== comment.id)
     const removed = thread.replies.length + thread.added.length - replies.length - added.length
-    return { ...thread, replies, added, replyCount: Math.max(0, thread.replyCount - removed) }
+    return {
+      ...thread,
+      replies,
+      added,
+      replyCount: Math.max(0, thread.replyCount - removed),
+      // code-v1.4-6b L-1：收起态删除至预览条数以内时复位 collapsed，防止多页串首点展开无效
+      collapsed: thread.collapsed && replies.length > COMMENT_REPLIES_PREVIEW,
+    }
   })
 }
 
@@ -209,6 +233,14 @@ export function useComments(
     async (topId: string) => {
       const current = threadsRef.current.find((thread) => thread.comment.id === topId)
       if (!current || current.repliesState === 'loading' || !canExpand(current)) return null
+      // B2：若先前已加载过并手动收起，优先直接展开缓存，免二次网络请求
+      if (current.collapsed) {
+        const firstNew = current.replies[COMMENT_REPLIES_PREVIEW]?.id ?? null
+        setThreads((prev) =>
+          prev.map((thread) => (thread.comment.id === topId ? { ...thread, collapsed: false } : thread)),
+        )
+        return firstNew
+      }
       const mine = generation.current
       const patch = (change: (thread: ThreadState) => ThreadState) =>
         setThreads((prev) => prev.map((thread) => (thread.comment.id === topId ? change(thread) : thread)))
@@ -233,6 +265,7 @@ export function useComments(
             replies,
             added: thread.added.filter((reply) => !inList.has(reply.id)),
             expanded: true,
+            collapsed: false,
             replyCursor: page.nextCursor,
             repliesState: 'idle',
           }
@@ -248,6 +281,14 @@ export function useComments(
     },
     [visitorId, reload],
   )
+
+  const collapseReplies = useCallback((topId: string) => {
+    setThreads((prev) =>
+      prev.map((thread) =>
+        thread.comment.id === topId && canCollapse(thread) ? { ...thread, collapsed: true } : thread,
+      ),
+    )
+  }, [])
 
   const create = useCallback(
     async (text: string, replyTo: CommentView | null, mentionIds?: string[]) => {
@@ -327,6 +368,7 @@ export function useComments(
     reload,
     loadMore,
     expandReplies,
+    collapseReplies,
     create,
     toggleLike,
     remove,

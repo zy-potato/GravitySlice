@@ -190,13 +190,15 @@ export function PublicPostPreviewPage({ postId }: { postId: string }) {
             {/* 媒体区：桌面收敛媒体最大宽度让标题与正文留在首屏，纯文字封面补底边距（design-v1.4-5 L-1 / L-4） */}
             <div className="bg-subtle/40 pb-4 md:py-4">
               {post.video ? (
-                <div className="mx-auto md:max-w-[460px]" style={{ maxWidth: carouselWidth(post.aspect) }}>
-                  <PostVideoPlayer
-                    video={post.video}
-                    aspect={post.aspect}
-                    label={label}
-                    postId={post.id}
-                  />
+                <div className="mx-auto md:max-w-[460px]">
+                  <div className="mx-auto" style={{ maxWidth: carouselWidth(post.aspect) }}>
+                    <PostVideoPlayer
+                      video={post.video}
+                      aspect={post.aspect}
+                      label={label}
+                      postId={post.id}
+                    />
+                  </div>
                 </div>
               ) : post.images.length > 0 ? (
                 <div className="mx-auto md:max-w-[460px]">
@@ -208,8 +210,8 @@ export function PublicPostPreviewPage({ postId }: { postId: string }) {
                   />
                 </div>
               ) : (
-                <div className="mx-auto px-4 pt-4 md:max-w-[460px] md:px-0 md:pt-0" style={{ maxWidth: carouselWidth('3:4') }}>
-                  <div className="overflow-hidden rounded-card">
+                <div className="mx-auto px-4 pt-4 md:max-w-[460px] md:px-0 md:pt-0">
+                  <div className="mx-auto overflow-hidden rounded-card" style={{ maxWidth: carouselWidth('3:4') }}>
                     <TextCover post={post} />
                   </div>
                 </div>

@@ -21,6 +21,7 @@ import {
   DataError,
   POST_ASPECT_DEFAULT,
   POST_IMAGES_MAX,
+  POST_MENTIONS_MAX,
   POST_TEXT_MAX,
   POST_TITLE_MAX,
   closestPostAspect,
@@ -47,6 +48,7 @@ import { DraftList } from '@/app/plaza/DraftList'
 import { draftHasContent } from '@/app/plaza/draftRecord'
 import { deleteDraft, loadDraft, saveDraft, useDraftCount, type DraftInput, type LoadedDraft } from '@/app/plaza/drafts'
 import { commitLocalPost } from '@/app/plaza/localPosts'
+import { useMentionPicker } from '@/app/plaza/useMentionPicker'
 import {
   freshUpload,
   isImagesExpired,
@@ -291,6 +293,21 @@ export function PostComposer({
   const [openingDraft, setOpeningDraft] = useState<string | null>(null)
   const drafts = useDraftCount(visitorId)
   const draftEntryRef = useRef<HTMLButtonElement>(null)
+  /** B1：发帖输入中防抖自动存草稿的轻字状态（与关闭抽屉共用草稿 ID 与指纹，串行互斥防重存） */
+  const [autoSaveStatus, setAutoSaveStatus] = useState<
+    { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved'; label: string } | { kind: 'error'; label: string }
+  >({ kind: 'idle' })
+  const draftIdRef = useRef<string | null>(null)
+  const savedSigRef = useRef<string | null>(null)
+  const savingDraftRef = useRef<Promise<boolean> | null>(null)
+  /** code-v1.4-6b M-1：草稿代际号，发布/清空/切换/删除时递增，作废在途自动存草稿与异步 @ 恢复 */
+  const draftEpochRef = useRef(0)
+  const submittingRef = useRef(false)
+  useLayoutEffect(() => {
+    draftIdRef.current = draftId
+    savedSigRef.current = savedSig
+    submittingRef.current = submitting
+  }, [draftId, savedSig, submitting])
 
   // 进入草稿列表或图片/视频裁剪子视图时，仅当原触发钮卸载致焦点落回 body 才交还顶栏标题，不抢已聚焦控件（code-v1.4-2 M-3）
   useEffect(() => {
@@ -361,6 +378,22 @@ export function PostComposer({
     fits: (next) => normalizePostText({ title: postTitle, text: next }).textLength <= POST_TEXT_MAX,
     limitText: `最多 ${POST_TEXT_MAX} 字`,
     disabled: submitting,
+  })
+  // V1.4-6 D2：发帖正文 @ 互关或搭子（支持点工具栏 @ 与正文键入 @ 自动筛选）
+  const mention = useMentionPicker({
+    visitorId,
+    max: POST_MENTIONS_MAX,
+    value: text,
+    onChangeText: (next) => {
+      setText(next)
+      if (error) setError(null)
+      if (fieldError?.field === 'text') setFieldError(null)
+    },
+    textareaRef: textRef,
+    disabled: submitting,
+    testIdPrefix: 'composer-mention',
+    limitToastId: 'composer-mention-limit',
+    iconSize: 20,
   })
   const viewIndex = viewing ? images.findIndex((image) => image.key === viewing) : -1
   const viewed = viewIndex >= 0 ? images[viewIndex] : undefined
@@ -634,14 +667,16 @@ export function PostComposer({
     const ready = imagesRef.current.filter((image): image is ReadyImage => image.status === 'ready').map((image) => image.key)
     const current = videoRef.current
     const clip = current?.status === 'ready' ? [current.key, current.focal.x, current.focal.y, current.posterMs] : null
-    return draftSignature([postTitle, text, slice, category, cityId, placeId, aspectChoice, crops, ready, clip])
+    const mentionIds = mention.selected.map((u) => u.id)
+    return draftSignature([postTitle, text, slice, category, cityId, placeId, aspectChoice, crops, ready, clip, mentionIds])
   }
 
   /** 此刻能存进草稿的内容：只收处理好的图与视频；搜到的地点（站点模式）不进草稿，只留内置城市 / 地点 id */
   function draftInput(): DraftInput {
     const current = videoRef.current
+    const mentionIds = mention.selected.map((u) => u.id)
     return {
-      id: draftId,
+      id: draftIdRef.current,
       title: postTitle,
       text,
       slice,
@@ -667,6 +702,7 @@ export function PostComposer({
               thumb: current.thumb.blob,
             }
           : null,
+      ...(mentionIds.length > 0 ? { mentionIds } : {}),
     }
   }
 
@@ -680,40 +716,86 @@ export function PostComposer({
   }
 
   /**
-   * 自动存草稿（关抽屉、续写别的草稿之前）：有内容且和上次存的不一样才存。返回 false = 没存下（满了、写不下），
-   * 原因已轻提示，抽屉里的内容原样留着。续写的草稿被删空了：把那篇也删掉，免得旧内容下次又回来。
+   * 自动存草稿（输入中防抖、关抽屉、续写别的草稿之前）：有内容且和上次存的不一样才存。返回 false = 没存下（满了、写不下），
+   * 原因已轻提示（后台防抖仅更新轻字状态，不弹错 toast 打断输入），抽屉里的内容原样留着。
+   * 续写的草稿被删空了：把那篇也删掉，免得旧内容下次又回来。串行互斥防并发双写重复草稿。
    */
-  async function autoSaveDraft({ quiet = false, inDrawer = false }: { quiet?: boolean; inDrawer?: boolean } = {}): Promise<boolean> {
-    if (drafts.available === false || submitting) return true
+  async function autoSaveDraft({
+    quiet = false,
+    inDrawer = false,
+    background = false,
+  }: { quiet?: boolean; inDrawer?: boolean; background?: boolean } = {}): Promise<boolean> {
+    if (drafts.available === false || submittingRef.current) return true
+    const startEpoch = draftEpochRef.current
+    while (savingDraftRef.current) {
+      await savingDraftRef.current.catch(() => undefined)
+      if (draftEpochRef.current !== startEpoch || submittingRef.current) return true
+    }
     if (!hasDraftContent()) {
-      if (draftId) {
-        void deleteDraft(visitorId, draftId)
-        setDraftId(null)
-        setSavedSig(null)
-        setResumedDraft(false)
+      const currentId = draftIdRef.current
+      if (currentId) {
+        void deleteDraft(visitorId, currentId)
+        draftIdRef.current = null
+        savedSigRef.current = null
+        if (mounted.current) {
+          setDraftId(null)
+          setSavedSig(null)
+          setResumedDraft(false)
+          setAutoSaveStatus({ kind: 'idle' })
+        }
       }
       return true
     }
     const sig = signatureOf()
-    if (draftId && sig === savedSig) return true
-    const result = await saveDraft(visitorId, draftInput())
-    if (result.status === 'saved') {
-      if (mounted.current) {
-        setDraftId(result.id)
-        setSavedSig(sig)
+    if (draftIdRef.current && sig === savedSigRef.current) return true
+    const hadPreviousId = draftIdRef.current !== null
+    if (background && mounted.current) setAutoSaveStatus({ kind: 'saving' })
+    const task = (async () => {
+      const result = await saveDraft(visitorId, draftInput())
+      if (result.status === 'saved') {
+        // code-v1.4-6b M-1：落盘期间若草稿已被发布/清空/切换，丢弃状态回写并清理孤儿草稿
+        if (draftEpochRef.current !== startEpoch || submittingRef.current) {
+          if (!hadPreviousId) void deleteDraft(visitorId, result.id)
+          return true
+        }
+        draftIdRef.current = result.id
+        savedSigRef.current = sig
+        if (mounted.current) {
+          setDraftId(result.id)
+          setSavedSig(sig)
+          const nowDate = new Date()
+          const hh = String(nowDate.getHours()).padStart(2, '0')
+          const mm = String(nowDate.getMinutes()).padStart(2, '0')
+          setAutoSaveStatus({ kind: 'saved', label: `已自动保存草稿 ${hh}:${mm}` })
+        }
+        if (!quiet) toast('已存草稿', { id: 'draft-saved', duration: 2000 })
+        return true
       }
-      if (!quiet) toast('已存草稿', { id: 'draft-saved', duration: 2000 })
+      if (draftEpochRef.current !== startEpoch || submittingRef.current) return true
+      if (result.status === 'full') {
+        if (background) {
+          if (mounted.current) setAutoSaveStatus({ kind: 'error', label: '草稿箱已满，暂未自动保存' })
+        } else {
+          toast.error('草稿箱满了，先删几篇', { id: 'draft-saved', position: inDrawer ? 'top-center' : undefined })
+        }
+        return false
+      }
+      if (result.status === 'quota') {
+        if (background) {
+          if (mounted.current) setAutoSaveStatus({ kind: 'error', label: '本机空间不足，暂未自动保存' })
+        } else {
+          toast.error('本机空间不够，草稿没存下', { id: 'draft-saved', position: inDrawer ? 'top-center' : undefined })
+        }
+        return false
+      }
       return true
+    })()
+    savingDraftRef.current = task
+    try {
+      return await task
+    } finally {
+      if (savingDraftRef.current === task) savingDraftRef.current = null
     }
-    if (result.status === 'full') {
-      toast.error('草稿箱满了，先删几篇', { id: 'draft-saved', position: inDrawer ? 'top-center' : undefined })
-      return false
-    }
-    if (result.status === 'quota') {
-      toast.error('本机空间不够，草稿没存下', { id: 'draft-saved', position: inDrawer ? 'top-center' : undefined })
-      return false
-    }
-    return true
   }
 
   /** 用户关抽屉（下滑、点遮罩、Esc、「收起」）：先关，再在后台存草稿 */
@@ -740,6 +822,19 @@ export function PostComposer({
     },
     [],
   )
+
+  // B1：编辑中防抖自动存草稿（1.2s），停笔后无感落盘并显示轻字状态
+  const currentSig = signatureOf()
+  const hasDraftableNow = hasDraftContent()
+  useEffect(() => {
+    if (!open || submitting || clearing || draftList || viewing !== null || placeSearch || drafts.available === false) return
+    if (!hasDraftableNow) return
+    if (draftId && currentSig === savedSig) return
+    const timer = setTimeout(() => {
+      void autoSaveRef.current({ quiet: true, inDrawer: true, background: true })
+    }, 1200)
+    return () => clearTimeout(timer)
+  }, [open, submitting, clearing, draftList, viewing, placeSearch, drafts.available, hasDraftableNow, draftId, currentSig, savedSig])
 
   /** 把读出来的草稿放进抽屉：先释放现在的预览地址，再给每个文件生成新的 */
   function applyLoadedDraft(loaded: LoadedDraft) {
@@ -790,10 +885,13 @@ export function PostComposer({
     setFieldError(null)
     const lost = record.images.length - loaded.images.length + (record.video && !loaded.video ? 1 : 0)
     setPickNote(lost > 0 ? `有 ${lost} 个文件这台设备上找不到了，没放回来` : null)
+    const loadEpoch = ++draftEpochRef.current
+    draftIdRef.current = record.id
     setDraftId(record.id)
     setResumedDraft(true)
-    // 指纹按读进来的内容算（与 signatureOf 同一口径），没再改就关抽屉不会重存
-    setSavedSig(
+    setAutoSaveStatus({ kind: 'idle' })
+    const restoredMentionIds = record.mentionIds ?? []
+    const sigFor = (mentionIdsList: string[]) =>
       draftSignature([
         record.title,
         record.text,
@@ -805,8 +903,25 @@ export function PostComposer({
         record.crops,
         loaded.images.map((image) => image.key),
         loaded.video ? [loaded.video.key, loaded.video.focalX, loaded.video.focalY, loaded.video.posterMs] : null,
-      ]),
-    )
+        mentionIdsList,
+      ])
+    const initialSig = sigFor(restoredMentionIds)
+    savedSigRef.current = initialSig
+    setSavedSig(initialSig)
+    if (restoredMentionIds.length > 0) {
+      void mention.ensureCandidates().then((list) => {
+        // code-v1.4-6b M-1：核对草稿代际号，避免切草稿/清空后串写旧草稿提及，并按最终可用候选同步指纹
+        if (!mounted.current || draftEpochRef.current !== loadEpoch) return
+        const byId = new Map(list.map((u) => [u.id, u]))
+        const resolved = restoredMentionIds.map((id) => byId.get(id)).filter((u): u is NonNullable<typeof u> => Boolean(u))
+        mention.setSelected(resolved)
+        const resolvedSig = sigFor(resolved.map((u) => u.id))
+        savedSigRef.current = resolvedSig
+        setSavedSig(resolvedSig)
+      })
+    } else {
+      mention.clear()
+    }
   }
 
   /** 续写一篇：当前有没存的内容先自动存（存不下就不换，免得丢），再读进来 */
@@ -876,6 +991,8 @@ export function PostComposer({
         if (!ok || !mounted.current) return
       }
       resetDraft()
+      draftIdRef.current = null
+      savedSigRef.current = null
       setDraftId(null)
       setSavedSig(null)
       setResumedDraft(false)
@@ -887,6 +1004,7 @@ export function PostComposer({
   }
 
   function resetDraft() {
+    draftEpochRef.current += 1
     // 用 ref 里最新的那份：闭包里的 images 是点「发布」那一刻的，之后进来的图也要释放
     for (const image of imagesRef.current) revokeDraft(image)
     imagesRef.current = []
@@ -910,6 +1028,8 @@ export function PostComposer({
     setPickNote(null)
     setError(null)
     setFieldError(null)
+    mention.clear()
+    setAutoSaveStatus({ kind: 'idle' })
   }
 
   /**
@@ -918,7 +1038,11 @@ export function PostComposer({
    */
   /** 发布成功：对应的草稿删掉（DATA §38.4） */
   function dropPublishedDraft() {
-    if (draftId) void deleteDraft(visitorId, draftId)
+    draftEpochRef.current += 1
+    const id = draftIdRef.current
+    if (id) void deleteDraft(visitorId, id)
+    draftIdRef.current = null
+    savedSigRef.current = null
     setDraftId(null)
     setSavedSig(null)
     setResumedDraft(false)
@@ -926,10 +1050,14 @@ export function PostComposer({
 
   /** 草稿视图里删掉的正好是正在续写的那篇：解除归属，关抽屉时按新内容重新存一篇，不再以为「已存过」（design-v1.1-6 L-5） */
   function onDraftDeleted(id: string) {
-    if (id !== draftId) return
+    if (id !== draftIdRef.current) return
+    draftEpochRef.current += 1
+    draftIdRef.current = null
+    savedSigRef.current = null
     setDraftId(null)
     setSavedSig(null)
     setResumedDraft(false)
+    setAutoSaveStatus({ kind: 'idle' })
   }
 
   async function publish({ without, dropImages = false }: { without?: string; dropImages?: boolean } = {}) {
@@ -964,9 +1092,12 @@ export function PostComposer({
     setError(null)
     setFieldError(null)
     setUpload({ phase: 'idle' })
+    submittingRef.current = true
     setSubmitting(true)
     // 点「发布」那一刻的开关：发布中表单上锁，之后不会再变
     const alsoSignal = signalOn
+    const mentionIds = mention.selected.map((u) => u.id)
+    const mentionPatch = mentionIds.length > 0 ? { mentionIds } : {}
     const ready = list as ReadyImage[]
     try {
       if (remoteMode) {
@@ -1031,6 +1162,7 @@ export function PostComposer({
             slice,
             category: postCategory,
             ...placeInput,
+            ...mentionPatch,
           })
           resetDraft()
           dropPublishedDraft()
@@ -1075,6 +1207,7 @@ export function PostComposer({
           slice,
           category: postCategory,
           ...placeInput,
+          ...mentionPatch,
         })
         resetDraft()
         dropPublishedDraft()
@@ -1103,6 +1236,7 @@ export function PostComposer({
           category: postCategory,
           cityId,
           placeId,
+          ...mentionPatch,
         })
         const result = await commitLocalPost(visitorId, post, [
           { key: readyVideo.key, blob: readyVideo.blob },
@@ -1140,6 +1274,7 @@ export function PostComposer({
         category: postCategory,
         cityId,
         placeId,
+        ...mentionPatch,
       })
       const result = await commitLocalPost(
         visitorId,
@@ -1400,86 +1535,106 @@ export function PostComposer({
         />
       ) : null}
 
+      {mention.tray}
       {emoji.panel ? <div className="mb-1.5">{emoji.panel}</div> : null}
+      {/* design-v1.4-6b H-1：自动存草稿轻字状态与「清空 / 草稿 N」独立一行（375px 下零横向溢出且全员保住 44px 热区） */}
+      {(hasDraftableNow && autoSaveStatus.kind !== 'idle') || (composerHasContent && !submitting) || (drafts.available && drafts.count > 0) ? (
+        <div className="flex min-h-9 items-center justify-between gap-2 pb-1">
+          <div className="min-w-0 flex-1">
+            {hasDraftableNow && autoSaveStatus.kind !== 'idle' ? (
+              <p
+                role="status"
+                aria-live="polite"
+                data-testid="composer-autosave-status"
+                data-state={autoSaveStatus.kind}
+                className={cx(
+                  'truncate px-1 text-xs tnum',
+                  autoSaveStatus.kind === 'error' ? 'text-danger' : 'text-text-secondary',
+                )}
+              >
+                {autoSaveStatus.kind === 'saving' ? '正在自动保存草稿…' : autoSaveStatus.label}
+              </p>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {composerHasContent && !submitting ? (
+              <Button
+                variant="text"
+                className="h-9! px-3 text-xs!"
+                data-testid="composer-clear"
+                aria-disabled={clearing || undefined}
+                onClick={() => void clearComposer()}
+              >
+                清空
+              </Button>
+            ) : null}
+            {drafts.available && drafts.count > 0 ? (
+              <Button
+                ref={draftEntryRef}
+                variant="secondary"
+                className="relative h-9! gap-1 rounded-full! px-3 text-xs! after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']"
+                data-testid="composer-drafts"
+                aria-label={`草稿，${drafts.count} 篇`}
+                onClick={() => {
+                  if (submitting) return
+                  setDraftList(true)
+                }}
+              >
+                <FilePen size={14} strokeWidth={1.5} aria-hidden />
+                草稿 <span className="tnum">{drafts.count}</span>
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
-      {/* 创作工具条：快捷加图/视频/表情/地点 + 清空与草稿箱（主按钮「发布」固定在顶栏右上） */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-0.5">
+      {/* 创作工具条：快捷加图/视频/表情/@/地点（5 枚 44×44 shrink-0 图标，320px+ 零溢出） */}
+      <div className="flex items-center gap-0.5">
+        <button
+          type="button"
+          data-testid="composer-tool-image"
+          aria-label="添加图片"
+          disabled={submitting || video !== null || images.length >= POST_IMAGES_MAX}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            if (!submitting) inputRef.current?.click()
+          }}
+          className="focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-[color,background-color,transform] duration-press ease-soft hover:bg-subtle hover:text-text active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40"
+        >
+          <ImagePlus size={20} strokeWidth={1.5} aria-hidden />
+        </button>
+        {videoDisabled ? null : (
           <button
             type="button"
-            data-testid="composer-tool-image"
-            aria-label="添加图片"
-            disabled={submitting || video !== null || images.length >= POST_IMAGES_MAX}
+            data-testid="composer-tool-video"
+            aria-label="添加视频"
+            disabled={submitting || images.length > 0 || video !== null}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
-              if (!submitting) inputRef.current?.click()
+              if (!submitting) videoInputRef.current?.click()
             }}
-            className="focus-ring flex size-11 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-[color,background-color,transform] duration-press ease-soft hover:bg-subtle hover:text-text active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40"
+            className="focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-[color,background-color,transform] duration-press ease-soft hover:bg-subtle hover:text-text active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40"
           >
-            <ImagePlus size={20} strokeWidth={1.5} aria-hidden />
+            <Video size={20} strokeWidth={1.5} aria-hidden />
           </button>
-          {videoDisabled ? null : (
-            <button
-              type="button"
-              data-testid="composer-tool-video"
-              aria-label="添加视频"
-              disabled={submitting || images.length > 0 || video !== null}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                if (!submitting) videoInputRef.current?.click()
-              }}
-              className="focus-ring flex size-11 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-[color,background-color,transform] duration-press ease-soft hover:bg-subtle hover:text-text active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40"
-            >
-              <Video size={20} strokeWidth={1.5} aria-hidden />
-            </button>
-          )}
-          {emoji.button}
-          <button
-            type="button"
-            data-testid="composer-tool-place"
-            aria-label="选择地点"
-            disabled={submitting}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
-              if (submitting) return
-              if (remoteMode) openPlaceSearch()
-              else placeSectionRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() })
-            }}
-            className="focus-ring flex size-11 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-[color,background-color,transform] duration-press ease-soft hover:bg-subtle hover:text-text active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40"
-          >
-            <MapPin size={20} strokeWidth={1.5} aria-hidden />
-          </button>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          {composerHasContent && !submitting ? (
-            <Button
-              variant="text"
-              className="px-3 text-xs!"
-              data-testid="composer-clear"
-              aria-disabled={clearing || undefined}
-              onClick={() => void clearComposer()}
-            >
-              清空
-            </Button>
-          ) : null}
-          {drafts.available && drafts.count > 0 ? (
-            <Button
-              ref={draftEntryRef}
-              variant="secondary"
-              className="relative h-9! gap-1 rounded-full! px-3 text-xs! after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']"
-              data-testid="composer-drafts"
-              aria-label={`草稿，${drafts.count} 篇`}
-              onClick={() => {
-                if (submitting) return
-                setDraftList(true)
-              }}
-            >
-              <FilePen size={14} strokeWidth={1.5} aria-hidden />
-              草稿 <span className="tnum">{drafts.count}</span>
-            </Button>
-          ) : null}
-        </div>
+        )}
+        {emoji.button}
+        {mention.triggerButton}
+        <button
+          type="button"
+          data-testid="composer-tool-place"
+          aria-label="选择地点"
+          disabled={submitting}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            if (submitting) return
+            if (remoteMode) openPlaceSearch()
+            else placeSectionRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() })
+          }}
+          className="focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-text-secondary transition-[color,background-color,transform] duration-press ease-soft hover:bg-subtle hover:text-text active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40"
+        >
+          <MapPin size={20} strokeWidth={1.5} aria-hidden />
+        </button>
       </div>
     </div>
   ) : undefined
@@ -1956,9 +2111,14 @@ export function PostComposer({
             readOnly={submitting}
             onChange={(event) => {
               if (submitting) return
-              setText(event.target.value)
-              if (error) setError(null)
-              if (fieldError?.field === 'text') setFieldError(null)
+              mention.handleTextChange(event.target.value, event.target.selectionStart)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && mention.open) {
+                event.preventDefault()
+                event.stopPropagation()
+                mention.close()
+              }
             }}
             placeholder="现在在做什么？在哪、和谁、感觉怎么样"
             aria-invalid={tooLong || fieldError?.field === 'text' || undefined}

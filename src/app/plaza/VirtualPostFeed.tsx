@@ -63,6 +63,7 @@ interface VirtualFeedProps {
   relations?: ReadonlyMap<string, SocialRelation>
   onOpen?: (postId: string) => void
   onToggleLike?: (post: PostView) => void
+  onLongPress?: (post: PostView) => void
   showViews?: boolean
   /** 列表身份（筛选 key）：从详情返回时按它取回上次的实测布局，滚动位置能落回原处 */
   layoutKey: string
@@ -102,7 +103,7 @@ function useSaveLayoutOnLeave(take: () => VirtualItem[], layoutKey: string, layo
  * 手机双列瀑布流的虚拟版（DATA §40.3）：只挂可视区与上下缓冲区的卡片，两条泳道（lanes=2）按实测高度放进当时最矮的一列。
  * 条目绝对定位，外层 ul 撑出总高；DOM 顺序 = 列表顺序（读屏与 Tab 顺序同排序），li 带 aria-setsize / aria-posinset。
  */
-export function VirtualMasonryFeed({ posts, freshId, relations, onOpen, onToggleLike, showViews, layoutKey, hasMore }: VirtualFeedProps) {
+export function VirtualMasonryFeed({ posts, freshId, relations, onOpen, onToggleLike, onLongPress, showViews, layoutKey, hasMore }: VirtualFeedProps) {
   const listRef = useRef<HTMLUListElement>(null)
   const scrollMargin = useScrollMargin(listRef, true)
   const width = useListWidth(listRef)
@@ -156,6 +157,7 @@ export function VirtualMasonryFeed({ posts, freshId, relations, onOpen, onToggle
                 relation={relations?.get(post.author.id)}
                 onOpen={onOpen}
                 onToggleLike={onToggleLike}
+                onLongPress={onLongPress}
                 showViews={showViews}
               />
             </div>
@@ -170,7 +172,7 @@ export function VirtualMasonryFeed({ posts, freshId, relations, onOpen, onToggle
  * ≥768 卡片网格的虚拟版（DATA §40.3）：按「行」虚拟化（每行 3 / 2 张），每行第一张的 li 实测行高（网格里同一行等高）。
  * 不用绝对定位：上下用 padding 撑住已卸载的行，网格本身照常排版，列宽、行间距与全量渲染完全一致。
  */
-export function VirtualGridFeed({ posts, freshId, relations, onOpen, onToggleLike, showViews, layoutKey, hasMore }: VirtualFeedProps) {
+export function VirtualGridFeed({ posts, freshId, relations, onOpen, onToggleLike, onLongPress, showViews, layoutKey, hasMore }: VirtualFeedProps) {
   const listRef = useRef<HTMLUListElement>(null)
   const scrollMargin = useScrollMargin(listRef, true)
   const width = useListWidth(listRef)
@@ -216,6 +218,7 @@ export function VirtualGridFeed({ posts, freshId, relations, onOpen, onToggleLik
             relation={relations?.get(post.author.id)}
             onOpen={onOpen}
             onToggleLike={onToggleLike}
+            onLongPress={onLongPress}
             showViews={showViews}
           />
         </li>,

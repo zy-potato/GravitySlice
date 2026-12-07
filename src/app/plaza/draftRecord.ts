@@ -2,6 +2,7 @@ import {
   DRAFTS_MAX,
   POST_ASPECTS,
   POST_IMAGES_MAX,
+  POST_MENTIONS_MAX,
   SLICES,
   isPostCategory,
   type PostAspect,
@@ -62,6 +63,8 @@ export interface DraftRecord {
   crops: Record<string, Partial<Record<PostAspect, Crop>>>
   images: DraftImageRecord[]
   video: DraftVideoRecord | null
+  /** V1.4-6 D2：发帖草稿已选的 `@` 提及用户 ID（旧草稿无此字段，按空数组处理） */
+  mentionIds?: string[]
   createdAt: string
   updatedAt: string
 }
@@ -220,6 +223,19 @@ export function parseDraftRecord(value: unknown, visitorId: string): DraftRecord
       crops[key] = entry
     }
   }
+  // V1.4-6 D2：发帖 @ 提及 ID，旧草稿缺失按 undefined，非法项静默跳过
+  let mentionIds: string[] | undefined
+  if (Array.isArray(v.mentionIds)) {
+    const uniq = new Set<string>()
+    const valid: string[] = []
+    for (const item of v.mentionIds) {
+      if (typeof item !== 'string' || !isVisitorId(item) || item === visitorId || uniq.has(item)) continue
+      uniq.add(item)
+      valid.push(item)
+      if (valid.length >= POST_MENTIONS_MAX) break
+    }
+    if (valid.length > 0) mentionIds = valid
+  }
   return {
     id: v.id,
     visitorId,
@@ -233,6 +249,7 @@ export function parseDraftRecord(value: unknown, visitorId: string): DraftRecord
     crops,
     images,
     video,
+    ...(mentionIds ? { mentionIds } : {}),
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
   }

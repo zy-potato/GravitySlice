@@ -10,7 +10,7 @@ import type { Page } from '@playwright/test'
 
 import { NEARBY_LIMIT } from '../../src/data/store'
 
-import { demoRows, enter, expect, recordTiming, rows, shot, test } from './helpers'
+import { demoRows, enter, expect, recordTiming, rows, shot, test, toasts } from './helpers'
 
 const ORIGIN = { lat: 31.2304, lng: 121.4737 } // 拒绝定位 → 默认地标人民广场
 
@@ -174,6 +174,8 @@ test('95 条最坏情况信号（未触顶）：列表不撑破、无横向滚�
 test('当前切片唯一一条信号到期：≤2 秒移除并进入空状态', async ({ page }) => {
   await enter(page)
   await expect(demoRows(page).first()).toBeVisible({ timeout: 10_000 })
+  await page.mouse.move(0, 0)
+  await expect(toasts(page)).toHaveCount(0, { timeout: 6_000 })
   await page.getByRole('switch', { name: '显示演示信号' }).click()
   await page.getByRole('tab', { name: '开黑' }).click()
   await expect(page.getByText('附近还没有真实的「开黑」信号')).toBeVisible()

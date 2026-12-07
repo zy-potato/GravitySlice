@@ -2850,6 +2850,7 @@ export function createMemoryStore(
     const mentions: VisitorPublic[] = []
     for (const uid of rawMentions) {
       if (isBlocked(viewerId, uid)) continue
+      if (accounts.get(uid)?.status === 'pending_deletion') continue
       const u = visitors.get(uid)
       if (u) mentions.push(publicOf(u))
     }
@@ -7503,8 +7504,8 @@ export function createMemoryStore(
           if (resolved.length >= POST_MENTIONS_MAX) break
         }
         nextMentionIds = resolved
-        const curIds = postMentions.get(post.id) ?? []
-        mentionsChanged = curIds.length !== resolved.length || curIds.some((id, idx) => id !== resolved[idx])
+        const curSet = new Set(postMentions.get(post.id) ?? [])
+        mentionsChanged = curSet.size !== resolved.length || resolved.some((id) => !curSet.has(id))
       }
       const nextSlice = hasSlice ? (raw.slice as SliceKey | null) : post.slice
       // V1.3-4 分区（契约 §1.2）：校验同 createPost；改成 meetup 时才查碰面资格，原本就是 meetup 的不再追溯
@@ -8273,6 +8274,17 @@ export function createMemoryStore(
           createdAt,
         }
         posts.set(post.id, post)
+        if (Array.isArray(seedPost.mentionIds) && seedPost.mentionIds.length > 0) {
+          const seen = new Set<string>()
+          const cleaned: string[] = []
+          for (const uid of seedPost.mentionIds) {
+            if (typeof uid !== 'string' || !uid || uid === post.authorId || seen.has(uid)) continue
+            seen.add(uid)
+            cleaned.push(uid)
+            if (cleaned.length >= POST_MENTIONS_MAX) break
+          }
+          if (cleaned.length > 0) postMentions.set(post.id, cleaned)
+        }
         createdPosts.push(postView(post, seedPost.visitorId))
       }
       const createdComments: string[] = []

@@ -249,6 +249,29 @@
   animation: like-pop 260ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
+/* 卡片非媒体区双击点赞心形轻动效（V1.4-6 D1）：中性实心心形从 0.72 轻弹到 1.08 后柔和淡出，减弱动效下静默收束 */
+@keyframes double-like-burst {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+@utility double-like-burst {
+  animation: double-like-burst 480ms cubic-bezier(0.23, 1, 0.32, 1) forwards;
+}
+
 /* 等待对方同意的轻呼吸（M3-3 低-1）：2s 周期轻柔明暗；调用方配合 motion-safe:，减弱动效下由文末规则压到 0.01ms */
 @keyframes waiting-pulse {
   0%,

@@ -8,10 +8,10 @@ import {
 } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { AtSign, ChevronLeft, CloudOff, FileQuestion, MapPin, QrCode, X } from 'lucide-react'
+import { ChevronLeft, CloudOff, FileQuestion, MapPin, QrCode } from 'lucide-react'
 import { toast } from 'sonner'
 import { clsx as cx } from 'clsx'
-import { COMMENT_MENTIONS_MAX, DataError, data, type CommentView, type PostView, type SocialRelation, type VisitorPublic } from '@/data'
+import { COMMENT_MENTIONS_MAX, DataError, data, type CommentView, type PostView, type SocialRelation } from '@/data'
 import { useDataMode } from '@/app/dataMode'
 import { storage } from '@/app/storage'
 import { CommentComposer, CommentInputOverlay } from '@/app/plaza/CommentComposer'
@@ -39,6 +39,7 @@ import { dropSearchPost, patchSearchPost } from '@/app/search/searchSession'
 import { TextCover } from '@/app/plaza/TextCover'
 import { PostVideoPlayer } from '@/app/plaza/PostVideoPlayer'
 import { commentDomId, useComments } from '@/app/plaza/useComments'
+import { useMentionPicker } from '@/app/plaza/useMentionPicker'
 import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
 import { FollowPillButton } from '@/app/profile/FollowPillButton'
 import { userProfilePath } from '@/app/profile/profilePath'
@@ -471,10 +472,6 @@ function PostBody({
   }
   const [draft, setDraft] = useState('')
   const [replyTo, setReplyTo] = useState<CommentView | null>(null)
-  const [selectedMentions, setSelectedMentions] = useState<VisitorPublic[]>([])
-  const [mentionPickerOpen, setMentionPickerOpen] = useState(false)
-  const [mentionCandidates, setMentionCandidates] = useState<VisitorPublic[] | null>(null)
-  const [mentionLoading, setMentionLoading] = useState(false)
   const [sending, setSending] = useState(false)
   const [inputError, setInputError] = useState<string | null>(null)
   /** <1024：底部是输入区（true）还是操作条 */
@@ -486,6 +483,23 @@ function PostBody({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const mentionPicker = useMentionPicker({
+    visitorId,
+    max: COMMENT_MENTIONS_MAX,
+    value: draft,
+    onChangeText: (next) => {
+      setDraft(next)
+      if (inputError) setInputError(null)
+    },
+    textareaRef,
+    disabled: sending,
+    isRegistered,
+    onRequireRegistered: () =>
+      requireRegistered(() => textareaRef.current?.focus({ preventScroll: true }), '登录后就能评论和回复。'),
+    testIdPrefix: 'comment-mention',
+    limitToastId: 'comment-mention-limit',
+    accentChips: true,
+  })
   /** 打开输入区的那个按钮：Esc / 遮罩收起时焦点还给它。'entry' = 区头下的入口，'bar' = 底部操作条「评论」 */
   const openerRef = useRef<HTMLElement | 'entry' | 'bar' | null>(null)
   const sendingRef = useRef(false)
@@ -542,7 +556,7 @@ function PostBody({
 
   function closeDock() {
     setComposing(false)
-    setMentionPickerOpen(false)
+    mentionPicker.close()
     const opener = openerRef.current
     requestAnimationFrame(() => {
       const back =
@@ -618,12 +632,11 @@ function PostBody({
     setSending(true)
     setInputError(null)
     try {
-      const mentionIds = selectedMentions.map((m) => m.id)
+      const mentionIds = mentionPicker.selected.map((m) => m.id)
       const created = await comments.create(draft, replyTo, mentionIds.length > 0 ? mentionIds : undefined)
       setDraft('')
       setReplyTo(null)
-      setSelectedMentions([])
-      setMentionPickerOpen(false)
+      mentionPicker.clear()
       setFreshId(created.id)
       announce(created.parentId ? '回复已发出' : '评论已发出')
       // 手机：与清空草稿同一批次收起输入浮层（不能挂在 rAF 的 getElementById 之后，WebKit 高负载下 rAF 可能先于新评论 DOM 提交触发导致浮层不收）
@@ -733,130 +746,12 @@ function PostBody({
       }
     : null
 
-  async function toggleMentionPicker() {
-    if (!isRegistered) {
-      // 游客：@ 候选要读互关 / 搭子，先登录（design-v1.3-3 中 4）
-      requireRegistered(() => textareaRef.current?.focus({ preventScroll: true }), '登录后就能评论和回复。')
-      return
-    }
-    const nextOpen = !mentionPickerOpen
-    setMentionPickerOpen(nextOpen)
-    if (!nextOpen || mentionCandidates !== null || mentionLoading) return
-    setMentionLoading(true)
-    try {
-      const [mutualPage, buddies] = await Promise.all([
-        data.listFollows(visitorId, visitorId, 'mutual', { limit: 20 }),
-        data.listBuddies(visitorId),
-      ])
-      const map = new Map<string, VisitorPublic>()
-      for (const item of mutualPage.items) {
-        if (item.user.id !== visitorId) map.set(item.user.id, item.user)
-      }
-      for (const buddy of buddies) {
-        if (buddy.peer.id !== visitorId && !map.has(buddy.peer.id)) {
-          map.set(buddy.peer.id, buddy.peer)
-        }
-      }
-      setMentionCandidates([...map.values()])
-    } catch {
-      setMentionCandidates([])
-    } finally {
-      setMentionLoading(false)
-    }
-  }
-
-  function toggleMentionCandidate(candidate: VisitorPublic) {
-    setSelectedMentions((prev) => {
-      if (prev.some((m) => m.id === candidate.id)) {
-        return prev.filter((m) => m.id !== candidate.id)
-      }
-      if (prev.length >= COMMENT_MENTIONS_MAX) {
-        toast.info(`最多只能 @ ${COMMENT_MENTIONS_MAX} 位互关或搭子`, { id: 'comment-mention-limit' })
-        return prev
-      }
-      return [...prev, candidate]
-    })
-  }
-
-  const mentionTrigger = (
-    <button
-      type="button"
-      data-testid="comment-mention-trigger"
-      aria-label="提到互关或搭子"
-      aria-expanded={mentionPickerOpen}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={() => void toggleMentionPicker()}
-      className={cx(
-        'focus-ring inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card',
-        mentionPickerOpen || selectedMentions.length > 0
-          ? 'bg-subtle text-accent'
-          : 'text-text-secondary hover:bg-subtle hover:text-text',
-        press,
-      )}
-    >
-      <AtSign size={18} strokeWidth={1.6} aria-hidden />
-    </button>
-  )
-
-  const mentionTray =
-    selectedMentions.length > 0 || mentionPickerOpen ? (
-      <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs">
-        {selectedMentions.map((u) => (
-          <button
-            key={u.id}
-            type="button"
-            data-testid="comment-mention-chip"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => toggleMentionCandidate(u)}
-            aria-label={`移除 @${u.name}`}
-            className="focus-ring inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-accent/10 px-2.5 font-medium text-accent hover:bg-accent/15"
-          >
-            <span>@{u.name}</span>
-            <X size={12} strokeWidth={1.75} aria-hidden />
-          </button>
-        ))}
-        {mentionPickerOpen ? (
-          <div
-            data-testid="comment-mention-picker"
-            className="flex w-full flex-wrap gap-1.5 rounded-card border border-line bg-bg p-2"
-          >
-            {mentionLoading ? (
-              <span className="text-text-secondary">加载互关与搭子中…</span>
-            ) : mentionCandidates && mentionCandidates.length > 0 ? (
-              mentionCandidates.map((u) => {
-                const selected = selectedMentions.some((m) => m.id === u.id)
-                return (
-                  <button
-                    key={u.id}
-                    type="button"
-                    data-testid="comment-mention-option"
-                    aria-pressed={selected}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => toggleMentionCandidate(u)}
-                    className={cx(
-                      'focus-ring inline-flex h-7 cursor-pointer items-center rounded-full px-2.5 transition-colors',
-                      selected ? 'bg-accent text-on-accent' : 'bg-subtle text-text hover:bg-subtle-hover',
-                    )}
-                  >
-                    @{u.name}
-                  </button>
-                )
-              })
-            ) : (
-              <span className="text-text-secondary">暂无可 @ 的互关或搭子</span>
-            )}
-          </div>
-        ) : null}
-      </div>
-    ) : null
-
   const composer = (
     <CommentComposer
       variant={inRail ? 'rail' : 'dock'}
       value={draft}
-      onChange={(value) => {
-        setDraft(value)
-        if (inputError) setInputError(null)
+      onChange={(value, caret) => {
+        mentionPicker.handleTextChange(value, caret ?? null)
       }}
       replyName={replyTo?.author.name ?? null}
       onCancelReply={() => {
@@ -871,10 +766,10 @@ function PostBody({
         else closeDock()
       }}
       textareaRef={textareaRef}
-      mentionTrigger={mentionTrigger}
-      mentionTray={mentionTray}
-      mentionPickerOpen={mentionPickerOpen}
-      onCloseMentionPicker={() => setMentionPickerOpen(false)}
+      mentionTrigger={mentionPicker.triggerButton}
+      mentionTray={mentionPicker.tray}
+      mentionPickerOpen={mentionPicker.open}
+      onCloseMentionPicker={mentionPicker.close}
       guestGate={
         inRail && !isRegistered
           ? () => requireRegistered(() => textareaRef.current?.focus({ preventScroll: true }), '登录后就能评论和回复。')
@@ -1061,6 +956,20 @@ function PostBody({
           <p data-testid="post-text" className={cx('text-base break-words whitespace-pre-wrap', post.title && 'mt-2')}>
             <GsEmojiText text={post.text} />
           </p>
+        ) : null}
+        {post.mentions && post.mentions.length > 0 ? (
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-2" data-testid="post-mentions">
+            {post.mentions.map((u) => (
+              <Link
+                key={u.id}
+                to={userProfilePath(u)}
+                data-testid="post-mention-link"
+                className="focus-ring relative inline-flex h-8 items-center rounded-full border border-line-strong/70 bg-subtle px-2.5 text-xs font-medium text-text after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] hover:bg-line"
+              >
+                @{u.name}
+              </Link>
+            ))}
+          </div>
         ) : null}
         {post.tags && post.tags.length > 0 ? (
           <div className="mt-2.5 flex flex-wrap gap-1.5" data-testid="post-tags">

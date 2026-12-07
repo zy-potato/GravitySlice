@@ -495,6 +495,8 @@ export function createAccountService(deps: AccountServiceDeps) {
    */
   async function sendEmailWithinBudget(sender: Mailer, to: string, code: string, purpose: AuthCodePurpose): Promise<void> {
     const nowMs = now()
+    // 按真实收件邮箱盲索引限每小时 AUTH_CODE_HOURLY_LIMIT 封（防三入口交替超额刷信）；
+    // 注：不叠加跨用途 60s 硬锁，避免刚完成注册/登录核销 OTP 后立即触发改密/找回密码被误拦（同用途 60s 冷却与单 IP 上限已兜底）。
     const toHash = hmacSha256Hex(config.authPepper, `email-to:${to.trim().toLowerCase()}`)
     const perHour = await redis.gsSlidingWindow(
       `gs:rl:email_to_hour:${toHash}`,
@@ -1503,6 +1505,7 @@ export function createAccountService(deps: AccountServiceDeps) {
       const targetKey = identityTargetKey(provider, identifierHash)
       const challengeRedisKey = otpKey(provider, identifierHash, purpose)
 
+      const otpMember = `${nowMs}:${generateOpaqueToken()}`
       const status = await redis.gsIssueOtp(
         otpCoolUnconsumedKey(targetKey),
         otpCoolPurposeKey(provider, identifierHash, purpose),
@@ -1517,7 +1520,7 @@ export function createAccountService(deps: AccountServiceDeps) {
         String(expiresAtMs),
         codeHash,
         challengeVisitorId,
-        `${nowMs}:${generateOpaqueToken()}`,
+        otpMember,
         '0',
         challengeRedisKey,
       )
@@ -1526,8 +1529,17 @@ export function createAccountService(deps: AccountServiceDeps) {
         throw new DataError('发送太频繁，请稍后再试', 'rate_limited', 'code')
       }
 
-      // 冷却与目标小时窗均通过后才扣除单 IP 额度（连点重发不白耗额度）
-      await consumeIpBudget()
+      // 冷却与目标小时窗均通过后才扣除单 IP 额度（连点重发不白耗额度）；
+      // code-v1.4-6a M-1：若并发绕过前置只读 check 致 consumeIpBudget() 拒绝，立即回滚刚写入的冷却、小时窗成员与未下发 OTP
+      try {
+        await consumeIpBudget()
+      } catch (err) {
+        await Promise.all([
+          redis.del(otpCoolUnconsumedKey(targetKey), otpCoolPurposeKey(provider, identifierHash, purpose), challengeRedisKey),
+          redis.zrem(otpHourlyKey(targetKey), otpMember),
+        ]).catch(() => undefined)
+        throw err
+      }
 
       await dispatchOtp({
         purpose,

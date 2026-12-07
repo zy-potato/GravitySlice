@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Bell, BellOff } from 'lucide-react'
 import { clsx as cx } from 'clsx'
@@ -9,10 +9,12 @@ import { NotificationsPanel, NotificationsSkeleton } from '@/app/messages/Notifi
 import { RoomsPanel } from '@/app/messages/RoomsPanel'
 import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { useShell } from '@/app/shell/ShellContext'
-import { useTabReselect } from '@/app/shell/tabReselect'
+import { emitTabReselect, useTabReselect } from '@/app/shell/tabReselect'
 import { roomsOf } from '@/app/shell/useMeetRooms'
 import { Button } from '@/components/Button'
 import { PageHeader } from '@/components/PageHeader'
+import { PullToRefreshIndicator } from '@/components/PullToRefreshIndicator'
+import { usePullToRefresh } from '@/components/usePullToRefresh'
 import { UnreadBadge } from '@/components/UnreadBadge'
 import { formatUnread } from '@/components/unread'
 import { useNow } from '@/components/useNow'
@@ -80,6 +82,26 @@ export function MessagesPage() {
     void refreshDmUnread()
   })
 
+  // B3：复用顶部下拉刷新至「消息 / 通知」（同步刷新私信会话、互动通知与接头房间）
+  const [pullRefreshing, setPullRefreshing] = useState(false)
+  const pullTimerRef = useRef<number | null>(null)
+  useEffect(
+    () => () => {
+      if (pullTimerRef.current !== null) clearTimeout(pullTimerRef.current)
+    },
+    [],
+  )
+  const handlePullRefresh = useCallback(() => {
+    setPullRefreshing(true)
+    emitTabReselect('messages')
+    if (pullTimerRef.current !== null) clearTimeout(pullTimerRef.current)
+    pullTimerRef.current = window.setTimeout(() => {
+      pullTimerRef.current = null
+      setPullRefreshing(false)
+    }, 500)
+  }, [])
+  const pull = usePullToRefresh({ onRefresh: handlePullRefresh, refreshing: pullRefreshing })
+
   // 等本机通知恢复完再读免打扰（刷新后直接打开本页时，恢复还在路上）；抽屉开、关时各再读一次
   useEffect(() => {
     let alive = true
@@ -115,7 +137,7 @@ export function MessagesPage() {
   const muted = mutedCount(settings)
 
   return (
-    <div>
+    <div {...pull.bind}>
       <PageHeader title="消息">
         {tab === 'notifications' ? (
           <Button
@@ -142,6 +164,14 @@ export function MessagesPage() {
       </PageHeader>
       <div className="px-4 pt-2">
         <SegmentTabs value={tab} onChange={selectTab} />
+        <PullToRefreshIndicator
+          pullOffset={pull.pullOffset}
+          refreshing={pullRefreshing}
+          pullLabel="下拉刷新消息"
+          releaseLabel="松手刷新"
+          refreshingLabel="正在刷新消息…"
+          testId="messages-refresh-indicator"
+        />
         <div className="pt-3">
           {tab === null ? (
             <NotificationsSkeleton />

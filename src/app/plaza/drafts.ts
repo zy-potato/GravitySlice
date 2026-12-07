@@ -48,6 +48,8 @@ export interface DraftInput {
     blob: Blob
     thumb: Blob
   } | null
+  /** V1.4-6 D2：已选的 `@` 提及用户 ID */
+  mentionIds?: string[]
 }
 
 export type DraftSaveResult =
@@ -198,6 +200,7 @@ export async function saveDraft(visitorId: string, input: DraftInput): Promise<D
       : null,
     createdAt: previous?.createdAt ?? now,
     updatedAt: now,
+    ...(input.mentionIds && input.mentionIds.length > 0 ? { mentionIds: input.mentionIds } : {}),
   }
   const abort = simulateDraftQuota()
   try {

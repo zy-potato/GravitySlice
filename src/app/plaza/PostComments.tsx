@@ -6,9 +6,11 @@ import type { CommentView, SocialRelation } from '@/data'
 import { userProfilePath } from '@/app/profile/profilePath'
 import {
   COMMENTS_TITLE_ID,
+  canCollapse,
   canExpand,
   commentDomId,
   remainingOf,
+  visibleRepliesOf,
   type CommentsController,
   type ThreadState,
 } from '@/app/plaza/useComments'
@@ -259,11 +261,12 @@ function CommentRow({
   )
 }
 
-/** 一组：一级评论 + 回复（缩进到正文那一列）+「展开其余 N 条回复」。memo：输入框打字时一百多组不跟着重渲染 */
+/** 一组：一级评论 + 回复（缩进到正文那一列）+「展开其余 N 条回复」/「收起回复」。memo：输入框打字时一百多组不跟着重渲染 */
 const ThreadItem = memo(function ThreadItem({
   thread,
   handlers,
   onExpand,
+  onCollapse,
   freshId,
   postAuthorId,
   relations,
@@ -279,15 +282,17 @@ const ThreadItem = memo(function ThreadItem({
   thread: ThreadState
   handlers: CommentHandlers
   onExpand: (topId: string) => void
+  onCollapse: (topId: string) => void
   freshId: string | null
   /** 楼层直达要高亮的那一条（只传给它所在的这一组） */
   highlightId: string | null
   postAuthorId: string
   relations?: ReadonlyMap<string, SocialRelation>
 }) {
-  const replies = [...thread.replies, ...thread.added]
+  const replies = visibleRepliesOf(thread)
   const remaining = remainingOf(thread)
   const expandable = canExpand(thread)
+  const collapsible = canCollapse(thread)
   return (
     <li
       ref={measureRef}
@@ -309,7 +314,7 @@ const ThreadItem = memo(function ThreadItem({
         authorRelation={relations?.get(thread.comment.author.id)}
         highlight={thread.comment.id === highlightId}
       />
-      {replies.length > 0 || expandable ? (
+      {replies.length > 0 || expandable || collapsible ? (
         <div className="pl-11">
           {replies.length > 0 ? (
             <ul aria-label={`${thread.comment.author.name}的评论下的回复`} data-testid="comment-replies">
@@ -327,29 +332,56 @@ const ThreadItem = memo(function ThreadItem({
               ))}
             </ul>
           ) : null}
-          {expandable ? (
-            <button
-              type="button"
-              data-testid="comment-expand"
-              aria-busy={thread.repliesState === 'loading' || undefined}
-              aria-disabled={thread.repliesState === 'loading' || undefined}
-              onClick={() => onExpand(thread.comment.id)}
-              className={cx(
-                'focus-ring -ml-1 flex h-11 cursor-pointer items-center gap-2 rounded-card px-1 text-xs font-medium',
-                thread.repliesState === 'error' ? 'text-text' : 'text-text-secondary hover:text-text',
-                'aria-disabled:cursor-default',
-                press,
-              )}
-            >
-              <span aria-hidden className="h-px w-6 bg-line-strong" />
-              <span className="tnum">
-                {thread.repliesState === 'loading'
-                  ? '正在展开…'
-                  : thread.repliesState === 'error'
-                    ? '回复没展开，点这里重试'
-                    : `展开其余 ${remaining} 条回复`}
-              </span>
-            </button>
+          {expandable || collapsible ? (
+            <div className="flex flex-wrap items-center gap-x-4">
+              {expandable ? (
+                <button
+                  type="button"
+                  data-testid="comment-expand"
+                  aria-busy={thread.repliesState === 'loading' || undefined}
+                  aria-disabled={thread.repliesState === 'loading' || undefined}
+                  onClick={() => onExpand(thread.comment.id)}
+                  className={cx(
+                    'focus-ring -ml-1 flex h-11 cursor-pointer items-center gap-2 rounded-card px-1 text-xs font-medium',
+                    thread.repliesState === 'error' ? 'text-text' : 'text-text-secondary hover:text-text',
+                    'aria-disabled:cursor-default',
+                    press,
+                  )}
+                >
+                  <span aria-hidden className="h-px w-6 bg-line-strong" />
+                  <span className="tnum">
+                    {thread.repliesState === 'loading'
+                      ? '正在展开…'
+                      : thread.repliesState === 'error'
+                        ? '回复没展开，点这里重试'
+                        : `展开其余 ${remaining} 条回复`}
+                  </span>
+                </button>
+              ) : null}
+              {collapsible ? (
+                <button
+                  type="button"
+                  data-testid="comment-collapse"
+                  onClick={() => {
+                    onCollapse(thread.comment.id)
+                    requestAnimationFrame(() => {
+                      const li = document.querySelector<HTMLElement>(
+                        `[data-testid="comment-thread"][data-comment-id="${CSS.escape(thread.comment.id)}"]`,
+                      )
+                      li?.querySelector<HTMLElement>('[data-testid="comment-expand"]')?.focus({ preventScroll: true })
+                    })
+                  }}
+                  className={cx(
+                    'focus-ring flex h-11 cursor-pointer items-center gap-2 rounded-card px-1 text-xs font-medium text-text-secondary hover:text-text',
+                    !expandable && '-ml-1',
+                    press,
+                  )}
+                >
+                  {!expandable ? <span aria-hidden className="h-px w-6 bg-line-strong" /> : null}
+                  <span>收起回复</span>
+                </button>
+              ) : null}
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -503,6 +535,7 @@ export function PostComments({
               thread={thread}
               handlers={handlers}
               onExpand={onExpand}
+              onCollapse={comments.collapseReplies}
               postAuthorId={postAuthorId}
               relations={relations}
               highlightId={pinned && pinned.threadId === thread.comment.id ? pinned.targetId : null}

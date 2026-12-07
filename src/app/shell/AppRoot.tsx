@@ -57,7 +57,7 @@ import { BrandMark } from '@/components/BrandMark'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
-import { ComposeActionSheet, ComposeDrawer, PlacePickerDrawer } from '@/app/lazySheets'
+import { ComposeActionSheet, ComposeDrawer, PlacePickerDrawer } from '@/app/shell/entrySheets'
 import { PublicPostPreviewPage } from '@/app/lazyPages'
 import { LazySheet } from '@/components/LazySheet'
 import { buildLoginUrl, readLoginHint, readReturnTo, sanitizeReturnTo, type LoginRouteState } from '@/app/login/loginReturn'
@@ -382,7 +382,7 @@ export function AppRoot() {
           state: { from: sanitizeReturnTo(from) } satisfies LoginRouteState,
         })
       }),
-    [handleLegacyGuestExpired],
+    [],
   )
   const [composeMenuOpen, setComposeMenuOpen] = useState(false)
   const openComposeMenu = useCallback(() => {

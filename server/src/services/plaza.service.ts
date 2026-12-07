@@ -197,7 +197,7 @@ export function createPlazaService(deps: PlazaServiceDeps) {
       loadPostImagesMap(pool, postIds),
       loadPostVideosMap(pool, postIds),
       loadPostTagsMap(pool, postIds),
-      loadPostMentionsMap(pool, postIds, viewerId),
+      loadPostMentionsMap(pool, postIds, viewerId, nowIso),
       loadNearbyActiveMap(viewerId, rows, fallbackCityId, nowIso),
     ])
     return rows.map((row) => {
@@ -991,9 +991,9 @@ export function createPlazaService(deps: PlazaServiceDeps) {
             `SELECT mentioned_user_id FROM post_mentions WHERE post_id = $1 ORDER BY created_at ASC, mentioned_user_id ASC`,
             [postId],
           )
-          const curIds = curRes.rows.map((r) => r.mentioned_user_id)
+          const curSet = new Set(curRes.rows.map((r) => r.mentioned_user_id))
           mentionsChanged =
-            curIds.length !== nextMentionIds.length || curIds.some((id, idx) => id !== nextMentionIds![idx])
+            curSet.size !== nextMentionIds.length || nextMentionIds.some((id) => !curSet.has(id))
         }
 
         // 无实质变更直接幂等返回，不计编辑次数、不更新 edited_at

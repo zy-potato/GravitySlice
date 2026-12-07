@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { clsx as cx } from 'clsx'
-import { CloudOff, ImagePlus, Images, RefreshCw, Search, Sparkles, Users } from 'lucide-react'
+import { ArrowUp, CloudOff, ImagePlus, Images, RefreshCw, Search, Sparkles, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   DataError,
@@ -30,17 +30,23 @@ import {
 import { usePlazaFeed, type PlazaFeed } from '@/app/plaza/usePlazaFeed'
 import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
 import { useSocialRelations } from '@/app/profile/useSocialRelations'
+import { copyText } from '@/app/profile/profilePath'
+import { firstLine, postPath } from '@/app/plaza/postLayout'
 import { noteOf, planSignalFromPost, sliceGateOf } from '@/app/shell/postSignal'
+import type { SafetyTarget } from '@/app/shell/SafetyDrawer'
 import { useShell } from '@/app/shell/ShellContext'
 import { useTabReselect } from '@/app/shell/tabReselect'
 import { signalsOf } from '@/app/shell/useMySignals'
 import { BackToTop } from '@/components/BackToTop'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
+import { scrollBehavior } from '@/components/motionPreference'
 import { PageHeader } from '@/components/PageHeader'
+import { PullToRefreshIndicator } from '@/components/PullToRefreshIndicator'
+import { usePullToRefresh } from '@/components/usePullToRefresh'
 import { SwitchRow } from '@/components/SwitchRow'
 import { ACTION_TOAST_STYLE } from '@/components/toast-styles'
-import { PostComposer } from '@/app/lazySheets'
+import { PostComposer, PostQuickMenuSheet, SafetyDrawer } from '@/app/lazySheets'
 import { LazySheet } from '@/components/LazySheet'
 
 /** 仅开发环境：?simulate=signal-fail 用于测试补发信号，生产构建恒为 null（?simulate=error 见 usePlazaFeed） */
@@ -176,10 +182,13 @@ export function PlazaPage() {
     if (routeOpenComposer === null) return
     navigate({ pathname: routePath, search: routeSearch || window.location.search }, { replace: true, state: null })
   }, [routeOpenComposer, navigate, routePath, routeSearch])
-  // P1 顶部下拉换新手势（仅 scrollY === 0 下拉 >= 56px 触发 refresh()）
-  const pullStartY = useRef<number | null>(null)
-  const [pullOffset, setPullOffset] = useState(0)
-  const pullOffsetRef = useRef(0)
+  // B3：抽象复用的顶部下拉换新手势（仅 scrollY === 0 下拉 >= 56px 触发 refresh()）
+  const pull = usePullToRefresh({ onRefresh: feed.refresh, refreshing: feed.refreshing })
+  /** C1：长按帖子快捷菜单目标与举报/拉黑抽屉 */
+  const [quickMenu, setQuickMenu] = useState<{ open: boolean; post: PostView | null }>({ open: false, post: null })
+  const [safety, setSafety] = useState<{ open: boolean; target: SafetyTarget | null }>({ open: false, target: null })
+  /** C3：点击「N 条新帖」胶囊后的读屏播报 */
+  const [newPostsNotice, setNewPostsNotice] = useState('')
   /** 发布成功后关抽屉，焦点交给新帖子的卡片 */
   const focusAfterPublish = useRef<string | null>(null)
 
@@ -223,6 +232,7 @@ export function PlazaPage() {
   const updateFilters = useCallback((next: Partial<Filters>) => {
     if ('cityId' in next) setCityTouched(true)
     setFreshId(null)
+    setNewPostsNotice('')
     setFilters((prev) => ({ ...prev, ...next }))
   }, [])
 
@@ -241,7 +251,59 @@ export function PlazaPage() {
     (postId: string, patch: PostPatch) => patchFeed((items) => items.map((item) => (item.id === postId ? patch(item) : item))),
     [patchFeed],
   )
-  const { toggleLike } = usePostToggles(visitorId, patchPost)
+  const { toggleLike, toggleFavorite } = usePostToggles(visitorId, patchPost)
+
+  const handleLongPress = useCallback((post: PostView) => {
+    setQuickMenu({ open: true, post })
+  }, [])
+
+  const handleQuickShare = useCallback(async (post: PostView) => {
+    const url = `${window.location.origin}${postPath(post.id)}`
+    const ok = await copyText(url)
+    if (ok) toast.success('帖子链接已复制', { id: 'post-quick-share' })
+    else toast(url, { id: 'post-quick-share' })
+  }, [])
+
+  const handleQuickNotInterested = useCallback(
+    async (post: PostView) => {
+      try {
+        await data.submitPostFeedback(visitorId, post.id, 'not_interested')
+        patchFeed((items) => items.filter((item) => item.id !== post.id))
+        toast('已减少此类推荐', { id: 'post-feedback' })
+      } catch (error) {
+        toast.error(reasonOf(error), { id: 'post-feedback' })
+      }
+    },
+    [visitorId, patchFeed],
+  )
+
+  const handleQuickSafety = useCallback((post: PostView) => {
+    const summary = post.title || firstLine(post.text) || `${post.author.name}的帖子`
+    setSafety({
+      open: true,
+      target: {
+        kind: 'post',
+        name: post.author.name,
+        avatarSeed: post.author.avatarSeed,
+        avatarUrl: post.author.avatarUrl,
+        isDemo: post.isDemo,
+        message: [...summary].slice(0, 24).join('') + ([...summary].length > 24 ? '…' : ''),
+        visitorId: post.author.id,
+        postId: post.id,
+      },
+    })
+  }, [])
+
+  const handleApplyNewPosts = useCallback(() => {
+    const count = feed.pendingNewCount
+    feed.applyPendingNewPosts()
+    window.scrollTo({ top: 0, behavior: scrollBehavior() })
+    if (count > 0) setNewPostsNotice(`已加载 ${count} 条新帖`)
+    // design-v1.4-6b 低-2：新帖胶囊点击后卸载，将键盘焦点交回主标题避免落回 body
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>('#main-content h1')?.focus({ preventScroll: true })
+    })
+  }, [feed])
 
   /**
    * 「同时发起信号」（DATA §27.5）：帖子已经发出去了，再按这篇发信号（发起人是作者；地点是帖子附的内置地点，没附用当前发出位置）。
@@ -328,34 +390,7 @@ export function PlazaPage() {
     .join('的')
 
   return (
-    <div
-      onTouchStart={(e) => {
-        if (window.scrollY <= 0 && e.touches[0]) {
-          pullStartY.current = e.touches[0].clientY
-        }
-      }}
-      onTouchMove={(e) => {
-        if (pullStartY.current === null || !e.touches[0] || window.scrollY > 0) return
-        const delta = e.touches[0].clientY - pullStartY.current
-        if (delta > 0) {
-          const clamped = Math.min(72, Math.round(delta * 0.45))
-          pullOffsetRef.current = clamped
-          setPullOffset(clamped)
-        } else if (pullOffsetRef.current !== 0) {
-          // L-6：下拉后再推回顶部应归零，避免松手误触发刷新
-          pullOffsetRef.current = 0
-          setPullOffset(0)
-        }
-      }}
-      onTouchEnd={() => {
-        if (pullStartY.current !== null && pullOffsetRef.current >= 56) {
-          feed.refresh()
-        }
-        pullStartY.current = null
-        pullOffsetRef.current = 0
-        setPullOffset(0)
-      }}
-    >
+    <div {...pull.bind}>
       <PageHeader title="广场">
         <div className="flex items-center gap-2">
           <button
@@ -421,18 +456,32 @@ export function PlazaPage() {
           </nav>
         ) : null}
 
-        {pullOffset > 12 || feed.refreshing ? (
-          <p
-            role="status"
-            data-testid="plaza-refresh-indicator"
-            className="mt-2 text-center text-xs text-text-secondary"
-          >
-            {feed.refreshing ? '正在刷新广场…' : pullOffset >= 56 ? '松手换一批' : '下拉换新'}
-          </p>
+        <PullToRefreshIndicator
+          pullOffset={pull.pullOffset}
+          refreshing={feed.refreshing}
+          pullLabel="下拉换新"
+          releaseLabel="松手换一批"
+          refreshingLabel="正在刷新广场…"
+          testId="plaza-refresh-indicator"
+        />
+
+        {/* C3：有新帖时顶部居中悬浮「有 N 条新帖」胶囊（中性高对比 + 唯一浮层投影 shadow-float，不占强调色） */}
+        {feed.pendingNewCount > 0 ? (
+          <div className="pointer-events-none sticky top-3 z-20 mt-2 flex justify-center">
+            <button
+              type="button"
+              data-testid="plaza-new-posts-pill"
+              onClick={handleApplyNewPosts}
+              className="focus-ring pointer-events-auto relative inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-text px-4 text-xs font-medium text-bg shadow-float transition-transform duration-press ease-soft after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] active:scale-[0.97] state-in"
+            >
+              <ArrowUp size={14} strokeWidth={1.5} aria-hidden />
+              <span className="tnum">有 {feed.pendingNewCount} 条新帖</span>
+            </button>
+          </div>
         ) : null}
 
         <p role="status" className="sr-only">
-          {feed.status === 'ready' ? (feed.items.length > 0 ? `共 ${feed.items.length} 篇帖子` : '没有帖子') : ''}
+          {newPostsNotice || (feed.status === 'ready' ? (feed.items.length > 0 ? `共 ${feed.items.length} 篇帖子` : '没有帖子') : '')}
         </p>
         <div
           id="plaza-feed-panel"
@@ -576,6 +625,7 @@ export function PlazaPage() {
               relations={relations}
               onOpen={rememberOpened}
               onToggleLike={toggleLike}
+              onLongPress={handleLongPress}
               hasMore={feed.nextCursor !== null}
             />
           )}
@@ -595,6 +645,33 @@ export function PlazaPage() {
       )}
 
       <BackToTop />
+
+      <LazySheet open={quickMenu.open}>
+        <PostQuickMenuSheet
+          open={quickMenu.open}
+          onOpenChange={(open) => setQuickMenu((prev) => ({ ...prev, open }))}
+          post={quickMenu.post}
+          onToggleLike={(post) => void toggleLike(post)}
+          onToggleFavorite={(post) => void toggleFavorite(post)}
+          onConvertToSignal={(post) => composeFromPost(post)}
+          onShare={(post) => void handleQuickShare(post)}
+          onNotInterested={(post) => void handleQuickNotInterested(post)}
+          onSafety={handleQuickSafety}
+          onEdit={(post) => navigate(postPath(post.id))}
+        />
+      </LazySheet>
+
+      <LazySheet open={safety.open}>
+        <SafetyDrawer
+          open={safety.open}
+          onOpenChange={(open) => setSafety((prev) => ({ ...prev, open }))}
+          target={safety.target}
+          onReported={() => {
+            const targetId = safety.target?.kind === 'post' ? safety.target.postId : null
+            if (targetId) patchFeed((items) => items.filter((item) => item.id !== targetId))
+          }}
+        />
+      </LazySheet>
 
       <LazySheet open={composeOpen}>
         <PostComposer

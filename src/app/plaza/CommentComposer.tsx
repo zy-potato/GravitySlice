@@ -19,7 +19,7 @@ const MAX_HEIGHT = 26 * 5 + 18
 
 export interface CommentComposerProps {
   value: string
-  onChange: (value: string) => void
+  onChange: (value: string, caret?: number | null) => void
   /** 正在回复的人：输入框上方一行「回复 某代号」+ 取消 */
   replyName: string | null
   onCancelReply: () => void
@@ -149,7 +149,7 @@ export function CommentComposer({
       rows={1}
       maxLength={2000}
       value={value}
-      onChange={(event) => onChange(event.target.value)}
+      onChange={(event) => onChange(event.target.value, event.target.selectionStart)}
       onKeyDown={onKeyDown}
       readOnly={guestGate ? true : undefined}
       onClick={guestGate}

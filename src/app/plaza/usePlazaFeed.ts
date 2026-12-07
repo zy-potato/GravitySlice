@@ -5,6 +5,8 @@ import { listKey, plazaSession, syncDemoPosts, type PlazaFilters } from '@/app/p
 
 /** 换筛选后约 300ms 新结果还没到，才把旧列表换成骨架（本机几乎同步，不闪） */
 const SLOW_MS = 300
+/** C3：广场后台检查新帖的静默轮询间隔（ms） */
+const NEW_POSTS_POLL_MS = 45_000
 
 /** 仅开发环境：?simulate=error 用于审查错误态，生产构建恒为 false */
 function simulateError(): boolean {
@@ -54,6 +56,12 @@ export interface PlazaFeed {
   refresh: () => void
   /** 就地改列表（同感等），同时改会话里记着的那份，从详情回来不闪回旧数 */
   patch: (update: (items: PostView[]) => PostView[]) => void
+  /** C3：后台检查到的新帖数量（> 0 时广场顶部展示「有 N 条新帖」胶囊） */
+  pendingNewCount: number
+  /** C3：点击「N 条新帖」胶囊后立即合并到列表顶部，零额外网络请求 */
+  applyPendingNewPosts: () => void
+  /** C3：手动/可见性恢复时静默检查是否有新帖 */
+  checkForNewPosts: () => Promise<number>
 }
 
 const EMPTY: PostView[] = []
@@ -84,8 +92,16 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
   const [moreError, setMoreError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshTick, setRefreshTick] = useState(0)
+  /** C3：静默轮询发现的新第一页缓存与新增条数（仅当前筛选 key 有效） */
+  const [pendingNew, setPendingNew] = useState<{
+    key: string
+    items: PostView[]
+    nextCursor: string | null
+    count: number
+  } | null>(null)
   const ticket = useRef(0)
   const loadingMoreRef = useRef(false)
+  const checkingNewRef = useRef(false)
   const prevRef = useRef<{ key: string; epoch: string; refreshTick: number } | null>(null)
 
   // 第一页：进入、筛选变化、外部失效、refresh()
@@ -123,6 +139,7 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
           plazaSession.lastList = { key, tab: filters.tab, items: mergedItems, nextCursor }
           setMoreError(null)
           setLoadingMore(false)
+          setPendingNew(null)
           setState({ key, items: mergedItems, nextCursor, status: 'ready', reason: '' })
         },
         (error: unknown) => {
@@ -142,8 +159,10 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
   }, [visitorId, demoCityId, demoHidden, filters.tab, filters.cityId, filters.category, filters.sort, key, epoch, refreshTick])
 
   const latest = useRef(state)
+  const pendingNewRef = useRef(pendingNew)
   useLayoutEffect(() => {
     latest.current = state
+    pendingNewRef.current = pendingNew
   })
 
   const loadMore = useCallback(() => {
@@ -196,10 +215,84 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
 
   const refresh = useCallback(() => {
     setRefreshing(latest.current.status === 'ready')
+    setPendingNew(null)
     // 失败后重试：立即换成骨架（与原先「重试」一致）；已有列表的刷新保留旧列表
     setState((prev) => (prev.status === 'error' ? { ...prev, status: 'loading' } : prev))
     setRefreshTick((tick) => tick + 1)
   }, [])
+
+  // C3：静默检查当前筛选下是否有更新的帖子（严格比对 id 与创建时间，不因推荐洗牌误报）
+  const checkForNewPosts = useCallback(async (): Promise<number> => {
+    const current = latest.current
+    if (
+      checkingNewRef.current ||
+      current.key !== key ||
+      current.status !== 'ready' ||
+      current.items.length === 0 ||
+      simulateError()
+    ) {
+      return 0
+    }
+    const mine = ticket.current
+    checkingNewRef.current = true
+    try {
+      const page = await data.listPosts(visitorId, {
+        tab: filters.tab,
+        cityId: filters.tab === 'local' ? filters.cityId : undefined,
+        category: filters.category,
+        sort: filters.tab === 'local' ? filters.sort : undefined,
+      })
+      if (ticket.current !== mine) return 0
+      const nowItems = latest.current.items
+      const existingIds = new Set(nowItems.map((item) => item.id))
+      let newestCreatedAt = ''
+      for (const item of nowItems) {
+        if (item.createdAt > newestCreatedAt) newestCreatedAt = item.createdAt
+      }
+      const freshItems = page.items.filter(
+        (item) => !existingIds.has(item.id) && (!newestCreatedAt || item.createdAt > newestCreatedAt),
+      )
+      if (freshItems.length > 0) {
+        setPendingNew({ key, items: page.items, nextCursor: page.nextCursor, count: freshItems.length })
+        return freshItems.length
+      }
+      return 0
+    } catch {
+      return 0
+    } finally {
+      checkingNewRef.current = false
+    }
+  }, [visitorId, filters.tab, filters.cityId, filters.category, filters.sort, key])
+
+  const applyPendingNewPosts = useCallback(() => {
+    // code-v1.4-6b M-2：从 ref 同步读取待合并页，避免在 setPendingNew 更新器内部嵌套 setState 或改模块副作用
+    const pending = pendingNewRef.current
+    if (!pending || pending.key !== key) return
+    pendingNewRef.current = null
+    setPendingNew(null)
+    setState((prev) => {
+      if (prev.key !== key || prev.status !== 'ready') return prev
+      const merged = mergeFirstPage(pending.items, prev.items)
+      const nextCursor = prev.nextCursor ?? pending.nextCursor
+      plazaSession.lastList = { key, tab: filters.tab, items: merged, nextCursor }
+      return { ...prev, items: merged, nextCursor }
+    })
+  }, [key, filters.tab])
+
+  useEffect(() => {
+    if (state.status !== 'ready' || state.key !== key) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void checkForNewPosts()
+    }, NEW_POSTS_POLL_MS)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void checkForNewPosts()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [state.status, state.key, key, checkForNewPosts])
 
   const patch = useCallback((update: (items: PostView[]) => PostView[]) => {
     setState((prev) => (prev.status === 'ready' ? { ...prev, items: update(prev.items) } : prev))
@@ -219,5 +312,8 @@ export function usePlazaFeed(query: PlazaFeedQuery): PlazaFeed {
     loadMore,
     refresh,
     patch,
+    pendingNewCount: pendingNew && pendingNew.key === key ? pendingNew.count : 0,
+    applyPendingNewPosts,
+    checkForNewPosts,
   }
 }

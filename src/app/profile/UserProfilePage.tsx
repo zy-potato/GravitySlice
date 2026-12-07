@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   ChevronLeft,
@@ -8,6 +8,7 @@ import {
   Lock,
   MoreHorizontal,
   QrCode,
+  Star,
   UserX,
 } from 'lucide-react'
 import { clsx as cx } from 'clsx'
@@ -22,8 +23,11 @@ import {
 } from '@/data'
 import { dmPath, dmPeerPath } from '@/app/messages/messagesHelpers'
 import { PostFeed, PostFeedSkeleton } from '@/app/plaza/PostCard'
-import { demoPostCityOf, invalidateFollowingCache, plazaSession } from '@/app/plaza/plazaSession'
+import { postPath } from '@/app/plaza/postLayout'
+import { demoPostCityOf, invalidateFollowingCache, plazaSession, syncDemoPosts } from '@/app/plaza/plazaSession'
+import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
+import { storage } from '@/app/storage'
 import { canHistoryBack, errorReason, prepareLocalSocialData } from '@/app/profile/profileHelpers'
 import { copyText, userFollowsPath, userProfilePath } from '@/app/profile/profilePath'
 import { persistLocalFollows } from '@/app/shell/identity'
@@ -33,7 +37,7 @@ import { DemoBadge } from '@/components/DemoBadge'
 import { EmptyState } from '@/components/EmptyState'
 import { RelationBadges } from '@/components/RelationBadges'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
-import { AuthDrawer, ProfileEditSheet, SafetyDrawer, ShareCardSheet } from '@/app/lazySheets'
+import { AuthDrawer, PostQuickMenuSheet, ProfileEditSheet, SafetyDrawer, ShareCardSheet } from '@/app/lazySheets'
 import { buildProfileShareCard } from '@/lib/shareCard'
 import { LazySheet } from '@/components/LazySheet'
 import { useIdlePreload } from '@/components/lazyLoad'
@@ -84,6 +88,7 @@ export function UserProfilePage() {
     isRegistered,
     requireRegistered,
     openPostComposer,
+    composeFromPost,
   } = useShell()
   const navigate = useNavigate()
   const demoCityId = location.origin ? demoPostCityOf(location.origin.point) : null
@@ -91,6 +96,19 @@ export function UserProfilePage() {
 
   const [state, setState] = useState<ProfileState>({ status: 'loading' })
   const [reloadTick, setReloadTick] = useState(0)
+  /** C4：仅本人主页展示吸顶「帖子 / 收藏」双 Tab（他人主页绝不露出收藏） */
+  const [profileTab, setProfileTab] = useState<'posts' | 'favorites'>('posts')
+  const [favorites, setFavorites] = useState<
+    | { status: 'idle' }
+    | { status: 'loading' }
+    | { status: 'error'; reason: string }
+    | { status: 'ready'; items: PostView[] }
+  >({ status: 'idle' })
+  const [favoritesReloadTick, setFavoritesReloadTick] = useState(0)
+  const postsTabRef = useRef<HTMLButtonElement>(null)
+  const favoritesTabRef = useRef<HTMLButtonElement>(null)
+  /** C1：主页卡片长按快捷菜单 */
+  const [quickMenu, setQuickMenu] = useState<{ open: boolean; post: PostView | null }>({ open: false, post: null })
   const [followBusy, setFollowBusy] = useState(false)
   const [dmBusy, setDmBusy] = useState(false)
   const [authOpen, setAuthOpen] = useState(false)
@@ -197,6 +215,11 @@ export function UserProfilePage() {
         ? { ...prev, posts: prev.posts.map((item) => (item.id === postId ? patch(item) : item)) }
         : prev,
     )
+    setFavorites((prev) =>
+      prev.status === 'ready'
+        ? { ...prev, items: prev.items.map((item) => (item.id === postId ? patch(item) : item)) }
+        : prev,
+    )
     if (plazaSession.lastList) {
       plazaSession.lastList = {
         ...plazaSession.lastList,
@@ -204,9 +227,63 @@ export function UserProfilePage() {
       }
     }
   }, [])
-  const { toggleLike } = usePostToggles(visitorId, patchPost)
+  const { toggleLike, toggleFavorite } = usePostToggles(visitorId, patchPost)
 
   const profile = state.status === 'ready' ? state.profile : null
+  // code-v1.4-6b M-5：核对当前展示资料即本人且与当前登录 visitorId 一致，防切号首拍误拉收藏
+  const isMeProfile = Boolean(profile?.isMe && profile.visitor.id === visitorId)
+
+  // 切到他人主页或换账号时重置为「帖子」Tab 并清空收藏缓存
+  useEffect(() => {
+    setProfileTab('posts')
+    setFavorites({ status: 'idle' })
+  }, [rawHandle, visitorId])
+
+  // C4：本人主页切到「收藏」Tab 时按需加载收藏列表（他人主页永不请求）
+  useEffect(() => {
+    if (!isMeProfile || profileTab !== 'favorites') return
+    let alive = true
+    setFavorites((prev) => (prev.status === 'ready' ? prev : { status: 'loading' }))
+    restoreLocalPostsOnce(visitorId)
+      .then(() => {
+        syncDemoPosts(demoCityId, storage.getDemoHidden())
+        return data.listMarkedPosts(visitorId, 'favorited')
+      })
+      .then(
+        (items) => {
+          if (alive) setFavorites({ status: 'ready', items })
+        },
+        (error: unknown) => {
+          if (alive) setFavorites({ status: 'error', reason: errorReason(error, '网络开小差了，请稍后重试') })
+        },
+      )
+    return () => {
+      alive = false
+    }
+  }, [isMeProfile, profileTab, visitorId, demoCityId, blockTick, favoritesReloadTick])
+
+  const handleLongPress = useCallback((post: PostView) => {
+    setQuickMenu({ open: true, post })
+  }, [])
+
+  const handleQuickShare = useCallback(async (post: PostView) => {
+    const url = `${window.location.origin}${postPath(post.id)}`
+    const ok = await copyText(url)
+    if (ok) toast.success('帖子链接已复制', { id: 'post-quick-share' })
+    else toast(url, { id: 'post-quick-share' })
+  }, [])
+
+  function handleProfileTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'ArrowRight' || event.key === 'End') {
+      event.preventDefault()
+      setProfileTab('favorites')
+      favoritesTabRef.current?.focus()
+    } else if (event.key === 'ArrowLeft' || event.key === 'Home') {
+      event.preventDefault()
+      setProfileTab('posts')
+      postsTabRef.current?.focus()
+    }
+  }
   const profileVisitorId = profile?.visitor.id ?? ''
   const profileRelation = profile?.relation ?? null
   const relationsMap = useMemo(() => {
@@ -652,59 +729,234 @@ export function UserProfilePage() {
             </div>
           </section>
 
-          <section aria-labelledby="profile-posts-heading" className="mt-6">
-            {/* 区头与「我的」分组列表同一写法（13px 次级色、左缩 16）；篇数紧跟标题，不再孤零零挂在右边 */}
-            <h2 id="profile-posts-heading" className="mb-2 flex items-baseline gap-2 px-4 text-xs text-text-secondary">
-              <span>公开帖子</span>
-              <span className="tnum">
-                <span data-testid="profile-post-count">{state.profile.postCount}</span>
-                <span className="sr-only"> 篇</span>
-              </span>
-            </h2>
+          <section
+            aria-labelledby={
+              state.profile.isMe
+                ? profileTab === 'favorites'
+                  ? 'profile-tab-favorites'
+                  : 'profile-tab-posts'
+                : 'profile-posts-heading'
+            }
+            className="mt-6"
+          >
+            {state.profile.isMe ? (
+              <>
+                {/* C4：自己个人主页「帖子 / 收藏」双 Tab 吸顶（实底 bg-bg 紧贴 h-14 页头，中性指示条，零毛玻璃） */}
+                <div
+                  role="tablist"
+                  aria-label="主页内容"
+                  data-testid="profile-tabs"
+                  onKeyDown={handleProfileTabKeyDown}
+                  className="sticky top-14 z-10 -mx-4 mb-3 flex border-b border-line bg-bg px-4"
+                >
+                  <button
+                    ref={postsTabRef}
+                    id="profile-tab-posts"
+                    type="button"
+                    role="tab"
+                    aria-selected={profileTab === 'posts'}
+                    aria-controls="profile-panel-posts"
+                    tabIndex={profileTab === 'posts' ? 0 : -1}
+                    data-testid="profile-tab-posts"
+                    onClick={() => setProfileTab('posts')}
+                    className={cx(
+                      'focus-ring relative flex h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 text-sm transition-colors duration-micro',
+                      profileTab === 'posts' ? 'font-semibold text-text' : 'text-text-secondary hover:text-text',
+                    )}
+                  >
+                    <span>帖子</span>
+                    <span className="text-xs font-normal text-text-secondary tnum" data-testid="profile-post-count">
+                      {state.profile.postCount}
+                    </span>
+                    {profileTab === 'posts' ? (
+                      <span aria-hidden className="absolute right-6 bottom-0 left-6 h-0.5 rounded-full bg-text" />
+                    ) : null}
+                  </button>
+                  <button
+                    ref={favoritesTabRef}
+                    id="profile-tab-favorites"
+                    type="button"
+                    role="tab"
+                    aria-selected={profileTab === 'favorites'}
+                    aria-controls="profile-panel-favorites"
+                    tabIndex={profileTab === 'favorites' ? 0 : -1}
+                    data-testid="profile-tab-favorites"
+                    onClick={() => setProfileTab('favorites')}
+                    className={cx(
+                      'focus-ring relative flex h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 text-sm transition-colors duration-micro',
+                      profileTab === 'favorites' ? 'font-semibold text-text' : 'text-text-secondary hover:text-text',
+                    )}
+                  >
+                    <span>收藏</span>
+                    {favorites.status === 'ready' && favorites.items.length > 0 ? (
+                      <span className="text-xs font-normal text-text-secondary tnum" data-testid="profile-favorites-count">
+                        {favorites.items.length}
+                      </span>
+                    ) : null}
+                    {profileTab === 'favorites' ? (
+                      <span aria-hidden className="absolute right-6 bottom-0 left-6 h-0.5 rounded-full bg-text" />
+                    ) : null}
+                  </button>
+                </div>
 
-            {state.posts.length === 0 ? (
-              <div className="rounded-card bg-surface" data-testid="profile-posts-empty">
-                <EmptyState
-                  icon={Images}
-                  title="还没有公开帖子"
-                  description={state.profile.isMe ? '说说现在在做什么，附近的人能看到。' : '对方还没有在广场发过帖子。'}
-                  action={
-                    state.profile.isMe ? (
-                      <Button variant="secondary" className="px-6" onClick={openPostComposer}>
-                        发第一篇帖子
-                      </Button>
-                    ) : undefined
-                  }
-                />
-              </div>
+                {profileTab === 'posts' ? (
+                  <div id="profile-panel-posts" role="tabpanel" aria-labelledby="profile-tab-posts">
+                    {state.posts.length === 0 ? (
+                      <div className="rounded-card bg-surface" data-testid="profile-posts-empty">
+                        <EmptyState
+                          icon={Images}
+                          title="还没有公开帖子"
+                          description="说说现在在做什么，附近的人能看到。"
+                          action={
+                            <Button variant="secondary" className="px-6" onClick={openPostComposer}>
+                              发第一篇帖子
+                            </Button>
+                          }
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <PostFeed
+                          posts={state.posts}
+                          relations={relationsMap}
+                          onToggleLike={toggleLike}
+                          onLongPress={handleLongPress}
+                          showViews
+                        />
+                        {state.postsNextCursor ? (
+                          <div className="mt-4">
+                            {state.moreError ? (
+                              <p role="alert" className="mb-2 text-center text-xs text-text-secondary">
+                                {state.moreError}
+                              </p>
+                            ) : null}
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              data-testid="profile-posts-load-more"
+                              aria-busy={state.loadingMore || undefined}
+                              aria-disabled={state.loadingMore || undefined}
+                              onClick={() => void handleLoadMorePosts()}
+                              className="w-full scroll-mt-16"
+                            >
+                              {state.loadingMore ? '正在加载…' : state.moreError ? '重试' : '加载更多帖子'}
+                            </Button>
+                          </div>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div id="profile-panel-favorites" role="tabpanel" aria-labelledby="profile-tab-favorites" data-testid="profile-favorites-panel">
+                    {favorites.status === 'idle' || favorites.status === 'loading' ? (
+                      <PostFeedSkeleton label="正在加载收藏" />
+                    ) : favorites.status === 'error' ? (
+                      <div className="rounded-card bg-surface" data-testid="profile-favorites-error">
+                        <EmptyState
+                          icon={CloudOff}
+                          title="收藏没加载出来"
+                          description={favorites.reason}
+                          action={
+                            <Button
+                              variant="secondary"
+                              className="px-6"
+                              onClick={() => setFavoritesReloadTick((n) => n + 1)}
+                            >
+                              重试
+                            </Button>
+                          }
+                        />
+                      </div>
+                    ) : favorites.items.length === 0 ? (
+                      <div className="rounded-card bg-surface" data-testid="profile-favorites-empty">
+                        <EmptyState
+                          icon={Star}
+                          title="还没有收藏的帖子"
+                          description="收藏夹只有你自己看得到，在广场或帖子里点收藏就会收在这里。"
+                          action={
+                            <Button variant="secondary" className="px-6" onClick={() => navigate('/plaza')}>
+                              去广场逛逛
+                            </Button>
+                          }
+                        />
+                      </div>
+                    ) : (
+                      <PostFeed
+                        posts={favorites.items}
+                        onToggleLike={toggleLike}
+                        onLongPress={handleLongPress}
+                      />
+                    )}
+                  </div>
+                )}
+              </>
             ) : (
               <>
-                <PostFeed posts={state.posts} relations={relationsMap} onToggleLike={toggleLike} showViews={Boolean(profile?.isMe)} />
-                {state.postsNextCursor ? (
-                  <div className="mt-4">
-                    {state.moreError ? (
-                      <p role="alert" className="mb-2 text-center text-xs text-text-secondary">
-                        {state.moreError}
-                      </p>
-                    ) : null}
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      data-testid="profile-posts-load-more"
-                      aria-busy={state.loadingMore || undefined}
-                      aria-disabled={state.loadingMore || undefined}
-                      onClick={() => void handleLoadMorePosts()}
-                      className="w-full scroll-mt-16"
-                    >
-                      {state.loadingMore ? '正在加载…' : state.moreError ? '重试' : '加载更多帖子'}
-                    </Button>
+                {/* 区头与「我的」分组列表同一写法（13px 次级色、左缩 16）；篇数紧跟标题，他人主页绝不展示收藏 */}
+                <h2 id="profile-posts-heading" className="mb-2 flex items-baseline gap-2 px-4 text-xs text-text-secondary">
+                  <span>公开帖子</span>
+                  <span className="tnum">
+                    <span data-testid="profile-post-count">{state.profile.postCount}</span>
+                    <span className="sr-only"> 篇</span>
+                  </span>
+                </h2>
+
+                {state.posts.length === 0 ? (
+                  <div className="rounded-card bg-surface" data-testid="profile-posts-empty">
+                    <EmptyState
+                      icon={Images}
+                      title="还没有公开帖子"
+                      description="对方还没有在广场发过帖子。"
+                    />
                   </div>
-                ) : null}
+                ) : (
+                  <>
+                    <PostFeed
+                      posts={state.posts}
+                      relations={relationsMap}
+                      onToggleLike={toggleLike}
+                      onLongPress={handleLongPress}
+                    />
+                    {state.postsNextCursor ? (
+                      <div className="mt-4">
+                        {state.moreError ? (
+                          <p role="alert" className="mb-2 text-center text-xs text-text-secondary">
+                            {state.moreError}
+                          </p>
+                        ) : null}
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          data-testid="profile-posts-load-more"
+                          aria-busy={state.loadingMore || undefined}
+                          aria-disabled={state.loadingMore || undefined}
+                          onClick={() => void handleLoadMorePosts()}
+                          className="w-full scroll-mt-16"
+                        >
+                          {state.loadingMore ? '正在加载…' : state.moreError ? '重试' : '加载更多帖子'}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </>
+                )}
               </>
             )}
           </section>
         </div>
       )}
+
+      <LazySheet open={quickMenu.open}>
+        <PostQuickMenuSheet
+          open={quickMenu.open}
+          onOpenChange={(open) => setQuickMenu((prev) => ({ ...prev, open }))}
+          post={quickMenu.post}
+          onToggleLike={(post) => void toggleLike(post)}
+          onToggleFavorite={(post) => void toggleFavorite(post)}
+          onConvertToSignal={(post) => composeFromPost(post)}
+          onShare={(post) => void handleQuickShare(post)}
+          onEdit={(post) => navigate(postPath(post.id))}
+        />
+      </LazySheet>
 
       <LazySheet open={safetyOpen}>
         <SafetyDrawer

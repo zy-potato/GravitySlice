@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import {
   DataError,
   POST_EDIT_MAX,
+  POST_MENTIONS_MAX,
   POST_TEXT_MAX,
   POST_TITLE_MAX,
   data,
@@ -19,6 +20,8 @@ import {
 } from '@/data'
 import { CategoryChips, SliceChips } from '@/app/plaza/PlazaFilters'
 import { FieldError, FieldLabel } from '@/app/plaza/PostComposer'
+import { sameMentionIdSet } from '@/app/plaza/mentionInput'
+import { useMentionPicker } from '@/app/plaza/useMentionPicker'
 import { MediaBadge } from '@/app/plaza/PostCard'
 import { PostPicture } from '@/app/plaza/PostPicture'
 import { focalPosition, formatDuration } from '@/app/plaza/postLayout'
@@ -149,6 +152,20 @@ export function PostEditSheet({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fieldError, setFieldError] = useState<{ field: 'title' | 'text' | 'category'; reason: string } | null>(null)
+  const mention = useMentionPicker({
+    visitorId,
+    max: POST_MENTIONS_MAX,
+    value: text,
+    onChangeText: (next) => {
+      setText(next)
+      if (error) setError(null)
+      if (fieldError?.field === 'text') setFieldError(null)
+    },
+    textareaRef: textRef,
+    disabled: saving,
+    testIdPrefix: 'post-edit-mention',
+    limitToastId: 'post-edit-mention-limit',
+  })
 
   // 每次打开都从帖子当前内容开始（上次没保存的改动不留）
   const [openedFor, setOpenedFor] = useState<string | null>(null)
@@ -160,6 +177,8 @@ export function PostEditSheet({
       setText(post.text)
       setSlice(post.slice)
       setCategory(post.category)
+      mention.setSelected(post.mentions ?? [])
+      mention.close()
       setError(null)
       setFieldError(null)
     }
@@ -185,11 +204,13 @@ export function PostEditSheet({
     disabled: saving,
   })
   const hasMedia = post.images.length > 0 || post.video !== null
+  const mentionsChanged = !sameMentionIdSet(mention.selected, post.mentions ?? [])
   const hasChanges =
     (normalized.title || null) !== post.title ||
     normalized.text !== post.text ||
     slice !== post.slice ||
-    category !== post.category
+    category !== post.category ||
+    mentionsChanged
   const emptyTextOnly = !normalized.title && !normalized.text && !hasMedia
   const canSave = hasChanges && !tooLong && !emptyTextOnly
 
@@ -220,6 +241,7 @@ export function PostEditSheet({
     if (normalized.text !== post.text) patch.text = text
     if (slice !== post.slice) patch.slice = slice
     if (category !== post.category) patch.category = category
+    if (mentionsChanged) patch.mentionIds = mention.selected.map((u) => u.id)
     if (Object.keys(patch).length === 0) {
       onOpenChange(false)
       return
@@ -258,7 +280,7 @@ export function PostEditSheet({
         if (!saving) onOpenChange(false)
       }}
       title="编辑帖子"
-      description={`${editWindowNote(post)}。图片、视频和地点不能改，改动不会通知别人。`}
+      description={`${editWindowNote(post)}。图片、视频和地点不能改，新增 @ 会通知对方。`}
       descriptionTestId="post-edit-note"
       cancelLabel="取消"
       cancelTestId="post-edit-cancel"
@@ -280,9 +302,13 @@ export function PostEditSheet({
               {error}
             </p>
           ) : null}
+          {mention.tray}
           {emoji.panel ? <div className="mb-1.5">{emoji.panel}</div> : null}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1">{emoji.button}</div>
+            <div className="flex items-center gap-1">
+              {emoji.button}
+              {mention.triggerButton}
+            </div>
             {textLength > 0 ? (
               <span
                 id={ids.textCount}
@@ -379,9 +405,14 @@ export function PostEditSheet({
           readOnly={saving}
           onChange={(event) => {
             if (saving) return
-            setText(event.target.value)
-            if (error) setError(null)
-            if (fieldError?.field === 'text') setFieldError(null)
+            mention.handleTextChange(event.target.value, event.target.selectionStart)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && mention.open) {
+              event.preventDefault()
+              event.stopPropagation()
+              mention.close()
+            }
           }}
           placeholder="现在在做什么？在哪、和谁、感觉怎么样"
           aria-invalid={tooLong || fieldError?.field === 'text' || undefined}

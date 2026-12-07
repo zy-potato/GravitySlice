@@ -274,5 +274,23 @@ describe('V1.4-6a 后端安全收口、搭子数与发帖 @ 提及（真容器�
     expect(pubRes.status).toBe(200)
     const pubJson = (await pubRes.json()) as Record<string, unknown>
     expect('mentions' in pubJson).toBe(false)
+
+    // code-v1.4-6a L-2：以不同顺序提交相同 mentionIds 集合不消耗编辑次数
+    const beforeSame = (await a.api.getPost(a.visitorId, post.id))!
+    const afterSame = await a.api.editPost(a.visitorId, post.id, { mentionIds: [c.visitorId, b.visitorId] })
+    expect(afterSame.editsLeft).toBe(beforeSame.editsLeft)
+    expect(afterSame.editedAt).toBe(beforeSame.editedAt)
+
+    // code-v1.4-6a M-2：被提及人被封禁或进入注销冷静期后，读时不再暴露于 post.mentions
+    const banNow = env.isoNow()
+    await env.pool.query(
+      `INSERT INTO admin_penalties (id, user_id, kind, level, status, reason, operator, starts_at, ends_at, created_at, updated_at)
+       VALUES ($1, $2, 'ban', 4, 'active', '测试封禁被提及人', 'test', $3::timestamptz, NULL, $3::timestamptz, $3::timestamptz)`,
+      [crypto.randomUUID(), b.visitorId, banNow],
+    )
+    expect((await a.api.getPost(a.visitorId, post.id))?.mentions?.map((m) => m.id)).toEqual([c.visitorId])
+
+    await env.pool.query(`UPDATE users SET status = 'pending_deletion' WHERE id = $1`, [c.visitorId])
+    expect((await a.api.getPost(a.visitorId, post.id))?.mentions).toBeUndefined()
   })
 })

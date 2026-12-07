@@ -1,5 +1,5 @@
-import { memo, useLayoutEffect, useRef, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { Heart, Maximize2, Play } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import type { PostImage, PostView, SocialRelation } from '@/data'
@@ -18,9 +18,17 @@ import { TextCover } from '@/app/plaza/TextCover'
 import { DemoBadge, QuietTag } from '@/components/DemoBadge'
 import { GsEmojiText, gsEmojiToPlain } from '@/components/gsEmojiText'
 import { RelationBadges } from '@/components/RelationBadges'
-import { MediaViewer } from '@/app/lazySheets'
+import { MediaViewer, PostQuickMenuSheet } from '@/app/lazySheets'
 import { openMediaViewer, snapshotOriginRect } from '@/components/mediaViewerBus'
+import { prefersReducedMotion } from '@/components/motionPreference'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
+
+/** D1：非媒体区双击判定窗口（ms）与单击延迟导航等待（仅限非媒体区，媒体区零延迟） */
+const DOUBLE_TAP_WINDOW_MS = 280
+const BODY_SINGLE_TAP_DELAY_MS = 230
+/** C1：长按快捷菜单判定时长（ms）与允许手指抖动半径（px） */
+const LONG_PRESS_MS = 480
+const LONG_PRESS_MOVE_PX = 10
 
 /** 叠在图片上的小标签（演示、张数）：深色半透明实底 + 白字，任何照片上都读得清，不用毛玻璃 */
 export function MediaBadge({ className, children, testId }: { className?: string; children: ReactNode; testId?: string }) {
@@ -59,6 +67,7 @@ export const PostCard = memo(function PostCard({
   relation,
   onOpen,
   onToggleLike,
+  onLongPress,
   showViews = false,
 }: {
   post: PostView
@@ -74,8 +83,151 @@ export const PostCard = memo(function PostCard({
   onOpen?: (postId: string) => void
   /** 点同感：不传就只展示数量（没有按钮） */
   onToggleLike?: (post: PostView) => void
+  /** C1：长按卡片或键盘菜单键唤起快捷操作菜单 */
+  onLongPress?: (post: PostView) => void
 }) {
+  const navigate = useNavigate()
   const coverRef = useRef<HTMLSpanElement>(null)
+  const bodyRef = useRef<HTMLSpanElement>(null)
+  // D1：非媒体区双击点赞状态（仅非媒体区启用，媒体区单击零延迟直进详情或看图）
+  const lastBodyTapRef = useRef(0)
+  const singleTapTimerRef = useRef<number | null>(null)
+  const burstTimerRef = useRef<number | null>(null)
+  const [burstKey, setBurstKey] = useState(0)
+  // C1：长按快捷菜单状态
+  const longPressTimerRef = useRef<number | null>(null)
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null)
+  const longPressPointerTypeRef = useRef<string>('mouse')
+  const longPressFiredRef = useRef(false)
+  const longPressResetTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (singleTapTimerRef.current !== null) clearTimeout(singleTapTimerRef.current)
+      if (burstTimerRef.current !== null) clearTimeout(burstTimerRef.current)
+      if (longPressTimerRef.current !== null) clearTimeout(longPressTimerRef.current)
+      if (longPressResetTimerRef.current !== null) clearTimeout(longPressResetTimerRef.current)
+    }
+  }, [])
+
+  function clearLongPressTimer() {
+    if (longPressTimerRef.current !== null) {
+      clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = null
+    }
+    longPressOriginRef.current = null
+  }
+
+  function triggerDoubleLike() {
+    if (!onToggleLike) return
+    if (!post.liked) onToggleLike(post)
+    // design-v1.4-6b M-1：减弱动效下不挂心形圆标（避免静态滞留遮字），由底行 CardLikeButton 实心即时反馈
+    if (prefersReducedMotion()) return
+    setBurstKey((n) => n + 1)
+    if (burstTimerRef.current !== null) clearTimeout(burstTimerRef.current)
+    burstTimerRef.current = window.setTimeout(() => {
+      burstTimerRef.current = null
+      setBurstKey(0)
+    }, 520)
+  }
+
+  function handlePointerDown(event: PointerEvent<HTMLAnchorElement>) {
+    if (!onLongPress) return
+    if (event.button !== 0 && event.pointerType === 'mouse') return
+    clearLongPressTimer()
+    longPressFiredRef.current = false
+    longPressPointerTypeRef.current = event.pointerType
+    longPressOriginRef.current = { x: event.clientX, y: event.clientY }
+    void PostQuickMenuSheet.preload()
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null
+      longPressOriginRef.current = null
+      longPressFiredRef.current = true
+      if (singleTapTimerRef.current !== null) {
+        clearTimeout(singleTapTimerRef.current)
+        singleTapTimerRef.current = null
+      }
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        try {
+          navigator.vibrate(10)
+        } catch {
+          // 忽略无权限或不支持震动的环境
+        }
+      }
+      onLongPress(post)
+    }, LONG_PRESS_MS)
+  }
+
+  function handlePointerMove(event: PointerEvent<HTMLAnchorElement>) {
+    const origin = longPressOriginRef.current
+    if (!origin) return
+    if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > LONG_PRESS_MOVE_PX) {
+      clearLongPressTimer()
+    }
+  }
+
+  function handlePointerEnd() {
+    clearLongPressTimer()
+    if (longPressFiredRef.current) {
+      if (longPressResetTimerRef.current !== null) clearTimeout(longPressResetTimerRef.current)
+      longPressResetTimerRef.current = window.setTimeout(() => {
+        longPressResetTimerRef.current = null
+        longPressFiredRef.current = false
+      }, 400)
+    }
+  }
+
+  function handleLinkClick(event: MouseEvent<HTMLAnchorElement>) {
+    if (longPressFiredRef.current) {
+      event.preventDefault()
+      longPressFiredRef.current = false
+      return
+    }
+    // D1：仅在点击落于非媒体区（标题/作者信息区）且普通鼠标/触屏点击时识别双击；
+    // 媒体区（封面图/视频/文字封面）、修饰键新开页、键盘回车（detail === 0）保持 0ms 零延迟。
+    const inBody = bodyRef.current !== null && bodyRef.current.contains(event.target as Node)
+    if (
+      onToggleLike &&
+      inBody &&
+      event.detail > 0 &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      !event.altKey
+    ) {
+      event.preventDefault()
+      const nowMs = Date.now()
+      const isDoubleTap = event.detail >= 2 || nowMs - lastBodyTapRef.current <= DOUBLE_TAP_WINDOW_MS
+      if (isDoubleTap) {
+        lastBodyTapRef.current = 0
+        if (singleTapTimerRef.current !== null) {
+          clearTimeout(singleTapTimerRef.current)
+          singleTapTimerRef.current = null
+        }
+        triggerDoubleLike()
+        return
+      }
+      lastBodyTapRef.current = nowMs
+      if (singleTapTimerRef.current !== null) clearTimeout(singleTapTimerRef.current)
+      singleTapTimerRef.current = window.setTimeout(() => {
+        singleTapTimerRef.current = null
+        lastBodyTapRef.current = 0
+        onOpen?.(post.id)
+        navigate(postPath(post.id), { state: { fromPlaza: true } })
+      }, BODY_SINGLE_TAP_DELAY_MS)
+      return
+    }
+    onOpen?.(post.id)
+  }
+
+  function handleLinkKeyDown(event: KeyboardEvent<HTMLAnchorElement>) {
+    if (!onLongPress) return
+    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+      event.preventDefault()
+      void PostQuickMenuSheet.preload()
+      onLongPress(post)
+    }
+  }
   const video = post.video
   // 视频帖的封面帧没有单独记宽高，与视频画面同比例，借视频的宽高给 <img>
   const cover: PostImage | undefined = video
@@ -113,13 +265,29 @@ export const PostCard = memo(function PostCard({
       <Link
         to={postPath(post.id)}
         state={{ fromPlaza: true }}
-        onClick={() => onOpen?.(post.id)}
+        onClick={handleLinkClick}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
+        onPointerLeave={clearLongPressTimer}
+        onKeyDown={handleLinkKeyDown}
+        onContextMenu={(event) => {
+          // design-v1.4-6b M-2：触屏长按计时中或刚触发时拦截系统菜单，保留桌面鼠标右键默认行为
+          if (longPressFiredRef.current || (longPressTimerRef.current !== null && longPressPointerTypeRef.current !== 'mouse')) {
+            event.preventDefault()
+          }
+        }}
         aria-label={label}
         data-testid="post-card"
         data-post-id={post.id}
         data-demo={post.isDemo ? 'true' : undefined}
         data-mine={post.isMine ? 'true' : undefined}
-        className={cx('focus-ring flex flex-col overflow-hidden rounded-card bg-surface', grid && 'h-full')}
+        className={cx(
+          'focus-ring flex flex-col overflow-hidden rounded-card bg-surface',
+          grid && 'h-full',
+          onLongPress && '[-webkit-touch-callout:none] select-none',
+        )}
       >
         {cover ? (
           <span
@@ -172,7 +340,23 @@ export const PostCard = memo(function PostCard({
             }
           />
         )}
-        <span className={cx('flex flex-col px-3 pt-2 pb-3', grid && 'flex-1')}>
+        <span
+          ref={bodyRef}
+          data-testid="post-card-body"
+          className={cx('relative flex flex-col px-3 pt-2 pb-3', grid && 'flex-1')}
+        >
+          {burstKey > 0 ? (
+            <span
+              key={burstKey}
+              aria-hidden
+              data-testid="post-card-double-like-burst"
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
+            >
+              <span className="motion-safe:double-like-burst motion-reduce:hidden flex size-10 items-center justify-center rounded-full border border-line bg-surface/95 text-text shadow-float">
+                <Heart size={20} strokeWidth={1.5} fill="currentColor" aria-hidden />
+              </span>
+            </span>
+          ) : null}
           {caption || grid ? (
             // grid 里固定两行高，同一行的卡片底边对齐
             <span
@@ -325,7 +509,7 @@ function fitCells(bodies: readonly Element[]) {
   })
 }
 
-function MasonryFeed({ posts, freshId, relations, onOpen, onToggleLike, showViews }: FeedProps) {
+function MasonryFeed({ posts, freshId, relations, onOpen, onToggleLike, onLongPress, showViews }: FeedProps) {
   const listRef = useRef<HTMLUListElement>(null)
   useLayoutEffect(() => {
     const list = listRef.current
@@ -354,6 +538,7 @@ function MasonryFeed({ posts, freshId, relations, onOpen, onToggleLike, showView
               relation={relations?.get(post.author.id)}
               onOpen={onOpen}
               onToggleLike={onToggleLike}
+              onLongPress={onLongPress}
               showViews={showViews}
             />
           </div>
@@ -371,6 +556,8 @@ interface FeedProps {
   onOpen?: (postId: string) => void
   /** 同上，也要稳定 */
   onToggleLike?: (post: PostView) => void
+  /** C1：长按卡片快捷菜单（传稳定回调） */
+  onLongPress?: (post: PostView) => void
   /** 作者自己的主页：卡片上显示浏览数 */
   showViews?: boolean
 }
@@ -380,7 +567,7 @@ interface FeedProps {
  * - 手机 <768：双列瀑布流（小红书式），列间距 8，DOM 顺序 = 列表顺序（读屏与 Tab 顺序同排序）
  * - ≥768：卡片网格，平板 3 列、电脑 1024–1279 2 列、≥1280 3 列，封面统一 3:4，同一行底边对齐
  */
-export function PostFeed({ posts, freshId, relations, onOpen, onToggleLike, showViews }: FeedProps) {
+export function PostFeed({ posts, freshId, relations, onOpen, onToggleLike, onLongPress, showViews }: FeedProps) {
   const wide = useWideLayout()
   if (!wide) {
     return (
@@ -390,6 +577,7 @@ export function PostFeed({ posts, freshId, relations, onOpen, onToggleLike, show
         relations={relations}
         onOpen={onOpen}
         onToggleLike={onToggleLike}
+        onLongPress={onLongPress}
         showViews={showViews}
       />
     )
@@ -406,6 +594,7 @@ export function PostFeed({ posts, freshId, relations, onOpen, onToggleLike, show
             relation={relations?.get(post.author.id)}
             onOpen={onOpen}
             onToggleLike={onToggleLike}
+            onLongPress={onLongPress}
             showViews={showViews}
           />
         </li>

@@ -1813,6 +1813,8 @@ export interface SeedPostInput {
   /** 恢复用：最后编辑时刻与已编辑次数（DATA §38.1） */
   editedAt?: string | null
   editCount?: number
+  /** V1.4-6 D2（code-v1.4-6a M-3）：恢复用发帖正文 `@` 提及用户 ID 列表 */
+  mentionIds?: string[]
   isDemo?: boolean
   createdAt?: string
 }

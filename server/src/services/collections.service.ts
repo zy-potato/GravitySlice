@@ -157,13 +157,14 @@ export function createCollectionsService(deps: { pool: Pool; config: ServerConfi
           )
 
       const postIds = postsRes.rows.map((r) => r.id)
+      const nowMs = now()
+      const nowIso = new Date(nowMs).toISOString()
       const [imagesMap, tagsMap, videosMap, mentionsMap] = await Promise.all([
         loadPostImagesMap(pool, postIds),
         loadPostTagsMap(pool, postIds),
         loadPostVideosMap(pool, postIds),
-        viewerId ? loadPostMentionsMap(pool, postIds, viewerId) : Promise.resolve(new Map()),
+        viewerId ? loadPostMentionsMap(pool, postIds, viewerId, nowIso) : Promise.resolve(new Map()),
       ])
-      const nowMs = now()
       const items = postsRes.rows.map((r) =>
         buildPostView(
           r,

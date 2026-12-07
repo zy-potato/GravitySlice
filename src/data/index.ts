@@ -4,6 +4,7 @@ import {
   ACHIEVEMENT_KEYS,
   COMMENT_TEXT_MAX,
   POST_EDIT_MAX,
+  POST_MENTIONS_MAX,
   POST_VIEW_COUNT_MAX,
   STORED_MEETUPS_MAX,
   STORED_POST_VIEWS_MAX,
@@ -216,9 +217,42 @@ export function restoreLocalPosts(visitorId: string, records: StoredPost[]): Pos
       // V1.3-4 分区（契约 §1.1）：旧记录没有；非法值或「精选视频却无视频」按缺省推导，不丢整条
       const rawCategory = (record as { category?: unknown }).category
       const category = isPostCategory(rawCategory) && (rawCategory !== 'video' || video !== null) ? rawCategory : undefined
+      // V1.4-6 D2（code-v1.4-6a M-3）：恢复发帖正文 @ 提及 ID，非法项静默丢弃、截断至 POST_MENTIONS_MAX
+      const rawMentionIds = (record as { mentionIds?: unknown }).mentionIds
+      let mentionIds: string[] | undefined
+      if (Array.isArray(rawMentionIds)) {
+        const seen = new Set<string>()
+        const valid: string[] = []
+        for (const item of rawMentionIds) {
+          if (typeof item !== 'string' || item.length < 1 || item.length > RESTORED_ID_MAX || item === visitorId) continue
+          if (seen.has(item)) continue
+          seen.add(item)
+          valid.push(item)
+          if (valid.length >= POST_MENTIONS_MAX) break
+        }
+        if (valid.length > 0) mentionIds = valid
+      }
       const result = store.seed({
         posts: [
-          { id, visitorId, title, text, images, video, slice, category, cityId, placeId, createdAt, aspect, editedAt, editCount, viewCount, isDemo: false },
+          {
+            id,
+            visitorId,
+            title,
+            text,
+            images,
+            video,
+            slice,
+            category,
+            cityId,
+            placeId,
+            createdAt,
+            aspect,
+            editedAt,
+            editCount,
+            viewCount,
+            mentionIds,
+            isDemo: false,
+          },
         ],
       })
       restored.push(...result.posts)

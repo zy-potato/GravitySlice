@@ -544,12 +544,14 @@ export async function loadCommentMentionsMap(
 }
 
 /**
- * V1.4-6 D2：批量加载帖子正文被 `@` 的互关/搭子，按当前查看者过滤双向拉黑用户（零坐标/零敏感字段）。
+ * V1.4-6 D2（含 code-v1.4-6a M-2）：批量加载帖子正文被 `@` 的互关/搭子，
+ * 按当前查看者过滤双向拉黑、已进入注销冷静期及生效中封禁用户（零坐标/零敏感字段）。
  */
 export async function loadPostMentionsMap(
   queryable: Queryable,
   postIds: readonly string[],
   viewerId: string,
+  nowIso: string = new Date().toISOString(),
 ): Promise<Map<string, VisitorPublic[]>> {
   const map = new Map<string, VisitorPublic[]>()
   if (postIds.length === 0 || !isUuid(viewerId)) return map
@@ -567,13 +569,21 @@ export async function loadPostMentionsMap(
      FROM post_mentions pm
      JOIN users u ON u.id = pm.mentioned_user_id
      WHERE pm.post_id = ANY($1::uuid[])
+       AND u.status = 'active'
+       AND NOT EXISTS (
+         SELECT 1 FROM admin_penalties ap
+         WHERE ap.user_id = u.id
+           AND ap.status = 'active'
+           AND ap.kind = 'ban'
+           AND (ap.ends_at IS NULL OR ap.ends_at > $3::timestamptz)
+       )
        AND NOT EXISTS (
          SELECT 1 FROM blocks b
          WHERE (b.blocker_id = $2::uuid AND b.blocked_id = u.id)
             OR (b.blocker_id = u.id AND b.blocked_id = $2::uuid)
        )
      ORDER BY pm.created_at ASC, pm.mentioned_user_id ASC`,
-    [postIds, viewerId],
+    [postIds, viewerId, nowIso],
   )
   for (const row of res.rows) {
     const list = map.get(row.post_id) ?? []
