@@ -182,75 +182,95 @@ export function LoginPage({
       data-step={effectiveStep}
       className="min-h-dvh w-full bg-bg text-text lg:grid lg:grid-cols-[55%_45%]"
     >
-      {/* 电脑端左栏（≥1024px）：轨道刻度 + 品牌叙事 + 静态示例切片卡（零真实坐标/真实用户） */}
+      {/* 电脑端左栏（≥1024px）：居中饱满的轨道刻度 + 品牌叙事 + 静态示例切片卡（零真实坐标/真实用户） */}
       <section
         aria-label="引力切片简介"
-        className="relative hidden flex-col justify-between overflow-hidden border-r border-line bg-bg p-10 lg:flex xl:p-14"
+        className="relative hidden overflow-hidden border-r border-line bg-bg px-10 py-12 lg:flex lg:items-center lg:justify-center xl:px-16 xl:py-14"
       >
         <OrbitalBackdropDesktop />
 
-        <div className="relative z-10">
-          <BrandLockup size="lg" />
-          <p className="mt-8 max-w-[380px] text-xl font-semibold tracking-[-0.015em] text-balance">
-            选一件此刻想做的事，
-            <br />
-            附近刚好有人同行。
-          </p>
-          <p className="mt-3 max-w-[400px] text-sm text-text-secondary text-pretty">
-            发出一条带有效期的同城信号，同频的人举手回应后进入临时房间约定碰面。
-          </p>
-        </div>
+        <div className="relative z-10 mx-auto flex h-full max-h-[760px] w-full max-w-[540px] flex-col justify-between">
+          <div>
+            <BrandLockup size="lg" />
+            <p className="mt-8 max-w-[460px] text-2xl font-semibold leading-snug tracking-[-0.02em] text-balance xl:text-[28px]">
+              选一件此刻想做的事，
+              <br />
+              附近刚好有人同行。
+            </p>
+            <p className="mt-3 max-w-[460px] text-sm leading-relaxed text-text-secondary text-pretty">
+              发出一条带有效期的同城信号，同频的人举手回应后进入临时房间约定碰面。
+            </p>
 
-        <div className="relative z-10 my-8 max-w-[460px]">
-          <div className="mb-2 flex items-center justify-between px-1">
-            <span className="text-xs text-text-secondary">附近此刻切片示例</span>
-            <span className="rounded-full bg-subtle px-2.5 py-0.5 text-xs text-text-secondary">
-              仅展示大概距离
-            </span>
+            {/* 7 切片主题色胶囊：呼应引力切片七种真实同城场景 */}
+            <ul aria-label="七种同城切片" className="mt-6 flex flex-wrap gap-2">
+              {SLICES.map((slice) => (
+                <li
+                  key={slice.key}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface/90 px-3 py-1 text-xs text-text"
+                >
+                  <SliceIcon slice={slice.key} size={16} />
+                  <span>{slice.name}</span>
+                </li>
+              ))}
+            </ul>
           </div>
-          <ul
-            aria-label="切片信号示例"
-            className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface"
-          >
-            {DEMO_SLICE_EXAMPLES.map((item) => (
-              <li key={item.slice} className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span
-                    aria-hidden
-                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-subtle"
-                  >
-                    <SliceIcon slice={item.slice} size={16} />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-text">{item.title}</p>
-                    <p className="text-xs text-text-secondary tnum">{item.meta}</p>
-                  </div>
-                </div>
-                <span className="shrink-0 rounded-full bg-subtle px-2 py-0.5 text-xs text-text-secondary">
-                  示例
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
 
-        <div className="relative z-10 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-4 text-xs text-text-secondary">
-          <span>信号到期自动消失</span>
-          <span aria-hidden>·</span>
-          <span>绝不暴露精确坐标</span>
-          <span aria-hidden>·</span>
-          <span>不做颜值打分与左滑</span>
+          <div className="my-8 w-full">
+            <div className="mb-2.5 flex items-center justify-between px-1">
+              <span className="text-xs font-medium text-text-secondary">附近此刻切片示例</span>
+              <span className="rounded-full bg-subtle px-2.5 py-0.5 text-xs text-text-secondary">
+                仅展示大概距离
+              </span>
+            </div>
+            <ul
+              aria-label="切片信号示例"
+              className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface"
+            >
+              {DEMO_SLICE_EXAMPLES.map((item) => {
+                const sliceColor = SLICES.find((s) => s.key === item.slice)?.color ?? 'var(--accent)'
+                return (
+                  <li key={item.slice} className="flex items-center justify-between gap-3 px-4 py-3.5">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span
+                        aria-hidden
+                        className="flex size-9 shrink-0 items-center justify-center rounded-full"
+                        style={{ backgroundColor: `color-mix(in srgb, ${sliceColor} 14%, var(--surface))` }}
+                      >
+                        <SliceIcon slice={item.slice} size={18} />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-text">{item.title}</p>
+                        <p className="mt-0.5 text-xs text-text-secondary tnum">{item.meta}</p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-subtle px-2 py-0.5 text-xs text-text-secondary">
+                      示例
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-4 text-xs text-text-secondary">
+            <span>信号到期自动消失</span>
+            <span aria-hidden>·</span>
+            <span>绝不暴露精确坐标</span>
+            <span aria-hidden>·</span>
+            <span>不做颜值打分与左滑</span>
+          </div>
         </div>
       </section>
 
-      {/* 右栏（≥1024px 为 --surface 无框居中区；<1024px 为全屏单列主画布） */}
-      <div className="relative flex min-h-dvh flex-col overflow-x-clip bg-bg lg:min-h-0 lg:items-center lg:justify-center lg:bg-surface lg:p-10 xl:p-14">
+      {/* 右栏（≥1024px 为带引力切片七色光谱与轨道氛围的居中区；<1024px 为全屏单列主画布） */}
+      <div className="relative flex min-h-dvh flex-col overflow-hidden bg-bg lg:min-h-0 lg:items-center lg:justify-center lg:bg-surface lg:p-10 xl:p-14">
+        <OrbitalBackdropRightDesktop />
         {effectiveStep === 'entry' ? (
           <>
             {/* 手机端顶部极细轨道标尺（仅入口态） */}
             <OrbitalBackdropMobile />
 
-            <div className="fade-in relative z-10 mx-auto flex w-full max-w-[440px] flex-1 flex-col px-5 pt-6 pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+24px)] lg:max-w-[360px] lg:flex-none lg:px-0 lg:py-0">
+            <div className="fade-in relative z-10 mx-auto flex w-full max-w-[440px] flex-1 flex-col px-5 pt-6 pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+24px)] lg:max-w-[408px] lg:flex-none lg:rounded-[20px] lg:border lg:border-line/80 lg:bg-surface/92 lg:p-8 lg:backdrop-blur-sm">
               {/* 手机端上半屏品牌区（<1024px 显示；≥1024px 由左栏承接） */}
               <header className="pt-3 lg:hidden">
                 <BrandLockup size="lg" />
@@ -274,9 +294,18 @@ export function LoginPage({
                 </ul>
               </header>
 
-              {/* 电脑端右栏标题区（≥1024px 显示） */}
+              {/* 电脑端右栏标题区（≥1024px 显示）：顶部七切片色彩点阵呼应品牌色系 */}
               <div className="mb-7 hidden lg:block">
-                <h2 className="text-lg font-semibold">登录或注册</h2>
+                <div aria-hidden className="mb-4 flex items-center gap-1.5">
+                  {SLICES.map((slice) => (
+                    <span
+                      key={slice.key}
+                      className="size-2 rounded-full"
+                      style={{ backgroundColor: slice.color }}
+                    />
+                  ))}
+                </div>
+                <h2 className="text-xl font-semibold tracking-[-0.015em]">登录或注册</h2>
                 <p className="mt-1.5 text-sm text-text-secondary text-pretty">
                   未注册账号验证后自动创建，并分配唯一<span className="whitespace-nowrap">引力号。</span>
                 </p>
@@ -471,7 +500,7 @@ export function LoginPage({
           /* 步进表单态（手机号 / 邮箱 / 引力号密码 / 找回密码）：正常文档流，键盘弹起零抖动 */
           <div
             ref={stepPanelRef}
-            className="fade-in mx-auto flex w-full max-w-[440px] flex-1 flex-col px-5 pt-4 pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+32px)] lg:max-w-[360px] lg:flex-none lg:px-0 lg:py-0"
+            className="fade-in relative z-10 mx-auto flex w-full max-w-[440px] flex-1 flex-col px-5 pt-4 pb-[calc(env(safe-area-inset-bottom)+var(--site-badge-reserve)+32px)] lg:max-w-[408px] lg:flex-none lg:rounded-[20px] lg:border lg:border-line/80 lg:bg-surface/92 lg:p-8 lg:backdrop-blur-sm"
           >
             <div className="mb-4 -mx-2 flex min-h-11 items-center justify-between gap-2">
               <button
@@ -563,7 +592,7 @@ export function LoginPage({
   )
 }
 
-/** 方案 A · 轨道刻度：电脑端左栏 1px 极细几何轨道标尺（仅使用设计令牌，零渐变） */
+/** 方案 A · 轨道刻度：电脑端左栏 1px 极细几何轨道标尺与微弱切片色星点 */
 function OrbitalBackdropDesktop() {
   return (
     <svg
@@ -576,8 +605,50 @@ function OrbitalBackdropDesktop() {
       <path d="M 450 235 A 176 176 0 1 1 325 110" fill="none" stroke="var(--line-strong)" strokeWidth="1.2" />
       <circle cx="280" cy="280" r="108" fill="none" stroke="var(--line)" strokeWidth="1" />
       <circle cx="404" cy="156" r="5" fill="var(--accent)" />
+      <circle cx="176" cy="240" r="3.5" fill="var(--slice-fresh-air)" opacity="0.65" />
+      <circle cx="348" cy="434" r="3.5" fill="var(--slice-badminton)" opacity="0.6" />
       <circle cx="280" cy="280" r="3" fill="var(--text)" opacity="0.28" />
     </svg>
+  )
+}
+
+/** 电脑端右栏引力切片主题氛围：顶部七切片极细光谱条 + 柔和双色轨道光晕 + 右下角几何轨道弧 */
+function OrbitalBackdropRightDesktop() {
+  return (
+    <>
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 hidden h-[3px] lg:flex">
+        {SLICES.map((slice) => (
+          <span
+            key={slice.key}
+            className="flex-1 opacity-80"
+            style={{ backgroundColor: slice.color }}
+          />
+        ))}
+      </div>
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 hidden select-none lg:block"
+        style={{
+          backgroundImage: [
+            'radial-gradient(520px circle at 88% 12%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 62%)',
+            'radial-gradient(460px circle at 14% 92%, color-mix(in srgb, var(--slice-fresh-air) 9%, transparent), transparent 60%)',
+          ].join(', '),
+        }}
+      />
+      <svg
+        viewBox="0 0 420 420"
+        aria-hidden
+        focusable="false"
+        className="pointer-events-none absolute -right-24 -bottom-24 hidden size-[360px] select-none lg:block"
+      >
+        <circle cx="210" cy="210" r="180" fill="none" stroke="var(--line)" strokeWidth="1" strokeDasharray="3 7" />
+        <path d="M 82 150 A 136 136 0 0 1 312 120" fill="none" stroke="var(--accent)" strokeWidth="1.2" opacity="0.28" />
+        <circle cx="210" cy="210" r="88" fill="none" stroke="var(--line)" strokeWidth="1" />
+        <circle cx="102" cy="118" r="4" fill="var(--slice-coffee)" opacity="0.7" />
+        <circle cx="298" cy="126" r="4.5" fill="var(--accent)" opacity="0.78" />
+        <circle cx="130" cy="264" r="3.5" fill="var(--slice-fresh-air)" opacity="0.68" />
+      </svg>
+    </>
   )
 }
 
