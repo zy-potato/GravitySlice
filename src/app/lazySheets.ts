@@ -34,3 +34,6 @@ export const AdminSliceIdSheet = lazyWithPreload(() =>
 export const ShareCardSheet = lazyWithPreload(() =>
   import('@/components/ShareCardSheet').then((m) => m.ShareCardSheet),
 )
+export const MediaViewer = lazyWithPreload(() =>
+  import('@/components/MediaViewer').then((m) => m.MediaViewer),
+)

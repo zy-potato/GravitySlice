@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type AnimationEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
 } from 'react'
@@ -15,6 +14,7 @@ import { ChevronLeft } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { Button } from '@/components/Button'
 import { lockBodyScroll } from '@/components/bodyScrollLock'
+import { trapTabKey } from '@/components/focusTrap'
 import { prefersReducedMotion } from '@/components/motionPreference'
 
 /**
@@ -144,47 +144,6 @@ function scheduleProgrammaticBack(): void {
     drainPendingOpens()
   }, 200)
   window.history.back()
-}
-
-/* ---------- 焦点循环辅助 ---------- */
-
-const FOCUSABLE_SELECTOR = [
-  'a[href]:not([tabindex="-1"])',
-  'button:not([disabled]):not([tabindex="-1"])',
-  'input:not([disabled]):not([type="hidden"]):not([tabindex="-1"])',
-  'textarea:not([disabled]):not([tabindex="-1"])',
-  'select:not([disabled]):not([tabindex="-1"])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(', ')
-
-function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
-    if (el.closest('[aria-hidden="true"]')) return false
-    const style = window.getComputedStyle(el)
-    if (style.display === 'none' || style.visibility === 'hidden') return false
-    return el.getClientRects().length > 0
-  })
-}
-
-function trapTabKey(event: ReactKeyboardEvent<HTMLElement>, container: HTMLElement | null): void {
-  if (event.key !== 'Tab' || !container) return
-  const items = getFocusableElements(container)
-  if (items.length === 0) {
-    event.preventDefault()
-    return
-  }
-  const first = items[0]!
-  const last = items[items.length - 1]!
-  const active = document.activeElement as HTMLElement | null
-  if (event.shiftKey) {
-    if (!active || active === first || !container.contains(active)) {
-      event.preventDefault()
-      last.focus()
-    }
-  } else if (!active || active === last || !container.contains(active)) {
-    event.preventDefault()
-    first.focus()
-  }
 }
 
 /** 进场动画兜底时长（比 CSS 220ms 略宽，避免 onAnimationEnd 未触发时漏聚焦） */

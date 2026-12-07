@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Heart, Play } from 'lucide-react'
+import { Heart, Maximize2, Play } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import type { PostImage, PostView, SocialRelation } from '@/data'
 import {
@@ -18,6 +18,8 @@ import { TextCover } from '@/app/plaza/TextCover'
 import { DemoBadge, QuietTag } from '@/components/DemoBadge'
 import { GsEmojiText, gsEmojiToPlain } from '@/components/gsEmojiText'
 import { RelationBadges } from '@/components/RelationBadges'
+import { MediaViewer } from '@/app/lazySheets'
+import { openMediaViewer, snapshotOriginRect } from '@/components/mediaViewerBus'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 
 /** 叠在图片上的小标签（演示、张数）：深色半透明实底 + 白字，任何照片上都读得清，不用毛玻璃 */
@@ -73,6 +75,7 @@ export const PostCard = memo(function PostCard({
   /** 点同感：不传就只展示数量（没有按钮） */
   onToggleLike?: (post: PostView) => void
 }) {
+  const coverRef = useRef<HTMLSpanElement>(null)
   const video = post.video
   // 视频帖的封面帧没有单独记宽高，与视频画面同比例，借视频的宽高给 <img>
   const cover: PostImage | undefined = video
@@ -120,6 +123,7 @@ export const PostCard = memo(function PostCard({
       >
         {cover ? (
           <span
+            ref={coverRef}
             // 比例只看帖子的 aspect（DATA §21.3），不看图片宽高；旧本机帖的原比例图靠 cover 居中裁切。
             // overflow-hidden 不能省：否则带 width/height 的 <img> 会按图片比例把这个 aspect-ratio 盒子撑开
             className="relative block shrink-0 overflow-hidden bg-subtle"
@@ -240,6 +244,55 @@ export const PostCard = memo(function PostCard({
           </span>
         </span>
       </Link>
+      {cover ? (
+        // 卡片媒体全屏预览入口（V1.4-3 F4）：与链接平级（绝不嵌套进 <a>），按与封面完全一致的比例定位在封面右下角；
+        // 点卡片主体仍正常进入帖子详情，点右下角预览钮直接打开全屏媒体查看器并从封面原位放大过渡
+        <span
+          className="pointer-events-none absolute inset-x-0 top-0"
+          style={{ aspectRatio: grid ? ASPECT_CSS['3:4'] : ASPECT_CSS[post.aspect] }}
+        >
+          <button
+            type="button"
+            data-testid="post-card-media-preview"
+            aria-label={
+              video
+                ? `全屏播放${post.author.name}的视频`
+                : post.images.length > 1
+                  ? `全屏查看${post.author.name}的 ${post.images.length} 张图片`
+                  : `全屏查看${post.author.name}的图片`
+            }
+            onPointerEnter={() => void MediaViewer.preload()}
+            onFocus={() => void MediaViewer.preload()}
+            onClick={(event) => {
+              const originRect = snapshotOriginRect(coverRef.current)
+              const triggerEl = event.currentTarget
+              if (video) {
+                openMediaViewer({
+                  kind: 'video',
+                  video,
+                  postId: post.id,
+                  label: `${post.author.name}的视频，时长 ${spokenDuration(video.durationMs)}`,
+                  originRect,
+                  triggerEl,
+                })
+              } else if (post.images.length > 0) {
+                openMediaViewer({
+                  kind: 'images',
+                  images: post.images,
+                  initialIndex: 0,
+                  postId: post.id,
+                  label: `${post.author.name}的图片，共 ${post.images.length} 张`,
+                  originRect,
+                  triggerEl,
+                })
+              }
+            }}
+            className="focus-ring pointer-events-auto absolute right-2 bottom-2 flex size-7 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white transition-[transform,background-color] duration-press ease-soft after:absolute after:-inset-2 after:content-[''] hover:bg-black/75 active:scale-[0.97]"
+          >
+            <Maximize2 size={14} strokeWidth={1.5} aria-hidden />
+          </button>
+        </span>
+      ) : null}
       {onToggleLike ? (
         // 命中区 44 高，底边与卡片底边齐：心形正好落在底行（底行 20 高、下距 12）的竖直中线上
         <CardLikeButton

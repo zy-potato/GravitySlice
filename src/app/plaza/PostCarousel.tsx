@@ -1,11 +1,13 @@
-import { useRef, useState, type KeyboardEvent } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
+import { ChevronLeft, ChevronRight, Maximize2 } from 'lucide-react'
 import { useReduceMotion } from '@/components/motionPreference'
 import { clsx as cx } from 'clsx'
 import type { PostAspect, PostImage } from '@/data'
+import { MediaViewer } from '@/app/lazySheets'
 import { MediaBadge } from '@/app/plaza/PostCard'
 import { ASPECT_CSS, carouselWidth } from '@/app/plaza/postLayout'
 import { PostPicture } from '@/app/plaza/PostPicture'
+import { openMediaViewer, snapshotOriginRect } from '@/components/mediaViewerBus'
 
 /**
  * 详情页图片轮播（DATA §20.5）：原生横向滚动 + scroll-snap，手势、惯性、回弹都交给浏览器。
@@ -18,17 +20,32 @@ export function PostCarousel({
   images,
   aspect,
   label,
+  postId,
 }: {
   images: readonly PostImage[]
   aspect: PostAspect
   label: string
+  postId?: string
 }) {
   const reduceMotion = useReduceMotion()
   const scroller = useRef<HTMLDivElement>(null)
+  const tapStartRef = useRef<{ x: number; y: number } | null>(null)
   const [index, setIndex] = useState(0)
   const count = images.length
   const first = images[0]
   if (!first) return null
+
+  function openViewer(triggerEl: HTMLElement | null) {
+    openMediaViewer({
+      kind: 'images',
+      images,
+      initialIndex: index,
+      label,
+      postId,
+      originRect: snapshotOriginRect(scroller.current),
+      triggerEl,
+    })
+  }
 
   function go(next: number) {
     const el = scroller.current
@@ -49,8 +66,26 @@ export function PostCarousel({
     else if (event.key === 'ArrowLeft') go(index - 1)
     else if (event.key === 'Home') go(0)
     else if (event.key === 'End') go(count - 1)
+    else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      openViewer(event.currentTarget)
+      return
+    }
     else return
     event.preventDefault()
+  }
+
+  function onScrollerPointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (event.button > 0) return
+    void MediaViewer.preload()
+    tapStartRef.current = { x: event.clientX, y: event.clientY }
+  }
+
+  function onScrollerClick(event: MouseEvent<HTMLDivElement>) {
+    const start = tapStartRef.current
+    tapStartRef.current = null
+    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) return
+    openViewer(event.currentTarget)
   }
 
   const multi = count > 1
@@ -70,13 +105,16 @@ export function PostCarousel({
         <div
           ref={scroller}
           // 通用 div 起不了名字，给个 group 角色，读屏才会念出「左右方向键翻页」
-          role={multi ? 'group' : undefined}
-          tabIndex={multi ? 0 : undefined}
-          aria-label={multi ? `图片，共 ${count} 张，左右方向键翻页` : undefined}
+          role="group"
+          tabIndex={0}
+          aria-label={multi ? `图片，共 ${count} 张，左右方向键翻页，回车全屏查看` : '图片，回车全屏查看'}
           onScroll={multi ? onScroll : undefined}
-          onKeyDown={multi ? onKeyDown : undefined}
+          onKeyDown={onKeyDown}
+          onPointerEnter={() => void MediaViewer.preload()}
+          onPointerDown={onScrollerPointerDown}
+          onClick={onScrollerClick}
           className={cx(
-            'flex w-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain outline-none',
+            'flex w-full cursor-zoom-in snap-x snap-mandatory overflow-x-auto overscroll-x-contain outline-none',
             '[-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
             'focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-inset',
           )}
@@ -122,6 +160,17 @@ export function PostCarousel({
             </button>
           </>
         ) : null}
+        <button
+          type="button"
+          data-testid="post-carousel-expand"
+          aria-label="全屏查看图片"
+          onPointerEnter={() => void MediaViewer.preload()}
+          onFocus={() => void MediaViewer.preload()}
+          onClick={(event) => openViewer(event.currentTarget)}
+          className="focus-ring absolute right-3 bottom-3 flex size-9 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white transition-[transform,background-color] duration-press ease-soft after:absolute after:-inset-1 after:content-[''] hover:bg-black/75 active:scale-[0.97]"
+        >
+          <Maximize2 size={16} strokeWidth={1.5} aria-hidden />
+        </button>
       </div>
       {multi ? (
         <>

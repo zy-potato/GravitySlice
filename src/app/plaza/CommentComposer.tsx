@@ -1,10 +1,11 @@
-import { useEffect, useId, useLayoutEffect, type FormEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { COMMENT_TEXT_MAX, normalizeCommentText } from '@/data'
 import { Button } from '@/components/Button'
 import { lockBodyScroll } from '@/components/bodyScrollLock'
+import { trapTabKey } from '@/components/focusTrap'
 import { useGsEmojiPicker } from '@/components/useGsEmojiPicker'
 import { useVisualViewport } from '@/components/useVisualViewport'
 
@@ -35,6 +36,10 @@ export interface CommentComposerProps {
   mentionTrigger?: ReactNode
   /** 仅已选 `@` 或展开候选面板时渲染的上方托盘 */
   mentionTray?: ReactNode
+  /** `@` 候选面板是否展开（code-v1.4-2 M-1：按 Escape 时优先于整条评论浮层收起） */
+  mentionPickerOpen?: boolean
+  /** 收起 `@` 候选面板 */
+  onCloseMentionPicker?: () => void
   /**
    * 游客（V1.3-3 §2）：给了就只读——点输入框或在里面按键即拉起登录引导，不让人打了半天字到「发送」才被拦
    * （design-v1.3-3 中 4，≥1024 右栏常驻输入框；手机底部输入区本来就要先点「说点什么」）
@@ -62,6 +67,8 @@ export function CommentComposer({
   variant,
   mentionTrigger,
   mentionTray,
+  mentionPickerOpen = false,
+  onCloseMentionPicker,
   guestGate,
   ref,
 }: CommentComposerProps) {
@@ -94,6 +101,24 @@ export function CommentComposer({
     if (!blocked) onSubmit()
   }
 
+  /** Escape 逐层收起（code-v1.4-2 M-1）：表情面板 → `@` 面板 → 外层收起/取消回复 */
+  function handleLayeredEscape(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== 'Escape' || event.defaultPrevented) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (emoji.open) {
+      emoji.close(false)
+      textareaRef.current?.focus({ preventScroll: true })
+      return
+    }
+    if (mentionPickerOpen && onCloseMentionPicker) {
+      onCloseMentionPicker()
+      textareaRef.current?.focus({ preventScroll: true })
+      return
+    }
+    onEscape()
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     // 游客只读：Tab 照常移走焦点，其余输入键（含回车）拉起登录引导
     if (guestGate && event.key !== 'Tab' && event.key !== 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -104,8 +129,7 @@ export function CommentComposer({
       return
     }
     if (event.key === 'Escape') {
-      event.preventDefault()
-      onEscape()
+      handleLayeredEscape(event)
       return
     }
     if (event.key !== 'Enter' || event.shiftKey) return
@@ -168,6 +192,7 @@ export function CommentComposer({
       ref={ref}
       data-testid="comment-composer"
       data-variant={variant}
+      onKeyDown={handleLayeredEscape}
       // 整条全宽的输入区只淡入、不缩放（375 宽从 0.96 放大，两端各收进约 7px，看着像在抖）
       className={cx(variant === 'dock' ? 'px-2' : 'px-4', 'fade-in')}
     >
@@ -252,6 +277,7 @@ export function CommentInputOverlay({
   children: ReactNode
 }) {
   const vv = useVisualViewport(open)
+  const dockRef = useRef<HTMLDivElement>(null)
 
   // 遮罩打开期间用引用计数锁住底层页面滚动，避免 iOS / WebKit 点击 Portal 按钮时触发页面滚动并吞掉 click
   useEffect(() => {
@@ -270,13 +296,18 @@ export function CommentInputOverlay({
         className="form-modal-backdrop absolute inset-0 bg-overlay touch-none"
       />
       <div
+        ref={dockRef}
         role="dialog"
         aria-modal="true"
         aria-label={replyName ? `回复${replyName}` : '写评论'}
         data-testid="comment-overlay-dock"
         style={{ bottom: `${vv.bottomGap}px` }}
         onKeyDown={(event) => {
-          // 表情面板先消费 Escape 时（defaultPrevented / stopPropagation），不关闭整条评论浮层
+          if (event.key === 'Tab') {
+            trapTabKey(event, dockRef.current)
+            return
+          }
+          // 子面板（表情 / @）先消费 Escape 时，不关闭整条评论浮层
           if (event.key === 'Escape' && !event.defaultPrevented) {
             event.preventDefault()
             onClose()

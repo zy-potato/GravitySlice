@@ -17,7 +17,9 @@ import { NotificationRow } from '@/app/messages/NotificationRow'
 import { invalidateFollowingCache } from '@/app/plaza/plazaSession'
 import { persistLocalFollows } from '@/app/shell/identity'
 import { useShell } from '@/app/shell/ShellContext'
+import { useTabReselect } from '@/app/shell/tabReselect'
 import { prepareNotificationReads, unreadOf } from '@/app/shell/useNotificationUnread'
+import { BackToTop } from '@/components/BackToTop'
 import { Button } from '@/components/Button'
 import { useVirtualRows } from '@/components/virtual'
 import { EmptyState } from '@/components/EmptyState'
@@ -231,6 +233,9 @@ export function NotificationsPanel({
   )
 
   const load = useCallback((mode: 'replace' | 'merge') => fetchFirst(mode).then(settle), [fetchFirst, settle])
+  useTabReselect('messages', () => {
+    void load('replace')
+  })
 
   // 进入、换筛选、拉黑之后（可见发起人会变）重取第一页；从通知返回时合并第一页，保留翻过的页
   const firstMode = useRef<'replace' | 'merge'>(restored ? 'merge' : 'replace')
@@ -504,6 +509,7 @@ export function NotificationsPanel({
       <div id={PANEL_ID} role="tabpanel" aria-labelledby={tabId(filter)} className="pt-3" aria-busy={list.status === 'loading'}>
         {body}
       </div>
+      <BackToTop />
     </div>
   )
 }

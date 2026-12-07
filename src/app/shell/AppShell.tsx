@@ -1,11 +1,14 @@
-import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import { Link, Outlet, useLocation, useMatch } from 'react-router-dom'
 import { Images, MessageCircle, Plus, Radar, type LucideIcon } from 'lucide-react'
 import { clsx as cx } from 'clsx'
 import { useDataMode } from '@/app/dataMode'
 import { NAV_PRELOAD } from '@/app/lazyPages'
-import { ComposeActionSheet, ComposeDrawer } from '@/app/lazySheets'
+import { ComposeActionSheet, ComposeDrawer, MediaViewer } from '@/app/lazySheets'
 import { useShell } from '@/app/shell/ShellContext'
+import { emitTabReselect, tabKeyForPath } from '@/app/shell/tabReselect'
+import { closeMediaViewer, getMediaViewerSnapshot, subscribeMediaViewer } from '@/components/mediaViewerBus'
+import { scrollBehavior } from '@/components/motionPreference'
 
 const RightRail = lazy(() => import('@/app/shell/RightRail').then((m) => ({ default: m.RightRail })))
 const AnnouncementBanner = lazy(() =>
@@ -123,11 +126,49 @@ interface RailLinkProps {
  * 侧栏导航项（平板、电脑）。不用 NavLink：它只在路径完全匹配时给 aria-current，
  * 而房间页 `/meet/:id` 要把「消息」标为当前项。
  */
+/** 再点当前 Tab：滚远回顶（不触发刷新）；已在顶部则广播刷新（V1.4-3 F5） */
+function handleCurrentTabClick(event: MouseEvent<HTMLAnchorElement>, to: string, pathname: string) {
+  if (pathname !== to) return
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+  event.preventDefault()
+  if (window.scrollY > 12) {
+    window.scrollTo({ top: 0, behavior: scrollBehavior() })
+    return
+  }
+  const tabKey = tabKeyForPath(to)
+  if (tabKey) emitTabReselect(tabKey)
+}
+
+/** 全局懒加载媒体查看器宿主（V1.4-3 F4）：未打开前不下载 MediaViewer 分块，零首包增量 */
+function MediaViewerHost({ pathname }: { pathname: string }) {
+  const snapshot = useSyncExternalStore(subscribeMediaViewer, getMediaViewerSnapshot, () => null)
+  const prevPath = useRef(pathname)
+  useEffect(() => {
+    if (prevPath.current !== pathname) {
+      prevPath.current = pathname
+      closeMediaViewer()
+    }
+  }, [pathname])
+  if (!snapshot) return null
+  return (
+    <Suspense fallback={null}>
+      <MediaViewer key={snapshot.id} payload={snapshot.payload} />
+    </Suspense>
+  )
+}
+
 function RailLink({ to, end, inRoom, unread, className, children }: RailLinkProps) {
   const active = useNavActive(to, end, inRoom)
   const badge = useNavUnread(unread)
+  const { pathname } = useLocation()
   return (
-    <Link to={to} aria-current={active ? 'page' : undefined} className={className(active)} {...preloadProps(to)}>
+    <Link
+      to={to}
+      aria-current={active ? 'page' : undefined}
+      onClick={(event) => handleCurrentTabClick(event, to, pathname)}
+      className={className(active)}
+      {...preloadProps(to)}
+    >
       {children(active, badge)}
     </Link>
   )
@@ -191,8 +232,8 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
         )}
       >
         <div className="mx-auto w-full max-w-[600px]">
-          {/* 退回本机演示时的常驻说明：<1024 在内容列最上方，电脑在左栏「发起」下方（DESIGN §8） */}
-          {localOnly ? <LocalOnlyNote variant="strip" className="lg:hidden" /> : null}
+          {/* 退回本机演示时的常驻说明：<1024 在内容列最上方，电脑在左栏「发起」下方（DESIGN §8；会话页 h-dvh 不叠防双滚动条，code-v1.4-2 L-2） */}
+          {localOnly && !inConversation ? <LocalOnlyNote variant="strip" className="lg:hidden" /> : null}
           {isApiMode && !inConversation ? (
             <Suspense fallback={null}>
               <AnnouncementBanner />
@@ -211,6 +252,7 @@ export function AppShell({ focusTitleOnMount }: { focusTitleOnMount: boolean }) 
         <RightRail />
       </Suspense>
       {bare ? null : <MobileTabBar inRoom={inConversation} showCompose={!inSettings} />}
+      <MediaViewerHost pathname={pathname} />
     </div>
   )
 }
@@ -263,10 +305,12 @@ function MobileTabBar({ inRoom, showCompose }: { inRoom: boolean; showCompose: b
 function MobileNavLink({ to, label, icon, end, unread, inRoom }: NavItem & { inRoom: boolean }) {
   const badge = useNavUnread(unread)
   const isActive = useNavActive(to, end, inRoom)
+  const { pathname } = useLocation()
   return (
     <Link
       to={to}
       aria-current={isActive ? 'page' : undefined}
+      onClick={(event) => handleCurrentTabClick(event, to, pathname)}
       {...preloadProps(to)}
       className={cx(
         'focus-ring flex h-full flex-col items-center justify-center gap-0.5 rounded-card text-xs',

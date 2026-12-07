@@ -32,7 +32,9 @@ import { usePostToggles, type PostPatch } from '@/app/plaza/usePostToggles'
 import { useSocialRelations } from '@/app/profile/useSocialRelations'
 import { noteOf, planSignalFromPost, sliceGateOf } from '@/app/shell/postSignal'
 import { useShell } from '@/app/shell/ShellContext'
+import { useTabReselect } from '@/app/shell/tabReselect'
 import { signalsOf } from '@/app/shell/useMySignals'
+import { BackToTop } from '@/components/BackToTop'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
 import { PageHeader } from '@/components/PageHeader'
@@ -124,6 +126,8 @@ export function PlazaPage() {
     demoCityId,
     epoch: `${reloadTick}|${blockTick}|${socialTick}`,
   })
+  // 在顶部再点底栏 / 侧栏「广场」触发刷新；滚远时由 AppShell 平滑回顶不重请求（V1.4-3 F5）
+  useTabReselect('plaza', feed.refresh)
   const [freshId, setFreshId] = useState<string | null>(null)
   const [composeOpen, setComposeOpen] = useState(false)
   /** 打开发帖抽屉的时刻：「同时发起信号」按它判断哪些信号还在进行中（同发起抽屉，不订阅秒级时钟） */
@@ -589,6 +593,8 @@ export function PlazaPage() {
           </p>
         </section>
       )}
+
+      <BackToTop />
 
       <LazySheet open={composeOpen}>
         <PostComposer

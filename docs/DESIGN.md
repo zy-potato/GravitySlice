@@ -88,7 +88,7 @@
 - 间距取 4 的倍数：4 / 8 / 12 / 16 / 24 / 32 / 48（Tailwind 默认 spacing 即 4px 网格，直接用 `p-1`…`p-12`）。
 - 圆角只有两档：`rounded-card` = 12px（列表组、卡片、按钮）；`rounded-sheet` = 20px（底部抽屉顶部两角）。徽章 / 胶囊用 `rounded-full`。
 - **几乎不用阴影**：层级用 1px `--line` 分隔线 + 背景色差（bg → surface）表达。毛玻璃自带 backdrop-blur，不再加投影。
-- 全站只有一档投影 `shadow-float`（`--float-shadow`：浅 `0 4px 12px rgba(0,0,0,.12)` / 深 `0 4px 12px rgba(0,0,0,.5)`），只给压在页面内容上方的浮层元素：手机右下角的「发起」浮动按钮、手机底部轻提示（M2-1 R-1）、聚焦浮现的「跳到页面内容」链接（M1.5-1 B-2）、电脑宽度贴着左栏「发起」按钮弹出的双选面板（V1.3-6b / V1.4-1 非模态 Portal 弹出菜单，靠投影 + 1px `--line-strong` 描边分层）、以及 `FormModal` 电脑居中对话框与未保存修改确认弹窗（V1.4-1）。其他元素不加投影。
+- 全站只有一档投影 `shadow-float`（`--float-shadow`：浅 `0 4px 12px rgba(0,0,0,.12)` / 深 `0 4px 12px rgba(0,0,0,.5)`），只给压在页面内容上方的浮层元素：手机右下角的「发起」浮动按钮、滚动悬浮的「回到顶部」按钮（V1.4-3）、手机底部轻提示（M2-1 R-1）、聚焦浮现的「跳到页面内容」链接（M1.5-1 B-2）、电脑宽度贴着左栏「发起」按钮弹出的双选面板（V1.3-6b / V1.4-1 非模态 Portal 弹出菜单，靠投影 + 1px `--line-strong` 描边分层）、以及 `FormModal` 电脑居中对话框与未保存修改确认弹窗（V1.4-1）。其他元素不加投影。
 
 ## 4. 布局
 
@@ -539,4 +539,21 @@ Tailwind v4 用 `@theme inline` 把语义变量映射成 `bg-bg`、`text-text-se
 - **语义属性**：验证码统一 `type="text" inputMode="numeric" autoComplete="one-time-code"`；手机号 `type="tel" inputMode="tel" autoComplete="tel"`；邮箱 `type="email" inputMode="email" autoComplete="email"`；密码区分 `autoComplete="current-password" / "new-password"`；按字段位置标注 `enterKeyHint`（`next` / `done` / `go` / `send` / `search` / `enter`）。
 - **头像本地实时预览（F6）**：选图裁剪确认后仅生成去 EXIF 的本地 `Blob` + `objectURL` 立即在资料页预览，点击顶栏「保存」时才上传 / 写入本机；取消、重置或卸载时立即释放 `objectURL`；上传失败保留预览并提供原地「重试」。
 - **密码实时校验（F7）**：字段顺序为「（当前密码 →）新密码 → 规则逐条实时打勾清单 → 确认密码（输入长度达到新密码或失焦时即比对，一致显示 ✓、不一致即时红字）→ 本地校验全部通过后解锁『获取验证码』→ 填码保存」，避免先发码后报错。规则清单仅使用中性主文字色（通过）、次级色（待输入）与危险色（违背规则），不引入额外彩色语义色。
+
+## 19. V1.4-3 媒体查看器与回到顶部（2026-12-07）
+
+### 19.1 全屏媒体查看器（`MediaViewer`，F4）
+- **懒加载与入口**：`MediaViewer`（`src/components/MediaViewer.tsx`）通过 `lazySheets.ts` 独立成块，由 `AppShell` 中的 `MediaViewerHost` 按需挂载（零首包增量）。
+  - **帖子卡片（`PostCard`）**：点击卡片主体照常进入帖子详情；有图/视频封面时，在封面右下角与 `<Link>` 平级放置 `28px` 视觉圆钮（`after:-inset-2` 凑足 `44×44` 触控热区、`bg-black/55 text-white`、`Maximize2` 14px，不占强调色、不遮挡顶部演示/精选/时长角标），点击直接打开全屏查看器。
+  - **帖子详情（`PostCarousel` / `PostVideoPlayer`）**：轮播点击图片（非横滑拖动）、聚焦按回车/空格或点右下角放大钮均可打开；视频播放器控制条右侧与出画面前右上角提供 `44×44` 全屏钮（或按 `F` 键），暂停内嵌播放器并从当前播放进度无缝接力。
+- **手势与交互**：
+  - **图片**：纯黑实底；多图顶栏左显示等宽页码「`2/5`」（`tnum`）、底部显示圆点；支持单指左右滑切图、双指捏合（`1x–4x`）与双击/双点（`1x ↔ 2.2x`）缩放、放大后单指拖拽平移、单指下滑超过阈值或轻甩关闭（随下拉距离平滑缩放与淡化黑底）；电脑端支持 `← / → / Home / End / + / - / 0 / Esc`、悬停左右翻页钮与点击图片外黑底关闭。
+  - **视频**：原生 `<video controls playsInline>` 全屏播放，接入全局单播协调器 `claimPlayback`；静音偏好持久化至设备级 `gs.settings.videoMuted`（`'1' | '0'`，零坐标零凭证），关闭时回写当前进度至详情播放器。
+  - **URL 与历史栈联动**：打开时推入带 `?media=`（详情为 `?media=<index>`，列表卡为 `?media=<postId>:<index>`）的历史记录，切图使用 `replaceState` 保持单条历史记录；安卓硬件返回键 / 浏览器后退关闭查看器而不离开原页面。
+  - **动效与无障碍**：从触发封面/轮播原位放大过渡（FLIP，`transform` 240ms `--ease-soft`），`prefers-reduced-motion` / `data-motion="reduce"` 下改为瞬时/淡入；`role="dialog" aria-modal="true"`、`lockBodyScroll`、`trapTabKey`、打开聚焦关闭钮、关闭归还触发焦点。仅展示已发布、已剥离元数据的帖子媒体；私信图片仍走原私域鉴权路径。
+
+### 19.2 悬浮「回到顶部」与再点当前 Tab（F5）
+- **悬浮按钮（`BackToTop`）**：页面滚动超过约两屏（`1.8 × innerHeight`）后以 `state-in` 出现；`44×44` 圆形中性表面（`bg-surface border border-line-strong text-text shadow-float`，`ArrowUp` 20px，不占强调色）。手机端固定于右下角「发起」浮钮正上方 `12px`（`+76px`），零重叠；平板与电脑固定于右下角。
+- **行为与虚拟列表兼容**：点击仅调用 `window.scrollTo({ top: 0, behavior: scrollBehavior() })`，绝不重新拉取接口，兼容 `VirtualPostFeed`；键盘回车触发回顶时自动将焦点交回 `#main-content h1`。广场、附近、搜索页、互动通知均复用同一组件。
+- **再点当前 Tab**：在「附近 / 广场 / 消息 / 我的」对应根路由再次点击底栏或侧栏当前导航项——当 `scrollY > 12` 时拦截导航并平滑回顶（不触发刷新）；当已在顶部（`scrollY <= 12`）时广播 `tabReselect` 触发当页刷新（广场 `feed.refresh()`、附近 `feed.refresh()`、消息重拉未读与当前通知列表）。子路由（如 `/plaza/:postId`、`/search`）点导航项仍照常返回根路由。
 

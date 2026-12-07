@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { ImageOff, LoaderCircle, Pause, Play, Volume2, VolumeX } from 'lucide-react'
+import { ImageOff, LoaderCircle, Maximize2, Pause, Play, Volume2, VolumeX } from 'lucide-react'
 import { useReduceMotion } from '@/components/motionPreference'
 import { clsx as cx } from 'clsx'
 import type { PostAspect, PostVideo } from '@/data'
+import { MediaViewer } from '@/app/lazySheets'
 import { usePostImageSrc, usePostMediaSrc } from '@/app/plaza/localMedia'
+import { openMediaViewer, snapshotOriginRect } from '@/components/mediaViewerBus'
 import { MediaBadge } from '@/app/plaza/PostCard'
 import { claimPlayback, releasePlayback } from '@/app/plaza/playback'
 import {
@@ -66,7 +68,17 @@ function detectAudio(el: HTMLVideoElement): AudioPresence {
  * 播放期间不因 timeupdate 重渲染。
  * src 由 effect 挂上、清理时卸掉并 load()（释放解码器，见 DATA §23.3）。本机视频的对象地址由 usePostMediaSrc 管。
  */
-export function PostVideoPlayer({ video, aspect, label }: { video: PostVideo; aspect: PostAspect; label: string }) {
+export function PostVideoPlayer({
+  video,
+  aspect,
+  label,
+  postId,
+}: {
+  video: PostVideo
+  aspect: PostAspect
+  label: string
+  postId?: string
+}) {
   const poster = usePostImageSrc(video.posterRef)
   const media = usePostMediaSrc(video.ref, 'video')
   const [failed, setFailed] = useState<string | null>(null)
@@ -113,6 +125,7 @@ export function PostVideoPlayer({ video, aspect, label }: { video: PostVideo; as
           video={video}
           aspect={aspect}
           label={label}
+          postId={postId}
           poster={posterImage}
           onError={() => setFailed(media.src)}
         />
@@ -126,6 +139,7 @@ function Player({
   video,
   aspect,
   label,
+  postId,
   poster,
   onError,
 }: {
@@ -133,6 +147,7 @@ function Player({
   video: PostVideo
   aspect: PostAspect
   label: string
+  postId?: string
   poster: ReactNode
   onError: () => void
 }) {
@@ -371,6 +386,27 @@ function Player({
     wake()
   }
 
+  const openFullscreen = (triggerEl: HTMLElement | null) => {
+    const el = videoRef.current
+    const startAt = el && Number.isFinite(el.currentTime) ? el.currentTime : 0
+    if (el && !el.paused) el.pause()
+    openMediaViewer({
+      kind: 'video',
+      video,
+      label,
+      postId,
+      initialTime: startAt,
+      originRect: snapshotOriginRect(frameRef.current),
+      triggerEl,
+      onSyncVideo: ({ currentTime: nextTime }) => {
+        const current = videoRef.current
+        if (!current || !Number.isFinite(nextTime) || nextTime < 0) return
+        current.currentTime = Math.min(nextTime, Math.max(0, durationS() - END_GUARD_S))
+        paint()
+      },
+    })
+  }
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const el = videoRef.current
     if (!el || event.altKey || event.ctrlKey || event.metaKey) return
@@ -381,6 +417,7 @@ function Player({
     let handled = true
     if (key === ' ' || key === 'k') togglePlay()
     else if (key === 'm') toggleMute()
+    else if (key === 'f') openFullscreen(frameRef.current)
     else if (key === 'arrowleft' || (onSlider && key === 'arrowdown')) seekTo(el.currentTime - SEEK_STEP_S)
     else if (key === 'arrowright' || (onSlider && key === 'arrowup')) seekTo(el.currentTime + SEEK_STEP_S)
     else if (onSlider && key === 'home') seekTo(0)
@@ -450,7 +487,7 @@ function Player({
       role="group"
       aria-label={label}
       aria-roledescription="视频播放器"
-      aria-keyshortcuts="Space K M ArrowLeft ArrowRight"
+      aria-keyshortcuts="Space K M F ArrowLeft ArrowRight"
       tabIndex={0}
       data-testid="post-video-frame"
       data-mode={revealed ? 'contain' : 'cover'}
@@ -559,7 +596,20 @@ function Player({
       ) : null}
 
       {!revealed ? (
-        <MediaBadge className="pointer-events-none absolute right-3 bottom-3 tnum">{totalLabel}</MediaBadge>
+        <>
+          <button
+            type="button"
+            data-testid="post-video-fullscreen"
+            aria-label="全屏观看"
+            onPointerEnter={() => void MediaViewer.preload()}
+            onFocus={() => void MediaViewer.preload()}
+            onClick={(event) => openFullscreen(event.currentTarget)}
+            className="focus-ring absolute top-3 right-3 flex size-9 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white transition-[transform,background-color] duration-press ease-soft after:absolute after:-inset-1 after:content-[''] hover:bg-black/75 active:scale-[0.97]"
+          >
+            <Maximize2 size={16} strokeWidth={1.5} aria-hidden />
+          </button>
+          <MediaBadge className="pointer-events-none absolute right-3 bottom-3 tnum">{totalLabel}</MediaBadge>
+        </>
       ) : null}
 
       {/* 收起后只留一条细进度 */}
@@ -661,6 +711,20 @@ function Player({
                 <Volume2 size={20} strokeWidth={1.5} aria-hidden />
               )}
             </button>
+
+            {revealed ? (
+              <button
+                type="button"
+                data-testid="post-video-fullscreen"
+                aria-label="全屏观看"
+                onPointerEnter={() => void MediaViewer.preload()}
+                onFocus={() => void MediaViewer.preload()}
+                onClick={(event) => openFullscreen(event.currentTarget)}
+                className="focus-ring flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-white transition-transform duration-press ease-soft active:scale-[0.97]"
+              >
+                <Maximize2 size={18} strokeWidth={1.5} aria-hidden />
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}

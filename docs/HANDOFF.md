@@ -1,22 +1,24 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**无**。`V1.4-2`（创作与对话输入：发帖/编辑/发起信号/选地点全屏化迁入 `FormModal`、帖子评论「占位条 → 遮罩 + 贴键盘输入条」、私信与接头房间可视视口绑定 + flex 列尾输入条、彻底移除旧抽屉键盘补偿代码、顺修 `V1.4-1` 全部遗留低项并跑通 `test:e2e:api`）**已完成并本地提交**（2026-12-06，**未发版香港、未 `git push`**），待用户跑四端真机矩阵核验 `V1.4-1` + `V1.4-2`。下一棒：**`V1.4-3` 媒体查看器与回到顶部**（F4 + F5，方案 `docs/V1.4-UX-ITERATION.md`，任务见 STATUS「第三段¾」），V1.4 全部完成后再 `V-AgentReviewer`。
+> 当前接棒：**无**。`V1.4-3`（媒体查看器与回到顶部：F4 懒加载全屏图文/视频查看器 + URL/历史栈返回键联动 + 视频静音偏好记忆 + FLIP 原位过渡；F5 悬浮「回到顶部」+ 再点当前 Tab 回顶/顶部刷新，兼容 `VirtualPostFeed` 不重请求，覆盖广场/附近/搜索/互动通知；顺手闭环全部 `code-v1.4-2` M-1~M-3/L-1~L-2 与 `design-v1.4-2` 中 1~2/低 1）**已完成并本地提交**（2026-12-07，**未发版香港、未 `git push`**）。下一棒：**`V1.4-4` 登录页全屏重设计**（F3，方案 `docs/V1.4-UX-ITERATION.md`，开工前先出 2～3 个方向静态稿由用户选定），其后 `V1.4-5` 取消游客 → `V1.4-6` 候选池，V1.4 全部完成后再启动 `V-AgentReviewer`。
 
-## 一、本轮 `V1.4-2` 结论（2026-12-06，Antigravity）
+## 一、本轮 `V1.4-3` 结论（2026-12-07，Antigravity）
 
 - **核心交付**：
-  1. 扩展 `FormModal`（`src/components/FormModal.tsx`）：支持 `bodyLayout="flex"`（固定顶部搜索框 + 内部列表滚动，电脑端锁定稳定高度 `min(86dvh, 680px)`）、`footer` 轻工具条槽、`onCancelClick`、`descriptionTestId`、`titleRef`；抽取引用计数式 `src/components/bodyScrollLock.ts` 供 `FormModal` 与评论遮罩共用；新增精简 `src/components/useVisualViewport.ts`（仅服务会话页与评论贴键盘输入条，不再操纵全局 `html[data-keyboard]` 或抽屉）。
-  2. 创作与选址四大表单迁入 `FormModal`：
-     - `PlacePickerDrawer`（选地点搜索全屏页，触屏聚焦「用我现在的位置」不自动弹键盘、桌面聚焦搜索框）；
-     - `EmitDrawer`（三步发起信号 + 「从哪里发出」子步骤，顶栏「取消/上一步 · 标题 · 下一步/发出信号」，选位置子步骤返回键先退回第 2 步，关闭自动保留草稿，发出后 rAF 单次消费 `closeFocusTarget` 聚焦置顶卡）；
-     - `PostComposer`（发帖全屏撰写页 + 底部快捷创作工具条 `composer-toolbar` 含加图/视频/表情/地点/清空/草稿，选地点/草稿/图片裁剪/视频封帧子视图均支持返回键逐层回退，电脑端缩略图网格调为 `md:grid-cols-5` 避免删除热区遮挡缩略图中心）；
-     - `PostEditSheet`（编辑帖子全屏页 + 表情/字数底栏，未改动或校验未过置灰保存，改动后离开弹 `alertdialog` 二次确认）。
-  3. 帖子评论与回复重构（`CommentComposer.tsx`、`PostDetailPage.tsx`、`PostActions.tsx`）：`<1024px` 改为「占位条 → 独立半透明遮罩 + 贴可视视口底边输入条（`CommentInputOverlay`）」，底层 `PostActionBar` 静止不动，多行自增上限 5 行，点遮罩或按 Esc 收起并保留草稿、发送成功立即收起；打开期间用 `lockBodyScroll` 消除 iOS WebKit 点击 Portal 按钮触发滚底吞事件问题。
-  4. 私信与接头房间重构（`DmRoomPage.tsx`、`MeetRoomPage.tsx`）：整页 `h-dvh overflow-hidden` 并在 iOS 软键盘弹起时绑定 `vv.height` / `vv.offsetTop`，消息区改为内部独立滚动容器（`useStickToBottom` 同步切换内部滚动器），输入条自然位于 flex 列末尾（无 `position: fixed` / `.kb-dock`）。
-  5. 彻底清理旧抽屉键盘补偿：删除 `src/components/useKeyboardInset.ts`，移除 `SheetRoot.tsx` 中键盘钩子与 `src/styles/index.css` 全部 `html[data-keyboard]` / `[data-vaul-drawer]` / `.kb-dock` / `.kb-sheet-*` / 横屏抽屉键盘规则；核实全站剩余 7 处底部抽屉零文本输入框。
-  6. 顺手收口 `V1.4-1` 全部遗留：`ShareCardSheet` Canvas 异常与卸载释放（L-1）、`PasswordLogin` 依赖收窄与 `AuthDrawer` 关闭即清草稿（L-2）、`form-modal-in-mobile` 前 40% 不透明到位与 E2E 截图时机（design 低 1）、`DESIGN.md` §3/§4/§18 同步（design 低 2 及本轮 §4 清理）。
-- **门禁与双审**：`pnpm typecheck && pnpm lint` 0 错 0 警；`pnpm test` 71/71 组 1,228 过（主包 0B 增量）；本机全量 E2E 637/637 过（含新增 `v142-compose-chat.spec.ts` 与重构 `sheet-keyboard.spec.ts`）；冒烟 62/62 过；本机 Docker `pnpm test:e2e:api` 19/19 过（含 `V1.4-1` 新增 `admin.spec.ts` 专题删除确认用例）；独立 `design-reviewer`（`reviews/design-v1.4-2.md`）0 高可合并、`code-reviewer`（`reviews/code-v1.4-2.md`）0 高可合并；详见 `reports/test-v1.4-2.md`。
-- **本轮新增遗留（非阻塞，记入 STATUS）**：`code-v1.4-2` M-1~M-3 / L-1~L-2、`design-v1.4-2` 中 1~2 / 低 1（计划在 `V1.4-3` / `V1.4-4` 顺手收口）。
+  1. **F4 全屏媒体查看器**（`src/components/MediaViewer.tsx`、`mediaViewerBus.ts`、`mediaPreference.ts`、`focusTrap.ts`，经 `src/app/lazySheets.ts` 独立成块、由 `AppShell.tsx` `MediaViewerHost` 按需挂载，**零首包增量**）：
+     - **入口**：`PostCard` 封面右下角与 `<Link>` 平级的 44×44 热区预览圆钮（不拦截卡片主体跳转详情、不遮挡顶部角标）；`PostCarousel` 点击图片 / 回车 / 右下角放大钮；`PostVideoPlayer` 控制条与出画面前右上角全屏钮（含 `F` 键快捷键）。
+     - **图片手势与交互**：纯黑实底、多图页码「`2/5`」与底部圆点、左右滑切图、双指捏合（`1x–4x`）与双击/双点缩放（`1x ↔ 2.2x`）、放大平移、下滑关闭、电脑端 `←/→/Home/End/+/-/0/Esc`/左右翻页钮/点遮罩关闭、FLIP 原位放大过渡（减弱动效降级为瞬时/淡入）。
+     - **视频全屏与静音记忆**：原生 `<video controls playsInline>`，联动全局单播 `claimPlayback`/`releasePlayback`，静音偏好落盘 `gs.settings.videoMuted`（`'1' | '0'`，已入 `tests/e2e/helpers.ts` 隐私白名单），关闭回写当前进度。
+     - **URL 与历史栈联动**：打开推入 `?media=<index>` 或 `?media=<postId>:<index>`，切图 `replaceState` 保持单条记录，安卓返回键 / 浏览器后退关闭查看器不离开原页；路由跳转卸载严格校验历史栈 token，绝不回弹撤销新路由。
+  2. **F5 悬浮「回到顶部」与再点当前 Tab**（`src/components/BackToTop.tsx`、`src/app/shell/tabReselect.ts`、`AppShell.tsx`）：
+     - 滚动超过约两屏（`1.8 × innerHeight`）出现中性悬浮圆钮（手机端位于右下角「+ 发起」浮钮正上方 12px 零重叠），点击平滑回顶不重请求，兼容 `VirtualPostFeed`，键盘回车交还焦点至 `#main-content h1`；复用于广场、附近、搜索页、互动通知。
+     - 在一级分区根路由再点当前 Tab：`scrollY > 12` 回顶不重请求；已在顶部再点触发刷新（广场 / 附近 / 消息通知与未读）。
+  3. **顺手闭环 `V1.4-2` 全部审查遗留**：
+     - `code-v1.4-2` M-1（`CommentComposer` `Escape` 逐层收起表情 → `@` → 浮层，`CommentInputOverlay` 复用 `focusTrap.ts`）、M-2（`DmRoomPage` / `MeetRoomPage` `ResizeObserver` 贴底）、M-3（`PostComposer` 子视图仅在焦点落回 `body` 时聚焦 `titleRef`）、L-1（`PostEditSheet` 正文字数去重）、L-2（`AppShell` 会话页不叠 `LocalOnlyNote`）。
+     - `design-v1.4-2` 中-1（`PostComposer`/`PlazaFilters` 透明 `<select>` 补 `text-base`）、中-2（375px 私信空态占位词精简）、低-1（`@` 钮与表情钮视觉统一与浮层 Tab 闭环）。
+     - 同步更新 `docs/DESIGN.md`（§3 `shadow-float` 允许清单、§19 V1.4-3 规范）。
+- **门禁与双审**：`pnpm typecheck && pnpm lint` 0 错 0 警；`pnpm test` 72/72 组 1,231 过（首包预算 `bundle-budget.test.ts` 5/5 过）；新增 `v143-media-top.spec.ts` 8/8 过；本机全量 `test:e2e:local` 645 过 17 跳 0 败；冒烟 62/62 过；独立 `design-reviewer`（`reviews/design-v1.4-3.md`）0 高可合并（1 中 2 低当轮闭环）、独立 `code-reviewer`（`reviews/code-v1.4-3.md`）H-1 及 M-1/M-2/L-1 一轮复审闭环可合并；详见 `reports/test-v1.4-3.md`。
+- **本轮新增遗留（非阻塞，记入 STATUS）**：仅 1 项低优先级 `code-v1.4-3` L-2（`/messages?tab=dm` 顶部再点「消息」Tab 时 `DmListPanel` 未重拉会话列表），计划在 `V1.4-4` / `V1.4-6` 顺手补齐。
 
 ## 二、线上现状（2026-12-04 `V1.3-6b` 发版基线，本轮未变动线上）
 
@@ -28,9 +30,9 @@
 
 ## 三、下一步（按顺序）
 
-1. **用户真机矩阵核验 `V1.4-1` + `V1.4-2`**：在 iPhone Safari / iPhone 微信 / 安卓 Chrome / 安卓微信上验证编辑资料/头像即时预览/改密实时校验，以及发帖/编辑/发起信号/选地点全屏化、评论遮罩输入条与私信/接头房间软键盘适配（可局域网 `pnpm dev -- --host` 验证，或等用户同意后统一发版香港）。
-2. **`V1.4-3` 媒体查看器与回到顶部（F4 + F5）**：帖子卡片与详情的图片/视频全屏查看器（左右滑、双指/双击缩放、页码、下滑/返回键/Esc 关闭、URL 带查看状态、视频记住静音、原位放大过渡）+ 广场/附近/搜索/通知悬浮「回到顶部」与再点当前 Tab 回顶/刷新（兼容 `VirtualPostFeed` 不重请求）；顺手收口 `code-v1.4-2` M-1~M-3/L-1~L-2 与 `design-v1.4-2` 中 1~2/低 1。
-3. 其后 `V1.4-4` 登录页全屏重设计 → `V1.4-5` 取消游客 → `V1.4-6` 候选池，再 `V-AgentReviewer`。
+1. **用户真机矩阵核验 `V1.4-1` + `V1.4-2` + `V1.4-3`**：在 iPhone Safari / iPhone 微信 / 安卓 Chrome / 安卓微信上实测输入三分法与本轮全屏媒体查看器（双指缩放、下滑关闭、安卓返回键关闭查看器）及悬浮回顶/再点 Tab（可局域网 `pnpm dev -- --host` 验证，或等用户同意后统一发版香港）。
+2. **`V1.4-4` 登录页全屏重设计（F3）**：先出 2～3 个方向的手机/电脑静态视觉稿供用户拍板，再落地 `/login` 全屏路由替代登录抽屉（本轮游客入口暂降为页底次级文字链「先逛逛」）；顺手收口 `code-v1.4-3` L-2（`DmListPanel` 顶部再点「消息」Tab 刷新）及 `reports/test-v1.3-6b.md` 公开配置仅邮箱时登录 Tab 闪帧。
+3. 其后 `V1.4-5` 取消游客（高风险，D1–D4 已定）→ `V1.4-6` 候选池（开工前用户勾选），再启动 `V-AgentReviewer`。
 
 ## 四、未决与提醒
 

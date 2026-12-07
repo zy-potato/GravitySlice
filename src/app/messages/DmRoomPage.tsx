@@ -1115,7 +1115,7 @@ function DmComposer({
             aria-label={mode === 'request' ? '消息请求' : '私信'}
             aria-invalid={displayError ? true : undefined}
             aria-describedby={describedBy || undefined}
-            placeholder={mode === 'request' ? `发一条消息请求，${maxLength} 字以内` : `说点什么，${maxLength} 字以内`}
+            placeholder={mode === 'request' ? '发一条消息请求' : '说点什么'}
             enterKeyHint="send"
             data-testid="dm-input"
             className={cx(
@@ -1221,7 +1221,23 @@ function useStickToBottom(
     el.scrollTo({ top: el.scrollHeight, behavior: first || reduceMotion ? 'auto' : 'smooth' })
   }, [scrollerRef, messages, myId, reduceMotion, ignoreNextRef])
 
-  // 软键盘弹起使可视高度收缩时，若用户原本看着底部则保持紧跟最新一条消息
+  // 软键盘弹起（含 Android resizes-content）、展开表情/贴纸面板或输入框增高导致内部滚动区尺寸收缩时，
+  // 若用户原本看着底部则自动保持紧跟最新一条消息（code-v1.4-2 M-2）
+  useEffect(() => {
+    const el = scrollerRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    let prevHeight = el.clientHeight
+    const observer = new ResizeObserver(() => {
+      const nextHeight = el.clientHeight
+      if (nextHeight !== prevHeight) {
+        prevHeight = nextHeight
+        if (nearBottom.current) el.scrollTop = el.scrollHeight
+      }
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [scrollerRef])
+
   useLayoutEffect(() => {
     const el = scrollerRef.current
     if (!el || viewportHeight <= 0 || !nearBottom.current) return

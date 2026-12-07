@@ -183,7 +183,7 @@ function CitySelect({ cityId, onChange }: { cityId: string | null; onChange: (ci
         data-testid="plaza-city"
         value={cityId ?? ''}
         onChange={(event) => onChange(event.target.value || null)}
-        className="absolute inset-0 size-full cursor-pointer appearance-none opacity-0 outline-none"
+        className="absolute inset-0 size-full cursor-pointer appearance-none text-base opacity-0 outline-none"
       >
         <option value="">全部城市</option>
         {CITIES.map((city) => (

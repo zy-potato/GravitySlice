@@ -292,6 +292,16 @@ export function PostComposer({
   const drafts = useDraftCount(visitorId)
   const draftEntryRef = useRef<HTMLButtonElement>(null)
 
+  // 进入草稿列表或图片/视频裁剪子视图时，仅当原触发钮卸载致焦点落回 body 才交还顶栏标题，不抢已聚焦控件（code-v1.4-2 M-3）
+  useEffect(() => {
+    if (!draftList && viewing === null) return
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement
+      if (!active || active === document.body) titleRef.current?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [draftList, viewing])
+
   const cityId = placeChoice ? placeChoice.cityId : defaultCityId
   const placeId = placeChoice ? placeChoice.placeId : null
   /** 发出去的地点：搜到的地点只给名字与城市，城市与内置地点都传 null（两者同时给数据层会拒绝） */
@@ -2287,7 +2297,7 @@ function SelectField({
         value={value}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
-        className="absolute inset-0 size-full cursor-pointer appearance-none opacity-0 outline-none disabled:cursor-default"
+        className="absolute inset-0 size-full cursor-pointer appearance-none text-base opacity-0 outline-none disabled:cursor-default"
       >
         {children}
       </select>

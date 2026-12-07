@@ -14,7 +14,9 @@ import { syncDemoPostsForNearby } from '@/app/plaza/plazaSession'
 import { isLive, signalsOf } from '@/app/shell/useMySignals'
 import { createNearbyFeed, type FeedState, type NearbyFeed } from '@/app/nearby/nearbyFeed'
 import { PINNED_TITLE_ID, locationLabelOf, meetPath, scopeLabelOf, useShell } from '@/app/shell/ShellContext'
+import { useTabReselect } from '@/app/shell/tabReselect'
 import type { SafetyTarget } from '@/app/shell/SafetyDrawer'
+import { BackToTop } from '@/components/BackToTop'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
 import { CITY_RADIUS, formatDistanceBand, formatRadius } from '@/components/format'
@@ -137,6 +139,7 @@ export function NearbyPage() {
     }
   })
   const feedState = useSyncExternalStore(feed.subscribe, feed.getSnapshot)
+  useTabReselect('nearby', feed.refresh)
   const { marks, joining, join, withdrawing, withdraw, announcement } = useJoin(visitorId, feed, feedState)
   const freshBuddy = useBuddySignalAlerts(feedState)
   const { joinSettledTick, blockTick, requireRegistered } = useShell()
@@ -300,6 +303,7 @@ export function NearbyPage() {
           </p>
         </section>
       )}
+      <BackToTop />
     </div>
   )
 }

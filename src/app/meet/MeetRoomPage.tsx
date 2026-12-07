@@ -779,6 +779,22 @@ function useStickToBottom(
     el.scrollTo({ top: el.scrollHeight, behavior: first || reduceMotion ? 'auto' : 'smooth' })
   }, [scrollerRef, messages, myId, reduceMotion])
 
+  // 软键盘弹起（含 Android resizes-content）、展开表情/贴纸面板或输入框增高导致消息区收缩时保持贴底（code-v1.4-2 M-2）
+  useEffect(() => {
+    const el = scrollerRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    let prevHeight = el.clientHeight
+    const observer = new ResizeObserver(() => {
+      const nextHeight = el.clientHeight
+      if (nextHeight !== prevHeight) {
+        prevHeight = nextHeight
+        if (nearBottom.current) el.scrollTop = el.scrollHeight
+      }
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [scrollerRef])
+
   useLayoutEffect(() => {
     const el = scrollerRef.current
     if (!el || viewportHeight <= 0 || !nearBottom.current) return

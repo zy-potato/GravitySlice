@@ -37,6 +37,7 @@ import {
 } from '@/app/search/searchSession'
 import { useShell } from '@/app/shell/ShellContext'
 import { storage, type SearchHistoryEntry } from '@/app/storage'
+import { BackToTop } from '@/components/BackToTop'
 import { Button } from '@/components/Button'
 import { EmptyState } from '@/components/EmptyState'
 
@@ -729,6 +730,7 @@ export function SearchPage() {
           </>
         )}
       </div>
+      <BackToTop />
     </div>
   )
 }

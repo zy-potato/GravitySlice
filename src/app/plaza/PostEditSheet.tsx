@@ -284,7 +284,10 @@ export function PostEditSheet({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1">{emoji.button}</div>
             {textLength > 0 ? (
-              <span className={cx('px-1 text-xs tnum', tooLong ? 'font-medium text-danger' : 'text-text-secondary')}>
+              <span
+                id={ids.textCount}
+                className={cx('px-1 text-xs tnum', tooLong ? 'font-medium text-danger' : 'text-text-secondary')}
+              >
                 <span aria-hidden>
                   {textLength} / {POST_TEXT_MAX}
                 </span>
@@ -363,23 +366,7 @@ export function PostEditSheet({
           </FieldError>
         ) : null}
 
-        <FieldLabel
-          id={ids.textCount}
-          htmlFor={ids.text}
-          className="mt-6"
-          aside={
-            textLength > 0 ? (
-              <span className={cx('tnum', tooLong && 'text-danger')}>
-                <span aria-hidden>
-                  {textLength} / {POST_TEXT_MAX}
-                </span>
-                <span className="sr-only">
-                  已写 {textLength} 字，最多 {POST_TEXT_MAX} 字
-                </span>
-              </span>
-            ) : null
-          }
-        >
+        <FieldLabel id={`${ids.text}-label`} htmlFor={ids.text} className="mt-6">
           说点什么
         </FieldLabel>
         <textarea

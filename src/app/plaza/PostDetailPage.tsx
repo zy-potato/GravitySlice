@@ -60,6 +60,7 @@ import { useNow } from '@/components/useNow'
 import { VisitorAvatar } from '@/components/VisitorAvatar'
 import { scrollBehavior } from '@/components/motionPreference'
 import { afterViewportSettles } from '@/components/useVisualViewport'
+import { openMediaViewer } from '@/components/mediaViewerBus'
 import { OwnPostMoreSheet, PostEditSheet, SafetyDrawer, ShareCardSheet } from '@/app/lazySheets'
 import { buildPostShareCard } from '@/lib/shareCard'
 import { LazySheet } from '@/components/LazySheet'
@@ -786,8 +787,10 @@ function PostBody({
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => void toggleMentionPicker()}
       className={cx(
-        'focus-ring inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card bg-subtle text-text-secondary hover:text-text',
-        (mentionPickerOpen || selectedMentions.length > 0) && 'text-accent',
+        'focus-ring inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-card',
+        mentionPickerOpen || selectedMentions.length > 0
+          ? 'bg-subtle text-accent'
+          : 'text-text-secondary hover:bg-subtle hover:text-text',
         press,
       )}
     >
@@ -870,6 +873,8 @@ function PostBody({
       textareaRef={textareaRef}
       mentionTrigger={mentionTrigger}
       mentionTray={mentionTray}
+      mentionPickerOpen={mentionPickerOpen}
+      onCloseMentionPicker={() => setMentionPickerOpen(false)}
       guestGate={
         inRail && !isRegistered
           ? () => requireRegistered(() => textareaRef.current?.focus({ preventScroll: true }), '登录后就能评论和回复。')
@@ -959,6 +964,35 @@ function PostBody({
     }
   }
 
+  // 地址带 ?media=<index> 直达（V1.4-3 F4）：首帧自动拉起全屏查看器，关闭时 replaceState 清掉参数而不离开详情页
+  const urlMediaOpenedRef = useRef(false)
+  useEffect(() => {
+    if (urlMediaOpenedRef.current) return
+    const raw = new URLSearchParams(window.location.search).get('media')
+    if (raw === null) return
+    urlMediaOpenedRef.current = true
+    if (post.video) {
+      openMediaViewer({
+        kind: 'video',
+        video: post.video,
+        postId: post.id,
+        label: `${post.author.name}的视频，时长 ${spokenDuration(post.video.durationMs)}`,
+        fromUrl: true,
+      })
+    } else if (post.images.length > 0) {
+      const parsed = Number.parseInt(raw, 10)
+      const initialIndex = Number.isFinite(parsed) && parsed >= 0 && parsed < post.images.length ? parsed : 0
+      openMediaViewer({
+        kind: 'images',
+        images: post.images,
+        initialIndex,
+        postId: post.id,
+        label: `${post.author.name}的图片，共 ${post.images.length} 张`,
+        fromUrl: true,
+      })
+    }
+  }, [post])
+
   return (
     <>
       <div className="md:px-4 md:pt-4">
@@ -967,12 +1001,14 @@ function PostBody({
             key={post.id}
             video={post.video}
             aspect={post.aspect}
+            postId={post.id}
             label={`${post.author.name}的视频，时长 ${spokenDuration(post.video.durationMs)}`}
           />
         ) : post.images.length > 0 ? (
           <PostCarousel
             images={post.images}
             aspect={post.aspect}
+            postId={post.id}
             label={`${post.author.name}的图片，共 ${post.images.length} 张`}
           />
         ) : (

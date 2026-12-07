@@ -408,6 +408,7 @@ export async function assertPrivacy(
     if (!key.startsWith('gs.settings.')) continue
     if (key === 'gs.settings.theme') expect(['light', 'dark'], `${key} 值非法`).toContain(raw)
     else if (key === 'gs.settings.motion') expect(raw, `${key} 值非法`).toBe('reduce')
+    else if (key === 'gs.settings.videoMuted') expect(['0', '1'], `${key} 值非法`).toContain(raw)
     else expect.soft(false, `未登记的设置键 ${key}`).toBe(true)
   }
   for (const secret of secrets) {

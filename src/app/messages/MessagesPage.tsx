@@ -9,6 +9,7 @@ import { NotificationsPanel, NotificationsSkeleton } from '@/app/messages/Notifi
 import { RoomsPanel } from '@/app/messages/RoomsPanel'
 import { restoreLocalPostsOnce } from '@/app/plaza/localPosts'
 import { useShell } from '@/app/shell/ShellContext'
+import { useTabReselect } from '@/app/shell/tabReselect'
 import { roomsOf } from '@/app/shell/useMeetRooms'
 import { Button } from '@/components/Button'
 import { PageHeader } from '@/components/PageHeader'
@@ -45,7 +46,7 @@ function boxOf(value: string | null): DmBox {
  * 标题行右侧「免打扰」只在互动通知下出现，无开启项用 Bell、有开启项用 BellOff（design L-1）。
  */
 export function MessagesPage() {
-  const { visitorId, meetRooms, dmUnread, dmUnreadReady, refreshMeetRooms, refreshNotificationUnread, requireRegistered } = useShell()
+  const { visitorId, meetRooms, dmUnread, dmUnreadReady, refreshMeetRooms, refreshNotificationUnread, refreshDmUnread, requireRegistered } = useShell()
   const now = useNow()
   const [params, setParams] = useSearchParams()
   const paramTab = tabOf(params.get('tab'))
@@ -72,6 +73,12 @@ export function MessagesPage() {
   useEffect(() => {
     void refreshMeetRooms()
   }, [refreshMeetRooms])
+
+  useTabReselect('messages', () => {
+    void refreshMeetRooms()
+    void refreshNotificationUnread()
+    void refreshDmUnread()
+  })
 
   // 等本机通知恢复完再读免打扰（刷新后直接打开本页时，恢复还在路上）；抽屉开、关时各再读一次
   useEffect(() => {
