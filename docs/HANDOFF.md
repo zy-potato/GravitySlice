@@ -1,6 +1,6 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**`V1.4-6b` 及整个 `V1.4` 阶段已完成封版验收与双审放行，待用户决定：① 是否先将 `V1.4-6a+6b`（含迁移 `0013`）统一发版香港线上；② 或直接新开会话启动 `V-AgentReviewer`**。（2026-12-07，**未 `git push`、未改动香港线上 `90a67ee`**）。
+> 当前接棒：**`V1.4-6a + V1.4-6b`（含迁移 `0013_v14_6_post_mentions.sql`）已统一全栈发版至香港线上（`8084ed9`，2026-12-08）并全部冒烟通过，`V1.4` 全阶段已线上闭环；下一步可新开会话启动 `V-AgentReviewer`**（仅本地提交，**未 `git push`**）。
 
 ## 一、本轮 `V1.4-6b` 结论（2026-12-07，Antigravity）
 
@@ -26,17 +26,24 @@
   - `pnpm typecheck` 0 错；`pnpm lint` 0 错 0 警；`pnpm test` **76/76 文件 1,250 过 11 跳**；真容器 `pnpm test:api` **18/18 文件 103 过 1 跳**；全量 `pnpm test:e2e` **667 过 17 跳 0 败**（首轮 2 项高并发瞬态复跑 28/28 + 6/6 全过）；`pnpm test:e2e:smoke` **62/62 过**；真后端 `pnpm test:e2e:api` **25/25 过**（详见 [reports/test-v1.4-6b.md](../reports/test-v1.4-6b.md)）。
   - 独立 `code-reviewer`（[reviews/code-v1.4-6b.md](../reviews/code-v1.4-6b.md)）：**0 高放行**（5 中 2 低已当轮清零）；独立 `design-reviewer`（[reviews/design-v1.4-6b.md](../reviews/design-v1.4-6b.md)）：H-1/H-2 与 M-1～M-4 一轮闭环，**复审通过放行**。
 
-## 二、线上现状（未改动，维持 2026-12-07 `V1.4-5` 发版态 `90a67ee`）
+## 二、线上现状（2026-12-08 香港全栈发版 `8084ed9`，`V1.4-6a + V1.4-6b` 已上线）
 
-- 镜像：`api` / `realtime` / `video-worker` = **`90a67ee`**；**线上 12 条迁移**（`0013_v14_6_post_mentions.sql` 尚未发版）；前端 **`90a67ee`**。
-- 本机 Docker `api` 容器已基于最新代码重建并健康就绪（`SMS_MODE=mock`），`test:api` 与 `test:e2e:api` 均验证通过。
+- **版本与镜像**：`api` / `realtime` / `video-worker` 与前端 `dist/` 均统一运行 **`8084ed9`**（全部 7 容器健康；`rustfs` digest `sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c` 未动）。
+- **数据库迁移与发版前备份**：
+  - 发版前备份：`dist-pre-8084ed9` + `backups/gs-20261207T160922Z.dump`（162,655 字节，12 条迁移，临时库 `restore_check ok`）。
+  - 迁移状态：已停旧 `api`/`video-worker` 后显式跑 `migrate.mjs`（`1 applied`），当前线上 **13 条迁移**（最新 `0013_v14_6_post_mentions.sql`，`public.post_mentions` 已建表）。
+- **线上冒烟全绿**：
+  - `https://gravityslice.cn/api/health` → `ok:true / db:ok / redis:ok / postgis:3.5`；
+  - `https://gravityslice.cn/api/config/public` → `authProviders:["phone","email"]`、`inviteRequired:false`；
+  - `/gs-media/` 返回 `403`；`/`、`/login`、`/plaza`、`/admin/`、`/legal/terms`、`/legal/privacy` 均 `200`；线上 `index.html` 与 `admin/index.html` 与本机 `dist/` 字节完全一致；近 5 分钟 `api`/`realtime`/`video-worker` 日志零 error、零 PII、零坐标（`remoteAddress: "[REDACTED]"`）。
+- 本机 Docker `api` 容器亦就绪（`SMS_MODE=mock`），`test:api` 与 `test:e2e:api` 均验证通过。
 
-## 三、下一步（待用户拍板）
+## 三、下一步
 
-1. **可选 · `V1.4-6a + V1.4-6b` 统一发版香港线上（须先经用户明确同意）**：
-   - 包含 `0013_v14_6_post_mentions.sql` 迁移（先停旧 `api`/`video-worker` → 备份 + 跑迁移 → 构建推送镜像 + 前端 `rsync --no-times` → 冒烟核验）。
-2. **启动 `V-AgentReviewer`（后台运维与内容审计 Agent，设计方案 [docs/V-AGENT-REVIEWER.md](V-AGENT-REVIEWER.md)）**：
+1. **启动 `V-AgentReviewer`（后台运维与内容审计 Agent，设计方案 [docs/V-AGENT-REVIEWER.md](V-AGENT-REVIEWER.md)）**：
    - 开工前按 `docs/STATUS.md` 顺手核对 `code-v1.3-4a` M-3（`registered_total` 每日汇总免全表扫）与 `design-v1.3-4c` 中-8（漏斗按分区口径）。
+   - 建议先产出唯一契约 `docs/data/v-agent-reviewer.md` 与任务拆分再落地 Runtime、只读脱敏工具集、审计表迁移、`/admin/` SSE 交互流与 Eval 评测集。
+2. **可选 · 真机体验巡检**：可在真机（iPhone Safari/微信、安卓 Chrome/微信）验收 `V1.4-6b` 线上新体验（发帖自动草稿、楼中楼收起、下拉刷新、长按快捷菜单、顶栏新帖胶囊、个人主页吸顶 Tab、卡片非媒体区双击点赞、发帖/编辑/评论 `@` 联想）。
 
 ## 四、未决与提醒
 
