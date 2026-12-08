@@ -1,6 +1,6 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**C++20 `video-worker` 并发架构升级（手写有界线程池 + `counting_semaphore` 快慢通道隔离 + 零依赖无栈协程流水线）已完成全套验收与独立 `code-reviewer` 终审放行（0 高 0 中 0 低 `APPROVE`），待用户决定：① 是否将两轮视频升级（`85d4f55` 全平台 60 分钟/1 GiB/快重封装 + 本轮 C++20 并发与协程架构升级，零 DB 迁移）发版香港线上；② 或直接新开会话启动 `V-AgentReviewer`**。（2026-12-08，**未 `git push`、未改动香港线上 `8084ed9`**）。
+> 当前接棒：**两轮视频升级（`85d4f55` 全平台 60 分钟/1 GiB/快重封装 + `2f9ec9b` C++20 `video-worker` 有界线程池/快慢信号量隔离/无栈协程流水线）已按用户明确授权统一发版香港线上 `gravityslice.cn`（全部服务统一标签 `2f9ec9b`，零 DB 迁移，Caddy 已重启生效 `1050MiB`，全套线上冒烟全绿），下一步可随时新开会话启动 `V-AgentReviewer`**。（2026-12-08，**未 `git push`**）。
 
 ## 一、本轮 C++20 `video-worker` 并发与协程架构升级结论（2026-12-08，Antigravity）
 
@@ -26,17 +26,18 @@
 
 - 已完成并本地提交为 `85d4f55`（审查 [reviews/code-video-upgrade.md](../reviews/code-video-upgrade.md) `APPROVE`）：14 类全平台格式（`src/lib/videoFormats.ts`）、60 分钟 / 1 GiB 上限（`deploy/Caddyfile` `1050MiB`）、Fast Remux + SEI 剥离 + O(1) 流式 `mp4_privacy`。
 
-## 三、线上现状（未改动，维持 2026-12-08 `V1.4-6a+6b` 发版态 `8084ed9`）
+## 三、线上现状（已于 2026-12-08 统一发版香港 `gravityslice.cn` → **`2f9ec9b`**）
 
-- 镜像：`api` / `realtime` / `video-worker` = **`8084ed9`**；**线上 13 条迁移（13/13）**；前端 **`8084ed9`**；线上 Caddyfile 仍为 `52MB`。
+- **统一版本**：`api` / `realtime` / `video-worker` 镜像与前端 `dist/` 全部统一为 **`2f9ec9b`**（`linux/amd64` 推送阿里云香港 ACR）；`rustfs` 保持原锁定 digest（`sha256:69bd3c4d...`）；**线上 13 条迁移（13/13，零新增迁移）**；`deploy/Caddyfile` 已同步并重启 `caddy` 生效（`max_size 1050MiB`）；`video-worker` 日志确认 `workers=2 max_transcode=1`、常驻内存仅 `6.82 MiB`（7 容器总内存 `~232 MiB`）。
+- **发版前备份**：旧前端已留存 `dist-pre-2f9ec9b`（旧镜像回滚目标 `8084ed9`）；数据库逻辑备份 + 真恢复核验通过（`gs-20261208T015656Z.dump`，`165,363 B`，`migrations=13`，`restore_check ok`）。
+- **线上冒烟**：`/api/health` 200（`db/redis/postgis` 全 `ok`）、`/api/config/public` 200（`["phone","email"]`、`inviteRequired:false`）、`/gs-media/` 403、`/` 200、`/admin/` 200；Redis Stream `gs:vid:jobs` `pending=0, lag=0`；日志零 error 零 PII。
 - 本机 Docker 全部服务（含最新 `api` 与并发升级版 `video-worker`）已重建并健康就绪（`SMS_MODE=mock`），`test:api` 与 `test:e2e:api` 均验证通过。
 
-## 四、下一步（待用户拍板）
+## 四、下一步
 
-1. **可选 · 将两轮视频升级（`85d4f55` + 本轮 C++20 并发/协程升级）统一发版香港线上（须先经用户明确同意）**：
-   - 无新数据库迁移；构建推送 `api` + `video-worker` 新镜像、同步 `deploy/Caddyfile`（`1050MiB`）与 `docker-compose.prod.yml`（`GS_VID_WORKERS=2`、`GS_VID_MAX_TRANSCODE=1`、`GS_VID_FFMPEG_THREADS=2`、`cpus: 1.5`）、前端 `rsync --no-times` 并执行线上冒烟。
-2. **启动 `V-AgentReviewer`（后台运维与内容审计 Agent，设计方案 [docs/V-AGENT-REVIEWER.md](V-AGENT-REVIEWER.md)）**：
+1. **启动 `V-AgentReviewer`（后台运维与内容审计 Agent，设计方案 [docs/V-AGENT-REVIEWER.md](V-AGENT-REVIEWER.md)）**：
    - 开工前按 `docs/STATUS.md` 顺手核对 `code-v1.3-4a` M-3（`registered_total` 每日汇总免全表扫）与 `design-v1.3-4c` 中-8（漏斗按分区口径）。
+2. **注**：工作区中 `src/app/login/LoginPage.tsx` 存在 2 处未提交标点改动（本次发版经独立干净 `2f9ec9b` 工作树构建，未覆盖或误发该文件），后续按需决定是否保留提交。
 
 ## 五、未决与提醒
 
