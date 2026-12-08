@@ -1,6 +1,6 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**两轮视频升级（`85d4f55` 全平台 60 分钟/1 GiB/快重封装 + `2f9ec9b` C++20 `video-worker` 有界线程池/快慢信号量隔离/无栈协程流水线）已按用户明确授权统一发版香港线上 `gravityslice.cn`（全部服务统一标签 `2f9ec9b`，零 DB 迁移，Caddy 已重启生效 `1050MiB`，全套线上冒烟全绿），下一步可随时新开会话启动 `V-AgentReviewer`**。（2026-12-08，**未 `git push`**）。
+> 当前接棒：**`V-AgentReviewer` 设计方案已完成升级对齐（2026-12-08，System 1 Jev + System 2 DeepSeek 双模型分层、公开域异步巡检、方案 B 先隐后审 + 熔断防误杀、严格排除私信/接头房，见 [docs/V-AGENT-REVIEWER.md](V-AGENT-REVIEWER.md)，未写契约与代码）；线上基线维持香港统一发版 `2f9ec9b`（两轮视频升级全绿），待新开会话按 Stage 0 启动 `V-AgentReviewer` 契约编写与前置遗留收口**。（2026-12-08，**未 `git push`**）。
 
 ## 一、本轮 C++20 `video-worker` 并发与协程架构升级结论（2026-12-08，Antigravity）
 
@@ -35,8 +35,9 @@
 
 ## 四、下一步
 
-1. **启动 `V-AgentReviewer`（后台运维与内容审计 Agent，设计方案 [docs/V-AGENT-REVIEWER.md](V-AGENT-REVIEWER.md)）**：
-   - 开工前按 `docs/STATUS.md` 顺手核对 `code-v1.3-4a` M-3（`registered_total` 每日汇总免全表扫）与 `design-v1.3-4c` 中-8（漏斗按分区口径）。
+1. **启动 `V-AgentReviewer`（可信后台运营与内容审计 Agent，设计方案 [docs/V-AGENT-REVIEWER.md](V-AGENT-REVIEWER.md) 已于 2026-12-08 对齐升级）**：
+   - **Stage 0**：用户申请 TypeSafe AI（Jev）API Key；收口 `code-v1.3-4a` M-3（`registered_total` 每日汇总免全表扫）与 `design-v1.3-4c` 中-8（漏斗按分区口径）；编写并确认唯一契约 `docs/data/v-agent-reviewer.md`。
+   - **Stage 1 → 3**：第 1 棒双模型底座 + 自研三模式 Runtime + 8 只读工具 + 离线 Eval → 第 2 棒 `0014_agent.sql` + 公开域异步巡检 + 方案 B 先隐后审与滑窗熔断 + 持久审计 API → 第 3 棒 `/admin/` 控制台 + 真模型评测报告 + 观察期→防护期两步灰度上线。
 2. **注**：工作区中 `src/app/login/LoginPage.tsx` 存在 2 处未提交标点改动（本次发版经独立干净 `2f9ec9b` 工作树构建，未覆盖或误发该文件），后续按需决定是否保留提交。
 
 ## 五、未决与提醒
