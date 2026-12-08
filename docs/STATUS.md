@@ -11,7 +11,7 @@
 
 ## 当前待启动小里程碑
 
-> **当前最新进度（2026-12-08）**：在 `V1.4` 全栈发版基线（`8084ed9`，迁移 13/13）之上，完成了**视频上传与 C++20 `video-worker` 全面升级**（全平台 Windows/macOS/iOS/Android 14 类视频格式支持 + `api` 模式非浏览器解码格式云端转码直通 + 时长放宽至 60 分钟 / 体积 1 GiB + C++20 快速重封装/SEI 剥离/O(1) 流式 ISO-BMFF 隐私审计/多线程 `superfast` 提速与自适应轮询），独立 `code-reviewer` 4 高 5 中 2 低一轮清零复审 **`APPROVE`**（[reviews/code-video-upgrade.md](../reviews/code-video-upgrade.md)），C++20 Release + ASan/UBSan/LSan 5/5、`typecheck`/`lint` 0 错 0 警、`test` 77/77（1,254 过）、`test:api` 18/18（104 过）、受影响本地视频 E2E 36/36、`smoke` 62/62、`test:e2e:api` 27/27 全绿（仅本地提交，未 `git push`、未改动香港线上 `8084ed9`）。下一步：① 可选经用户确认后将本次视频升级发版至香港线上（无 DB 迁移，更新 `api`/`video-worker` 镜像、前端与 `deploy/Caddyfile` `1050MiB`）；② 或直接启动 **`V-AgentReviewer`**。
+> **当前最新进度（2026-12-08）**：在 `V1.4` 全栈发版基线（`8084ed9`，迁移 13/13）与视频功能升级（`85d4f55`）之上，进一步完成了 **C++20 `video-worker` 并发架构与无栈协程流水线升级**（手写 C++20 有界 `ThreadPool` + `GS_VID_WORKERS=2` + `std::counting_semaphore` 快慢通道隔离 `GS_VID_MAX_TRANSCODE=1` + 零依赖无栈协程 `Task<T>`/`scheduleOn`/`whenAll`/`spawnTask` + `RedisResultDispatcher` 独立写连接与原子 `XADD+XACK` + `S3Client` `stop_token` 中断与 `O_CLOEXEC`，零前端/HTTP/DB 改动），独立 `code-reviewer` 全项关闭终审 **`APPROVE`**（[reviews/code-video-concurrency.md](../reviews/code-video-concurrency.md)，0 高 0 中 0 低），C++20 ASan+UBSan+LSan `ctest` **8/8**（0 泄漏 0 UB）+ 真容器 ASan 集成 **5/5**、`typecheck`/`lint` 0 错 0 警、`test` **77/77（1,254 过）**、`test:api` **18/18（104 过）**、`test:e2e:api` **27/27** 全绿（仅本地提交，未 `git push`、未改动香港线上 `8084ed9`）。下一步：① 可选经用户确认后将两轮视频升级统一发版香港线上（零 DB 迁移）；② 或直接启动 **`V-AgentReviewer`**。
 >
 > *(上一发版 `V1.4-6a + V1.4-6b` 结论保留：2026-12-08 统一全栈发版香港线上 `8084ed9`，迁移 13/13 与全套冒烟通过，详见 [reports/test-v1.4-6b.md](../reports/test-v1.4-6b.md)。)*
 
