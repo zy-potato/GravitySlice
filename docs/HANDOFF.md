@@ -2,6 +2,8 @@
 
 > 当前接棒：**`V-AgentReviewer` Stage 0 两项前置数据遗留已收口并已于 2026-12-08 发版香港（TAG `8b14133`，无迁移，仅 api/realtime/video-worker 镜像 + 前端 dist 更新）：`registered_total` 改前一日快照 + 当日新增增量递推免全表扫（`metrics.service.ts`）；漏斗四项比率统一以曝光为分母并封顶 100%（`funnel.service.ts`，`/admin/` 漏斗表加口径说明，新增 `tests/unit/funnel-rates.test.ts`）。剩余 Stage 0：申请/摸底 Jev Key、编写并确认契约 `docs/data/v-agent-reviewer.md`（未写契约与代码）。回滚目标 `2f9ec9b`（前端 `dist-pre-8b14133`，发版前库备份 `gs-20261208T054823Z.dump`）。**（未 `git push`；验收：typecheck/lint 0 错、`pnpm test` 78 文件 1257 过、`test:api` 18/18 过、线上冒烟 health/config/`/`/`/admin/` 200、`/gs-media/` 403，按用户要求跳过 E2E）
 
+> **2026-12-08 追加（Antigravity，预研 spike，非正式契约）**：`V-AgentReviewer` 开发前连通性验证完成——Jev（`@makers/jev`）问题集与阈值见 [V-AGENT-REVIEWER-JEV-SPIKE.md](V-AGENT-REVIEWER-JEV-SPIKE.md)；代码 `server/src/agent/{providers,jevQuestions,spikeEnv}.ts`；测试 `tests/unit/agent-providers.test.ts`（离线）与 `agent-live.spike.test.ts`（设 `GS_JEV_KEY`/`GS_LLM_KEY` 才跑）。二轮模型定为电信 `Xing4.1-Preview`（不稳定，需异步+降级）。未写正式契约；测试 key 未入库，建议轮换。门禁：typecheck/lint 0 错，`pnpm test` 79 文件 1273 过。当前接棒方不变。
+
 ## 一、本轮 C++20 `video-worker` 并发与协程架构升级结论（2026-12-08，Antigravity）
 
 - **约束严守**：未改动任何前端界面、HTTP 接口与数据库结构；零新第三方依赖；保留 `fork/execvp/setpgid/waitpid`、O(1) 流式 ISO-BMFF 隐私审计、staging 清理与零敏感日志全部红线。
