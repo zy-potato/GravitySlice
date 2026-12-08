@@ -1,6 +1,6 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
-> 当前接棒：**`V-AgentReviewer` 设计方案已完成升级对齐（2026-12-08，System 1 Jev + System 2 DeepSeek 双模型分层、公开域异步巡检、方案 B 先隐后审 + 熔断防误杀、严格排除私信/接头房，见 [docs/V-AGENT-REVIEWER.md](V-AGENT-REVIEWER.md)，未写契约与代码）；线上基线维持香港统一发版 `2f9ec9b`（两轮视频升级全绿），待新开会话按 Stage 0 启动 `V-AgentReviewer` 契约编写与前置遗留收口**。（2026-12-08，**未 `git push`**）。
+> 当前接棒：**`V-AgentReviewer` Stage 0 两项前置数据遗留已收口并已于 2026-12-08 发版香港（TAG `8b14133`，无迁移，仅 api/realtime/video-worker 镜像 + 前端 dist 更新）：`registered_total` 改前一日快照 + 当日新增增量递推免全表扫（`metrics.service.ts`）；漏斗四项比率统一以曝光为分母并封顶 100%（`funnel.service.ts`，`/admin/` 漏斗表加口径说明，新增 `tests/unit/funnel-rates.test.ts`）。剩余 Stage 0：申请/摸底 Jev Key、编写并确认契约 `docs/data/v-agent-reviewer.md`（未写契约与代码）。回滚目标 `2f9ec9b`（前端 `dist-pre-8b14133`，发版前库备份 `gs-20261208T054823Z.dump`）。**（未 `git push`；验收：typecheck/lint 0 错、`pnpm test` 78 文件 1257 过、`test:api` 18/18 过、线上冒烟 health/config/`/`/`/admin/` 200、`/gs-media/` 403，按用户要求跳过 E2E）
 
 ## 一、本轮 C++20 `video-worker` 并发与协程架构升级结论（2026-12-08，Antigravity）
 
