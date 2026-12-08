@@ -155,12 +155,34 @@ export function createMetricsService(deps: {
   const { pool, redis, now, opsService } = deps
   let timer: ReturnType<typeof setInterval> | null = null
 
+  /**
+   * registered_total 免全表扫（code-v1.3-4a M-3）：
+   * 优先「前一日快照 + 当日 new_registered」O(1) 增量递推；仅当前一日快照缺失（首日 / 冷启动）时
+   * 才做一次锚点全量计数，其后连续日全部走递推。回填按时间升序执行（见 runRollup），
+   * 30 天启动补算由 30 次全表扫降为至多 1 次，之后每 5 分钟 0 次。
+   * 取舍：增量口径不回溯已注销/降级账号造成的微小漂移，这类漂移在下一次锚点（快照缺失重建）时校正。
+   */
+  async function resolveRegisteredTotal(day: string, newRegistered: number, endIso: string): Promise<number> {
+    const prev = await pool.query<{ value: string }>(
+      `SELECT value::text AS value FROM admin_daily_metrics
+        WHERE day = ($1::date - 1) AND metric = 'registered_total' AND dim = ''`,
+      [day],
+    )
+    if (prev.rows[0]) return Number(prev.rows[0].value) + newRegistered
+    const anchor = await pool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM users u
+        WHERE u.is_registered = true AND u.is_demo = false
+          AND EXISTS (SELECT 1 FROM user_auth_identities i WHERE i.user_id = u.id AND i.created_at < $1::timestamptz)`,
+      [endIso],
+    )
+    return anchor.rows[0]!.n
+  }
+
   async function computeDay(day: string): Promise<DayRow[]> {
     const { startIso, endIso } = dayBounds(day)
     // 一次往返取齐标量指标；每个子查询都只按 created_at / redeemed_at 范围走 0011 新增的时间索引
     const scalar = await pool.query<{
       new_registered: number
-      registered_total: number
       invite_redeemed: number
       signals_created: number
       signals_matched: number
@@ -174,10 +196,6 @@ export function createMetricsService(deps: {
              AND u.is_registered = true AND u.is_demo = false
              AND NOT EXISTS (SELECT 1 FROM user_auth_identities j WHERE j.user_id = i.user_id AND j.created_at < $1::timestamptz)
          ) AS new_registered,
-         (SELECT count(*)::int FROM users u
-           WHERE u.is_registered = true AND u.is_demo = false
-             AND EXISTS (SELECT 1 FROM user_auth_identities i WHERE i.user_id = u.id AND i.created_at < $2::timestamptz)
-         ) AS registered_total,
          (SELECT count(*)::int FROM invite_code_redemptions
            WHERE redeemed_at >= $1::timestamptz AND redeemed_at < $2::timestamptz) AS invite_redeemed,
          (SELECT count(*)::int FROM signals
@@ -219,9 +237,10 @@ export function createMetricsService(deps: {
     ])
 
     const s = scalar.rows[0]!
+    const registeredTotal = await resolveRegisteredTotal(day, s.new_registered, endIso)
     const rows: DayRow[] = [
       { metric: 'new_registered', dim: '', value: s.new_registered },
-      { metric: 'registered_total', dim: '', value: s.registered_total },
+      { metric: 'registered_total', dim: '', value: registeredTotal },
       { metric: 'invite_redeemed', dim: '', value: s.invite_redeemed },
       { metric: 'signals_created', dim: '', value: s.signals_created },
       { metric: 'signals_matched', dim: '', value: s.signals_matched },
@@ -282,18 +301,19 @@ export function createMetricsService(deps: {
       const nowMs = now()
       const today = metricsDayOf(nowMs)
       const yesterday = metricsDayOf(nowMs - DAY_MS)
-      await rollupDay(today)
-      await rollupDay(yesterday)
       const firstDay = metricsDayOf(nowMs - (BACKFILL_DAYS - 1) * DAY_MS)
       const present = await pool.query<{ day: string }>(
         `SELECT DISTINCT day::text AS day FROM admin_daily_metrics WHERE metric = 'posts_created' AND day >= $1::date`,
         [firstDay],
       )
       const have = new Set(present.rows.map((r) => r.day))
-      for (let i = 2; i < BACKFILL_DAYS; i += 1) {
+      // 先按时间升序补历史缺失日，再算昨天、今天，使 registered_total 能逐日增量递推
+      for (let i = BACKFILL_DAYS - 1; i >= 2; i -= 1) {
         const day = metricsDayOf(nowMs - i * DAY_MS)
         if (!have.has(day)) await rollupDay(day)
       }
+      await rollupDay(yesterday)
+      await rollupDay(today)
       return true
     } finally {
       // Lua 原子比对释放，防止超时后误删他人新拿到的锁（收口 code-v1.4-5 M-2 / code-v1.3-4a L-2）

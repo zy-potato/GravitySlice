@@ -18,7 +18,7 @@ const FUNNEL_RANGES = [
   { key: 30, label: '近 30 天' },
 ] as const
 
-/** 比率 >100% 说明分子分母口径不同（如分区互动可来自非曝光入口），显示「—」不误导（design-v1.3-4c M-8） */
+/** 后端比率统一以曝光为分母并封顶 1；此处仍兜底 >100% 显示「—」不误导（design-v1.3-4c M-8） */
 function pct(v: number): string {
   if (!Number.isFinite(v) || v > 1) return '—'
   return `${(v * 100).toFixed(1)}%`
@@ -222,6 +222,9 @@ function FunnelTable({ funnel }: { funnel: AdminFunnelSummaryView }) {
       className="overflow-x-auto rounded-b-card border-t border-line focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring"
     >
       <table className="w-full min-w-[600px] text-xs">
+        <caption className="px-4 py-2 text-left text-xs text-text-secondary">
+          口径：括号内百分比均以「曝光」为分母（点击率、互动率、转信号率、促成线下局率），同列可横向对比；个别数据异常超 100% 时显示「—」。
+        </caption>
         <thead>
           <tr className="border-b border-line text-text-secondary">
             <th scope="col" className="sticky left-0 bg-surface py-2 pr-4 pl-4 text-left font-medium">

@@ -67,20 +67,27 @@ function normalizeCategory(category: PostCategory | null | undefined): string {
   return category ?? 'none'
 }
 
-function computeRates(raw: {
+/**
+ * 漏斗比率口径（design-v1.3-4c 中-8）：四项比率统一以「曝光」为唯一分母。
+ * 原先 interact/convert 分母为 clicks||exposures，但信息流卡片可直接点赞/收藏（无 click），
+ * 且一次点击可触发多次互动，导致 interacts > clicks 算出 200% 等失真值，且分母在 0 点击时静默切换口径。
+ * 现在：ctr = 点击/曝光，interactRate = 互动/曝光，convertRate = 转信号/曝光，meetupRate = 线下局/曝光；
+ * 同分母的比率相互可比；极端情况下分子仍可能大于曝光（曝光上报丢失），封顶 1 避免超 100% 失真。
+ */
+export function computeRates(raw: {
   exposures: number
   clicks: number
   interacts: number
   converts: number
   meetups: number
 }): FunnelTotals {
-  const safeDiv = (num: number, den: number) => (den > 0 ? Number((num / den).toFixed(4)) : 0)
+  const safeDiv = (num: number, den: number) => (den > 0 ? Number(Math.min(1, num / den).toFixed(4)) : 0)
   return {
     ...raw,
     ctr: safeDiv(raw.clicks, raw.exposures),
-    interactRate: safeDiv(raw.interacts, raw.clicks || raw.exposures),
-    convertRate: safeDiv(raw.converts, raw.clicks || raw.exposures),
-    meetupRate: safeDiv(raw.meetups, raw.converts || raw.exposures),
+    interactRate: safeDiv(raw.interacts, raw.exposures),
+    convertRate: safeDiv(raw.converts, raw.exposures),
+    meetupRate: safeDiv(raw.meetups, raw.exposures),
   }
 }
 

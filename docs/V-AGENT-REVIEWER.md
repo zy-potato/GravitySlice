@@ -235,8 +235,8 @@ POST /api/admin/agent/breaker/reset             管理员核查后手动复位�
    - 确认账号额度、香港节点连通性与往返延迟，并用 10–20 条中文社区红线样本做一次摸底测试，记录原始概率分布（为后续设定初始 `T_low / T_high` 提供依据）。
    - *注：即使 Key 审批稍晚，也不阻塞 Stage 1 编码——`DecisionProvider` 支持本地规则兜底与录制回放。*
 2. **收口 2 项前置数据遗留**（避免 Agent 读到失真或慢查询数据）：
-   - `reviews/code-v1.3-4a.md` M-3：`registered_total` 每日汇总消除全表扫 `users`；
-   - `design-v1.3-4c` 中-8：漏斗按分区比率口径统一。
+   - ✅ **已收口（2026-12-08）** `reviews/code-v1.3-4a.md` M-3：`metrics.service.ts` 的 `registered_total` 改为「前一日快照 + 当日 `new_registered`」增量递推，仅前一日快照缺失时做 1 次锚点计数；回填改为按时间升序，启动补算 30 次全表扫降为至多 1 次，之后每 5 分钟 0 次；无迁移；
+   - ✅ **已收口（2026-12-08）** `design-v1.3-4c` 中-8：`funnel.service.ts` 的 `ctr / interactRate / convertRate / meetupRate` 统一以曝光为唯一分母并封顶 100%，`/admin/` 漏斗表增加口径说明；新增 `tests/unit/funnel-rates.test.ts`。Agent 的 `getOverview` / `getSummary` 直接按此口径读取。
 3. **契约立项（`V-AgentReviewer-0`）**：
    - 基于本文编写唯一正式契约 `docs/data/v-agent-reviewer.md`（定死 `0014_agent.sql` 表结构与 PG 只读角色、环境变量 `GS_JEV_*`/`GS_LLM_*`、初始阈值与熔断参数、8 个只读工具契约、接口签名与错误码），经你拍板后正式进入编码。
 
