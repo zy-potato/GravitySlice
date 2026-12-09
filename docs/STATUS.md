@@ -11,6 +11,8 @@
 
 ## 当前待启动小里程碑
 
+> **插队支线 `VW-1`（2026-12-09，完成，代码 `843b6d4`，未发版）**：video-worker 手写 epoll IoReactor + C++20 协程 I/O awaiter，子进程等待真正挂起释放线程（1 线程池并发 8 个 `sleep 0.3`：约 2.6s → 0.30s），`GS_VID_IO_MODE=blocking` 免重编回滚；主线 `V-AgentReviewer` Stage 0 不受影响，恢复推进。详见下方「插队支线 · VW-1」。
+>
 > **当前最新进度（2026-12-08）**：在 `V1.4` 全栈发版基线（`8084ed9`，迁移 13/13）与视频功能升级（`85d4f55`）之上，进一步完成了 **C++20 `video-worker` 并发架构与无栈协程流水线升级**（`2f9ec9b`：手写 C++20 有界 `ThreadPool` + `GS_VID_WORKERS=2` + `std::counting_semaphore` 快慢通道隔离 `GS_VID_MAX_TRANSCODE=1` + 零依赖无栈协程 `Task<T>`/`scheduleOn`/`whenAll`/`spawnTask` + `RedisResultDispatcher` 独立写连接与原子 `XADD+XACK` + `S3Client` `stop_token` 中断与 `O_CLOEXEC`，零前端/HTTP/DB 改动），独立 `code-reviewer` 全项关闭终审 **`APPROVE`**（[reviews/code-video-concurrency.md](../reviews/code-video-concurrency.md)，0 高 0 中 0 低），C++20 ASan+UBSan+LSan `ctest` **8/8**（0 泄漏 0 UB）+ 真容器 ASan 集成 **5/5**、`typecheck`/`lint` 0 错 0 警、`test` **77/77（1,254 过）**、`test:api` **18/18（104 过）**、`test:e2e:api` **27/27** 全绿；**已按用户授权统一发版香港线上 `gravityslice.cn`（`api`/`realtime`/`video-worker` + 前端统一标签 `2f9ec9b`，零 DB 迁移，`Caddyfile` `1050MiB` 已重启生效，发版前真恢复备份 `gs-20261208T015656Z.dump` 与全套线上冒烟全绿，未 `git push`）**。下一步：启动 **`V-AgentReviewer`**。
 >
 > *(上一发版 `V1.4-6a + V1.4-6b` 结论保留：2026-12-08 统一全栈发版香港线上 `8084ed9`，迁移 13/13 与全套冒烟通过，详见 [reports/test-v1.4-6b.md](../reports/test-v1.4-6b.md)。)*
@@ -79,6 +81,17 @@
 | **V1.4-5 取消游客访问** | 前端路由守卫（除 `/login`、法律页、申诉页及 D1 定下的分享落地外全部需登录）；后端业务接口统一要求正式账号会话（游客票据退役）；分享落地单帖只读预览（D1）；存量游客登录时提示并入、未并入 30 天后清理（D2）；仅 `local` 构建提供「本机演示账号」一键登录（D3）；E2E 夹具从「游客进入」迁到登录态夹具（约 16 个 spec）；`PRODUCT.md` / `DATA.md` 改写游客相关口径（F2）。D1～D4 已定（2026-12-04） | 本机 + Docker + 服务器 | **高风险**：code 必审 + design | **已完成并全栈发版香港（2026-12-07，`90a67ee`）**：code 0 高（4 中 3 低）、design 0 高（2 中 4 低）双审放行；`test` 1,240、`test:api` 99、`test:e2e:local` 655、`smoke` 62、`test:e2e:api` 21 全过；线上迁移 `0012` 与冒烟全绿（[test-v1.4-5.md](../reports/test-v1.4-5.md)，契约 [v1.4-5-no-guest.md](data/v1.4-5-no-guest.md)） |
 | **V1.4-6a 安全防刷收口、D1 落地页精修、搭子数与发帖 `@` 提及后端** | 契约 [v1.4-6-polish-and-mentions.md](data/v1.4-6-polish-and-mentions.md)：`A1`（`code-v1.4-5` M-1～M-4 + L-1/L-3）；`A2`（`design-v1.4-5` M-1～M-2 + L-1～L-4）；`C5`（`code-v1.3-6b-register` 冷却/日帽/跨入口/并发注册防刷细项）；`C2`（个人主页 `buddyCount`，他人随「隐藏关注与粉丝列表」一并隐藏且不开放列表）；`D2` 后端与迁移 `0013`（`post_mentions` 表、仅 `@` 互关或搭子、`kind='mention' AND comment_id IS NULL` 通知与帖子只读展示） | 本机 + Docker | **高风险**：code 必审 | **已完成并随 6b 统一发版香港（2026-12-08，`8084ed9`）**：code 0 高（4 中 2 低已于 6b 清零）；`test` 1,244、`test:api` 103、`smoke` 62、`test:e2e:api` 23 全过；线上迁移 `0013` 已应用（[test-v1.4-6a.md](../reports/test-v1.4-6a.md)） |
 | **V1.4-6b 广场/评论/主页对标体验前端与 V1.4 封版** | 同契约：`B1` 发帖输入防抖自动存草稿、`B2` 评论楼中楼收起回复、`B3` 下拉刷新抽象复用至附近/消息、`B4` 评论输入框键入 `@` 自动联想过滤、`C1` 长按帖子快捷菜单、`C3` 广场顶部「N 条新帖」胶囊、`C4` 自己个人主页「帖子/收藏」双 Tab 吸顶、`D1` 帖子卡片非媒体区双击点赞（零看图延迟）、`D2` 发帖/编辑 `@` 提及前端交互；收口 `code-v1.4-6a` M-1～M-4/L-1～L-2；V1.4 封版全量 `test:e2e` | 本机 + Docker | design 必审 + code 复核 | **已完成并全栈发版香港（2026-12-08，`8084ed9`，V1.4 封版）**：code 0 高（5 中 2 低当轮修清）、design H-1/H-2 与 M-1～M-4 一轮复审放行；`test` 1,250、`test:api` 103、全量 `test:e2e` 667 过、`smoke` 62、`test:e2e:api` 25；线上备份 `gs-20261207T160922Z.dump`（`restore_check ok`）、迁移 `0013` 与冒烟全绿（[test-v1.4-6b.md](../reports/test-v1.4-6b.md)） |
+
+### 插队支线 · VW-1 video-worker epoll IoReactor + C++20 协程 I/O awaiter（2026-12-09，Claude Code；主线 `V-AgentReviewer` Stage 0 暂停，不受影响）
+
+| 小里程碑 | 范围 | 需要什么 | 审查 | 状态 |
+| --- | --- | --- | --- | --- |
+| **VW-1** | 契约 [docs/data/vw-1-io-reactor.md](data/vw-1-io-reactor.md)：新增 `src/io_reactor.{hpp,cpp}`（epoll + eventfd + 单 jthread + deadline 有序集合，LT+ONESHOT，四路原子 CAS 只唤醒一次，恢复投回线程池）；`runProcessAsync`（管道 + pidfd 共等，ENOSYS 降级，语义与同步版一致）；`worker.cpp` 经 `runChild` 接入，`GS_VID_IO_MODE=reactor\|blocking` 回滚开关；对外零协议变化 | 本机 Docker | code（高风险：并发） | **完成**（代码 `843b6d4`；本机验证，未发版） |
+
+| 任务 | 负责人 | 目录 | 产出 | 验收 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T1 | 主会话（档位：**高风险·并发**） | `server/video-worker/**`、两份 compose 一行透传 | IoReactor、runProcessAsync、worker 接入、config、10 套 ctest、`io_bench` | Release/ASan ctest 10/10、真容器 ASan 集成 5/5、compose `io_mode=reactor` + SIGTERM 优雅退出 | 已完成 |
+| R1 | code-reviewer（Opus） | `reviews/code-vw-1-io-reactor.md` | 十条不变量 + 测试清单对抗审查 | — | **通过（APPROVE）**：0 高 1 中 6 低；M-1（登记前/中取消竞态未覆盖）与 L-1/L-5（契约注释）、L-6（超时上界 300→500ms）当轮顺手修；L-2～L-4 记入遗留小项 |
 
 ### 第三段半 · V-AgentReviewer 独立 Agent 项目（2026-12-03 用户定：从 V1.3 单列，V1.3 收口后启动）
 
@@ -405,6 +418,11 @@
 | `reviews/code-v1.3-6a.md` L-1~L-4 | `formatCompactCount` 在 99,995,000 附近显示「10,000万」（进位后应升「亿」）；指标格文本含缩写 + sr-only 完整数，`admin.spec.ts:283` 正则在 ≥10 万时会失败；`useKeyboardInset` 一个 rAF 与分享卡首帧定时器卸载未清理（有守卫）；分享卡关闭后导出画布仍留 state | `V1.3-6b` |
 | `reviews/design-v1.3-4c.md` 中 8 | 漏斗「按分区」互动率 >100%（分区互动与点击口径不一）：界面已对 >100% 显示「—」，后端口径待核 | `V-AgentReviewer` 取数前 |
 | `reviews/code-v1.3-4c.md` L-1/L-5 | `build-push-prod.sh` 脏工作树拒绝构建（`--allow-dirty` 逃生）；`rsync --delete dist/` 改为隔一版再清旧分块 | **已收口（V1.3-6a）** |
+| `reviews/code-vw-1-io-reactor.md` L-2 | `epoll_wait` 运行期非 EINTR 错误后 Reactor 永久停机、此后子进程等待一律 cancelled 且无日志：`runChild` 检测 `reactor->stopping()` 时回退同步 `runProcess` 并告警一次 | video-worker 下次改动 |
+| `reviews/code-vw-1-io-reactor.md` L-3 | `signalChildGroup` 中 `kill(-pid)` 失败回退 `kill(pid)`，子进程已回收后存在 PID 复用误杀窗口（同步版旧问题，协程版照搬）：两版统一只杀进程组 | video-worker 下次改动 |
+| `reviews/code-vw-1-io-reactor.md` L-4 | 异常栈展开与外部 `request_stop` 并发时，取消回调可能在 Reactor 退出后于取消方线程就地恢复协程（窄 UAF 窗口；正常停机先 `waitAllDone` 不受影响） | video-worker 下次改动 |
+| `VW-1` 非目标 | 异步信号量（`co_await sem.acquire()` 替换 `acquireSemaphoreInterruptible` 50ms 轮询）；S3 传输改 `curl_multi` 接入 epoll；io_uring（Proactor） | 视需要单列支线 |
+| `VW-1` TSan | `GS_SANITIZE=thread` 已接入 CMake（本轮实跑 0 告警），但 aarch64 Docker 需 `setarch -R` 关 ASLR，未纳入 Dockerfile 门禁 | 有需要时加 `tsan` 构建目标 |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

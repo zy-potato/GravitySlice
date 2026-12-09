@@ -52,6 +52,7 @@
 | **`V1.2-4` / `V1.2-4b` 搜索与推荐** | PG `pg_bigm`、Redis 缓存与去重 | 中文搜索选型权衡（`pg_bigm` 2-gram GIN 索引 vs Meilisearch/ES 内存成本）；HMAC 签名游标防伪造；Redis Set/TTL 曝光去重、多路召回与冷启动探索策略。 |
 | **`V1.2-5` 实时长连接网关（C++20 + Linux 网络核心）** | C++20、`uWebSockets`、`redis-plus-plus` | **Linux 网络编程核心全覆盖**：`socket` / `bind` / `listen` / `accept`、非阻塞 I/O（`O_NONBLOCK` / `EAGAIN`）、I/O 多路复用演进（`select` / `poll` / **`epoll`** 红黑树 + 就绪链表、LT 水平触发 vs ET 边缘触发）、**同步 I/O vs 异步 I/O**、**Reactor 模型 vs Proactor 模型**、TCP 粘包/拆包与 WebSocket 握手/帧解析、心跳保活与僵尸连接清理、Redis Pub/Sub 跨实例扇出、C++20 `unique_ptr`/`shared_ptr`/`weak_ptr`/`string_view`/`jthread`。 |
 | **`V1.2-6` 异步视频 Worker（C++20 + Linux 系统编程）** | C++20、Redis Stream、`ffmpeg` | **Linux 系统编程核心**：`fork` + `execvp` 参数化调用防 Shell 注入、`waitpid` 回收防僵尸进程、管道与超时 `SIGKILL` 清理；**Redis Stream（可持久化/ACK/重试）vs Pub/Sub（在线广播即发即忘）**选型对比；单并发背压与 Docker Cgroups CPU/内存硬限流；MP4 容器原子与 GPS 元数据剥离；ASan/LSan 内存安全验证。 |
+| **`VW-1` epoll Reactor + 协程 awaiter（C++20 + Linux 系统编程，2026-12-09 插队支线）** | C++20 协程、`epoll`、`eventfd`、`pidfd_open` | **手写 Reactor**：`epoll_create1` + `eventfd` 跨线程唤醒 + deadline 有序集合驱动 `epoll_wait` 超时（零固定周期轮询）；**LT + `EPOLLONESHOT` vs ET**；同一挂起点的「就绪/超时/取消/停机」四路原子 CAS 只唤醒一次；`EPOLL_CTL_DEL` 必须先于 `close`（epoll 跟踪 open file description）；`pidfd` vs `SIGCHLD`/`signalfd`；协程恢复到线程池而不是 Reactor 线程；`std::stop_callback` 同步回调与析构阻塞陷阱；Reactor（epoll、uWS）vs Proactor（io_uring）；`strace -c` 量化空转唤醒。 |
 | **`V1.2-7` 管理后台与性能基准** | 全链路观测与压测 | Linux 网络与进程观测工具（`ss -tnp`、`lsof`、`vmstat`、RSS 内存）；P50/P95/P99 延迟指标与瓶颈定位；异构混合架构（TS 主业务 + C++20 性能节点）完整总结。 |
 
 ---
@@ -520,3 +521,49 @@
      - 框架：① 无栈协程把状态保存在堆分配的协程帧中，普通 `continuation.resume()` 是递归调用，长链循环 `co_await` 会爆栈；`final_suspend` 的 `await_suspend` 返回 `std::coroutine_handle<>` 触发编译器尾调用对称转移，栈空间恒为 `O(1)`。② `whenAll` 用初值为 `3`（2 个分支 + 启动者自身）的 `std::atomic<int>` 栅栏（`fetch_sub(1, std::memory_order_acq_rel) == 1`）：启动者先启动 `branchA` 与 `branchB`（各自 `co_await scheduleOn(pool)` 真正并行执行），再由启动者自身扣减 1，最后一个到达者通过对称转移唤醒父协程——既无锁又避免子任务同步完成时过早恢复；任何分支抛异常都捕获存进 `std::exception_ptr`，等另一分支也到达栅栏后统一由父协程重抛，双方协程帧由 RAII 析构，ASan/LSan 零泄漏。
    - **Q3：为什么在单线程 `GS_VID_WORKERS=1` 的线程池里，协程里 `co_await whenAll(subA, subB)` 不会死锁，而用 `std::future::get()` 或 `syncWait` 就会死锁？**
      - 框架：线程池死锁的根因是「**占着工作线程同步阻塞等同一池里的子任务**」：`std::future::get()` 阻塞的是操作系统线程，唯一线程被占死，子任务永远排不到执行；而无栈协程经非阻塞 `spawnTask` 启动后，遇到 `co_await whenAll` 只是保存极小的状态帧并返回，把操作系统线程归还给线程池继续执行 `subA` 和 `subB`，两者完成后通过原子栅栏恢复父协程帧继续执行，从根源消灭线程饥饿死锁。
+
+### `VW-1` 研读卡（手写 epoll Reactor + C++20 协程 I/O awaiter：LT+ONESHOT、四路 CAS 只唤醒一次、DEL 先于 close、pidfd 与恢复线程选择，2026-12-09）
+
+1. **必读源码（精确到行）**：
+   - [server/video-worker/src/io_reactor.hpp](../server/video-worker/src/io_reactor.hpp)：`IoWaitStatus`/`IoWaitResult`，`detail::IoWaitOp` 的状态机 `Idle→Armed→Done`（或 `Idle→CancelEarly`），`IoWaitAwaiter`（放在协程帧里，不可移动），`IoReactor::waitReadable`（调用约定：遇到非自身触发的 Cancelled 时只做清理）。
+   - [server/video-worker/src/io_reactor.cpp](../server/video-worker/src/io_reactor.cpp)：
+     - L21 `CancelOnStop`：只做 CAS，赢了就转交；
+     - L61 awaiter 析构：先在不持锁时 `stopCb_.reset()`，再 `abandon`；
+     - L83 `await_suspend`：先挂 `stop_callback` 再 `arm`，`arm` 之后不再碰成员；
+     - L103 构造：`epoll_create1(EPOLL_CLOEXEC)` + `eventfd`，以 LT 常驻注册；
+     - L144 `arm`：锁内依次 CAS、`EPOLL_CTL_ADD`（ONESHOT）、登记 deadline，若成为最早的 deadline 就唤醒循环；
+     - L188 `detachLocked`：DEL 先于 close；
+     - L195 `cancelArmed`：处理 `loopExited_` 兜底；
+     - L229 `dispatch`：`tryPost`，失败退化为阻塞 `post`，被拒时以 Cancelled 就地恢复；
+     - L259 `loop`：按 id 查表丢弃过期事件、deadline 有序集合、停机清扫。
+   - [server/video-worker/src/process.cpp](../server/video-worker/src/process.cpp)：
+     - L75 `spawnChild`：同步版和协程版共用 fork/exec 红线；
+     - L179 `openPidfd`：`syscall(SYS_pidfd_open)` 及其降级；
+     - L284 `runProcessAsync`：每次唤醒都无条件「读到 EAGAIN + `waitpid(WNOHANG)`」，SIGTERM 之后摘掉 stop_token；
+     - L380 具名 awaiter（规避 GCC 12 缺陷）。
+   - [server/video-worker/src/worker.cpp](../server/video-worker/src/worker.cpp)：
+     - L366 `runChild`：reactor 与 blocking 的唯一分流点；
+     - L654–L688 声明顺序 `… tracker → reactor → pool → reactorStopper` 及理由；
+     - L866 显式停机 `waitAllDone → reactor.stop → pool.shutdown`。
+   - 测试：[io_reactor_test.cpp](../server/video-worker/tests/io_reactor_test.cpp)（L233 三方竞态 ×10,000、L288 登记前/中取消 ×5,000、L377 挂起中被 destroy）；[process_async_test.cpp](../server/video-worker/tests/process_async_test.cpp)（L229 核心指标）。
+2. **原理与取舍**：
+   - **LT + ONESHOT vs ET**：ET 只在「状态变化」那一刻报一次。如果数据在 `EPOLL_CTL_ADD` 之前就已经进了管道，可能永远等不到这条边沿，而且 ET 要求每次都把数据读到 EAGAIN，否则就丢事件。本方案是「每次 co_await 注册一次、触发一次就注销」：ONESHOT 保证同一挂起点不会被重复唤醒，LT 保证注册前已就绪的数据也能立即报告；协程恢复后本来就会把非阻塞管道读到 EAGAIN，所以不需要 ET 的「必须读空」约束。代价是每次等待多两次 `epoll_ctl`；在子进程这种秒级粒度上可以忽略。
+   - **只唤醒一次的竞态**：同一个挂起点可能同时被四方唤醒：fd 就绪（Reactor 线程）、deadline 到期（Reactor 线程）、`request_stop`（任意线程）、Reactor 停机。只靠「从 map 里 erase」不够，因为取消回调不在锁内。用 `atomic<uint8_t>` 做 `compare_exchange(Armed→Done)`，唯一胜者负责 DEL、摘除和投递，输家什么都不做。另外两个细节：① 同一批 `epoll_wait` 结果里可能有已经被前面事件拿走的 token，所以 `data.u64` 存的是 id 而不是裸指针，按 id 查表查不到就丢弃，避免 UAF；② `stop_callback` 在构造时如果已经 `stop_requested`，会同步执行回调，这时状态还是 Idle，所以要有 `CancelEarly` 这个终态，让 `arm()` 的 CAS 失败、协程不挂起。
+   - **DEL 先于 close**：epoll 的兴趣列表挂在「打开文件描述（file description）」上，不是挂在 fd 号上。如果某个 fd 被 dup 过或被 fork 继承过，close 掉其中一个号并不会让注册消失，事件会继续带着旧的 `data` 冒出来，进而唤醒一个已经销毁的协程帧。所以所有胜者路径和析构路径都先 `EPOLL_CTL_DEL`，协程恢复之后才 close。
+   - **pidfd vs SIGCHLD / signalfd**：SIGCHLD 处理器是进程级全局状态，处理器里只能调 async-signal-safe 函数，还会和其他组件抢子进程通知；signalfd 要求全进程（所有线程）屏蔽 SIGCHLD，ffmpeg 子进程还会继承这个掩码。pidfd（Linux 5.3+）把「这个子进程退出了」变成一个可以 epoll 的 fd，作用域只限自己的子进程，天生 `O_CLOEXEC`。拿不到时（ENOSYS、seccomp）降级为每 100ms 探测一次 waitpid。
+   - **为什么恢复到线程池而不是在 Reactor 线程上恢复**：Reactor 只有一个线程。如果在它上面直接 `h.resume()`，协程会一路跑完 MP4 审计和 S3 上传（可能几分钟），这段时间所有其他协程的就绪和超时都没人处理，等于又退回了阻塞模型。所以 Reactor 只做「判定 + 投递」。投递被拒（线程池已停机）时只能就地恢复，并传入 Cancelled，让协程只执行清理代码、把帧销毁，而不是永远挂起泄漏。
+   - **Reactor vs Proactor（io_uring）**：Reactor 通知的是「可以读了」，由你自己去读；Proactor 通知的是「已经帮你读完了」。io_uring 能把读写和 waitid 都提交成异步操作，系统调用更少，但内核要求 5.1+，而且有 seccomp 和安全面的顾虑（不少容器平台默认禁用）。我们等的是「子进程管道 + 退出」，粒度在秒级，Reactor 已经消除了全部空转，io_uring 留作非目标。
+   - **和网关里 uWS 的「库 Reactor」对照**：`V1.2-5` 网关用 uWebSockets 自带的 epoll 事件循环，业务回调就运行在循环线程上，必须短小、不能阻塞，这是单线程 Reactor 模型。VW-1 是「Reactor 只负责等待，续体回到线程池」的混合模型，适合续体很重的场景。两者的共同点是：循环线程上绝不能做阻塞操作。
+3. **动手验证命令**：
+   - 单测（Release / ASan）：`docker build --target build -t gs-video-worker-check server/video-worker`、`docker build --target asan -t gs-video-worker-asan server/video-worker`
+   - 基准：`docker run --rm gs-video-worker-check sh -c 'for m in blocking reactor; do /build/io_bench $m 1 8 0.3; done'`（约 2.6s 对比约 0.30s）
+   - 空转唤醒对比：`docker run --rm --cap-add SYS_PTRACE --security-opt seccomp=unconfined gs-video-worker-check sh -c 'apt-get update >/dev/null && apt-get install -y strace >/dev/null && for m in blocking reactor; do strace -f -c -e trace=ppoll,epoll_pwait,wait4 /build/io_bench $m 1 4 2; done'`（ppoll 80 → 0，wait4 86 → 8，epoll_pwait 4）
+   - 回滚演练：`GS_VID_IO_MODE=blocking docker compose up -d --wait video-worker && docker compose logs video-worker | grep io_mode`
+   - TSan（可选，aarch64 需关 ASLR）：`cmake -DGS_SANITIZE=thread -DGS_BUILD_WORKER=OFF … && setarch $(uname -m) -R ./io_reactor_test`
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：在协程里直接调用一个阻塞函数（比如 `waitpid`、同步 `read`、`sleep`）会怎样？你的协程和线程池到底是什么关系？**
+     - 框架：① 无栈协程只是一个「能在 `co_await` 处保存状态、之后再继续执行的函数」，它运行在哪个 OS 线程上，取决于是谁调用了 `resume()`。阻塞调用会把这个 OS 线程整个卡住，协程并不会因此自动让出线程。VW-1 之前的代码就是这种情况：`handleJobCoro` 是协程，但 `runProcess` 在池线程里 poll 和 sleep，1 个线程同一时间只能等 1 个子进程（实测 8 个 `sleep 0.3` 需要 2.6s）。② 线程池是「执行者」，协程是「可挂起的任务」；Reactor 负责把「等待」从执行者手里拿走。`co_await` 让协程挂起，线程立刻回池去跑别的任务；fd 就绪时 Reactor 把 `h.resume` 投回线程池，由任意一个空闲线程接着执行（恢复后可能换了线程，所以不能跨 co_await 持有线程亲和资源，比如 `std::mutex`；可以持有信号量）。结果：1 线程并发 8 个子进程只需 0.30s。③ 如果真的必须调用阻塞 API，要么把它丢到专用的阻塞线程池（类似 Rust 的 `spawn_blocking`），要么把它改造成 fd 加 awaiter（pidfd 就是把 `waitpid` 改造成 fd 的例子）。
+   - **Q2：你的 awaiter 怎么保证不会被双重 resume，也不会泄漏？讲一个你真遇到的竞态。**
+     - 框架：先讲四路竞争 + 一次 CAS 的状态机（见上文），再讲三个细节：① `stop_callback` 构造时可能同步执行回调，需要 `CancelEarly` 状态；② `await_suspend` 一旦让协程变得可被恢复，就不能再碰 `this`，所以 `arm()` 是最后一步，返回值是之前就算好的；③ `stop_callback` 析构时会等待正在执行的回调结束，而回调里要拿 Reactor 的锁，所以必须在不持锁时析构，否则会死锁。真实踩坑：GCC 12 在 `co_await f(cond ? std::stop_token{} : tok)` 里把三元产生的临时量析构了两次，ASan 报 heap-use-after-free（stop_state 的引用计数被多减一次）；把 awaiter 落成具名变量后解决。验证手段：ASan 下 1 万次三方竞态加 5 千次「登记前/中取消」，TSan 0 告警。
+   - **Q3：epoll 的 LT 和 ET 怎么选？为什么 close 之前要先 `EPOLL_CTL_DEL`？Reactor 和 Proactor 有什么区别？**
+     - 框架：LT 和 ET 的取舍见上文（本场景是「一次性等待」，LT + ONESHOT 最稳）；DEL 的原因是 epoll 跟踪的是 open file description（dup、fork 会让 close 不等于注销）；Reactor 和 Proactor 的区别是「通知可读」与「通知已读完」，再对比 epoll 和 io_uring，以及 uWS（循环线程跑回调）和 VW-1（循环线程只投递）两种模型，最后用 strace 数据收尾：ppoll 从 80 次降到 0 次，墙钟从 8.06s 降到 2.01s。

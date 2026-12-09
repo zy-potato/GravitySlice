@@ -1,8 +1,34 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
+> 当前接棒：**待新开会话恢复主线 `V-AgentReviewer` Stage 0 剩余事项**（申请/摸底 Jev Key → 编写并确认契约 `docs/data/v-agent-reviewer.md`）。插队支线 **`VW-1` 已完成**（2026-12-09，Claude Code，代码 `843b6d4`，**仅本机验证、未发版**；本机 `video-worker` 容器已是 reactor 版）。下一次发版是否随带 reactor 模式待用户决定，回滚开关 `GS_VID_IO_MODE=blocking`。
+
 > 当前接棒：**`V-AgentReviewer` Stage 0 两项前置数据遗留已收口并已于 2026-12-08 发版香港（TAG `8b14133`，无迁移，仅 api/realtime/video-worker 镜像 + 前端 dist 更新）：`registered_total` 改前一日快照 + 当日新增增量递推免全表扫（`metrics.service.ts`）；漏斗四项比率统一以曝光为分母并封顶 100%（`funnel.service.ts`，`/admin/` 漏斗表加口径说明，新增 `tests/unit/funnel-rates.test.ts`）。剩余 Stage 0：申请/摸底 Jev Key、编写并确认契约 `docs/data/v-agent-reviewer.md`（未写契约与代码）。回滚目标 `2f9ec9b`（前端 `dist-pre-8b14133`，发版前库备份 `gs-20261208T054823Z.dump`）。**（未 `git push`；验收：typecheck/lint 0 错、`pnpm test` 78 文件 1257 过、`test:api` 18/18 过、线上冒烟 health/config/`/`/`/admin/` 200、`/gs-media/` 403，按用户要求跳过 E2E）
 
 > **2026-12-08 追加（Antigravity，预研 spike，非正式契约）**：`V-AgentReviewer` 开发前连通性验证完成——Jev（`@makers/jev`）问题集与阈值见 [V-AGENT-REVIEWER-JEV-SPIKE.md](V-AGENT-REVIEWER-JEV-SPIKE.md)；代码 `server/src/agent/{providers,jevQuestions,spikeEnv}.ts`；测试 `tests/unit/agent-providers.test.ts`（离线）与 `agent-live.spike.test.ts`（设 `GS_JEV_KEY`/`GS_LLM_KEY` 才跑）。二轮模型定为电信 `Xing4.1-Preview`（不稳定，需异步+降级）。未写正式契约；测试 key 未入库，建议轮换。门禁：typecheck/lint 0 错，`pnpm test` 79 文件 1273 过。当前接棒方不变。
+
+## 〇、插队支线 `VW-1` 结论（2026-12-09，Claude Code）
+
+- **交付**：video-worker 手写 epoll IoReactor + C++20 协程 I/O awaiter（契约 [data/vw-1-io-reactor.md](data/vw-1-io-reactor.md)，对外零协议变化）。
+  - 新增 `src/io_reactor.{hpp,cpp}`：epoll + eventfd + 单 jthread + deadline 有序集合；LT + ONESHOT；就绪、超时、取消、停机四路原子 CAS，保证只唤醒一次；续体一律投回线程池恢复。
+  - `runProcessAsync`：管道和 pidfd 一起等待，ENOSYS 时降级；与同步版共用 `spawnChild` 红线。
+  - `worker.cpp` 通过 `runChild` 接入。停机顺序：`waitAllDone → reactor.stop → pool.shutdown → dispatcher → 心跳`；异常栈展开时由 `ReactorStopper` 兜底。
+  - 新增配置 `GS_VID_IO_MODE=reactor|blocking`：Linux 默认 reactor，两份 compose 都已透传。
+- **门禁**：
+  - Release ctest 10/10。
+  - ASan+UBSan+LSan ctest 10/10，零泄漏。
+  - 可选 TSan：7 套 0 告警（aarch64 需要 `setarch -R`）。
+  - 真容器 ASan 视频集成 5/5。
+  - compose 启动日志 `io_mode=reactor workers=2 max_transcode=1`，SIGTERM 后 1s 内 `stopped gracefully`；已演练 blocking ↔ reactor 互切。
+  - `typecheck` / `lint` 0 错；`pnpm test` 79 个文件，1273 过。
+  - `test:api` 18 个文件，104 过；`test:e2e:api` 27/27。
+- **审查**：[reviews/code-vw-1-io-reactor.md](../reviews/code-vw-1-io-reactor.md) 结论 **APPROVE（0 高 1 中 6 低）**。
+  - 当轮顺手修：M-1（补「登记前/中取消」×5,000 的竞态用例）、L-1/L-5（补契约注释）、L-6（超时上界放宽）。
+  - L-2～L-4 记入 STATUS 遗留小项。
+- **bench**（[reports/vw-1-io-reactor-bench.md](../reports/vw-1-io-reactor-bench.md)）：
+  - 8 个 `sleep 0.3` 并发：1 线程 2.62s → 0.30s；2 线程 1.30s → 0.31s。
+  - `strace -c`（4 个 `sleep 2`）：ppoll 80 → 0，wait4 86 → 8，epoll_pwait 4，墙钟 8.06s → 2.01s。
+- **回滚**：服务器 `.env` 写 `GS_VID_IO_MODE=blocking`，然后 `docker compose -f docker-compose.prod.yml up -d video-worker`，不用重新构建镜像。
+- **注意**：GCC 12 在 `co_await` 完整表达式里遇到条件运算符产生的类临时量会重复析构。后续写协程时，把 awaiter 落成具名变量再 `co_await`。
 
 ## 一、本轮 C++20 `video-worker` 并发与协程架构升级结论（2026-12-08，Antigravity）
 
