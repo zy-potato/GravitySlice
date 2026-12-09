@@ -423,6 +423,8 @@
 | `reviews/code-vw-1-io-reactor.md` L-4 | 异常栈展开与外部 `request_stop` 并发时，取消回调可能在 Reactor 退出后于取消方线程就地恢复协程（窄 UAF 窗口；正常停机先 `waitAllDone` 不受影响） | video-worker 下次改动 |
 | `VW-1` 非目标 | 异步信号量（`co_await sem.acquire()` 替换 `acquireSemaphoreInterruptible` 50ms 轮询）；S3 传输改 `curl_multi` 接入 epoll；io_uring（Proactor） | 视需要单列支线 |
 | `VW-1` TSan | `GS_SANITIZE=thread` 已接入 CMake（本轮实跑 0 告警），但 aarch64 Docker 需 `setarch -R` 关 ASLR，未纳入 Dockerfile 门禁 | 有需要时加 `tsan` 构建目标 |
+| 2026-12-10 注释审读发现（video-worker） | 中：`XAUTOCLAIM` 重复接管在途消息会抬高 PEL 投递次数，合法长任务取消重投后可能被提前判毒丸；低：`parseFfprobeJson` 字段类型不符抛 `type_error` 未捕获（走 3 次重试后毒丸收尾）；低：`RedisResultDispatcher` 连续 3 次 `XADD` 失败丢弃中间态 `processing`；低：`spawnChild` fork 后用 `execvp`（PATH 搜索，严格说非 async-signal-safe，可改 `execve` + 绝对路径） | video-worker 下次改动 |
+| 2026-12-10 注释审读发现（realtime-gateway） | 中/低：停机时 `RedisWorker` 会跑完最多 4096 个排队任务，Redis 故障时每个最多 2s，可能超出 `docker stop` 宽限期，且已回 503 的握手仍会 `GETDEL` 消耗票据（建议停机后丢弃剩余任务）；低：`revalidateSessions` 任务只捕获 `sw::redis::Error`，其他异常会让 `revalidating_` 永久为 true；低（待查 uWS 源码）：`beginShutdown` 遍历 `pending_` 时 `reject` 若同步触发 `onAborted` 会边遍历边删；低：`kick` 同带 u/s 时多记用户墓碑（TS 侧目前不会同时发）；低：`onKick` 的 defer 不计入上限 | 网关下次改动 |
 | HANDOFF 备忘 | `V2.0-1` 抽离时 `globalThis.crypto.getRandomValues` 在老旧 RN / 小程序需 polyfill | `V2.0-1` |
 
 ---

@@ -1,5 +1,7 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
+> **2026-12-10 追加（Claude Code，用户临时任务，不改接棒方）**：整理 C++ 求职材料——新建 [`docs/cpp/`](cpp/README.md)（审核结论与补强清单、两份项目知识点手册、学习路线、简历草稿 v0），`LEARNING.md` 改为指向它，Antigravity 的 `cpp_projects_guide.md` 归档到 `docs/archive/`；两个 C++ 项目补充导读级中文注释（gateway +688 行、video-worker +1007 行，脚本校验只增删注释行；Release / ASan ctest：video-worker 10/10 + 10/10，gateway 4/4 + 4/4；两个 runtime 镜像均构建通过）。补注释时发现的中/低疑似问题已记入 STATUS 遗留小项。当前接棒方不变。
+
 > 当前接棒：**待新开会话恢复主线 `V-AgentReviewer` Stage 0 剩余事项**（申请/摸底 Jev Key → 编写并确认契约 `docs/data/v-agent-reviewer.md`）。插队支线 **`VW-1` 已完成**（2026-12-09，Claude Code，代码 `843b6d4`，**仅本机验证、未发版**；本机 `video-worker` 容器已是 reactor 版）。下一次发版是否随带 reactor 模式待用户决定，回滚开关 `GS_VID_IO_MODE=blocking`。
 
 > 当前接棒：**`V-AgentReviewer` Stage 0 两项前置数据遗留已收口并已于 2026-12-08 发版香港（TAG `8b14133`，无迁移，仅 api/realtime/video-worker 镜像 + 前端 dist 更新）：`registered_total` 改前一日快照 + 当日新增增量递推免全表扫（`metrics.service.ts`）；漏斗四项比率统一以曝光为分母并封顶 100%（`funnel.service.ts`，`/admin/` 漏斗表加口径说明，新增 `tests/unit/funnel-rates.test.ts`）。剩余 Stage 0：申请/摸底 Jev Key、编写并确认契约 `docs/data/v-agent-reviewer.md`（未写契约与代码）。回滚目标 `2f9ec9b`（前端 `dist-pre-8b14133`，发版前库备份 `gs-20261208T054823Z.dump`）。**（未 `git push`；验收：typecheck/lint 0 错、`pnpm test` 78 文件 1257 过、`test:api` 18/18 过、线上冒烟 health/config/`/`/`/admin/` 200、`/gs-media/` 403，按用户要求跳过 E2E）
