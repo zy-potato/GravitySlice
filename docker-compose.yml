@@ -196,6 +196,8 @@ services:
       GS_VID_S3_SECRET_KEY: ${GS_S3_SECRET_KEY:-gravityslice123}
       GS_VID_WORKERS: ${GS_VID_WORKERS:-2}
       GS_VID_MAX_TRANSCODE: ${GS_VID_MAX_TRANSCODE:-1}
+      # VW-1：子进程等待模式，reactor（epoll + 协程挂起）| blocking（线上免重编回滚：.env 设 blocking 后重启本服务）
+      GS_VID_IO_MODE: ${GS_VID_IO_MODE:-reactor}
       GS_VID_FFMPEG_THREADS: ${GS_VID_FFMPEG_THREADS:-2}
     cpus: '2.0'
     mem_limit: 512m
