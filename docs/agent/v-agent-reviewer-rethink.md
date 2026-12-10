@@ -105,16 +105,163 @@ flowchart TD
 - **业务事实仍在业务表**：`moderation_tasks`、`posts.auto_hidden` 是事实来源，工作流状态只是执行记录（见手册 §3.3）。
 - **录制回放**：每个模型节点把原始响应落进 `agent_steps`。评测和排障时用 replay 模式重跑同一张图，不再调用外部模型。
 
-### 1.5 自研、LangGraph.js 还是持久执行引擎
+### 1.5 自研、LangGraph.js 还是持久执行引擎（2026-12-10 修订：改为待拍板，不预设）
 
-| 方案 | 优点 | 缺点 | 结论 |
-| --- | --- | --- | --- |
-| **自研 TS 图运行时**（约 600–900 行 + 测试） | 复用现有 PG + Redis Stream 可靠性基建；2C2G 零新增服务；可控、透明；面试能讲到底 | 幂等、租约、版本这些要自己写对，需要严格审查 | **推荐** |
-| LangGraph.js + Postgres checkpointer | interrupt / checkpoint 现成；社区主流，知名度高 | 引入 `@langchain/*` 依赖链和升级风险；它的 checkpoint 表和我们的审计表是两套，需要同步；违背「不用 LangChain 生态」的初衷 | 不作默认；**可以做一次对照 spike**：用它实现同一张 `audit` 图，作为面试素材「我对比过」 |
-| DBOS（TS，只依赖 Postgres） | 持久执行、与 PG 天然契合、不用独立服务 | 新依赖，需要学它的确定性约束；生态较小 | 备选 |
-| Temporal | 业界最强的持久执行 | 需要独立集群，2C2G 不现实 | 不选 |
+先说清**框架能替我们写哪一部分**：
+
+| 组成 | 用 LangGraph.js 时 | 自研时 |
+| --- | --- | --- |
+| ① 图执行循环（按边推进、并行、步数上限） | 框架提供 | 自己写，约 150 行 |
+| ② checkpoint 序列化与恢复 | 框架提供（PostgresSaver，存在它自己的表里） | 自己写，直接写进 `agent_runs / agent_steps` |
+| ③ interrupt / resume | 框架提供（`interrupt()` + `Command({ resume })`） | 自己写，约 100 行 |
+| ④ 流式输出每一步（SSE） | 框架提供（`stream`） | 自己写，约 50 行 |
+| ⑤ 队列消费、多 worker 租约、重投递 | **开源版不提供**（LangGraph Platform 才有），要自己写 | 自己写（复用 video-worker 的 Redis Stream 模式） |
+| ⑥ 副作用幂等、补偿、熔断 | 要自己写 | 要自己写 |
+| ⑦ 审计表、审批卡、录制回放、评测 | 要自己写 | 要自己写 |
+| ⑧ 节点业务：清洗、规则、Jev、LLM、工具、Guard | 要自己写 | 要自己写 |
+
+所以**框架只替换 ①–④**，大约占 Agent 后端代码的 15–20%。最难、最见功力的 ⑤–⑧ 两种方案都得自己做。
+
+| 方案 | 优点 | 缺点 |
+| --- | --- | --- |
+| **A. 自研 TS 图运行时**（①–④ 约 400–600 行 + 测试） | 执行状态和审计表是同一份，不会出现两套状态；没有新依赖，适合 2C2G；能讲清每一行；恢复语义完全自己定 | ①–④ 的边界情况（并发恢复、版本迁移）要自己测全；招聘 JD 上的「LangGraph」关键词要靠「我对照它设计」来讲 |
+| **B. LangGraph.js 作为运行时**，业务全部自研 | ①–④ 久经验证；流式、子图、时间旅行现成；JD 关键词直接匹配；以后接 LangSmith / Langfuse 方便 | 它的 checkpoint 是独立的序列化状态，要和我们的 `agent_runs / agent_steps` 审计表双写或互相对齐；`@langchain/*` 依赖链升级成本；**恢复时会从被中断节点的开头重跑**，节点里中断之前的代码会再执行一次，副作用必须放在单独节点里（这个语义必须吃透） |
+| C. DBOS（TS，只依赖 Postgres） | 持久执行、与 PG 天然契合 | 新依赖，生态小，概念与 Agent 社区主流不同 |
+| D. Temporal | 业界最强的持久执行 | 需要独立集群，2C2G 不现实 |
+
+**推荐决策方式**：A 和 B 二选一，用一次小 spike 定。各用约半天，把同一张 `audit` 图实现一遍，比较以下几项：
+
+- 代码量；
+- 「worker 崩溃后恢复」与「人工两天后恢复」的行为；
+- 审计表能不能和执行状态保持一致；
+- 依赖体积。
+
+无论选哪个，都能讲出「为什么不选另一个」。负责人倾向 A：审计场景最看重「执行状态 = 审计记录」只有一份。但 B 不是错误选择。
 
 **什么时候重新评估**：图数量超过 5 张、需要子图或复杂并行、或者 Agent 拆成独立服务、多实例部署。
+
+### 1.6 「这不还是一堆 if-else 吗？」
+
+**是，而且审计轨就应该是。** 拆开看：
+
+1. **审计的流程本该由代码决定**（Workflow），模型只当流程里的「判断节点」。
+   - 合规要求能回答「这条为什么被隐藏」，答案必须是「规则 X 命中 + Jev 风险 0.93 + 熔断未触发」这种确定性链条，而不是「模型觉得该这样走」。
+   - 所以路由就是 if-else，更准确地说是一张**决策表**，应该放进策略包，做成可配置、可版本化。
+2. **图框架里的条件边，本质也是 if-else。** LangGraph 的 `addConditionalEdges(node, (s) => ...)` 就是一个返回下一个节点名的函数。框架没有魔法。
+3. **图和散落的 if-else 不同的地方不在分支逻辑，在于三件事：**
+   - **结构是数据**：节点和边是显式声明的，能画出来、能逐节点单测、能打版本号；
+   - **步与步之间有运行时**：每步之间会落 checkpoint、计超时、做重试、发 trace；
+   - **能停**：一个函数里的 if-else 不能「停 3 天等人工、期间进程重启、再从第 5 步接着跑」，图运行时可以。
+4. **「智能」在哪里？**
+   - 审计图：在节点**内部**（Jev 理解语义、LLM 写理由），不在流程上。
+   - 问答图：在**边**上。下一步调哪个工具、什么时候停，是模型输出决定的。这是真正的 Agent。
+   - 简报图：在**计划**上。模型产出计划，代码负责执行。
+
+**自主度按需分配**：越需要可审计，越由代码定流程；越开放，越由模型定流程。
+
+### 1.7 三张图详解
+
+#### 1.7.1 「一个运行时 + 三张图」是什么关系
+
+可以类比「一个解释器 + 三个程序」：
+
+- **运行时（引擎）只写一次**，负责：
+  - 读图定义、按边推进；
+  - 每步落 checkpoint（`agent_steps` 一行）；
+  - 超时、重试、预算；
+  - 遇到 interrupt 就把运行置为 `waiting_human` 并退出；
+  - 每步发一条 SSE 事件；
+  - 支持 replay。
+- **三张图是三份定义**：State schema + 节点表 + 边表 + 版本号。
+
+| 共享能力（运行时提供，写一次） | 三张图各自定义 |
+| --- | --- |
+| `agent_runs / agent_steps` 落库与恢复；Redis Stream 投递与 worker 租约；人工审批 API（一个 `/decide` 接口恢复任意图）；SSE 推理流；预算与超时；录制回放评测；trace 与费用统计 | State 字段；节点（哪些调 Jev、哪些调 LLM、哪些是纯代码）；边（固定、按规则、按模型输出）；哪里有环、环的上限；哪里中断等人 |
+
+原设计里这些能力分散在 `auditPipeline.ts`、`runtime.ts` 三种模式、`proposals.ts` + 审批 API 几处，各写一遍。统一以后，可靠性只写一次。`/admin/` 也能用同一个界面查看任意一次运行的逐步轨迹。
+
+#### 1.7.2 审计图 `audit`（确定性 Workflow）
+
+```text
+State: { target, snapshot, normalized, ruleHits, cloudVerdict, jev, route,
+         llm?, hidden?, proposalId?, humanDecision?, versions }
+
+sanitize ─▶ normalize ─▶ rules ─▶ jev_triage ─▶ merge_route
+                                                   │
+          ┌────────────────────┬───────────────────┼──────────────────────┐
+     allow│(抽中5–10%)          │escalate           │high_risk             │allow(未抽中)
+          ▼                    ▼                   ▼                      ▼
+      llm_review ◀────────── llm_review          breaker ──熔断──▶ proposal   END
+          │ 超时/失败→proposal                     │未熔断
+          ▼                                        ▼
+       proposal ◀──────────────────────────────  hide（副作用，幂等键 runId:hide）
+          │
+          ▼
+   ⏸ await_human（interrupt → status=waiting_human，进程可以退出）
+          │ 管理员 approve / reject（可能几天后）
+          ▼
+       execute（复用 admin.service 写接口 + admin_audit_logs）─▶ feedback（判例候选）─▶ END
+```
+
+一条帖子的完整运行（「周末约球，加 v：abc123 详聊」）：
+
+| 步 | 节点 | 做什么 | 落库 |
+| --- | --- | --- | --- |
+| 1 | sanitize | 去掉坐标和 PII 字段，UGC 加定界 | step 1 |
+| 2 | normalize | 「加 v」规范化为「加微信」 | step 2 |
+| 3 | rules | 命中「站外联系方式」规则 | step 3 |
+| 4 | jev_triage | violation=safe 0.55，置信度低 | step 4（Jev 原始响应存档） |
+| 5 | merge_route | 规则命中 → `escalate` | step 5 |
+| — | **worker 在调 Xing 时崩溃** | — | — |
+| 6 | llm_review | 重启后 worker 认领到该运行，**从 step 5 之后继续**，不会重复调 Jev；Xing 判定「站外引流，建议隐藏待审」 | step 6 |
+| 7 | proposal | 生成审批卡（证据：规则命中 + 两个模型的结论） | step 7 |
+| 8 | await_human | 中断，运行状态变为 `waiting_human`，worker 释放 | step 8 |
+| — | **2 天后管理员点「驳回帖子」** | `/decide` 把决定写进 State，重新投递 runId | — |
+| 9 | execute | 走现有下架接口，写 `admin_audit_logs` | step 9 |
+| 10 | feedback | 生成判例候选（待审核入库） | step 10，运行 `done` |
+
+#### 1.7.3 简报 / 归因图 `brief`（Plan-and-Execute）
+
+```text
+State: { goal, plan[], results{}, replans, draft, citationsOk, proposals[] }
+
+plan（LLM 出结构化计划，Zod 校验：最多 8 步，每步只能是白名单里的只读工具）
+  ─▶ execute_step（纯代码按计划调用工具，结果编号 R1..Rn）──还有下一步──┐
+         ▲                                                              │
+         └──────────────────────────────────────────────────────────────┘
+  ─▶ check（代码判断：有数据缺失或异常？replans < 2 → 回到 plan 重新规划）
+  ─▶ synthesize（LLM 写简报，每个数字必须标注引用 [R3]）
+  ─▶ cite_check（代码逐个核对数字与 R3 的原值；不一致 → 回到 synthesize，最多 1 次；再失败 → 退回纯 SQL 模板简报）
+  ─▶ 有提案？ ─是─▶ ⏸ await_human ─▶ execute ─▶ END
+                └否─▶ END
+```
+
+这里模型决定**做哪些步骤**（计划），代码负责**执行和校验**。两个环（重新规划、重写）都有上限。
+
+#### 1.7.4 问答图 `ask`（ReAct）
+
+```text
+State: { messages[], toolCalls[], budget{steps, tokens, deadline}, answer?, proposal? }
+
+agent（LLM：要么输出一个工具调用，要么输出最终答案）
+   │ 工具调用                              │ 最终答案
+   ▼                                       ▼
+tools（Zod 校验参数 → 执行只读工具 →      output_gate（PII / 坐标扫描 + 引用校验）
+       结果截断 + 注入扫描 → 追加到 messages）   │ 含提案 → ⏸ await_human → execute
+   │                                       ▼
+   └──── 回到 agent（预算未耗尽）          END
+   └──── 预算耗尽 → force_answer（要求基于已有信息作答）→ output_gate
+```
+
+`agent → tools → agent` 这个环就是 ReAct。下一步走哪条边由**模型输出**决定，这是三张图里唯一真正「自主」的一张。
+
+#### 1.7.5 统一以后得到什么
+
+1. **崩溃恢复**：任意一张图跑到一半进程重启，都从最后一个 checkpoint 继续。已经花过钱的模型调用不会重复。
+2. **人工审批一个接口**：三张图的人工节点都走 `/api/admin/agent/runs/:id/decide`。
+3. **一个观测界面**：`/admin/` 用同一个组件展示任意一次运行的逐步轨迹、耗时和费用。
+4. **一套评测**：任何一张图都可以用录制的模型输出 replay。改了策略、提示或阈值，先用 replay 跑金标回归。
+5. **可移植**：运行时和三张图的结构属于 `core`，节点里调用的取数和处置走适配器（§4）。
 
 ---
 
@@ -336,7 +483,7 @@ export interface PolicyPack {
 
 | # | 提案 | 影响面 | 需要用户拍板？ |
 | --- | --- | --- | --- |
-| P1 | 三种模式统一跑在**自研持久化图运行时**上（三张图）；`agent_runs` 增加 `status / current_node / state_json / graph_version` | 架构、表结构 | **是**（数据结构） |
+| P1 | 三种模式统一跑在**一个持久化图运行时**上（三张图，见 §1.7）；`agent_runs` 增加 `status / current_node / state_json / graph_version`。运行时选**自研（A）还是 LangGraph.js（B）**，用 §1.5 的对照 spike 决定 | 架构、表结构、依赖 | **是**（数据结构 + 选型） |
 | P2 | 级联合并规则改为「任一信号升级、一致干净才放行」，放行区间抽检 5–10%，加强制升级名单 | 漏判率和 L2 调用量（费用） | **是**（费用） |
 | P3 | Jev 问题集补齐平台红线（变相约会、性别年龄筛选、烟酒牌局、站外引流、自曝隐私） | 只改代码 | 否，评测回归即可 |
 | P4 | 新增 **Stage 0.5**（在写契约之前）：策略包 v1 + 金标 v0（约 150 条）+ A/B/C/D 消融基线报告 | 排期 | **是**（排期，以及标注需要你参与） |
