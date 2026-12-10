@@ -35,7 +35,7 @@ import {
 } from './ablation'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..')
-const GOLD = resolve(ROOT, 'server/src/agent/eval/gold/gold-v0-candidates.jsonl')
+const GOLD = resolve(ROOT, 'server/src/agent/eval/gold/gold-v0.jsonl')
 const RAW = resolve(ROOT, 'reports/agent-eval-v0-raw.jsonl')
 const METRICS = resolve(ROOT, 'reports/agent-eval-v0-metrics.md')
 
@@ -154,7 +154,7 @@ async function run() {
   await pool(targets, Number(opt('--concurrency') ?? 4), async (g) => {
     const prev = raw.get(g.id)
     const t0 = performance.now()
-    const v = await mod.moderateText(`agent_eval_${g.surface}`, g.text)
+    const v = await mod.moderateText(g.surface, g.text) // 场景名与生产一致（post / comment / signal），腾讯云当 BizType 用
     const rules: RuleLayer = { decision: v.decision, labels: v.labels, provider: v.provider, ms: Math.round(performance.now() - t0) }
 
     let jevL: JevLayer | undefined = !force && prev?.jev?.ok ? prev.jev : undefined

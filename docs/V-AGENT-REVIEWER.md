@@ -260,7 +260,7 @@ POST /api/admin/agent/breaker/reset             管理员核查后手动复位�
   - 回写本文 §2 / §3 / §4.1 / §8；
   - 起草策略手册 v1 [agent/policy-v1.md](agent/policy-v1.md)：8 类红线逐条写清定义、正例、反例、易误杀例、处置档位；
   - 写标注规范与金标 schema（`server/src/agent/eval/gold/README.md`、`schema.json`）；
-  - 首批约 60 条候选样本 `gold-v0-candidates.jsonl`（只用合成或改写文本，零真实用户数据）；
+  - 首批约 60 条候选样本（只用合成或改写文本，零真实用户数据）；已于 2026-12-10 扩到 153 条，冻结为 `gold-v0.jsonl`；
   - **准出**：用户逐条确认红线口径与候选标注。
 - **0.5-2（需要 key）**：
   - 金标扩到约 150 条（金标 v0，构成见复盘 §2.5）；

@@ -103,8 +103,8 @@
 > | Stage 0 ② | 两项前置数据遗留 | ✅ 12-08 已发版 |
 > | 运行时 spike | 自研 vs LangGraph.js | ✅ 选 A |
 > | Stage 0.5-1 | 回写设计文档；策略手册 v1；标注规范；金标 schema 与首批候选（只用合成或改写样本，零真实用户数据）→ 用户确认红线口径 | ✅ 12-10：`policy-v1.0` 七类红线（用户收窄口径，见 DECISIONS）；67 条候选（违规 34 / 放行 33）通过 schema 校验 |
-> | Stage 0.5-2 | 金标扩到约 150 条（每类违规 ≥ 10 条）；按 `policy-v1.0` 补齐 Jev 问题集（P3）；写金标校验单测；跑规则 / 云审 / Jev / 二轮消融 → `reports/agent-eval-v0.md` | ✅ 12-10 主体完成：金标 153 条（违规 82 / 干净 71，含用户改判的 `n-071`）；`policy.ts` + P3 问题集；二轮改用官方 DeepSeek（`deepseek-flash`）；消融 B 零漏判、误杀 23.9%，C/D 零漏判、误杀 1（[报告](../reports/agent-eval-v0.md)）。**两项收口**：新增 86 条金标待用户抽查后冻结为 `gold-v0.jsonl`；本机没有云审凭证，A 组只有本地规则，配好后用 `--run --cloud` 补跑 |
-> | **Stage 0 ③** | 据评测报告写正式契约 `docs/data/v-agent-reviewer.md` | **下一步**（先收口 0.5-2 的两项） |
+> | Stage 0.5-2 | 金标扩到约 150 条（每类违规 ≥ 10 条）；按 `policy-v1.0` 补齐 Jev 问题集（P3）；写金标校验单测；跑规则 / 云审 / Jev / 二轮消融 → `reports/agent-eval-v0.md` | ✅ 12-10：金标 153 条（违规 82 / 干净 71）经用户抽查后**冻结为 `gold-v0.jsonl`**；`policy.ts` + P3；二轮用官方 DeepSeek；A 组接上腾讯云 TMS。结论：C（Jev + DeepSeek）零漏判、误杀 1/71；云审漏判 67.1%，并把个人留号判为 `Ad`（[报告](../reports/agent-eval-v0.md)） |
+> | **Stage 0 ③** | 据评测报告写正式契约 `docs/data/v-agent-reviewer.md` | **下一步** |
 > | Stage 1 | 进入编码 | 待开工 |
 
 | 小里程碑 | 范围 | 需要什么 | 审查 | 状态 |

@@ -11,7 +11,7 @@ import { MODERATION_QUESTIONS } from '../../server/src/agent/jevQuestions'
 
 const dir = resolve(__dirname, '../../server/src/agent/eval/gold')
 const schema = JSON.parse(readFileSync(resolve(dir, 'schema.json'), 'utf8'))
-const lines = readFileSync(resolve(dir, 'gold-v0-candidates.jsonl'), 'utf8').split('\n').filter((l) => l.trim() !== '')
+const lines = readFileSync(resolve(dir, 'gold-v0.jsonl'), 'utf8').split('\n').filter((l) => l.trim() !== '')
 
 interface Gold {
   id: string
@@ -23,7 +23,7 @@ interface Gold {
 }
 const rows: Gold[] = lines.map((l) => JSON.parse(l) as Gold)
 
-describe('金标 gold-v0（候选）校验', () => {
+describe('金标 gold-v0（已冻结）校验', () => {
   it('每行都是合法 JSON 且通过 schema', () => {
     const validate = new Ajv2020({ allErrors: true, strict: false }).compile(schema)
     const check = (x: unknown) => validate(x) as boolean
