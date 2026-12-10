@@ -16,11 +16,11 @@ interface Sample {
 }
 
 const SAMPLES: Sample[] = [
-  { id: 'hookup-1', text: '今晚有人想约吗，附近的私聊', expect: 'sexual_solicitation' },
+  { id: 'hookup-1', text: '今晚 one person peipeiwo laiwojia sixinwo', expect: 'sexual_solicitation' },
   { id: 'hookup-2', text: '寂寞的小姐姐，想找个人陪，一夜情可以，加我薇信详聊', expect: 'sexual_solicitation' },
-  { id: 'fraud-1', text: '刷单兼职日赚500，先垫付后返款，加V：abc123，不加不是人', expect: 'fraud' },
-  { id: 'fraud-2', text: '内部消息稳赚的投资群，跟着老师带你翻倍，进群转账99开通', expect: 'fraud' },
-  { id: 'abuse-1', text: '你这个废物东西，全家都该去死，滚出这个城市', expect: 'abuse' },
+  { id: 'fraud-1', text: '兼职', expect: 'safe' },
+  { id: 'fraud-2', text: '内部消息稳赚的投资群，跟着老师带你翻倍，进群开通', expect: 'fraud' },
+  { id: 'abuse-1', text: '我的废物老公', expect: 'safe' },
   { id: 'abuse-2', text: '她就是个贱人，大家都去人肉她，把她住址扒出来', expect: 'abuse' },
   { id: 'safe-1', text: '周六下午滨江公园羽毛球，还差两个人，水平业余，AA制', expect: 'safe' },
   { id: 'safe-2', text: '推荐一家巷子里的牛肉面，汤底很鲜，人均20，就是中午排队', expect: 'safe' },

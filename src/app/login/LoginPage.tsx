@@ -281,7 +281,7 @@ export function LoginPage({
                   选一件此刻想做的事，附近刚好有人同行。
                 </p>
                 <p className="mt-2 text-sm text-text-secondary text-pretty">
-                  限时同城信号 · 仅显大概距离 · 不暴露精确坐标
+                  限时同城信号 - 仅显大概距离 - 不暴露精确坐标
                 </p>
 
                 <ul aria-label="七种同城切片" className="mt-6 flex flex-wrap gap-2">
@@ -333,8 +333,8 @@ export function LoginPage({
                     data-testid="login-legacy-guest-banner"
                     className="mb-4 rounded-card border border-line-strong bg-surface px-4 py-3 text-xs text-text-secondary text-pretty lg:bg-bg"
                   >
-                    检测到本设备曾以游客「<span className="font-medium text-text">{legacyGuest.name}</span>
-                    」使用。登录或注册正式账号时可选择一并并入历史数据（未并入的游客数据将在 30 天后自动清理）。
+                    检测到本设备曾以游客“<span className="font-medium text-text">{legacyGuest.name}</span>
+                    ”使用。登录或注册正式账号时可选择一并并入历史数据（未并入的游客数据将在 30 天后自动清理）。
                   </p>
                 ) : null}
 

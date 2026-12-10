@@ -1,0 +1,4 @@
+{
+    "python.terminal.useEnvFile": true,
+    "cmake.sourceDirectory": "/Users/zy/Personal/引力切片GravitySlice/server/realtime-gateway"
+}

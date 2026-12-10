@@ -19,3 +19,14 @@
 - **交接必提交**：每次会话或小里程碑结束前，必须更新 `docs/HANDOFF.md`（写明「当前接棒方」与停在哪）并本地 `git commit`（不 `push`）。
 - **秋招核心代码中文注释契约（2026-11-27 起）**：凡涉及 **PostgreSQL/PostGIS、Redis/Lua、C++20、Linux 网络与系统编程**的核心实现，必须按 `docs/LEARNING.md §2` 在关键位置写清简洁中文注释（说明设计原因、索引/锁序/原子性/隐私防线与性能取舍，不写逐行翻译废话）。
 - **收尾必给续跑提示词**：每次完成任务/里程碑向用户汇报时，严格按 `CLAUDE.md` 负责人职责第 5 条给出：**完成了什么**、**验收结果**、**下一步应该做什么**，以及可直接复制的 **Antigravity 新对话提示词** 与 **Claude Code 新对话提示词**；自 `V1.2-1` 起凡涉及 PostgreSQL / Redis / C++20 / Linux 的里程碑，均按 `docs/LEARNING.md §2` 附带「本轮秋招研读卡」并更新 `docs/LEARNING.md §5`。
+
+<!-- CODEGRAPH_START -->
+## CodeGraph
+
+In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the repo root), reach for it BEFORE grep/find or reading files when you need to understand or locate code:
+
+- **MCP tool** (when available): `codegraph_explore` answers most code questions in one call — the relevant symbols' verbatim source plus the call paths between them, including dynamic-dispatch hops grep can't follow. Name a file or symbol in the query to read its current line-numbered source. If it's listed but deferred, load it by name via tool search.
+- **Shell** (always works): `codegraph explore "<symbol names or question>"` prints the same output.
+
+If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is the user's decision.
+<!-- CODEGRAPH_END -->
