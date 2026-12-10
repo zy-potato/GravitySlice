@@ -1,6 +1,6 @@
 # V-AgentReviewer 正式契约（Stage 0 ③）
 
-> 状态：**v1.3 已冻结（2026-12-10）**。经 `code-reviewer` 审查与复审（[reviews/code-v-agent-reviewer-contract.md](../../reviews/code-v-agent-reviewer-contract.md)），高严重度问题已全部修复；§11 各项均已由用户确认。Q6 三类口径在 Stage 1 第 0 步补齐（§5.4）。
+> 状态：**v1.3.1 已冻结（2026-12-10）**。经 `code-reviewer` 审查与复审（[reviews/code-v-agent-reviewer-contract.md](../../reviews/code-v-agent-reviewer-contract.md)），高严重度问题已全部修复；§11 各项均已由用户确认。Q6 三类口径在 Stage 1 第 0 步补齐（§5.4）。
 > 依据：
 > - 评测：[reports/agent-eval-v0.md](../../reports/agent-eval-v0.md) §1–§3；
 > - 口径：[agent/policy-v1.md](../agent/policy-v1.md)（`policy-v1.0`，含 Q9、Q10）；
@@ -216,7 +216,7 @@ Stage 1 要把 `mergeRoute` 写成生产用的纯函数，并让 `ablation.ts` �
 
 > 结论：
 > - **公开文本**（帖子、评论、信号）的全部红线，包括 Q6（涉政、暴恐、通用涉黄），都由 Agent 负责；
-> - **云审只审图片与视频封面**（腾讯云 IMS，香港地域）；
+> - **云审只审图片与视频封面**（腾讯云 IMS，`ap-guangzhou` 地域，见 §5.2 探测结果）；
 > - 二者互不读取对方的结果。
 >
 > 这一条取代了同日早些时候「文本 Q6 由云审兜底」的决定，也取代了 v1.2 §5.1 的「云审忽略集合」方案。
@@ -239,8 +239,18 @@ Stage 1 要把 `mergeRoute` 写成生产用的纯函数，并让 `ablation.ts` �
 ### 5.2 图片：云审独立闸门
 
 - 广场图片、视频封面继续走 `moderateImage`，审暴力、涉政、涉黄，作为独立闸门。命中后进人工队列，与 Agent 互不读取。Agent 不做多模态。
-- 线上要启用的话，设置 `GS_MODERATION_PROVIDER=tencent`、`GS_MODERATION_REGION=ap-hongkong`，并配好云审 Key（只走 IMS）。
-- 启用前要先跑一次 IMS 探测（只打印布尔值和判定），确认本账号已在香港地域开通 IMS。开启线上配置需要用户授权。
+- **地域探测（2026-12-10，本机用本账号 Key，只打印判定和错误码）**：
+
+  | 地域 | 结果 |
+  | --- | --- |
+  | `ap-hongkong` | `UnsupportedRegion`。香港只是接入点，IMS 不在这个地域提供服务 |
+  | `ap-singapore` | `UnauthorizedOperation`。本账号未开通 |
+  | `ap-guangzhou` | 正常，判定为 `pass` |
+  | `ap-shanghai` | 正常，判定为 `pass` |
+
+- 线上要启用的话，设置 `GS_MODERATION_PROVIDER=tencent`、`GS_MODERATION_REGION=ap-guangzhou`，并配好云审 Key。建议用 CAM 子账号，只授予 IMS 权限。
+  - 香港服务器调用广州的服务完全可行，只是传一个地域参数；接入点用默认的 `ims.tencentcloudapi.com`（就近接入）。
+  - 图片在上传时已经剥离了 EXIF 和 GPS，而且都是公开内容。启用前要在《隐私政策》的第三方处理清单里写明「图片发送至腾讯云内容安全（中国内地地域）机审」。开启线上配置需要用户授权。
 - 现行代码让文本和图片共用一个 `GS_MODERATION_REGION`。文本退役后，这个变量只给 IMS 用，不存在两种审核要分地域的问题。
 
 ### 5.3 线上现状（2026-12-10 只读核对，经用户授权）
@@ -485,6 +495,7 @@ AuditState = {
 | 版本 | 日期 | 变更 |
 | --- | --- | --- |
 | 草案 v1 | 2026-12-10 | Stage 0 ③ 起草：C 形态级联、合并规则 R1–R11、阈值 `thr-v0.1`、云审只管 Q6、运行时与表结构 |
+| v1.3.1 | 2026-12-10 | 更正事实：IMS 不支持 `ap-hongkong`（`UnsupportedRegion`），图片审核地域改为 `ap-guangzhou`；补充地域探测结果和隐私政策告知要求（§5.2） |
 | v1.3（冻结） | 2026-12-10 | 用户定：云审只审图片和视频封面（IMS 香港），文本全部交给 Agent，Q6 并入策略包 `policy-v1.1`（§5.4）；删除「云审忽略集合」；§11 全部确认；记录线上现状核对结果（§5.3） |
 | 草案 v1.2 | 2026-12-10 | 复审补丁：`canUnhide` 第 2 条也要拦住已 `confirmed` 的提案（高 5 的剩余部分）；`answers_incomplete` 映射为 `failed`；本地 `ad_contact`/`external_promo` 列入忽略集合；读不到心跳时判为不接管；更正 `XADD` 失败时的处置口径 |
 | 草案 v1.1 | 2026-12-10 | 按 `code-reviewer` 审查修订：<br>**高 7 条**：<br>① R5b，Jev 失败时 L2 不能单独放行；<br>② 云审改为按黑名单忽略标签，未知标签一律不忽略；<br>③ 运行失败续跑与死信（§7.4）；<br>④ 健康门控 `agentCovering()`；<br>⑤ 统一的取消隐藏条件 `canUnhide`；<br>⑥ 副作用节点与 checkpoint 同事务，去掉写角色；<br>⑦ 新增 `[坐标]` 占位符。<br>**中、低项**：「与 C 等价」改为「回放数字一致」并列出六处差异；`signal_only` 规则不算交叉印证；熔断加锁与唯一索引；信号只出提案；帖子编辑后重新送审；裁决改为 `confirm`/`dismiss`；copilot 场景白名单；抽检可复现；`author_ref` 用 HMAC；单独的 L2 超时；提前结束 |
