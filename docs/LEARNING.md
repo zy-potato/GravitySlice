@@ -573,3 +573,23 @@
      - 框架：先讲四路竞争 + 一次 CAS 的状态机（见上文），再讲三个细节：① `stop_callback` 构造时可能同步执行回调，需要 `CancelEarly` 状态；② `await_suspend` 一旦让协程变得可被恢复，就不能再碰 `this`，所以 `arm()` 是最后一步，返回值是之前就算好的；③ `stop_callback` 析构时会等待正在执行的回调结束，而回调里要拿 Reactor 的锁，所以必须在不持锁时析构，否则会死锁。真实踩坑：GCC 12 在 `co_await f(cond ? std::stop_token{} : tok)` 里把三元产生的临时量析构了两次，ASan 报 heap-use-after-free（stop_state 的引用计数被多减一次）；把 awaiter 落成具名变量后解决。验证手段：ASan 下 1 万次三方竞态加 5 千次「登记前/中取消」，TSan 0 告警。
    - **Q3：epoll 的 LT 和 ET 怎么选？为什么 close 之前要先 `EPOLL_CTL_DEL`？Reactor 和 Proactor 有什么区别？**
      - 框架：LT 和 ET 的取舍见上文（本场景是「一次性等待」，LT + ONESHOT 最稳）；DEL 的原因是 epoll 跟踪的是 open file description（dup、fork 会让 close 不等于注销）；Reactor 和 Proactor 的区别是「通知可读」与「通知已读完」，再对比 epoll 和 io_uring，以及 uWS（循环线程跑回调）和 VW-1（循环线程只投递）两种模型，最后用 strace 数据收尾：ppoll 从 80 次降到 0 次，墙钟从 8.06s 降到 2.01s。
+
+### `V-AgentReviewer` 运行时对照 spike 研读卡（PG 同事务 checkpoint、租约 + fencing、CAS 审批与「至少一次」语义，2026-12-10）
+
+1. **必读源码路径**：
+   - [server/src/agent/spike-runtime/a-selfbuilt/runtime.ts](../server/src/agent/spike-runtime/a-selfbuilt/runtime.ts)：`drive` 认领租约（`UPDATE … WHERE lease_until < now() OR lease_owner = 我 RETURNING`）；`runNode` 先 fencing UPDATE（`lease_owner = 我 AND step_count = 期望值`）再写 `agent_steps`，副作用节点与本步 checkpoint 同一事务；`resume` 用 `SELECT … FOR UPDATE` + 状态 CAS 让并发审批只有一个成功。
+   - [server/src/agent/spike-runtime/b-langgraph/audit-graph.ts](../server/src/agent/spike-runtime/b-langgraph/audit-graph.ts)：同一张图的 LangGraph 版，对照 `interrupt()` 恢复时节点从头重跑、审计双写的位置。
+   - [server/src/agent/spike-runtime/scenarios/run.ts](../server/src/agent/spike-runtime/scenarios/run.ts)：子进程 `SIGKILL` 注入、拨时钟、两进程并发审批、慢 worker 与回收器；报告见 [reports/agent-runtime-spike.md](../reports/agent-runtime-spike.md)。
+2. **原理与取舍**：
+   - **持久执行只能做到「至少一次」**：外部调用（Jev / Xing）不能放进数据库事务，调用返回后、checkpoint 提交前崩溃，这个节点一定会重跑。能保证的只有「已提交的节点不重跑」。所以副作用要么和 checkpoint 同事务（只适用于写本库的副作用），要么带幂等键。
+   - **一份状态 vs 两份状态**：checkpoint 和审计记录写在同一个事务里，崩溃时要么都在、要么都不在。分开写（LangGraph 的 `lg.*` 加我们的 `agent_steps`）就一定存在「一份写了、另一份没写」的窗口，重跑后两份记录各说各话（spike S3：同一节点有两条理由不同的审计行）。
+   - **租约必须配 fencing**：只有租约时，被判定死亡的慢 worker 醒来后仍会提交，把别人的进度覆盖掉。fencing 让每次提交都带上「我仍持有租约 + 期望的 step_count」条件，迟到的提交影响 0 行，直接回滚。顺序很关键：spike 第一版先 INSERT 后 fencing，迟到提交撞主键被当成普通错误重试，又付费调了一次 Xing。
+   - **人工审批是一次 CAS**：`waiting_human → queued` 只能成功一次。LangGraph 开源版对同一 thread 的并发 `Command({resume})` 不加锁，spike 实测 15/15 轮两个审批都执行，6/15 轮实际生效的处置与最终 State 相反。
+3. **动手验证命令**：`cd server/src/agent/spike-runtime && pnpm install --ignore-workspace && pnpm spike`（需要本机 Docker PG）；`pnpm exec tsx scenarios/bench.ts`；结果在 `spike-results.json`。
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：你们的 Agent 工作流崩溃恢复能做到 exactly-once 吗？**
+     - 框架：先纠正说法：持久执行在节点粒度上是「至少一次」，LangGraph、Temporal 都是这样。再讲怎么把「至少一次执行」变成「恰好一次生效」：写本库的副作用和 checkpoint 放进同一事务；外部副作用用由持久状态派生的幂等键（`runId:hide`）；付费模型调用接受重跑，并把原始响应落库，供回放评测使用。最后用 spike 的 S2–S4 数据收尾。
+   - **Q2：为什么不用 LangGraph？**
+     - 框架：先说清框架替你做了什么（图执行循环、checkpoint、interrupt / resume、流式输出），以及没做什么（投递、租约、并发审批、副作用原子性、审计）。审计场景最看重「执行状态 = 审计记录只有一份」，用 S3 / S5 / S7 三个实测反例说明。最后说明什么条件下会回到 LangGraph：图数量多、需要子图或并行、拆成多实例独立服务。
+   - **Q3：租约和 fencing token 是什么关系？**
+     - 框架：租约回答「现在谁该干活」，fencing 回答「这次写入还算不算数」。两者缺一不可，因为 GC 停顿、网络分区都会让一个 worker 以为自己还活着。可以类比 Kafka 的 epoch、ZooKeeper 的 zxid，以及 Martin Kleppmann 对 Redlock 的批评。spike 里 fencing token 就是 `step_count`。

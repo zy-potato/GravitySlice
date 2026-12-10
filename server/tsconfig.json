@@ -26,6 +26,7 @@
     "../src/data/constants.ts"
   ],
   "exclude": [
-    "../src/lib/geolocation.ts"
+    "../src/lib/geolocation.ts",
+    "src/agent/spike-runtime/**"
   ]
 }

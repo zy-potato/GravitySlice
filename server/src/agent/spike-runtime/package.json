@@ -1,0 +1,23 @@
+{
+  "name": "gs-agent-runtime-spike",
+  "private": true,
+  "type": "module",
+  "description": "V-AgentReviewer 运行时对照 spike（自研 vs LangGraph.js）。独立安装，不进 pnpm workspace、不进正式路由。",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "spike": "tsx scenarios/run.ts"
+  },
+  "dependencies": {
+    "@langchain/core": "1.5.4",
+    "@langchain/langgraph": "1.7.8",
+    "@langchain/langgraph-checkpoint-postgres": "1.2.0",
+    "pg": "^8.14.1",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.11.11",
+    "tsx": "^4.19.3",
+    "typescript": "^5.9.3"
+  }
+}

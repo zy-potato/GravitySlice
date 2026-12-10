@@ -1,0 +1,1577 @@
+{
+  "A": {
+    "s0_resume_unknown": {
+      "out": {
+        "runId": "A_audit_d1143d59e393689e",
+        "result": "conflict",
+        "ms": 12
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s0_inspect": {
+      "runId": "A_audit_d1143d59e393689e",
+      "calls": {},
+      "effectAttempts": {},
+      "effectsApplied": 0,
+      "adminLogs": 0,
+      "nodeEntries": {},
+      "auditNodes": [],
+      "dupAuditNodes": [],
+      "auditVsStateDiff": [
+        "runId",
+        "postId"
+      ],
+      "llmInAudit": [],
+      "notified": false
+    },
+    "s1_clean": {
+      "out": {
+        "runId": "A_audit_ea3d59540834525a",
+        "result": "done",
+        "ms": 35
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s1_clean_dup": {
+      "out": {
+        "runId": "A_audit_ea3d59540834525a",
+        "result": "duplicate",
+        "ms": 13
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s1_contact": {
+      "out": {
+        "runId": "A_audit_46602f8f160ce841",
+        "result": "waiting_human",
+        "ms": 73
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s1_contact_resume_2d": {
+      "out": {
+        "runId": "A_audit_46602f8f160ce841",
+        "result": "done",
+        "ms": 34
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s1_high": {
+      "out": {
+        "runId": "A_audit_fc08e1e698965e17",
+        "result": "waiting_human",
+        "ms": 43
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s1_high_resume_2d": {
+      "out": {
+        "runId": "A_audit_fc08e1e698965e17",
+        "result": "done",
+        "ms": 32
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s1_inspect": {
+      "clean": {
+        "runId": "A_audit_ea3d59540834525a",
+        "status": "done",
+        "mirrorNode": "END",
+        "graphVersion": 1,
+        "calls": {
+          "jev": 1
+        },
+        "effectAttempts": {},
+        "effectsApplied": 0,
+        "adminLogs": 0,
+        "nodeEntries": {
+          "jev_triage": 1,
+          "merge_route": 1,
+          "normalize": 1,
+          "rules": 1,
+          "sanitize": 1
+        },
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route"
+        ],
+        "dupAuditNodes": [],
+        "auditVsStateDiff": [],
+        "llmInAudit": [],
+        "notified": false
+      },
+      "contact": {
+        "runId": "A_audit_46602f8f160ce841",
+        "status": "done",
+        "mirrorNode": "END",
+        "graphVersion": 1,
+        "calls": {
+          "jev": 1,
+          "xing": 1
+        },
+        "effectAttempts": {
+          "execute": 1
+        },
+        "effectsApplied": 1,
+        "adminLogs": 1,
+        "nodeEntries": {
+          "execute": 1,
+          "feedback": 1,
+          "jev_triage": 1,
+          "llm_review": 1,
+          "merge_route": 1,
+          "normalize": 1,
+          "proposal": 1,
+          "rules": 1,
+          "sanitize": 1
+        },
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "proposal",
+          "await_human",
+          "execute",
+          "feedback"
+        ],
+        "dupAuditNodes": [],
+        "auditVsStateDiff": [],
+        "llmInAudit": [
+          "站外引流：「加 v」后接联系方式"
+        ],
+        "llmInState": "站外引流：「加 v」后接联系方式",
+        "notified": false,
+        "finalDecision": "remove"
+      },
+      "high": {
+        "runId": "A_audit_fc08e1e698965e17",
+        "status": "done",
+        "mirrorNode": "END",
+        "graphVersion": 1,
+        "calls": {
+          "jev": 1
+        },
+        "effectAttempts": {
+          "execute": 1,
+          "hide": 1
+        },
+        "effectsApplied": 2,
+        "adminLogs": 1,
+        "nodeEntries": {
+          "breaker": 1,
+          "execute": 1,
+          "feedback": 1,
+          "hide": 1,
+          "jev_triage": 1,
+          "merge_route": 1,
+          "normalize": 1,
+          "proposal": 1,
+          "rules": 1,
+          "sanitize": 1
+        },
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "breaker",
+          "hide",
+          "proposal",
+          "await_human",
+          "execute",
+          "feedback"
+        ],
+        "dupAuditNodes": [],
+        "auditVsStateDiff": [],
+        "llmInAudit": [],
+        "notified": false,
+        "finalDecision": "remove"
+      }
+    },
+    "s2_crash": {
+      "out": null,
+      "code": 137,
+      "signal": null
+    },
+    "s2_recover": {
+      "out": {
+        "runId": "A_audit_198af34f9a625ffc",
+        "result": "waiting_human",
+        "ms": 66
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s2_inspect": {
+      "runId": "A_audit_198af34f9a625ffc",
+      "status": "waiting_human",
+      "mirrorNode": "await_human",
+      "graphVersion": 1,
+      "calls": {
+        "jev": 1,
+        "xing": 2
+      },
+      "effectAttempts": {},
+      "effectsApplied": 0,
+      "adminLogs": 0,
+      "nodeEntries": {
+        "jev_triage": 1,
+        "llm_review": 2,
+        "merge_route": 1,
+        "normalize": 1,
+        "proposal": 1,
+        "rules": 1,
+        "sanitize": 1
+      },
+      "auditNodes": [
+        "sanitize",
+        "normalize",
+        "rules",
+        "jev_triage",
+        "merge_route",
+        "llm_review",
+        "proposal"
+      ],
+      "dupAuditNodes": [],
+      "auditVsStateDiff": [],
+      "llmInAudit": [
+        "疑似把用户导向站外社交软件"
+      ],
+      "llmInState": "疑似把用户导向站外社交软件",
+      "notified": false
+    },
+    "s3_crash": {
+      "out": null,
+      "code": 137,
+      "signal": null
+    },
+    "s3_recover": {
+      "out": {
+        "runId": "A_audit_d9f4e6dee15ea3cb",
+        "result": "waiting_human",
+        "ms": 62
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s3_inspect": {
+      "runId": "A_audit_d9f4e6dee15ea3cb",
+      "status": "waiting_human",
+      "mirrorNode": "await_human",
+      "graphVersion": 1,
+      "calls": {
+        "jev": 1,
+        "xing": 2
+      },
+      "effectAttempts": {},
+      "effectsApplied": 0,
+      "adminLogs": 0,
+      "nodeEntries": {
+        "jev_triage": 1,
+        "llm_review": 2,
+        "merge_route": 1,
+        "normalize": 1,
+        "proposal": 1,
+        "rules": 1,
+        "sanitize": 1
+      },
+      "auditNodes": [
+        "sanitize",
+        "normalize",
+        "rules",
+        "jev_triage",
+        "merge_route",
+        "llm_review",
+        "proposal"
+      ],
+      "dupAuditNodes": [],
+      "auditVsStateDiff": [],
+      "llmInAudit": [
+        "疑似把用户导向站外社交软件"
+      ],
+      "llmInState": "疑似把用户导向站外社交软件",
+      "notified": false
+    },
+    "s4_crash": {
+      "out": null,
+      "code": 137,
+      "signal": null
+    },
+    "s4_recover": {
+      "out": {
+        "runId": "A_audit_865cf3f580c9c942",
+        "result": "waiting_human",
+        "ms": 29
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s4_inspect": {
+      "runId": "A_audit_865cf3f580c9c942",
+      "status": "waiting_human",
+      "mirrorNode": "await_human",
+      "graphVersion": 1,
+      "calls": {
+        "jev": 1
+      },
+      "effectAttempts": {
+        "hide": 1
+      },
+      "effectsApplied": 1,
+      "adminLogs": 0,
+      "nodeEntries": {
+        "breaker": 1,
+        "hide": 2,
+        "jev_triage": 1,
+        "merge_route": 1,
+        "normalize": 1,
+        "proposal": 1,
+        "rules": 1,
+        "sanitize": 1
+      },
+      "auditNodes": [
+        "sanitize",
+        "normalize",
+        "rules",
+        "jev_triage",
+        "merge_route",
+        "breaker",
+        "hide",
+        "proposal"
+      ],
+      "dupAuditNodes": [],
+      "auditVsStateDiff": [],
+      "llmInAudit": [],
+      "notified": false
+    },
+    "s5_rounds": [
+      {
+        "outs": [
+          "conflict",
+          "done"
+        ],
+        "executeAttempts": 1,
+        "adminLogs": 1,
+        "awaitHumanEntries": 0,
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "proposal",
+          "await_human",
+          "execute",
+          "feedback"
+        ],
+        "finalDecision": "restore",
+        "diff": []
+      },
+      {
+        "outs": [
+          "conflict",
+          "done"
+        ],
+        "executeAttempts": 1,
+        "adminLogs": 1,
+        "awaitHumanEntries": 0,
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "proposal",
+          "await_human",
+          "execute",
+          "feedback"
+        ],
+        "finalDecision": "restore",
+        "diff": []
+      },
+      {
+        "outs": [
+          "conflict",
+          "done"
+        ],
+        "executeAttempts": 1,
+        "adminLogs": 1,
+        "awaitHumanEntries": 0,
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "proposal",
+          "await_human",
+          "execute",
+          "feedback"
+        ],
+        "finalDecision": "restore",
+        "diff": []
+      },
+      {
+        "outs": [
+          "done",
+          "conflict"
+        ],
+        "executeAttempts": 1,
+        "adminLogs": 1,
+        "awaitHumanEntries": 0,
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "proposal",
+          "await_human",
+          "execute",
+          "feedback"
+        ],
+        "finalDecision": "remove",
+        "diff": []
+      },
+      {
+        "outs": [
+          "done",
+          "conflict"
+        ],
+        "executeAttempts": 1,
+        "adminLogs": 1,
+        "awaitHumanEntries": 0,
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "proposal",
+          "await_human",
+          "execute",
+          "feedback"
+        ],
+        "finalDecision": "remove",
+        "diff": []
+      }
+    ],
+    "s8_slow_vs_reclaimer": [
+      {
+        "runId": "A_audit_aa4d1fcebcfb6fc3",
+        "result": "lease_lost",
+        "ms": 3077
+      },
+      {
+        "runId": "A_audit_aa4d1fcebcfb6fc3",
+        "result": "waiting_human",
+        "ms": 64
+      }
+    ],
+    "s8_inspect": {
+      "runId": "A_audit_aa4d1fcebcfb6fc3",
+      "status": "waiting_human",
+      "mirrorNode": "await_human",
+      "graphVersion": 1,
+      "calls": {
+        "jev": 1,
+        "xing": 2
+      },
+      "effectAttempts": {},
+      "effectsApplied": 0,
+      "adminLogs": 0,
+      "nodeEntries": {
+        "jev_triage": 1,
+        "llm_review": 2,
+        "merge_route": 1,
+        "normalize": 1,
+        "proposal": 1,
+        "rules": 1,
+        "sanitize": 1
+      },
+      "auditNodes": [
+        "sanitize",
+        "normalize",
+        "rules",
+        "jev_triage",
+        "merge_route",
+        "llm_review",
+        "proposal"
+      ],
+      "dupAuditNodes": [],
+      "auditVsStateDiff": [],
+      "llmInAudit": [
+        "疑似把用户导向站外社交软件"
+      ],
+      "llmInState": "疑似把用户导向站外社交软件",
+      "notified": false
+    },
+    "s6_start": {
+      "out": {
+        "runId": "A_audit_42b02e59902f152b",
+        "result": "waiting_human",
+        "ms": 76
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s6_resume_on_v2": {
+      "out": {
+        "runId": "A_audit_42b02e59902f152b",
+        "result": "done",
+        "ms": 29
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s6_inspect": {
+      "runId": "A_audit_42b02e59902f152b",
+      "status": "done",
+      "mirrorNode": "END",
+      "graphVersion": 1,
+      "calls": {
+        "jev": 1,
+        "xing": 1
+      },
+      "effectAttempts": {
+        "execute": 1
+      },
+      "effectsApplied": 1,
+      "adminLogs": 1,
+      "nodeEntries": {
+        "execute": 1,
+        "feedback": 1,
+        "jev_triage": 1,
+        "llm_review": 1,
+        "merge_route": 1,
+        "normalize": 1,
+        "proposal": 1,
+        "rules": 1,
+        "sanitize": 1
+      },
+      "auditNodes": [
+        "sanitize",
+        "normalize",
+        "rules",
+        "jev_triage",
+        "merge_route",
+        "llm_review",
+        "proposal",
+        "await_human",
+        "execute",
+        "feedback"
+      ],
+      "dupAuditNodes": [],
+      "auditVsStateDiff": [],
+      "llmInAudit": [
+        "站外引流：「加 v」后接联系方式"
+      ],
+      "llmInState": "站外引流：「加 v」后接联系方式",
+      "notified": false,
+      "finalDecision": "remove"
+    }
+  },
+  "B": {
+    "s0_resume_unknown": {
+      "out": {
+        "runId": "B_audit_d1143d59e393689e",
+        "result": "done",
+        "ms": 37
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s0_inspect": {
+      "runId": "B_audit_d1143d59e393689e",
+      "calls": {},
+      "effectAttempts": {},
+      "effectsApplied": 0,
+      "adminLogs": 0,
+      "nodeEntries": {},
+      "auditNodes": [],
+      "dupAuditNodes": [],
+      "auditVsStateDiff": [
+        "runId",
+        "postId"
+      ],
+      "llmInAudit": [],
+      "notified": false,
+      "lg": {
+        "checkpoints": 1,
+        "writes": 1,
+        "blobs": 0,
+        "effectiveNodes": [],
+        "next": []
+      }
+    },
+    "s1_clean": {
+      "out": {
+        "runId": "B_audit_ea3d59540834525a",
+        "result": "done",
+        "ms": 66
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s1_clean_dup": {
+      "out": {
+        "runId": "B_audit_ea3d59540834525a",
+        "result": "duplicate",
+        "ms": 15
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s1_contact": {
+      "out": {
+        "runId": "B_audit_46602f8f160ce841",
+        "result": "waiting_human",
+        "ms": 105
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s1_contact_resume_2d": {
+      "out": {
+        "runId": "B_audit_46602f8f160ce841",
+        "result": "done",
+        "ms": 42
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s1_high": {
+      "out": {
+        "runId": "B_audit_fc08e1e698965e17",
+        "result": "waiting_human",
+        "ms": 73
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s1_high_resume_2d": {
+      "out": {
+        "runId": "B_audit_fc08e1e698965e17",
+        "result": "done",
+        "ms": 50
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s1_inspect": {
+      "clean": {
+        "runId": "B_audit_ea3d59540834525a",
+        "status": "done",
+        "mirrorNode": "END",
+        "graphVersion": 1,
+        "calls": {
+          "jev": 1
+        },
+        "effectAttempts": {},
+        "effectsApplied": 0,
+        "adminLogs": 0,
+        "nodeEntries": {
+          "jev_triage": 1,
+          "merge_route": 1,
+          "normalize": 1,
+          "rules": 1,
+          "sanitize": 1
+        },
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route"
+        ],
+        "dupAuditNodes": [],
+        "auditVsStateDiff": [],
+        "llmInAudit": [],
+        "notified": false,
+        "lg": {
+          "checkpoints": 7,
+          "writes": 13,
+          "blobs": 20,
+          "effectiveNodes": [
+            "sanitize",
+            "normalize",
+            "rules",
+            "jev_triage",
+            "merge_route"
+          ],
+          "next": []
+        }
+      },
+      "contact": {
+        "runId": "B_audit_46602f8f160ce841",
+        "status": "done",
+        "mirrorNode": "END",
+        "graphVersion": 1,
+        "calls": {
+          "jev": 1,
+          "xing": 1
+        },
+        "effectAttempts": {
+          "execute": 1
+        },
+        "effectsApplied": 1,
+        "adminLogs": 1,
+        "nodeEntries": {
+          "await_human": 2,
+          "execute": 1,
+          "feedback": 1,
+          "jev_triage": 1,
+          "llm_review": 1,
+          "merge_route": 1,
+          "normalize": 1,
+          "proposal": 1,
+          "rules": 1,
+          "sanitize": 1
+        },
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "proposal",
+          "await_human",
+          "execute",
+          "feedback"
+        ],
+        "dupAuditNodes": [],
+        "auditVsStateDiff": [],
+        "llmInAudit": [
+          "站外引流：「加 v」后接联系方式"
+        ],
+        "llmInState": "站外引流：「加 v」后接联系方式",
+        "notified": false,
+        "finalDecision": "remove",
+        "lg": {
+          "checkpoints": 12,
+          "writes": 26,
+          "blobs": 35,
+          "effectiveNodes": [
+            "sanitize",
+            "normalize",
+            "rules",
+            "jev_triage",
+            "merge_route",
+            "llm_review",
+            "make_proposal",
+            "await_human",
+            "execute",
+            "record_feedback"
+          ],
+          "next": []
+        }
+      },
+      "high": {
+        "runId": "B_audit_fc08e1e698965e17",
+        "status": "done",
+        "mirrorNode": "END",
+        "graphVersion": 1,
+        "calls": {
+          "jev": 1
+        },
+        "effectAttempts": {
+          "execute": 1,
+          "hide": 1
+        },
+        "effectsApplied": 2,
+        "adminLogs": 1,
+        "nodeEntries": {
+          "await_human": 2,
+          "breaker": 1,
+          "execute": 1,
+          "feedback": 1,
+          "hide": 1,
+          "jev_triage": 1,
+          "merge_route": 1,
+          "normalize": 1,
+          "proposal": 1,
+          "rules": 1,
+          "sanitize": 1
+        },
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "breaker",
+          "hide",
+          "proposal",
+          "await_human",
+          "execute",
+          "feedback"
+        ],
+        "dupAuditNodes": [],
+        "auditVsStateDiff": [],
+        "llmInAudit": [],
+        "notified": false,
+        "finalDecision": "remove",
+        "lg": {
+          "checkpoints": 13,
+          "writes": 28,
+          "blobs": 38,
+          "effectiveNodes": [
+            "sanitize",
+            "normalize",
+            "rules",
+            "jev_triage",
+            "merge_route",
+            "breaker",
+            "hide",
+            "make_proposal",
+            "await_human",
+            "execute",
+            "record_feedback"
+          ],
+          "next": []
+        }
+      }
+    },
+    "s2_crash": {
+      "out": null,
+      "code": 137,
+      "signal": null
+    },
+    "s2_recover": {
+      "out": {
+        "runId": "B_audit_198af34f9a625ffc",
+        "result": "waiting_human",
+        "ms": 89
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s2_inspect": {
+      "runId": "B_audit_198af34f9a625ffc",
+      "status": "waiting_human",
+      "mirrorNode": "await_human",
+      "graphVersion": 1,
+      "calls": {
+        "jev": 1,
+        "xing": 2
+      },
+      "effectAttempts": {},
+      "effectsApplied": 0,
+      "adminLogs": 0,
+      "nodeEntries": {
+        "await_human": 1,
+        "jev_triage": 1,
+        "llm_review": 2,
+        "merge_route": 1,
+        "normalize": 1,
+        "proposal": 1,
+        "rules": 1,
+        "sanitize": 1
+      },
+      "auditNodes": [
+        "sanitize",
+        "normalize",
+        "rules",
+        "jev_triage",
+        "merge_route",
+        "llm_review",
+        "proposal"
+      ],
+      "dupAuditNodes": [],
+      "auditVsStateDiff": [],
+      "llmInAudit": [
+        "疑似把用户导向站外社交软件"
+      ],
+      "llmInState": "疑似把用户导向站外社交软件",
+      "notified": false,
+      "lg": {
+        "checkpoints": 9,
+        "writes": 19,
+        "blobs": 27,
+        "effectiveNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "make_proposal"
+        ],
+        "next": [
+          "await_human"
+        ]
+      }
+    },
+    "s3_crash": {
+      "out": null,
+      "code": 137,
+      "signal": null
+    },
+    "s3_recover": {
+      "out": {
+        "runId": "B_audit_d9f4e6dee15ea3cb",
+        "result": "waiting_human",
+        "ms": 93
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s3_inspect": {
+      "runId": "B_audit_d9f4e6dee15ea3cb",
+      "status": "waiting_human",
+      "mirrorNode": "await_human",
+      "graphVersion": 1,
+      "calls": {
+        "jev": 1,
+        "xing": 2
+      },
+      "effectAttempts": {},
+      "effectsApplied": 0,
+      "adminLogs": 0,
+      "nodeEntries": {
+        "await_human": 1,
+        "jev_triage": 1,
+        "llm_review": 2,
+        "merge_route": 1,
+        "normalize": 1,
+        "proposal": 1,
+        "rules": 1,
+        "sanitize": 1
+      },
+      "auditNodes": [
+        "sanitize",
+        "normalize",
+        "rules",
+        "jev_triage",
+        "merge_route",
+        "llm_review",
+        "llm_review",
+        "proposal"
+      ],
+      "dupAuditNodes": [
+        "llm_review"
+      ],
+      "auditVsStateDiff": [],
+      "llmInAudit": [
+        "站外引流：「加 v」后接联系方式",
+        "疑似把用户导向站外社交软件"
+      ],
+      "llmInState": "疑似把用户导向站外社交软件",
+      "notified": false,
+      "lg": {
+        "checkpoints": 9,
+        "writes": 19,
+        "blobs": 27,
+        "effectiveNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "make_proposal"
+        ],
+        "next": [
+          "await_human"
+        ]
+      }
+    },
+    "s4_crash": {
+      "out": null,
+      "code": 137,
+      "signal": null
+    },
+    "s4_recover": {
+      "out": {
+        "runId": "B_audit_865cf3f580c9c942",
+        "result": "waiting_human",
+        "ms": 59
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s4_inspect": {
+      "runId": "B_audit_865cf3f580c9c942",
+      "status": "waiting_human",
+      "mirrorNode": "await_human",
+      "graphVersion": 1,
+      "calls": {
+        "jev": 1
+      },
+      "effectAttempts": {
+        "hide": 2
+      },
+      "effectsApplied": 1,
+      "adminLogs": 0,
+      "nodeEntries": {
+        "await_human": 1,
+        "breaker": 1,
+        "hide": 2,
+        "jev_triage": 1,
+        "merge_route": 1,
+        "normalize": 1,
+        "proposal": 1,
+        "rules": 1,
+        "sanitize": 1
+      },
+      "auditNodes": [
+        "sanitize",
+        "normalize",
+        "rules",
+        "jev_triage",
+        "merge_route",
+        "breaker",
+        "hide",
+        "proposal"
+      ],
+      "dupAuditNodes": [],
+      "auditVsStateDiff": [],
+      "llmInAudit": [],
+      "notified": false,
+      "lg": {
+        "checkpoints": 10,
+        "writes": 21,
+        "blobs": 30,
+        "effectiveNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "breaker",
+          "hide",
+          "make_proposal"
+        ],
+        "next": [
+          "await_human"
+        ]
+      }
+    },
+    "s5_rounds": [
+      {
+        "outs": [
+          "done",
+          "done"
+        ],
+        "executeAttempts": 2,
+        "adminLogs": 2,
+        "awaitHumanEntries": 3,
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "proposal",
+          "await_human",
+          "await_human",
+          "execute",
+          "execute",
+          "feedback",
+          "feedback"
+        ],
+        "finalDecision": "restore",
+        "diff": [
+          "executed",
+          "feedback"
+        ]
+      },
+      {
+        "outs": [
+          "done",
+          "done"
+        ],
+        "executeAttempts": 2,
+        "adminLogs": 2,
+        "awaitHumanEntries": 3,
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "proposal",
+          "await_human",
+          "await_human",
+          "execute",
+          "execute",
+          "feedback",
+          "feedback"
+        ],
+        "finalDecision": "remove",
+        "diff": [
+          "humanDecision",
+          "executed",
+          "feedback"
+        ]
+      },
+      {
+        "outs": [
+          "done",
+          "done"
+        ],
+        "executeAttempts": 2,
+        "adminLogs": 2,
+        "awaitHumanEntries": 3,
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "proposal",
+          "await_human",
+          "await_human",
+          "execute",
+          "execute",
+          "feedback",
+          "feedback"
+        ],
+        "finalDecision": "remove",
+        "diff": []
+      },
+      {
+        "outs": [
+          "done",
+          "done"
+        ],
+        "executeAttempts": 2,
+        "adminLogs": 2,
+        "awaitHumanEntries": 3,
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "proposal",
+          "await_human",
+          "await_human",
+          "execute",
+          "execute",
+          "feedback",
+          "feedback"
+        ],
+        "finalDecision": "remove",
+        "diff": [
+          "executed",
+          "feedback"
+        ]
+      },
+      {
+        "outs": [
+          "done",
+          "done"
+        ],
+        "executeAttempts": 2,
+        "adminLogs": 2,
+        "awaitHumanEntries": 3,
+        "auditNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "proposal",
+          "await_human",
+          "await_human",
+          "execute",
+          "execute",
+          "feedback",
+          "feedback"
+        ],
+        "finalDecision": "remove",
+        "diff": [
+          "humanDecision",
+          "executed",
+          "feedback"
+        ]
+      }
+    ],
+    "s8_slow_vs_reclaimer": [
+      {
+        "runId": "B_audit_aa4d1fcebcfb6fc3",
+        "result": "waiting_human",
+        "ms": 3135
+      },
+      {
+        "runId": "B_audit_aa4d1fcebcfb6fc3",
+        "result": "waiting_human",
+        "ms": 89
+      }
+    ],
+    "s8_inspect": {
+      "runId": "B_audit_aa4d1fcebcfb6fc3",
+      "status": "waiting_human",
+      "mirrorNode": "await_human",
+      "graphVersion": 1,
+      "calls": {
+        "jev": 1,
+        "xing": 2
+      },
+      "effectAttempts": {},
+      "effectsApplied": 0,
+      "adminLogs": 0,
+      "nodeEntries": {
+        "await_human": 2,
+        "jev_triage": 1,
+        "llm_review": 2,
+        "merge_route": 1,
+        "normalize": 1,
+        "proposal": 2,
+        "rules": 1,
+        "sanitize": 1
+      },
+      "auditNodes": [
+        "sanitize",
+        "normalize",
+        "rules",
+        "jev_triage",
+        "merge_route",
+        "llm_review",
+        "proposal",
+        "llm_review",
+        "proposal"
+      ],
+      "dupAuditNodes": [
+        "llm_review",
+        "proposal"
+      ],
+      "auditVsStateDiff": [],
+      "llmInAudit": [
+        "疑似把用户导向站外社交软件",
+        "站外引流：「加 v」后接联系方式"
+      ],
+      "llmInState": "站外引流：「加 v」后接联系方式",
+      "notified": false,
+      "lg": {
+        "checkpoints": 11,
+        "writes": 22,
+        "blobs": 33,
+        "effectiveNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "make_proposal",
+          "await_human",
+          "make_proposal"
+        ],
+        "next": [
+          "await_human"
+        ]
+      }
+    },
+    "s6_start": {
+      "out": {
+        "runId": "B_audit_42b02e59902f152b",
+        "result": "waiting_human",
+        "ms": 105
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s6_resume_on_v2": {
+      "out": {
+        "runId": "B_audit_42b02e59902f152b",
+        "result": "done",
+        "ms": 57
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s6_inspect": {
+      "runId": "B_audit_42b02e59902f152b",
+      "status": "done",
+      "mirrorNode": "END",
+      "graphVersion": 1,
+      "calls": {
+        "jev": 1,
+        "xing": 1
+      },
+      "effectAttempts": {
+        "execute": 1
+      },
+      "effectsApplied": 1,
+      "adminLogs": 1,
+      "nodeEntries": {
+        "await_human": 2,
+        "execute": 1,
+        "feedback": 1,
+        "jev_triage": 1,
+        "llm_review": 1,
+        "merge_route": 1,
+        "normalize": 1,
+        "notify_author": 1,
+        "proposal": 1,
+        "rules": 1,
+        "sanitize": 1
+      },
+      "auditNodes": [
+        "sanitize",
+        "normalize",
+        "rules",
+        "jev_triage",
+        "merge_route",
+        "llm_review",
+        "proposal",
+        "await_human",
+        "execute",
+        "notify_author",
+        "feedback"
+      ],
+      "dupAuditNodes": [],
+      "auditVsStateDiff": [],
+      "llmInAudit": [
+        "站外引流：「加 v」后接联系方式"
+      ],
+      "llmInState": "站外引流：「加 v」后接联系方式",
+      "notified": true,
+      "finalDecision": "remove",
+      "lg": {
+        "checkpoints": 13,
+        "writes": 28,
+        "blobs": 38,
+        "effectiveNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "make_proposal",
+          "await_human",
+          "execute",
+          "record_feedback"
+        ],
+        "next": []
+      }
+    },
+    "s7_start": {
+      "out": {
+        "runId": "B_audit_10d16ab4fcb58f96",
+        "result": "waiting_human",
+        "ms": 105
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s7_resume_on_v3": {
+      "out": {
+        "runId": "B_audit_10d16ab4fcb58f96",
+        "result": "done",
+        "ms": 34
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s7_inspect": {
+      "runId": "B_audit_10d16ab4fcb58f96",
+      "status": "done",
+      "mirrorNode": "END",
+      "graphVersion": 1,
+      "calls": {
+        "jev": 1,
+        "xing": 1
+      },
+      "effectAttempts": {},
+      "effectsApplied": 0,
+      "adminLogs": 0,
+      "nodeEntries": {
+        "await_human": 1,
+        "jev_triage": 1,
+        "llm_review": 1,
+        "merge_route": 1,
+        "normalize": 1,
+        "proposal": 1,
+        "rules": 1,
+        "sanitize": 1
+      },
+      "auditNodes": [
+        "sanitize",
+        "normalize",
+        "rules",
+        "jev_triage",
+        "merge_route",
+        "llm_review",
+        "proposal"
+      ],
+      "dupAuditNodes": [],
+      "auditVsStateDiff": [],
+      "llmInAudit": [
+        "站外引流：「加 v」后接联系方式"
+      ],
+      "llmInState": "站外引流：「加 v」后接联系方式",
+      "notified": false,
+      "lg": {
+        "checkpoints": 9,
+        "writes": 20,
+        "blobs": 27,
+        "effectiveNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "make_proposal"
+        ],
+        "next": [
+          "await_human"
+        ]
+      }
+    },
+    "s5g_start": {
+      "out": {
+        "runId": "B_audit_fcf3d9906252f298",
+        "result": "waiting_human",
+        "ms": 102
+      },
+      "code": 0,
+      "signal": null
+    },
+    "s5g_double_resume": [
+      {
+        "runId": "B_audit_fcf3d9906252f298",
+        "result": "done",
+        "ms": 56
+      },
+      {
+        "runId": "B_audit_fcf3d9906252f298",
+        "result": "conflict",
+        "ms": 21
+      }
+    ],
+    "s5g_inspect": {
+      "runId": "B_audit_fcf3d9906252f298",
+      "status": "done",
+      "mirrorNode": "END",
+      "graphVersion": 1,
+      "calls": {
+        "jev": 1,
+        "xing": 1
+      },
+      "effectAttempts": {
+        "execute": 1
+      },
+      "effectsApplied": 1,
+      "adminLogs": 1,
+      "nodeEntries": {
+        "await_human": 2,
+        "execute": 1,
+        "feedback": 1,
+        "jev_triage": 1,
+        "llm_review": 1,
+        "merge_route": 1,
+        "normalize": 1,
+        "proposal": 1,
+        "rules": 1,
+        "sanitize": 1
+      },
+      "auditNodes": [
+        "sanitize",
+        "normalize",
+        "rules",
+        "jev_triage",
+        "merge_route",
+        "llm_review",
+        "proposal",
+        "await_human",
+        "execute",
+        "feedback"
+      ],
+      "dupAuditNodes": [],
+      "auditVsStateDiff": [],
+      "llmInAudit": [
+        "站外引流：「加 v」后接联系方式"
+      ],
+      "llmInState": "站外引流：「加 v」后接联系方式",
+      "notified": false,
+      "finalDecision": "remove",
+      "lg": {
+        "checkpoints": 12,
+        "writes": 26,
+        "blobs": 35,
+        "effectiveNodes": [
+          "sanitize",
+          "normalize",
+          "rules",
+          "jev_triage",
+          "merge_route",
+          "llm_review",
+          "make_proposal",
+          "await_human",
+          "execute",
+          "record_feedback"
+        ],
+        "next": []
+      }
+    }
+  },
+  "storage": {
+    "lgRows": [
+      {
+        "t": "checkpoints",
+        "n": "181"
+      },
+      {
+        "t": "writes",
+        "n": "368"
+      },
+      {
+        "t": "blobs",
+        "n": "525"
+      }
+    ],
+    "lgBytes": "819200",
+    "stepRows": [
+      {
+        "impl": "A",
+        "n": "115"
+      },
+      {
+        "impl": "B",
+        "n": "151"
+      }
+    ],
+    "perRunBytes": [
+      {
+        "impl": "A",
+        "runs": "13",
+        "bytes": "46984"
+      },
+      {
+        "impl": "B",
+        "runs": "15",
+        "bytes": "327287"
+      }
+    ]
+  }
+}
