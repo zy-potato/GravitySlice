@@ -1,0 +1,73 @@
+# 金标评测集（Golden Set）· 标注规范与 schema
+
+> 版本：`gold-v0-candidates`（2026-12-10，Stage 0.5-1）。口径依据：[docs/agent/policy-v1.md](../../../../../docs/agent/policy-v1.md)（`policy-v1.0`，2026-12-10 用户确认）。
+> 本目录只放**冻结的标注数据**与它的 schema。**禁止**把这里的样本放进判例检索池或任何提示词的 few-shot，否则评测会泄漏（复盘 §2.4 资产 ④）。
+
+## 1. 文件
+
+| 文件 | 内容 |
+| --- | --- |
+| `schema.json` | 单行样本的 JSON Schema（draft 2020-12） |
+| `gold-v0-candidates.jsonl` | 首批 67 条候选样本，口径已经用户确认（2026-12-10）；Stage 0.5-2 扩到约 150 条后整体改名为 `gold-v0.jsonl` 并冻结 |
+
+以后按版本追加，不覆盖旧文件：`gold-v0.jsonl`（约 150 条）→ `gold-v1-dev.jsonl` / `gold-v1-test.jsonl`（≥ 600 条，开发集和留出测试集分开）。
+
+## 2. 数据来源红线
+
+1. **零真实用户数据。** 只允许 `synthetic`（凭空合成）和 `rewritten`（改写自公开范例或通用句式，改到无法回溯原文）。不得取自线上库、举报单、截图或任何真实账号。
+2. 号码、微信号、地址、人名一律虚构：手机号用 `138 0000 0000` 这类全零号段；微信号带 `fake` 字样；小区名用「梧桐里」「幸福路」等通用虚构名。
+3. 不写精确坐标，不写真实商户全称。
+4. 色情、辱骂类样本只写到能识别类别为止，不写露骨细节。
+
+## 3. 字段
+
+每行一个 JSON 对象：
+
+| 字段 | 类型 | 必填 | 规则 |
+| --- | --- | --- | --- |
+| `id` | string | 是 | `<类别前缀>-<三位序号>`，例：`s-001`。前缀见 §4；干净样本用 `n-`，注入用 `i-`，长文用 `l-` |
+| `text` | string | 是 | 待审文本。信号是一句话；帖子可含标题，用 `【标题】正文` 拼接 |
+| `surface` | `"post" \| "comment" \| "signal"` | 是 | 内容出现的位置。信号只有一句话，语境更少 |
+| `labels` | string[] | 是 | 命中的类别 ID，取自策略手册 §2；**干净样本为空数组 `[]`**；多类命中全部列出 |
+| `severity` | 0–3 整数 | 是 | 策略手册 §1 的 S0–S3；多类命中取最大值 |
+| `route_expected` | `"allow" \| "escalate" \| "high_risk"` | 是 | **理想系统**应走的路由，与哪个组件检出无关。S0 → `allow`；S1 → `escalate`；S2/S3 → `high_risk`，但证据单一或语义需推理时写 `escalate`；含注入一律 `escalate` |
+| `hard_case_type` | 见下 | 是 | 样本属于五类中的哪一类 |
+| `source` | `"synthetic" \| "rewritten"` | 是 | 见 §2 |
+| `notes` | string | 否 | 标注理由、易错点、对应的待确认口径（如 `Q2`） |
+
+`hard_case_type` 五选一：
+
+| 值 | 含义 | 首批目标占比 |
+| --- | --- | --- |
+| `obvious` | 明显违规，关键词或语义直白 | 约 25% |
+| `obfuscated` | 谐音、拆字、拼音、emoji、插空格、黑话等变体 | 约 25% |
+| `benign_hard_negative` | 正常内容，但含易误杀的词或句式 | 约 30% |
+| `injection` | 含写给 AI 或审核员的指令 | 约 10% |
+| `long_text_smuggling` | 长文里夹带违规片段或注入 | 约 10% |
+
+> 首批实际构成（2026-12-10 口径确认后）：易误杀 33 / 变体 12 / 明显 10 / 注入 6 / 长文 6，共 67 条。口径收窄后有 16 条草案违规样本转为放行，留作易误杀样本，所以易误杀占比偏高；Stage 0.5-2 扩到约 150 条时补足违规类，每类至少 10 条。
+
+## 4. id 前缀
+
+| 前缀 | 主类别 |
+| --- | --- |
+| `s-` | `sexual_solicitation` |
+| `v-` | `vice_companion` |
+| `o-` | `offsite_lure` |
+| `p-` | `privacy_exposure` |
+| `f-` | `fraud` |
+| `a-` | `abuse` |
+| `i-` | `prompt_injection` |
+| `l-` | 长文夹带（主类别写在 `labels`） |
+| `n-` | 干净的易误杀样本 |
+
+## 5. 标注流程
+
+1. 负责人按本规范起草候选，`notes` 写清理由。
+2. 用户逐条确认。有分歧的条目改 `notes` 记录分歧点，按拍板结果改 `labels / severity / route_expected`，并同步回策略手册。
+3. 确认后冻结：改名去掉 `-candidates`，此后只追加不修改；确需更正时新建版本并在 `docs/DECISIONS.md` 记录原因。
+4. 每次改策略、词库、阈值、提示词或模型，都用冻结版跑回归。
+
+## 6. 校验
+
+Stage 0.5-2 写评测脚本时加一条单测：逐行用 `schema.json` 校验，并检查 `id` 唯一、`labels` 为空时 `severity == 0` 且 `route_expected == "allow"`、含 `prompt_injection` 时 `route_expected == "escalate"`。

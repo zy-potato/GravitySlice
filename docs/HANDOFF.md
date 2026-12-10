@@ -1,28 +1,33 @@
 # HANDOFF.md — 会话交接（新会话先读这里）
 
-当前接棒：待新开会话启动 `V-AgentReviewer` Stage 0.5-1（Claude Code 或 Antigravity 均可）
+当前接棒：待新开会话启动 `V-AgentReviewer` Stage 0.5-2（Claude Code 或 Antigravity 均可）
 
 > 维护规则（2026-12-10 起）：本文只保留「下一棒 + 现状 + 提醒」，控制在约 60 行。每次收尾**改写**对应小节，不再在顶部追加长段落。已完成事项的细节写进 `STATUS.md` / `DECISIONS.md` / `reports/`。旧记录见 [archive/HANDOFF-history-2026-12-10.md](archive/HANDOFF-history-2026-12-10.md)。
 
-## 一、下一棒：`V-AgentReviewer` Stage 0.5-1（纯文档，不写代码，不派成员）
+## 一、下一棒：`V-AgentReviewer` Stage 0.5-2（评测基线，真模型部分需要 key）
 
-1. **回写 `docs/V-AGENT-REVIEWER.md`**，只改受影响段落：
-   - §2 Layer 2 改为「一个运行时 + 三张图」，运行时为自研；
-   - 级联合并改为 P2 口径；
-   - §8 阶段计划插入 Stage 0.5。
-2. **起草策略手册 v1 `docs/agent/policy-v1.md`**：
-   - 每条红线写清「定义 / 正例 / 反例 / 易误杀例 / 处置档位」；
-   - 覆盖：变相约会、性别年龄筛选、烟酒牌局与深夜陪伴、站外引流、自曝隐私、诈骗、辱骂、提示注入。
-3. **写标注规范与金标 schema**，放在 `server/src/agent/eval/gold/`。JSONL 字段：`id / text / labels / severity / route_expected / hard_case_type / source / notes`。
-4. **首批约 60 条候选样本**：
-   - 只用合成或改写的文本，**零真实用户数据**；
-   - 五类各占一定比例：明显违规、谐音隐晦、正常易误杀、注入、长文夹带。
-5. **交用户逐条确认红线口径后收尾。**
+0.5-1 已完成（2026-12-10）：设计文档已回写；策略手册 `policy-v1.0` 七类红线已经用户确认；金标 schema 与 67 条候选已入库。
 
-- 只读：本节、[agent/v-agent-reviewer-rethink.md](agent/v-agent-reviewer-rethink.md) §2.2–§2.6、[V-AGENT-REVIEWER-JEV-SPIKE.md](V-AGENT-REVIEWER-JEV-SPIKE.md) §2–§7、`server/src/agent/jevQuestions.ts`、`CLAUDE.md` 红线。
-- 验收：纯文档与数据文件，无需跑测试。
+1. **金标扩到约 150 条**（金标 v0），写进 `server/src/agent/eval/gold/`：
+   - 每类违规至少 10 条，其中一半是谐音或黑话变体；
+   - 正常样本里，口径确认后放行的易误杀例（暧昧搭讪、烟酒、深夜、个人留号、自曝地址）继续保留；
+   - 新增样本交用户抽查确认后，整体改名为 `gold-v0.jsonl` 并冻结。
+2. **写金标校验单测**：用 `schema.json` 逐行校验，并检查 id 唯一（规则见 gold `README.md` §6）。
+3. **按 `policy-v1.0` 改 Jev 问题集（P3）**，对应 `server/src/agent/jevQuestions.ts`，映射见 `policy-v1.md` §4：
+   - `sexual_solicitation` 收窄为色情交易；
+   - `safe` 写明放行范围。
+4. **跑四组消融**，产出 `reports/agent-eval-v0.md`：
+   - A：规则 + 云审；
+   - B：A + Jev；
+   - C：B + Xing；
+   - D：全量 LLM。
+   - 报告分类别列出漏判率、误杀率、平均与 P95 延迟、单条成本、失败率，并给出 `T_low / T_high` 初值建议。
+   - 需要 key：跑之前问用户 key 的来源（P8），并按「四、提醒」第 1 条隔离 shell 环境变量。
 
-之后的顺序：0.5-2（金标扩到约 150 条，补 Jev 问题集 P3，做消融 → `reports/agent-eval-v0.md`，需要 key）→ Stage 0 ③ 写契约 `docs/data/v-agent-reviewer.md` → Stage 1。完整进度表见 `STATUS.md`「第三段半」。
+- 只读：本节；[agent/policy-v1.md](agent/policy-v1.md)；`server/src/agent/eval/gold/README.md`；[agent/v-agent-reviewer-rethink.md](agent/v-agent-reviewer-rethink.md) §2.3、§2.5；[V-AGENT-REVIEWER-JEV-SPIKE.md](V-AGENT-REVIEWER-JEV-SPIKE.md) §2–§3；`server/src/agent/{jevQuestions,providers}.ts`。
+- 验收：涉及代码和单测，按常规档跑 `typecheck / lint / test`。
+
+之后的顺序：Stage 0 ③ 写契约 `docs/data/v-agent-reviewer.md` → Stage 1。完整进度表见 `STATUS.md`「第三段半」。
 
 ## 二、已拍板（2026-12-10，详见 DECISIONS）
 
@@ -31,6 +36,7 @@
 | P1 运行时 | 一个持久化图运行时承载三张图（`audit` / `brief` / `ask`）；选 **A 自研**。依据 [reports/agent-runtime-spike.md](../reports/agent-runtime-spike.md)，spike 代码在 `server/src/agent/spike-runtime/`（独立 package） |
 | P2 级联 | 规则、云审、Jev 任一命中就升级到 Xing，全部干净才放行；放行区间抽检 5–10% |
 | P4 排期 | 写契约前插入 Stage 0.5 |
+| 红线口径 | `policy-v1.0` 七类：色情交易、赌博与有偿陪侍、拉群与商业导流、曝光他人隐私、诈骗、辱骂、提示注入。生活化表达（暧昧、性别年龄、烟酒、深夜、个人留号、自曝地址）放行 |
 | 待拍板 | P3、P5–P8（见复盘 §5）；P8 含 Jev 正式 key 的渠道 |
 
 ## 三、现状

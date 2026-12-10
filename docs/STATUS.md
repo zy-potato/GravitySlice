@@ -102,8 +102,8 @@
 > | Stage 0 ① | Jev / Xing 摸底 | 测试 key 已打通，9 条明显样本全对；正式 key 渠道待定（P8） |
 > | Stage 0 ② | 两项前置数据遗留 | ✅ 12-08 已发版 |
 > | 运行时 spike | 自研 vs LangGraph.js | ✅ 选 A |
-> | **Stage 0.5-1** | 回写设计文档；策略手册 v1；标注规范；金标 schema 与首批约 60 条候选（只用合成或改写样本，零真实用户数据）→ 用户确认红线口径 | **下一步** |
-> | Stage 0.5-2 | 金标扩到约 150 条；补齐 Jev 问题集（P3）；跑规则 / 云审 / Jev / Xing 消融 → `reports/agent-eval-v0.md` | 待开工（真模型部分需要 key） |
+> | Stage 0.5-1 | 回写设计文档；策略手册 v1；标注规范；金标 schema 与首批候选（只用合成或改写样本，零真实用户数据）→ 用户确认红线口径 | ✅ 12-10：`policy-v1.0` 七类红线（用户收窄口径，见 DECISIONS）；67 条候选（违规 34 / 放行 33）通过 schema 校验 |
+> | **Stage 0.5-2** | 金标扩到约 150 条（每类违规 ≥ 10 条）；按 `policy-v1.0` 补齐 Jev 问题集（P3）；写金标校验单测；跑规则 / 云审 / Jev / Xing 消融 → `reports/agent-eval-v0.md` | **下一步**（真模型部分需要 key） |
 > | Stage 0 ③ | 据评测报告写正式契约 `docs/data/v-agent-reviewer.md` | 待开工 |
 > | Stage 1 | 进入编码 | 待开工 |
 
