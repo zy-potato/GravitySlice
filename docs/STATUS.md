@@ -106,7 +106,8 @@
 > | Stage 0.5-2 | 金标扩到约 150 条（每类违规 ≥ 10 条）；按 `policy-v1.0` 补齐 Jev 问题集（P3）；写金标校验单测；跑规则 / 云审 / Jev / 二轮消融 → `reports/agent-eval-v0.md` | ✅ 12-10：金标 153 条（违规 82 / 干净 71）经用户抽查后**冻结为 `gold-v0.jsonl`**；`policy.ts` + P3；二轮用官方 DeepSeek；A 组接上腾讯云 TMS。结论：C（Jev + DeepSeek）零漏判、误杀 1/71；云审漏判 67.1%，并把个人留号判为 `Ad`（[报告](../reports/agent-eval-v0.md)） |
 > | **Stage 0 ③** | 据评测报告写正式契约 `docs/data/v-agent-reviewer.md` | ✅ **v1.3 已冻结（12-10）**：C 形态级联 + 合并规则 R1–R11 + R5b（用 v0 数据回放，0/82 漏判、1/71 误杀）、`thr-v0.1`、四档开关加健康门控、运行失败进死信、`canUnhide`、副作用同事务；`code-reviewer` 审查加复审已过（[审查](../reviews/code-v-agent-reviewer-contract.md)）。**用户定：云审只审图片，文本含 Q6 全部交给 Agent**；线上核对结果为 `local`，从未启用云审 |
 > | Stage 1 第 0 步 | `policy-v1.1` 新增 Q6 三类（用户确认 Q11–Q13）、`gold-v0.1` 补 60 条、重跑 C 组 | ✅ 12-10：C 组 213 条零漏判、零误杀、零失败，原 153 条门禁 0/82、0/71、0（[报告](../reports/agent-eval-v0.1.md)）；L1 换成百炼 `decision-model`（P8 用户定）；`code-reviewer` 审查（高 2）、返工一轮后复审通过（[审查](../reviews/code-agent-q6-policy-v1.1.md)） |
-> | Stage 1 第 1–5 步 | L0 规范化与规则（补 Q6 规则）→ sanitize → 生产版 `mergeRoute` → 用打码输入重跑 C 组 → 运行时与工具（`JevProvider` 改名 `SystemOneProvider`）→ 单测与 CI 回放门禁 | **下一步** |
+> | Stage 1 第 1–5 步 | **12-10 起改在独立仓库 `aegis-reviewer` 开发核心**（见 DECISIONS「Agent 开发主线」）：先整理目录与命名，再做 L0（补 Q6 规则）→ sanitize → 生产版 `mergeRoute` → 用打码输入重跑 C 组 → 运行时与工具端口 → 单测与 CI 回放门禁。进度看 `aegis-reviewer/docs/HANDOFF.md` | **在 aegis-reviewer 进行** |
+> | 宿主适配 | 只读工具取数、`0014_agent.sql`、后台接口与 SSE、发布链路触发、隐藏和恢复执行器（契约 §8、§9.2），在本仓库做 | 等核心的运行时和工具端口就绪 |
 >
 > **契约遗留小项（Stage 1/2 顺手修，来源 `reviews/code-v-agent-reviewer-contract.md` 复审节）**：
 > - ① 帖子隐藏后、等待人工期间被作者编辑，会一直保持隐藏；新版本的审核结论要能触发 `canUnhide`；
@@ -121,7 +122,7 @@
 > - ⑧ 易误杀测试偏乐观：gold-v1 的留出测试集要由另一个人另起，不看定义；
 > - ⑨ L0 补 Q6 规则：约架黑话（`b-009` 决策模型判 `safe`）、血腥描写、先付款私下转账；
 > - ⑩ 命名：第 4 步把 `JevProvider` 改名为 `SystemOneProvider`，环境变量 `GS_DECISION_*` 兼容旧的 `GS_JEV_*`；
-> - ⑪ 独立仓库 `aegis-reviewer` 还没有同步 `policy-v1.1`、`gold-v0.1` 和评测脚本改动，要等用户定开发主线；
+> - ⑪ ~~独立仓库 `aegis-reviewer` 未同步~~：12-10 已同步（`3f91844`），主线定为 `aegis-reviewer`；
 > - ⑫ 线上启用百炼前，要在《隐私政策》里写明公开文本发送至阿里云百炼（中国内地）。
 
 | 小里程碑 | 范围 | 需要什么 | 审查 | 状态 |
