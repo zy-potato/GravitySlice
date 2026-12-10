@@ -10,9 +10,9 @@
 
 1. **金标冻结**（需要用户）：
    - 新增的 86 条（`notes` 以「0.5-2 新增」开头）交用户抽查；
-   - 重点看 `n-003`（二轮判为交易暗示，口径上是放行）和 `p-010`（二轮判为放行）；
+   - `p-010` 已按用户裁定改判放行（改为 `n-071`，策略手册补 Q9）；`n-003` 待用户明确：金标保持放行，还是改成 S1 升级；
    - 确认后把 `gold-v0-candidates.jsonl` 改名为 `gold-v0.jsonl`，同步改 `runEval.ts` 与 `agent-gold.test.ts` 里的路径。
-2. **A 组补云审**（需要用户在 `.env` 配 `GS_MODERATION_PROVIDER` 和 `GS_MODERATION_ACCESS_KEY / SECRET_KEY`；按量计费，约 153 次调用）：
+2. **A 组补云审（可选，待用户决定）**：云审的定位是兜住 Q6（涉政、暴恐、通用涉黄）和图片，不产出金标数据；七类红线靠 Jev + DeepSeek。若要补跑，需要用户在 `.env` 配 `GS_MODERATION_PROVIDER` 和 `GS_MODERATION_ACCESS_KEY / SECRET_KEY`（按量计费，约 153 次调用）：
    - 先跑 `--probe` 确认 `moderationCreds: true`；
    - 再跑 `--run --cloud`，Jev 和二轮读缓存；要让二轮看到新的规则命中，加 `--force`（会重新计费）。
 3. **Stage 0 ③ 写契约 `docs/data/v-agent-reviewer.md`**：
