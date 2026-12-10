@@ -88,7 +88,7 @@ flowchart LR
 | P2 | `curl_multi` 接入 IoReactor，S3 传输也挂起等待 | 代码，中里程碑 | 可选 |
 | P2 | `handleJobCoro` 按阶段拆成小函数；两项目公共代码（SHA-256、UUID 校验）抽成共享库 | 代码重构 | 可选 |
 | P2 | 修 STATUS 遗留 L-2 / L-3 / L-4 | 代码 | 可选 |
-| P2 | 两个 C++ 子目录整理成独立公开仓库（README、架构图、构建与 bench 命令），简历附链接 | 发布，需你同意 | 可选 |
+| P2 | 两个 C++ 子目录整理成独立公开仓库（README、架构图、构建与 bench 命令），简历附链接 | 发布，需你同意 | **本地已拆好（2026-12-10）**：`orbit-gateway` / `reelforge`，待推送 |
 
 ---
 
