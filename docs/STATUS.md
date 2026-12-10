@@ -104,8 +104,14 @@
 > | 运行时 spike | 自研 vs LangGraph.js | ✅ 选 A |
 > | Stage 0.5-1 | 回写设计文档；策略手册 v1；标注规范；金标 schema 与首批候选（只用合成或改写样本，零真实用户数据）→ 用户确认红线口径 | ✅ 12-10：`policy-v1.0` 七类红线（用户收窄口径，见 DECISIONS）；67 条候选（违规 34 / 放行 33）通过 schema 校验 |
 > | Stage 0.5-2 | 金标扩到约 150 条（每类违规 ≥ 10 条）；按 `policy-v1.0` 补齐 Jev 问题集（P3）；写金标校验单测；跑规则 / 云审 / Jev / 二轮消融 → `reports/agent-eval-v0.md` | ✅ 12-10：金标 153 条（违规 82 / 干净 71）经用户抽查后**冻结为 `gold-v0.jsonl`**；`policy.ts` + P3；二轮用官方 DeepSeek；A 组接上腾讯云 TMS。结论：C（Jev + DeepSeek）零漏判、误杀 1/71；云审漏判 67.1%，并把个人留号判为 `Ad`（[报告](../reports/agent-eval-v0.md)） |
-> | **Stage 0 ③** | 据评测报告写正式契约 `docs/data/v-agent-reviewer.md` | **下一步** |
-> | Stage 1 | 进入编码 | 待开工 |
+> | **Stage 0 ③** | 据评测报告写正式契约 `docs/data/v-agent-reviewer.md` | **草案 v1.2 已完成（12-10）**：C 形态级联 + 合并规则 R1–R11（v0 回放 0/82 漏判、1/71 误杀不变）、`thr-v0.1`、四档开关 + 健康门控、云审文本按忽略黑名单只管 Q6（用户定 Q6 由云审兜底）、运行失败死信、`canUnhide`、同事务副作用；`code-reviewer` 高 7 条经复审全部修复（[审查](../reviews/code-v-agent-reviewer-contract.md)）。**待用户确认 §11 四项后冻结** |
+> | Stage 1 | 进入编码（先做 L0 规范化 + sanitize + `mergeRoute`，再运行时与工具） | 契约冻结后开工 |
+>
+> **契约遗留小项（Stage 1/2 顺手修，来源 `reviews/code-v-agent-reviewer-contract.md` 复审节）**：
+> - ① 帖子隐藏后、等待人工期间被作者编辑，会一直保持隐藏；新版本的审核结论要能触发 `canUnhide`；
+> - ② Agent 长时间宕机后，接管期间已发布的内容由兜底扫描补审，要补 lag 告警阈值的运维说明；
+> - ③ shadow 模式下的死信只记录、不出提案卡，这一点要写进 §7.4；
+> - ④ §8.3 与 §9.1 对「前四个工具走 service 而不是只读角色」的说法要统一。
 
 | 小里程碑 | 范围 | 需要什么 | 审查 | 状态 |
 | --- | --- | --- | --- | --- |

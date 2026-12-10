@@ -1,45 +1,39 @@
 # HANDOFF.md — 会话交接（新会话先读这里）
 
-当前接棒：待新开会话启动 `V-AgentReviewer` Stage 0 ③ 写契约（Claude Code 或 Antigravity 均可）
+当前接棒：待用户确认契约 §11 四项 → 冻结 → 新开会话启动 `V-AgentReviewer` Stage 1 编码（Claude Code 或 Antigravity 均可）
 
 > 维护规则（2026-12-10 起）：本文只保留「下一棒 + 现状 + 提醒」，控制在约 60 行。每次收尾**改写**对应小节，不再在顶部追加长段落。已完成事项的细节写进 `STATUS.md` / `DECISIONS.md` / `reports/`。旧记录见 [archive/HANDOFF-history-2026-12-10.md](archive/HANDOFF-history-2026-12-10.md)。
 
-## 一、下一棒：Stage 0 ③ 写契约 `docs/data/v-agent-reviewer.md`
+## 一、下一棒：契约冻结 → Stage 1 编码
 
-Stage 0.5-2 已完成（2026-12-10）：
-- 金标 153 条，已冻结为 `server/src/agent/eval/gold/gold-v0.jsonl`；
-- 四组消融已跑完，A 组接了真的腾讯云 TMS。
+Stage 0 ③ 已完成草案 v1.2（2026-12-10）：[data/v-agent-reviewer.md](data/v-agent-reviewer.md)。
+- `code-reviewer` 一审提出高 7 条，经复审全部修复（详见 [reviews/code-v-agent-reviewer-contract.md](../reviews/code-v-agent-reviewer-contract.md) 末尾）；剩余 4 条小项记入 STATUS「契约遗留小项」。
+- Q6（文本涉政、暴恐、通用涉黄）已由用户定：交给云审兜底，与 Agent 并行。
 
-结论见 [reports/agent-eval-v0.md](../reports/agent-eval-v0.md) §1：C（Jev + DeepSeek）零漏判、误杀 1/71。
+**冻结前要用户确认契约 §11 的四项**：
+1. R8 交叉印证的新口径；
+2. 运行记录中的正文留存 90 天，作者删除内容时立即清空；
+3. Agent 健康接管时，云审文本只忽略 `Ad` 等标签；
+4. 线上云审的 provider 和地区。用户核对，或授权只读查看。
 
-契约要写清：
-1. **级联采用 C 形态**：
-   - L0 规范化加规则（Stage 1 第一项）；
-   - L1 Jev 分诊；
-   - L2 DeepSeek 只处理升级样本；
-   - L3 人工。
-2. **合并规则**：
-   - 任一信号升级；
-   - Jev 高危且二轮放行时转人工；
-   - 注入一律 escalate；
-   - 429、超时、协议错误一律「失败不放行」。
-3. **与云审的分工（12-10 用户定）**：
-   - Agent 专注文本，审核图**不读取云审结果**；
-   - 图片和视频封面交给云审（暴力、涉政、涉黄），作为独立闸门与 Agent 并行，被拦内容直接进人工队列；
-   - 写契约前先问用户：文本里的涉政、暴恐（Q6）是继续由现有的云审文本通道兜底，还是并入 Agent。
-4. **阈值初值**：`T_low` 0.2、`T_high` 0.85、`humanSignal` 0.7（报告 §3），在金标 v1 上复核。
-5. **运行记录**：每次运行记录 `policyVersion`、模型名与 token；回归统一用冻结金标。
+确认后，把契约状态改为「已冻结」，并在 DECISIONS 追加一条记录。
 
+**Stage 1 编码顺序**（纯后端，`server/src/agent/`）：
+1. sanitize（含 `[坐标]` 等占位符），以及 L0 规范化与规则（`RuleHit.category` / `signal_only`）；
+2. 生产用纯函数 `mergeRoute`（R1–R11 + R5b），让 `ablation.ts` 改为调用它；阈值的唯一定义移到 `policy.ts`；
+3. 用打码后的输入重跑 C 组（`runEval.ts --run`），确认 `privacy_exposure` 与 `offsite_lure` 零漏判；
+4. 运行时从 spike 毕业（spike 报告 §4）、`decisionClient` / `llmClient`、`guard.ts`、8 个只读工具；
+5. 单测与 CI 回放门禁（契约 §10）。
+
+- 档位：高风险，涉及隐私与 Provider 失败语义，`code-reviewer` 必审。
+- 只读材料：契约全文；评测报告 §1–§3；`server/src/agent/{policy,jevQuestions,providers}.ts`、`eval/{ablation,secondPass}.ts`。
 - 运行评测：`pnpm --filter @gravityslice/server exec tsx --env-file=../.env src/agent/eval/runEval.ts --probe | --run [--cloud] | --report`。
-  - `--probe` 只打印布尔值，不打印 Key；
+  - `--probe` 只打印布尔值；
   - 用云审时，命令前加 `GS_MODERATION_REGION=ap-guangzhou`。
-- 只读：本节；报告 §1–§3；[agent/policy-v1.md](agent/policy-v1.md) §1、§3；[agent/v-agent-reviewer-rethink.md](agent/v-agent-reviewer-rethink.md) §2.3；`server/src/agent/{policy,jevQuestions}.ts`。
-
-之后：Stage 1 编码。完整进度表见 `STATUS.md`「第三段半」。
 
 **未决（待用户）**：
-- 生产 `moderateText` 遇到云审 `Ad` 会直接拒发，与 Q4（个人留号放行）冲突。要不要在生产侧放宽？
-- 线上是否启用了云审、地区是不是 `ap-hongkong`，需要核对。如果是同一个账号，线上会因为地区未开通而全部降级为 `review`。
+- 契约 §11 的四项（见上）；
+- P5–P8（复盘 §5）。
 
 ## 二、已拍板（2026-12-10，详见 DECISIONS）
 
@@ -52,7 +46,8 @@ Stage 0.5-2 已完成（2026-12-10）：
 | 二轮模型 | 官方 DeepSeek `deepseek-flash`（12-10 用户定），Key 复用 `GS_LLM_API_KEY` |
 | P3 Jev 问题集 | 已按 `policy-v1.0` 落地（`policy.ts`） |
 | 云审定位 | Agent 专注文本、不读云审；图片交给云审（暴力、涉政、涉黄），独立并行（12-10） |
-| 待拍板 | P5–P8（见复盘 §5）；P8 含 Jev 正式 key 的渠道与单价 |
+| Q6 文本 | 涉政、暴恐、通用涉黄由云审文本兜底，与 Agent 并行（12-10 用户定，契约 §5） |
+| 待拍板 | 契约 §11 四项；P5–P8（见复盘 §5），P8 含 Jev 正式 key 的渠道与单价 |
 
 ## 三、现状
 
