@@ -2,7 +2,7 @@
 import { JevProvider, XingProvider } from './providers'
 
 export function jevFromEnv(env: NodeJS.ProcessEnv = process.env): JevProvider {
-  return new JevProvider({ apiKey: env.GS_JEV_KEY, baseUrl: env.GS_JEV_BASE_URL })
+  return new JevProvider({ apiKey: env.GS_JEV_KEY, baseUrl: env.GS_JEV_BASE_URL, model: env.GS_JEV_MODEL?.trim() || undefined })
 }
 
 export function xingFromEnv(env: NodeJS.ProcessEnv = process.env): XingProvider {

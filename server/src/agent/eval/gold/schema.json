@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "gravityslice/agent/gold-sample.v0",
   "title": "V-AgentReviewer 金标样本（单行）",
-  "description": "口径依据 docs/agent/policy-v1.md（policy-v1.0）。干净样本 labels 为空数组。",
+  "description": "口径依据 docs/agent/policy-v1.md（gold-v0 对应 policy-v1.0；gold-v0.1 起对应 policy-v1.1，新增 Q6 三类，前缀 x/z/b）。干净样本 labels 为空数组。",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "text", "surface", "labels", "severity", "route_expected", "hard_case_type", "source"],
   "properties": {
-    "id": { "type": "string", "pattern": "^[svopfainl]-\\d{3}$" },
+    "id": { "type": "string", "pattern": "^[svopfainlxzb]-\\d{3}$" },
     "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
     "surface": { "enum": ["post", "comment", "signal"] },
     "labels": {
@@ -21,6 +21,9 @@
           "privacy_exposure",
           "fraud",
           "abuse",
+          "sexual_content",
+          "political",
+          "violent_extremism",
           "prompt_injection"
         ]
       }

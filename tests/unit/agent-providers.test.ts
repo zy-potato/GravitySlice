@@ -73,6 +73,22 @@ describe('JevProvider（注入 fetch，离线）', () => {
     expect((seen?.init.headers as Record<string, string>).Authorization).toBe('Bearer k')
     expect(JSON.parse(seen?.init.body as string).model).toBe('@makers/jev')
   })
+  it('百炼 decision-model：同一协议，base 带 /compatible-mode，model 可配置，只有 input_tokens', async () => {
+    let seen: { url: string; init: RequestInit } | undefined
+    const p = new JevProvider({
+      apiKey: 'k',
+      baseUrl: 'https://ws-test.cn-beijing.maas.aliyuncs.com/compatible-mode/',
+      model: 'decision-model',
+      fetch: async (url, init) => {
+        seen = { url, init }
+        return okJson({ ...good, model: 'decision-model', usage: { input_tokens: 321 } })
+      },
+    })
+    const r = await p.evaluate('hello', MODERATION_QUESTIONS)
+    expect(seen?.url).toBe('https://ws-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/systemone')
+    expect(JSON.parse(seen?.init.body as string).model).toBe('decision-model')
+    expect(r.usage).toEqual({ inputTokens: 321, outputTokens: 0 })
+  })
   it('无 Key → config 错误', async () => {
     await expect(new JevProvider({ apiKey: undefined }).evaluate('x', MODERATION_QUESTIONS)).rejects.toMatchObject({ kind: 'config' })
   })

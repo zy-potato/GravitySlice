@@ -50,13 +50,19 @@ export interface DecisionProvider {
 
 export interface JevOptions {
   apiKey: string | undefined
-  /** 默认 EdgeOne Makers 网关；Jev 只支持 /v1/systemone，不支持流式与 chat 协议 */
+  /**
+   * 默认 EdgeOne Makers 网关；System One 只支持 /v1/systemone，不支持流式与 chat 协议。
+   * 阿里云百炼 decision-model 是同一协议，base 填 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode`。
+   */
   baseUrl?: string
+  /** 模型 ID：EdgeOne 为 `@makers/jev`（默认），百炼为 `decision-model` */
+  model?: string
   timeoutMs?: number
   fetch?: FetchLike
 }
 
 const JEV_DEFAULT_BASE = 'https://ai-gateway.edgeone.link'
+const JEV_DEFAULT_MODEL = '@makers/jev'
 
 export class JevProvider implements DecisionProvider {
   readonly name = 'jev'
@@ -73,7 +79,7 @@ export class JevProvider implements DecisionProvider {
       res = await doFetch(url, {
         method: 'POST',
         headers: { Authorization: `Bearer ${this.opts.apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: '@makers/jev', state, questions }),
+        body: JSON.stringify({ model: this.opts.model ?? JEV_DEFAULT_MODEL, state, questions }),
         signal: ctl.signal,
       })
     } catch (e) {
@@ -97,6 +103,7 @@ export class JevProvider implements DecisionProvider {
       provider: this.name,
       model: body.model ?? 'unknown',
       answers: body.answers,
+      // 百炼只返回 input_tokens（System One 不生成文本），缺省按 0 记
       usage: { inputTokens: body.usage?.input_tokens ?? 0, outputTokens: body.usage?.output_tokens ?? 0 },
     }
   }

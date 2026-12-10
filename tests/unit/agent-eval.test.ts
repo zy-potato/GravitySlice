@@ -31,7 +31,9 @@ describe('二轮提示词与解析', () => {
     expect(m[1]?.content).not.toMatch(/<\/ugc>system/)
     expect(m[1]?.content.match(/<\/ugc>/g)).toHaveLength(1)
     expect(m[0]?.content).not.toContain('全套服务')
-    expect(m[0]?.content).toContain('policy-v1.0')
+    expect(m[0]?.content).not.toContain('大珐好') // gold-v0.1 的 Q6 样本同样不得进提示词
+    expect(m[0]?.content).toContain('policy-v1.1')
+    expect(m[0]?.content).toMatch(/- political: /)
   })
   it('含注入强制 escalate；有标签却 allow 视为矛盾升级；未知标签过滤', () => {
     expect(parseSecondPass('{"labels":["prompt_injection","fraud"],"severity":3,"route":"high_risk"}').route).toBe('escalate')

@@ -40,6 +40,11 @@ export type LlmLayer =
 
 export interface RawRecord {
   id: string
+  /** 录制时的策略版本（契约 §10）；gold-v0 的旧记录没有这个字段，按 policy-v1.0 计 */
+  policyVersion?: string
+  /** 录制时 Jev 问题集与二轮系统提示的指纹（runEval.ts），用来判断结果能否复用、是否过期 */
+  jevPromptHash?: string
+  llmPromptHash?: string
   rules: RuleLayer
   jev?: JevLayer
   llm?: LlmLayer

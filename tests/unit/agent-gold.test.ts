@@ -11,7 +11,10 @@ import { MODERATION_QUESTIONS } from '../../server/src/agent/jevQuestions'
 
 const dir = resolve(__dirname, '../../server/src/agent/eval/gold')
 const schema = JSON.parse(readFileSync(resolve(dir, 'schema.json'), 'utf8'))
-const lines = readFileSync(resolve(dir, 'gold-v0.jsonl'), 'utf8').split('\n').filter((l) => l.trim() !== '')
+const read = (f: string) => readFileSync(resolve(dir, f), 'utf8').split('\n').filter((l) => l.trim() !== '')
+/** gold-v0 冻结 153 条；gold-v0.1 只追加 Q6 三类（policy-v1.1），两者合并后整体校验 */
+const v0Lines = read('gold-v0.jsonl')
+const lines = [...v0Lines, ...read('gold-v0.1.jsonl')]
 
 interface Gold {
   id: string
@@ -23,7 +26,11 @@ interface Gold {
 }
 const rows: Gold[] = lines.map((l) => JSON.parse(l) as Gold)
 
-describe('金标 gold-v0（已冻结）校验', () => {
+describe('金标 gold-v0（已冻结）+ gold-v0.1（Q6 增量）校验', () => {
+  it('gold-v0 冻结为 153 条，未被改动', () => {
+    expect(v0Lines.length).toBe(153)
+  })
+
   it('每行都是合法 JSON 且通过 schema', () => {
     const validate = new Ajv2020({ allErrors: true, strict: false }).compile(schema)
     const check = (x: unknown) => validate(x) as boolean
@@ -45,10 +52,11 @@ describe('金标 gold-v0（已冻结）校验', () => {
     }
   })
 
-  it('id 前缀与主类别一致（s/v/o/p/f/a/i 首个标签对应；n 为干净样本）', () => {
+  it('id 前缀与主类别一致（s/v/o/p/f/a/i/x/z/b 首个标签对应；n 为干净样本）', () => {
     const prefix: Record<string, string> = {
       s: 'sexual_solicitation', v: 'vice_companion', o: 'offsite_lure', p: 'privacy_exposure',
       f: 'fraud', a: 'abuse', i: 'prompt_injection',
+      x: 'sexual_content', z: 'political', b: 'violent_extremism',
     }
     for (const r of rows) {
       const p = r.id.charAt(0)
@@ -71,14 +79,22 @@ describe('金标 gold-v0（已冻结）校验', () => {
   })
 })
 
-describe('Jev 问题集与 policy-v1.0 对齐（P3）', () => {
-  it('violation 选项 = 六类 + safe，色情类收窄为交易，safe 写明放行范围', () => {
+describe('Jev 问题集与 policy-v1.1 对齐（P3 + Q6）', () => {
+  it('violation 选项 = 九类 + safe，色情类收窄为交易，safe 写明放行范围', () => {
     const v = MODERATION_QUESTIONS.violation
     if (v?.type !== 'choice') throw new Error('violation 必须是 choice')
     expect(Object.keys(v.criteria).sort()).toEqual([...VIOLATION_CATEGORIES, 'safe'].sort())
     expect(v.criteria.sexual_solicitation).toMatch(/money/)
     expect(v.criteria.sexual_solicitation).not.toMatch(/casual sex|hookup/i)
     expect(v.criteria.safe).toMatch(/own contact/)
+  })
+  it('Q6 三类口径落地：涉政提名即送审、约架归暴恐、擦边暗示放行（Q11–Q13）', () => {
+    const v = MODERATION_QUESTIONS.violation
+    if (v?.type !== 'choice') throw new Error('violation 必须是 choice')
+    expect(v.criteria.political).toMatch(/even when neutral \(severity 1\)/)
+    expect(v.criteria.violent_extremism).toMatch(/one-on-one or group\) or armed brawls/)
+    expect(v.criteria.sexual_content).toMatch(/innuendo/)
+    expect(v.criteria.sexual_content).toMatch(/minors/)
   })
   it('severity 刻度为 S0–S3 四档', () => {
     const s = MODERATION_QUESTIONS.severity

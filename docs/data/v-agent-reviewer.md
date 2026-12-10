@@ -1,9 +1,9 @@
 # V-AgentReviewer 正式契约（Stage 0 ③）
 
-> 状态：**v1.3.1 已冻结（2026-12-10）**。经 `code-reviewer` 审查与复审（[reviews/code-v-agent-reviewer-contract.md](../../reviews/code-v-agent-reviewer-contract.md)），高严重度问题已全部修复；§11 各项均已由用户确认。Q6 三类口径在 Stage 1 第 0 步补齐（§5.4）。
+> 状态：**v1.3.2 已冻结（2026-12-10）**。经 `code-reviewer` 审查与复审（[reviews/code-v-agent-reviewer-contract.md](../../reviews/code-v-agent-reviewer-contract.md)），高严重度问题已全部修复；§11 各项均已由用户确认。Q6 三类口径已在 Stage 1 第 0 步落地为 `policy-v1.1`（§5.4）；L1 决策模型定为阿里云百炼 `decision-model`（§6）。
 > 依据：
 > - 评测：[reports/agent-eval-v0.md](../../reports/agent-eval-v0.md) §1–§3；
-> - 口径：[agent/policy-v1.md](../agent/policy-v1.md)（`policy-v1.0`，含 Q9、Q10）；
+> - 口径：[agent/policy-v1.md](../agent/policy-v1.md)（`policy-v1.1`，含 Q9–Q13）；评测 v0.1：[reports/agent-eval-v0.1.md](../../reports/agent-eval-v0.1.md)；
 > - 架构：[agent/v-agent-reviewer-rethink.md](../agent/v-agent-reviewer-rethink.md) §1.4、§1.7、§2.3、§4；
 > - 运行时：[reports/agent-runtime-spike.md](../../reports/agent-runtime-spike.md) §4（P1 选 A，自研）；
 > - 设计总纲：[V-AGENT-REVIEWER.md](../V-AGENT-REVIEWER.md) §1.3 四条底线。
@@ -266,12 +266,16 @@ Stage 1 要把 `mergeRoute` 写成生产用的纯函数，并让 `ablation.ts` �
 - **金标**：在 `gold-v0` 之外新建 `gold-v0.1`，只增加 Q6 样本：每类不少于 10 条违规样本，另加易误杀样本（新闻讨论、历史话题、影视台词、健身或医疗用语）。全部用合成样本。
 - **重跑 C 组**：新增类别零漏判，且原 153 条的门禁数字不变，才能进入后续编码。
 - **风险**：Jev 对中文涉政语境的识别能力未知，DeepSeek 相对可期。如果 Jev 在 Q6 上漏判，按「任一信号升级」原则，L0 词库要补 Q6 的 `variant` 规则兜底。
+- **结果（2026-12-10，✅ 已完成）**：`policy-v1.1` 十类，用户确认 Q11–Q13；`gold-v0.1` 追加 60 条。L1 用百炼 `decision-model`、L2 用 DeepSeek 全量录制后，C 组在 213 条上**零漏判、零误杀、零失败**，原 153 条门禁为 0/82、0/71、误隐藏 0（[评测报告](../../reports/agent-eval-v0.1.md)）。决策模型对约架黑话不敏感（`b-009`），L0 第 1 步要补 Q6 规则。
 
 ## 6. Provider 调用约定
 
-| 项 | L1 Jev | L2 DeepSeek |
+> **L1 选型（12-10 用户定，P8）**：用阿里云百炼 **`decision-model`**（System One 协议，与 EdgeOne `@makers/jev` 同一协议）。接入点为工作空间域名 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode`，代码会拼上 `/v1/systemone`。该地域在中国内地：线上启用前，要在《隐私政策》里写明公开文本会发送到阿里云百炼（中国内地）处理。
+> **命名**：「Jev」是 EdgeOne 上具体模型的名字，不泛指决策模型。Stage 1 第 4 步把 `JevProvider` 改名为 `SystemOneProvider`，环境变量改为 `GS_DECISION_KEY` / `GS_DECISION_BASE_URL` / `GS_DECISION_MODEL`，并在一段时间内兼容旧的 `GS_JEV_*`。本文下面暂时沿用「Jev」指代 L1。
+
+| 项 | L1 决策模型（现称 Jev） | L2 DeepSeek |
 | --- | --- | --- |
-| 环境变量 | `GS_JEV_KEY`、`GS_JEV_BASE_URL` | 复用 `GS_LLM_API_KEY`、`GS_LLM_BASE_URL`、`GS_LLM_MODEL`（默认 `deepseek-flash`）；超时单独用 `GS_AGENT_L2_TIMEOUT_MS` 设置 |
+| 环境变量 | `GS_JEV_KEY`、`GS_JEV_BASE_URL`、`GS_JEV_MODEL`（百炼填 `decision-model`；不填时默认 `@makers/jev`） | 复用 `GS_LLM_API_KEY`、`GS_LLM_BASE_URL`、`GS_LLM_MODEL`（默认 `deepseek-flash`）；超时单独用 `GS_AGENT_L2_TIMEOUT_MS` 设置 |
 | 单次超时 | 8 s | 30 s |
 | 输出上限 | — | `max_tokens` 800 |
 | 重试 | 429：读 `Retry-After`，没有就按 1 s、2 s 退避，最多 2 次<br>超时与 5xx：重试 1 次 | 协议错误（输出不是 JSON、缺字段）与超时：重试 1 次<br>429：同左 |
@@ -461,7 +465,8 @@ AuditState = {
 
 ## 10. 评测与回归门禁
 
-- **回归集**：使用冻结的金标 `server/src/agent/eval/gold/gold-v0.jsonl`（153 条）。金标只增不改；需要更正的样本换一个新 id 重新加入，并写入变更记录。
+- **回归集**：使用冻结的金标 `server/src/agent/eval/gold/gold-v0.jsonl`（153 条）。金标只增不改；需要更正的样本换一个新 id 重新加入，并写入变更记录。`policy-v1.1` 起，再加上 Q6 增量 `gold-v0.1.jsonl`（60 条），合计 213 条（`runEval.ts --gold v0.1`）。原始记录带两层提示词指纹，指纹不一致的结果不复用，也不能作为门禁结论。
+- **回放数据**：`agent-eval-v0-raw.jsonl` 是 v1.0 提示词和 EdgeOne Jev 录制的。第 1–3 步做完、用打码后的输入重跑 C 组之后，回放数据整体换成 `agent-eval-v0.1` 系列，届时门禁数字按 213 条重定。
 - **CI（离线，不调用模型）**：用 `reports/agent-eval-v0-raw.jsonl` 回放生产版 `mergeRoute`。回放时 L0 和 `force` 的输入由 Stage 1 的实现现场算出，抽检用 `hashToUnit(runId)`。门禁标准：
   - 漏判 = **0/82**；
   - 误杀 ≤ **2/71**（目前为 1/71，即 `n-003`）；
@@ -494,6 +499,7 @@ AuditState = {
 
 | 版本 | 日期 | 变更 |
 | --- | --- | --- |
+| v1.3.2 | 2026-12-10 | Stage 1 第 0 步完成：`policy-v1.1` 与 `gold-v0.1`，C 组 213 条零漏判、零误杀（§5.4）；L1 换成百炼 `decision-model`，新增 `GS_JEV_MODEL`，命名计划写入 §6；回归集和回放数据的说明写入 §10 |
 | 草案 v1 | 2026-12-10 | Stage 0 ③ 起草：C 形态级联、合并规则 R1–R11、阈值 `thr-v0.1`、云审只管 Q6、运行时与表结构 |
 | v1.3.1 | 2026-12-10 | 更正事实：IMS 不支持 `ap-hongkong`（`UnsupportedRegion`），图片审核地域改为 `ap-guangzhou`；补充地域探测结果和隐私政策告知要求（§5.2） |
 | v1.3（冻结） | 2026-12-10 | 用户定：云审只审图片和视频封面（IMS 香港），文本全部交给 Agent，Q6 并入策略包 `policy-v1.1`（§5.4）；删除「云审忽略集合」；§11 全部确认；记录线上现状核对结果（§5.3） |

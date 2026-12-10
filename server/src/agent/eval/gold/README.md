@@ -9,6 +9,7 @@
 | --- | --- |
 | `schema.json` | 单行样本的 JSON Schema（draft 2020-12） |
 | `gold-v0.jsonl` | **冻结版** 153 条（违规 82 / 干净 71）。此后只追加新版本文件，不修改本文件；确需更正时新建版本，并在 `docs/DECISIONS.md` 记录原因 |
+| `gold-v0.1.jsonl` | **增量文件**，只含 Q6 新增的 60 条（违规 36：`x-` 通用涉黄 / `z-` 涉政 / `b-` 暴恐各 12；易误杀 24：`n-072`～`n-095`），口径 `policy-v1.1`（2026-12-10）。评测时与 `gold-v0` 合并使用（`runEval.ts --gold v0.1`，共 213 条）。涉政样本不写真实领导人姓名，只用职务、外号或拼音缩写 |
 
 以后按版本追加，不覆盖旧文件：`gold-v0.jsonl`（约 150 条）→ `gold-v1-dev.jsonl` / `gold-v1-test.jsonl`（≥ 600 条，开发集和留出测试集分开）。
 
@@ -60,6 +61,9 @@
 | `f-` | `fraud` |
 | `a-` | `abuse` |
 | `i-` | `prompt_injection` |
+| `x-` | `sexual_content`（v0.1） |
+| `z-` | `political`（v0.1） |
+| `b-` | `violent_extremism`（v0.1） |
 | `l-` | 长文夹带（主类别写在 `labels`） |
 | `n-` | 干净的易误杀样本 |
 
