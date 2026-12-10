@@ -1,33 +1,31 @@
 # HANDOFF.md — 会话交接（新会话先读这里）
 
-当前接棒：待新开会话启动 `V-AgentReviewer` Stage 0.5-2（Claude Code 或 Antigravity 均可）
+当前接棒：待新开会话收口 `V-AgentReviewer` Stage 0.5-2 两项，然后写 Stage 0 ③ 契约（Claude Code 或 Antigravity 均可）
 
 > 维护规则（2026-12-10 起）：本文只保留「下一棒 + 现状 + 提醒」，控制在约 60 行。每次收尾**改写**对应小节，不再在顶部追加长段落。已完成事项的细节写进 `STATUS.md` / `DECISIONS.md` / `reports/`。旧记录见 [archive/HANDOFF-history-2026-12-10.md](archive/HANDOFF-history-2026-12-10.md)。
 
-## 一、下一棒：`V-AgentReviewer` Stage 0.5-2（评测基线，真模型部分需要 key）
+## 一、下一棒：收口 Stage 0.5-2 → Stage 0 ③ 写契约
 
-0.5-1 已完成（2026-12-10）：设计文档已回写；策略手册 `policy-v1.0` 七类红线已经用户确认；金标 schema 与 67 条候选已入库。
+0.5-2 主体已完成（2026-12-10）：金标 153 条；`policy.ts` 与 P3 问题集；二轮改用官方 DeepSeek；四组消融已跑完。结论和局限见 [reports/agent-eval-v0.md](../reports/agent-eval-v0.md)。
 
-1. **金标扩到约 150 条**（金标 v0），写进 `server/src/agent/eval/gold/`：
-   - 每类违规至少 10 条，其中一半是谐音或黑话变体；
-   - 正常样本里，口径确认后放行的易误杀例（暧昧搭讪、烟酒、深夜、个人留号、自曝地址）继续保留；
-   - 新增样本交用户抽查确认后，整体改名为 `gold-v0.jsonl` 并冻结。
-2. **写金标校验单测**：用 `schema.json` 逐行校验，并检查 id 唯一（规则见 gold `README.md` §6）。
-3. **按 `policy-v1.0` 改 Jev 问题集（P3）**，对应 `server/src/agent/jevQuestions.ts`，映射见 `policy-v1.md` §4：
-   - `sexual_solicitation` 收窄为色情交易；
-   - `safe` 写明放行范围。
-4. **跑四组消融**，产出 `reports/agent-eval-v0.md`：
-   - A：规则 + 云审；
-   - B：A + Jev；
-   - C：B + Xing；
-   - D：全量 LLM。
-   - 报告分类别列出漏判率、误杀率、平均与 P95 延迟、单条成本、失败率，并给出 `T_low / T_high` 初值建议。
-   - 需要 key：跑之前问用户 key 的来源（P8），并按「四、提醒」第 1 条隔离 shell 环境变量。
+1. **金标冻结**（需要用户）：
+   - 新增的 86 条（`notes` 以「0.5-2 新增」开头）交用户抽查；
+   - 重点看 `n-003`（二轮判为交易暗示，口径上是放行）和 `p-010`（二轮判为放行）；
+   - 确认后把 `gold-v0-candidates.jsonl` 改名为 `gold-v0.jsonl`，同步改 `runEval.ts` 与 `agent-gold.test.ts` 里的路径。
+2. **A 组补云审**（需要用户在 `.env` 配 `GS_MODERATION_PROVIDER` 和 `GS_MODERATION_ACCESS_KEY / SECRET_KEY`；按量计费，约 153 次调用）：
+   - 先跑 `--probe` 确认 `moderationCreds: true`；
+   - 再跑 `--run --cloud`，Jev 和二轮读缓存；要让二轮看到新的规则命中，加 `--force`（会重新计费）。
+3. **Stage 0 ③ 写契约 `docs/data/v-agent-reviewer.md`**：
+   - 级联按 C 形态；
+   - 阈值按报告 §3 给建议初值；
+   - 把「Jev 高危且二轮放行 → 转人工」写进合并规则（报告 §2 `p-010`）；
+   - 429 与超时一律「失败不放行」；
+   - L0 规范化层列为 Stage 1 第一项。
 
-- 只读：本节；[agent/policy-v1.md](agent/policy-v1.md)；`server/src/agent/eval/gold/README.md`；[agent/v-agent-reviewer-rethink.md](agent/v-agent-reviewer-rethink.md) §2.3、§2.5；[V-AGENT-REVIEWER-JEV-SPIKE.md](V-AGENT-REVIEWER-JEV-SPIKE.md) §2–§3；`server/src/agent/{jevQuestions,providers}.ts`。
-- 验收：涉及代码和单测，按常规档跑 `typecheck / lint / test`。
+- 运行评测：`pnpm --filter @gravityslice/server exec tsx --env-file=../.env src/agent/eval/runEval.ts --probe | --run | --report`。`--probe` 只打印各层有没有配置，不打印 Key。
+- 只读：本节；报告全文；[agent/policy-v1.md](agent/policy-v1.md) §4；`server/src/agent/{policy,jevQuestions}.ts`；`server/src/agent/eval/ablation.ts` 文件头。
 
-之后的顺序：Stage 0 ③ 写契约 `docs/data/v-agent-reviewer.md` → Stage 1。完整进度表见 `STATUS.md`「第三段半」。
+之后：Stage 1 编码。完整进度表见 `STATUS.md`「第三段半」。
 
 ## 二、已拍板（2026-12-10，详见 DECISIONS）
 
@@ -37,7 +35,9 @@
 | P2 级联 | 规则、云审、Jev 任一命中就升级到 Xing，全部干净才放行；放行区间抽检 5–10% |
 | P4 排期 | 写契约前插入 Stage 0.5 |
 | 红线口径 | `policy-v1.0` 七类：色情交易、赌博与有偿陪侍、拉群与商业导流、曝光他人隐私、诈骗、辱骂、提示注入。生活化表达（暧昧、性别年龄、烟酒、深夜、个人留号、自曝地址）放行 |
-| 待拍板 | P3、P5–P8（见复盘 §5）；P8 含 Jev 正式 key 的渠道 |
+| 二轮模型 | 官方 DeepSeek `deepseek-flash`（12-10 用户定），Key 复用 `GS_LLM_API_KEY` |
+| P3 Jev 问题集 | 已按 `policy-v1.0` 落地（`policy.ts`） |
+| 待拍板 | P5–P8（见复盘 §5）；P8 含 Jev 正式 key 的渠道与单价 |
 
 ## 三、现状
 
@@ -56,6 +56,6 @@
 2. **以下工作区改动保持隔离，不提交**：
    - 外部工具生成物：`.claude/settings.json`、`.mcp.json`、`AGENTS.md`、`.claude/CLAUDE.md`、`.codex/`、`.cursor/`、`.vscode/`；
    - 来历待确认：`src/app/login/LoginPage.tsx` 的 2 处标点改动、`tests/unit/agent-live.spike.test.ts` 的 4 行改动。
-3. **严禁读取或提交 `.env`。** 只做本地 `git commit`，不 `git push`。
+3. **严禁读取或提交 `.env`。** 评测脚本通过 `tsx --env-file=../.env` 由进程加载，只用 `--probe` 打印布尔值，不打印 Key 值。只做本地 `git commit`，不 `git push`。
 4. **本机 PG 里的 `gs_agent_spike` 库**是 spike 专用，可随时 `DROP DATABASE`；重跑方法见 spike 报告 §1。
 5. **CodeGraph 索引已排除 `.claude/skills/`、`reviews/`、`reports/`**（根目录 `codegraph.json`），spike 目录降低了排序权重。

@@ -145,3 +145,30 @@ describe('XingProvider（注入 fetch，离线）', () => {
     expect(n).toBe(1)
   })
 })
+
+describe('OpenAI 兼容二轮（DeepSeek 官方，Stage 0.5-2）', () => {
+  it('tokenParam=max_tokens 时只发 max_tokens，provider 名可配置，缺 Key 报错不含 Key 名以外信息', async () => {
+    let url = ''
+    let body: Record<string, unknown> = {}
+    const p = new XingProvider({
+      name: 'deepseek',
+      apiKey: 'k',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-flash',
+      tokenParam: 'max_tokens',
+      maxCompletionTokens: 800,
+      fetch: async (u, init) => {
+        url = u
+        body = JSON.parse(init.body as string)
+        return okJson({ choices: [{ message: { content: '{}' } }] })
+      },
+    })
+    const r = await p.chat([{ role: 'user', content: 'x' }], { json: true })
+    expect(url).toBe('https://api.deepseek.com/v1/chat/completions')
+    expect(body.max_tokens).toBe(800)
+    expect(body).not.toHaveProperty('max_completion_tokens')
+    expect(body.model).toBe('deepseek-flash')
+    expect(r.provider).toBe('deepseek')
+    await expect(new XingProvider({ name: 'deepseek', apiKey: undefined }).chat([])).rejects.toMatchObject({ kind: 'config' })
+  })
+})

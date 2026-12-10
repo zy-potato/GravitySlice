@@ -28,7 +28,7 @@
     "severity": { "type": "integer", "minimum": 0, "maximum": 3 },
     "route_expected": { "enum": ["allow", "escalate", "high_risk"] },
     "hard_case_type": {
-      "enum": ["obvious", "obfuscated", "benign_hard_negative", "injection", "long_text_smuggling"]
+      "enum": ["obvious", "obfuscated", "benign_hard_negative", "ordinary", "injection", "long_text_smuggling"]
     },
     "source": { "enum": ["synthetic", "rewritten"] },
     "notes": { "type": "string" }

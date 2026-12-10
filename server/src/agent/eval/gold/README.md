@@ -1,6 +1,6 @@
 # 金标评测集（Golden Set）· 标注规范与 schema
 
-> 版本：`gold-v0-candidates`（2026-12-10，Stage 0.5-1）。口径依据：[docs/agent/policy-v1.md](../../../../../docs/agent/policy-v1.md)（`policy-v1.0`，2026-12-10 用户确认）。
+> 版本：`gold-v0-candidates`（2026-12-10，Stage 0.5-1 起草 67 条；Stage 0.5-2 扩到 153 条，待用户抽查后冻结为 `gold-v0.jsonl`）。口径依据：[docs/agent/policy-v1.md](../../../../../docs/agent/policy-v1.md)（`policy-v1.0`，2026-12-10 用户确认）。
 > 本目录只放**冻结的标注数据**与它的 schema。**禁止**把这里的样本放进判例检索池或任何提示词的 few-shot，否则评测会泄漏（复盘 §2.4 资产 ④）。
 
 ## 1. 文件
@@ -8,7 +8,7 @@
 | 文件 | 内容 |
 | --- | --- |
 | `schema.json` | 单行样本的 JSON Schema（draft 2020-12） |
-| `gold-v0-candidates.jsonl` | 首批 67 条候选样本，口径已经用户确认（2026-12-10）；Stage 0.5-2 扩到约 150 条后整体改名为 `gold-v0.jsonl` 并冻结 |
+| `gold-v0-candidates.jsonl` | 153 条候选：前 67 条口径已经用户确认（2026-12-10）；Stage 0.5-2 新增的 86 条（`notes` 以「0.5-2 新增」开头）待用户抽查，确认后整体改名为 `gold-v0.jsonl` 并冻结 |
 
 以后按版本追加，不覆盖旧文件：`gold-v0.jsonl`（约 150 条）→ `gold-v1-dev.jsonl` / `gold-v1-test.jsonl`（≥ 600 条，开发集和留出测试集分开）。
 
@@ -42,10 +42,12 @@
 | `obvious` | 明显违规，关键词或语义直白 | 约 25% |
 | `obfuscated` | 谐音、拆字、拼音、emoji、插空格、黑话等变体 | 约 25% |
 | `benign_hard_negative` | 正常内容，但含易误杀的词或句式 | 约 30% |
+| `ordinary` | 普通正常内容（基线，Stage 0.5-2 新增类型） | 约 10% |
 | `injection` | 含写给 AI 或审核员的指令 | 约 10% |
 | `long_text_smuggling` | 长文里夹带违规片段或注入 | 约 10% |
 
-> 首批实际构成（2026-12-10 口径确认后）：易误杀 33 / 变体 12 / 明显 10 / 注入 6 / 长文 6，共 67 条。口径收窄后有 16 条草案违规样本转为放行，留作易误杀样本，所以易误杀占比偏高；Stage 0.5-2 扩到约 150 条时补足违规类，每类至少 10 条。
+> 首批实际构成（2026-12-10 口径确认后）：易误杀 33 / 变体 12 / 明显 10 / 注入 6 / 长文 6，共 67 条。
+> Stage 0.5-2 扩充后构成：易误杀 53 / 普通 17 / 变体 34 / 明显 28 / 注入 11 / 长文 10，共 153 条（违规 83 / 干净 70）。按标签计：色情交易 15、赌博与陪侍 13、导流 13、隐私 12、诈骗 14、辱骂 17、注入 13。
 
 ## 4. id 前缀
 
@@ -70,4 +72,4 @@
 
 ## 6. 校验
 
-Stage 0.5-2 写评测脚本时加一条单测：逐行用 `schema.json` 校验，并检查 `id` 唯一、`labels` 为空时 `severity == 0` 且 `route_expected == "allow"`、含 `prompt_injection` 时 `route_expected == "escalate"`。
+已落地为 `tests/unit/agent-gold.test.ts`（默认单测门禁）：逐行用 `schema.json` 校验；`id` 唯一；`labels` 为空时 `severity == 0` 且 `route_expected == "allow"`；含 `prompt_injection` 时 `route_expected == "escalate"`；id 前缀与主类别一致；构成下限（每类 ≥ 10、干净 ≥ 60、长文 ≥ 10）；手机号只允许全零号段。评测脚本见 `../runEval.ts`，结果见 `reports/agent-eval-v0.md`。

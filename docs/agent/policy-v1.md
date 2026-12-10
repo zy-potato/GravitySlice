@@ -178,7 +178,9 @@
 
 ---
 
-## 4. 与 Jev 问题集的映射（Stage 0.5-2 落地 P3）
+## 4. 与 Jev 问题集的映射（Stage 0.5-2 已落地 P3，2026-12-10）
+
+> 已实现：`server/src/agent/policy.ts`（类别、英文定义、放行范围、S0–S3）→ `jevQuestions.ts` 与二轮提示词 `eval/secondPass.ts`。多标签是否拆成每类一个 noul：v0 上 Jev 的类别 top1 命中 96.5%，暂不拆，留到金标 v1 再看。评测结果见 [reports/agent-eval-v0.md](../../reports/agent-eval-v0.md)。
 
 现有 `server/src/agent/jevQuestions.ts` 的 `violation` 只有 `sexual_solicitation / fraud / abuse / safe`。Stage 0.5-2 计划改为：
 

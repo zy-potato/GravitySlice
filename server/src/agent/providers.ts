@@ -129,14 +129,21 @@ export interface XingOptions {
   timeoutMs?: number
   /** 推理模型的 token 上限含推理 token，设太小会得到空 content */
   maxCompletionTokens?: number
+  /** Provider 名（写进运行记录）；默认 xing。Stage 0.5-2 起二轮也可接官方 DeepSeek */
+  name?: string
+  /** 上限字段名：Xing（新版 OpenAI 协议）用 max_completion_tokens，DeepSeek 官方用 max_tokens */
+  tokenParam?: 'max_completion_tokens' | 'max_tokens'
   fetch?: FetchLike
 }
 
 const XING_DEFAULT_BASE = 'https://api-maas.teleai.com.cn'
 
+/** OpenAI 兼容 Chat 客户端：默认指向 Xing4.1-Preview，传 baseUrl/model/tokenParam 即可换成 DeepSeek 等 */
 export class XingProvider implements LlmProvider {
-  readonly name = 'xing'
-  constructor(private readonly opts: XingOptions) {}
+  readonly name: string
+  constructor(private readonly opts: XingOptions) {
+    this.name = opts.name ?? 'xing'
+  }
 
   /** 推理模型偶发空 content：仅对 protocol 类空响应重试一次，网络/HTTP/超时错误不重试 */
   async chat(messages: ChatMessage[], o: { json?: boolean } = {}): Promise<LlmResult> {
@@ -149,7 +156,7 @@ export class XingProvider implements LlmProvider {
   }
 
   private async chatOnce(messages: ChatMessage[], o: { json?: boolean }): Promise<LlmResult> {
-    if (!this.opts.apiKey) throw new ProviderError('未配置 Xing Key（GS_LLM_KEY）', 'config')
+    if (!this.opts.apiKey) throw new ProviderError(`未配置 ${this.name} Key`, 'config')
     const doFetch = this.opts.fetch ?? fetch
     const model = this.opts.model ?? 'Xing4.1-Preview'
     const url = `${(this.opts.baseUrl ?? XING_DEFAULT_BASE).replace(/\/+$/, '')}/v1/chat/completions`
@@ -164,7 +171,7 @@ export class XingProvider implements LlmProvider {
           model,
           messages,
           temperature: 0.2,
-          max_completion_tokens: this.opts.maxCompletionTokens ?? 1500,
+          [this.opts.tokenParam ?? 'max_completion_tokens']: this.opts.maxCompletionTokens ?? 1500,
           ...(o.json ? { response_format: { type: 'json_object' } } : {}),
         }),
         signal: ctl.signal,
