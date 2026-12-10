@@ -1,6 +1,6 @@
 # V-AgentReviewer 正式契约（Stage 0 ③）
 
-> 状态：草案 v1.2（2026-12-10）。v1 经 `code-reviewer` 审查与复审（[reviews/code-v-agent-reviewer-contract.md](../../reviews/code-v-agent-reviewer-contract.md)），7 条高严重度已全部修订。§11 的待确认项由用户拍板后冻结，然后进入 Stage 1 编码。
+> 状态：**v1.3 已冻结（2026-12-10）**。经 `code-reviewer` 审查与复审（[reviews/code-v-agent-reviewer-contract.md](../../reviews/code-v-agent-reviewer-contract.md)），高严重度问题已全部修复；§11 各项均已由用户确认。Q6 三类口径在 Stage 1 第 0 步补齐（§5.4）。
 > 依据：
 > - 评测：[reports/agent-eval-v0.md](../../reports/agent-eval-v0.md) §1–§3；
 > - 口径：[agent/policy-v1.md](../agent/policy-v1.md)（`policy-v1.0`，含 Q9、Q10）；
@@ -24,7 +24,7 @@
 | 部分 | 本文章节 | 落地阶段 |
 | --- | --- | --- |
 | 审核级联 L0–L3、合并规则、阈值 | §2–§4 | Stage 1（纯函数 + 离线评测） |
-| 与云审的分工（文本 Q6 与图片） | §5 | Stage 2（改生产发布链路） |
+| 与云审的分工（云审只审图片；文本含 Q6 全交 Agent） | §5 | Stage 1 第 0 步补 Q6 口径；Stage 2 改发布链路 |
 | Provider 调用约定 | §6 | Stage 1 |
 | 运行时、State、运行记录、失败处置 | §7 | Stage 1 建运行时，Stage 2 建表 |
 | 表结构、事务与 PG 只读角色 | §8 | Stage 2（`0014_agent.sql`） |
@@ -49,9 +49,9 @@
            │                                              L2 DeepSeek 精审 ─▶ final_route  │
            │          allow → END ｜ escalate → 提案卡 ｜ high_risk → 熔断 → 隐藏 + 高优卡  │
            └──────────────────────────────────────────────────────────────────────────┘
-发布 ──▶ 云审文本闸门（同步，§5.1；Agent 健康接管时只按 Q6 处置，否则全标签）
-发布 ──▶ 云审图片闸门（图片 / 视频封面，§5.2）
-        ↑ 两道云审闸门与 Agent 并行，互不读取对方的结果
+发布 ──▶ 本地硬敏感词（同步 block，§5.1）
+发布 ──▶ 云审图片闸门（图片 / 视频封面，腾讯云 IMS 香港，§5.2）
+        ↑ 与 Agent 并行，互不读取对方的结果；云审不再审文本
 ```
 
 | 层 | 做什么 | 输入 | 输出 |
@@ -212,57 +212,50 @@ Stage 1 要把 `mergeRoute` 写成生产用的纯函数，并让 `ablation.ts` �
 
 ---
 
-## 5. 与云审的分工
+## 5. 与云审的分工（2026-12-10 用户定：云审只管图片，文本全部交给 Agent）
 
-> 已定（用户，12-10）：
-> - Agent 专注文本，不读取云审结果；
-> - 图片交给云审；
-> - 文本 Q6（涉政、暴恐、通用涉黄）由云审文本通道兜底，与 Agent 并行。
+> 结论：
+> - **公开文本**（帖子、评论、信号）的全部红线，包括 Q6（涉政、暴恐、通用涉黄），都由 Agent 负责；
+> - **云审只审图片与视频封面**（腾讯云 IMS，香港地域）；
+> - 二者互不读取对方的结果。
 >
-> 待确认（§11 第 3 项）：下文 §5.1 中「Agent 接管后，云审文本只按 Q6 处置」的具体过滤方式与生效条件。
+> 这一条取代了同日早些时候「文本 Q6 由云审兜底」的决定，也取代了 v1.2 §5.1 的「云审忽略集合」方案。
 
-### 5.1 云审文本闸门
+### 5.1 文本：Agent 全权负责，本地硬敏感词保留
 
-云审文本通道继续在发布链路上**同步**运行（`moderateText`），不读取 Agent 的结果。它按 **Agent 是否健康接管**切换口径：
+- **云审文本通道退役**：`moderateText` 不再调用 TMS 或阿里云 Green。原来由云审兜底的 Q6，改为在策略包里新增类别，由 Agent 审（§5.4）。
+- **本地硬敏感词保留**：`containsSensitive` 命中时同步 `block`，保持不变。这是零成本、确定性的最后一道同步闸门，Agent 不健康时也照常生效。
+- **本地 `SUSPECT_PATTERNS`**（`ad_contact`、`external_promo`，命中后 `review` 并隐藏）与 Q4 冲突：
+  - `agentCovering()` 为真时，这两条不再隐藏内容，改由 L0 的 `signal_only` 规则承担；
+  - `agentCovering()` 为假时，按现行方式处理。
+- **`agentCovering()`**：以下条件全部满足时为真：
+  - `GS_AGENT_AUDIT_MODE ∈ {propose, enforce}`；
+  - 心跳没有超过 `GS_AGENT_HEARTBEAT_STALE_S`，读不到心跳视为超过；
+  - 最老的未审公开内容没有超过 `GS_AGENT_MAX_LAG_S`。
 
-**接管判定 `agentCovering()`**：以下条件全部满足，才算 Agent 健康接管：
-- `GS_AGENT_AUDIT_MODE ∈ {propose, enforce}`；
-- worker 心跳没有超过 `GS_AGENT_HEARTBEAT_STALE_S`；
-- 最老的未审公开内容没有超过 `GS_AGENT_MAX_LAG_S`；
-- 熔断器状态不影响接管判定：熔断后仍会出提案，所以仍算接管。
+  不满足时向后台告警。由于不再有云审文本作后备，这段时间的公开文本只有本地硬敏感词和举报两道防线，之后由兜底扫描补审（§7.4）。这与线上现状相同（见 §5.3），不算退步。
+- **私域与个人资料**：私信、接头房间按红线**不进入 Agent**，保持「本地硬敏感词 + 举报后人工受控查看」。个人资料（昵称、简介）在 Stage 1 维持本地口径。是否把它作为第 4 种表面纳入 Agent，列为遗留项（§11 第 5 项）。
 
-任一条件不满足时，自动回到**全标签口径**（即现行处置），并向后台告警。读不到心跳也算作不接管。`XADD` 在发布事务提交后才执行，那时已经无法改判这一条内容；所以 `XADD` 失败不改变这条内容的处置，由兜底扫描补投递，并计入 lag。
+### 5.2 图片：云审独立闸门
 
-**接管时只忽略明确列出的标签（黑名单式，未知一律不忽略）**：
+- 广场图片、视频封面继续走 `moderateImage`，审暴力、涉政、涉黄，作为独立闸门。命中后进人工队列，与 Agent 互不读取。Agent 不做多模态。
+- 线上要启用的话，设置 `GS_MODERATION_PROVIDER=tencent`、`GS_MODERATION_REGION=ap-hongkong`，并配好云审 Key（只走 IMS）。
+- 启用前要先跑一次 IMS 探测（只打印布尔值和判定），确认本账号已在香港地域开通 IMS。开启线上配置需要用户授权。
+- 现行代码让文本和图片共用一个 `GS_MODERATION_REGION`。文本退役后，这个变量只给 IMS 用，不存在两种审核要分地域的问题。
 
-| 供应商 | 忽略集合（这些类别由 Agent 负责） |
-| --- | --- |
-| 腾讯云 TMS | `Ad`、`Abuse`、`Custom` |
-| 阿里云 Green | `ad`、`profanity`、`cyberbullying`、`spam` |
-| 本地规则 | `ad_contact`、`external_promo` |
+### 5.3 线上现状（2026-12-10 只读核对，经用户授权）
 
-- 只有当云审结论的**全部标签**都落在忽略集合里时，才降为 `pass`。这样也顺带解决了「个人留号被判 `Ad` 后直接拒发」与 Q4 的冲突（报告 §1 第 2 条）。
-- 其余情况一律**沿用现行处置**：`block` 同步拒发；`review` 置 `auto_hidden = true`，并进入 `moderation_tasks` 复审队列。「其余情况」包括：
-  - Q6 标签：`Polity`/`Terror`/`Porn`、`political_content`/`violence`/`sexual_content`；
-  - 违禁品：`Illegal`、`contraband`；
-  - 空标签，以及代码里的兜底标签：`block`/`review`/`high_risk`/`medium_risk`；
-  - `provider_unavailable`、`sensitive_word`；
-  - 任何未知标签。
-- 违禁品不在 Q6 原文里，但涉及毒品、枪支，合规风险高，云审对这类有专门的词库，所以保留在闸门里，与 Agent 的 `fraud` 类形成双保险（负责人决定，已记入 DECISIONS）。
-- 本地硬敏感词（`containsSensitive` → `block`）保持不变。
-- 本地 `SUSPECT_PATTERNS` 会把命中 `ad_contact`、`external_promo` 的内容判为 `review` 并隐藏，和 Q4 冲突。Agent 接管时，这两条不再隐藏内容，改由 L0 的 `signal_only` 规则承担。Agent 不在接管状态时，仍按现行方式处理。
-- 云审故障时，沿用 `GS_MODERATION_FAIL_MODE` 的设置（默认 `review`）。
-- 私信、个人资料继续按现行全标签口径处理，不受本节影响（Agent 不审私域）。
+- `GS_MODERATION_PROVIDER=local`，云审 Key 没有配置。也就是说，**线上从来没有启用过云审**：文本只走本地硬敏感词和 `SUSPECT_PATTERNS`，图片没有机审。
+- `GS_LLM_API_KEY` 已配置（帖子转信号在用），`GS_JEV_KEY` 没有配置。
+- 因此，v1.2 担心的「`ap-hongkong` 地区未开通导致线上全部降级」和「`Ad` 标签直接拒发」都**没有在线上发生过**。
+- 本地 `ad_contact` 会隐藏个人留号的帖子，这与 Q4 的冲突**目前在线上真实存在**。Agent 接管后消除（§5.1）。
 
-### 5.2 云审图片闸门：不变
+### 5.4 Q6 并入 Agent 的影响（Stage 1 第 0 步）
 
-广场图片、视频封面继续由现行的 `moderateImage` 审核（暴力、涉政、涉黄），作为独立闸门。命中后进入人工队列，与 Agent 互不读取。Agent 不做多模态。
-
-### 5.3 地区配置（Stage 2 前核对）
-
-本账号的腾讯云 TMS 在 `ap-hongkong` 地区报「未开通权限」，在 `ap-guangzhou` 地区正常；代码里的默认地区是 `ap-hongkong`。Stage 2 改发布链路之前，要先核对线上 `GS_MODERATION_PROVIDER` / `GS_MODERATION_REGION` 的实际值（§11 第 4 项）。
-
----
+- **策略包升版为 `policy-v1.1`**：新增通用涉黄、涉政、暴恐三类。类别 ID、定义和放行范围由负责人起草，**用户确认口径**后写入 `policy.ts`。Jev 问题集与二轮提示词随之生成。
+- **金标**：在 `gold-v0` 之外新建 `gold-v0.1`，只增加 Q6 样本：每类不少于 10 条违规样本，另加易误杀样本（新闻讨论、历史话题、影视台词、健身或医疗用语）。全部用合成样本。
+- **重跑 C 组**：新增类别零漏判，且原 153 条的门禁数字不变，才能进入后续编码。
+- **风险**：Jev 对中文涉政语境的识别能力未知，DeepSeek 相对可期。如果 Jev 在 Q6 上漏判，按「任一信号升级」原则，L0 词库要补 Q6 的 `variant` 规则兜底。
 
 ## 6. Provider 调用约定
 
@@ -467,28 +460,31 @@ AuditState = {
 - **单测必含**：
   - `mergeRoute`：R1–R11 每条至少一个用例，必须包括 R5b（Jev 失败且 L2 放行）、`inj` 与 `failed` 同时成立、抽检样本 L2 失败；
   - sanitize：坐标对、地图链接坐标参数、手机号、证件号、车牌、邮箱都替换为占位符，替换后的输出里不得残留原值；
-  - 云审忽略集合：未知标签、空标签、兜底标签都不会被降级为 `pass`；
+  - `moderateText` 不再发起任何云审文本调用；`agentCovering()` 为真或为假时，`ad_contact` / `external_promo` 各自走对应的处置分支；
   - `canUnhide`：Agent 和云审互不放出对方隐藏的内容，包括「Agent 提案已 `confirm` 之后，再放行同一目标的云审任务」这一场景。
 - **改动后必须用真模型重跑**：修改 `policy.ts`、问题集、二轮提示词、阈值，或者更换模型时，都要用 `runEval.ts --run` 重跑，并把结果写进报告。运行记录要带上 `policyVersion`、模型名和 token。
 - **金标 v1**：至少 600 条，加入影子期真实流量的脱敏样本（等 P7 之后）。阈值在 v1 上复核。
 
 ---
 
-## 11. 待用户确认（冻结前）
+## 11. 已确认事项（2026-12-10）
 
-| # | 事项 | 负责人建议 |
+| # | 事项 | 结论 |
 | --- | --- | --- |
-| 1 | §3.2 R8：`high_risk` 的交叉印证改为「L2 高危，并且 Jev 高危或 L0 有同类别命中（不含 `signal_only`）」。这是云审退出 Agent 之后，手册 §1 硬规则 2 的落地口径 | 同意 |
-| 2 | 运行记录中正文的留存：`state_json` / `raw_json` 里的脱敏正文保存 **90 天**后清空，只保留判定结果和版本号；作者删除内容时**立即**清空 | 同意（属于 P5 的一部分，只涉及 Agent 自己的表） |
-| 3 | §5.1：Agent 健康接管时，云审文本只忽略 `Ad`/`Abuse`/`Custom`（腾讯云）和 `ad`/`profanity`/`cyberbullying`/`spam`（阿里云），其余标签照常处置；本地 `ad_contact`/`external_promo` 不再隐藏内容。心跳或积压超限时，自动回到全标签口径 | 同意 |
-| 4 | 线上云审的实际配置（provider 和地区），需要你在服务器上核对，或者授权我只读查看 | 待核对 |
+| 1 | §3.2 R8：L2 高危，并且 Jev 高危或 L0 同类别命中（不含 `signal_only`），才进 `high_risk` | **用户同意** |
+| 2 | `state_json` / `raw_json` 里的脱敏正文保留 **90 天**后清空，只留判定结果和版本；作者删除内容时**立即**清空 | **用户同意** |
+| 3 | 本地 `ad_contact` / `external_promo` 在 Agent 接管时不再隐藏内容 | **用户同意**（原「云审忽略集合」因云审文本退役已作废） |
+| 4 | 线上云审配置 | **已核对**（§5.3）：`local`，未启用云审 |
+| 5 | 云审只审图片和视频封面，文本全部交给 Agent（含 Q6） | **用户定**；Q6 三类的口径在 Stage 1 第 0 步由用户确认 |
+| 遗留 | 个人资料文本是否纳入 Agent（第 4 种表面） | 待定，不阻塞 Stage 1 |
 
----
+**契约状态**：结构冻结为 **v1.3**。后续只允许两类改动：Q6 类别补进 `policy-v1.1`，以及 STATUS 里的遗留小项。其他改动需要升版本并写入 DECISIONS。
 
 ## 12. 变更记录
 
 | 版本 | 日期 | 变更 |
 | --- | --- | --- |
 | 草案 v1 | 2026-12-10 | Stage 0 ③ 起草：C 形态级联、合并规则 R1–R11、阈值 `thr-v0.1`、云审只管 Q6、运行时与表结构 |
+| v1.3（冻结） | 2026-12-10 | 用户定：云审只审图片和视频封面（IMS 香港），文本全部交给 Agent，Q6 并入策略包 `policy-v1.1`（§5.4）；删除「云审忽略集合」；§11 全部确认；记录线上现状核对结果（§5.3） |
 | 草案 v1.2 | 2026-12-10 | 复审补丁：`canUnhide` 第 2 条也要拦住已 `confirmed` 的提案（高 5 的剩余部分）；`answers_incomplete` 映射为 `failed`；本地 `ad_contact`/`external_promo` 列入忽略集合；读不到心跳时判为不接管；更正 `XADD` 失败时的处置口径 |
 | 草案 v1.1 | 2026-12-10 | 按 `code-reviewer` 审查修订：<br>**高 7 条**：<br>① R5b，Jev 失败时 L2 不能单独放行；<br>② 云审改为按黑名单忽略标签，未知标签一律不忽略；<br>③ 运行失败续跑与死信（§7.4）；<br>④ 健康门控 `agentCovering()`；<br>⑤ 统一的取消隐藏条件 `canUnhide`；<br>⑥ 副作用节点与 checkpoint 同事务，去掉写角色；<br>⑦ 新增 `[坐标]` 占位符。<br>**中、低项**：「与 C 等价」改为「回放数字一致」并列出六处差异；`signal_only` 规则不算交叉印证；熔断加锁与唯一索引；信号只出提案；帖子编辑后重新送审；裁决改为 `confirm`/`dismiss`；copilot 场景白名单；抽检可复现；`author_ref` 用 HMAC；单独的 L2 超时；提前结束 |
