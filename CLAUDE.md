@@ -18,6 +18,7 @@
 - `docs/COLLABORATION.md`：Claude Code 与 Antigravity 双工具解耦分工、接棒锁与防冲突红线（Antigravity 入口在根目录 `AGENTS.md`）
 - `docs/LEARNING.md`：秋招技术学习与源码研读契约（`V1.2-1` 起每轮收尾附带 PG / Redis / C++20 / Linux 核心研读卡，并要求在对应核心代码中写清中文设计注释，双工具通用）
 - `docs/cpp/`：C++ 求职指导手册（总入口 `README.md`：两个 C++ 项目的审核结论与补强清单；`realtime-gateway.md` / `video-worker.md` 知识点手册；`learning-path.md` 学习路线；`resume.md` 简历草稿），C++ 方向以此为准
+- `docs/agent/`：Agent 系统架构与开发框架选型手册（`architecture-and-frameworks.md`）与 `V-AgentReviewer` 复盘提案（`v-agent-reviewer-rethink.md`），Agent 方向选型以此为准
 - `docs/archive/`：比赛版历史文档归档（`STATUS-competition.md`、`brief.md`、`CHANGES-2026-11-08.md`、`QODER-VERIFY-*.md`），仅作追溯参考，不再指导当前开发。
 
 代码与文档不一致时以活跃文档为准；改文档与契约由负责人拍板。

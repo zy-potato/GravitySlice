@@ -1,5 +1,7 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
+> **2026-12-10 追加（Claude Code，Agent 架构讨论，不改接棒方）**：新建 [`docs/agent/`](agent/README.md)——通用《Agent 系统架构与开发框架选型手册》+ `V-AgentReviewer` 复盘提案 P1–P8（持久化图运行时承载三张图、级联改「任一信号升级 + 放行抽检」、Jev 问题集补平台红线、写契约前插 Stage 0.5 金标评测集与消融基线、三类知识资产、core/host 可移植分层等），**均待用户拍板**；拍板前 `V-AGENT-REVIEWER.md` 仍为现行设计。纯文档，无需跑测试。
+
 > **2026-12-10 追加（Claude Code，用户临时任务，不改接棒方）**：整理 C++ 求职材料——新建 [`docs/cpp/`](cpp/README.md)（审核结论与补强清单、两份项目知识点手册、学习路线、简历草稿 v0），`LEARNING.md` 改为指向它，Antigravity 的 `cpp_projects_guide.md` 归档到 `docs/archive/`；两个 C++ 项目补充导读级中文注释（gateway +688 行、video-worker +1007 行，脚本校验只增删注释行；Release / ASan ctest：video-worker 10/10 + 10/10，gateway 4/4 + 4/4；两个 runtime 镜像均构建通过）。补注释时发现的中/低疑似问题已记入 STATUS 遗留小项。当前接棒方不变。
 
 > 当前接棒：**待新开会话恢复主线 `V-AgentReviewer` Stage 0 剩余事项**（申请/摸底 Jev Key → 编写并确认契约 `docs/data/v-agent-reviewer.md`）。插队支线 **`VW-1` 已完成**（2026-12-09，Claude Code，代码 `843b6d4`，**仅本机验证、未发版**；本机 `video-worker` 容器已是 reactor 版）。下一次发版是否随带 reactor 模式待用户决定，回滚开关 `GS_VID_IO_MODE=blocking`。
