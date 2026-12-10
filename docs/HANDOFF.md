@@ -1,5 +1,19 @@
 # HANDOFF.md — 会话交接（每次会话结束前由负责人更新，新会话先读这里）
 
+> **2026-12-10 追加（Claude Code，拍板记录，下一棒 = Stage 0.5-1）**：用户按推荐拍板三项（已写入 DECISIONS、复盘、设计文档顶部、STATUS「第三段半」的进度表）：
+> 1. 运行时选 **A 自研**；
+> 2. **P2 同意**：任一信号升级到 Xing，全部干净才放行，放行区间抽检 5–10%；
+> 3. **P4 同意**：写契约前插入 Stage 0.5。
+>
+> **下一会话做 `Stage 0.5-1`（纯文档，不写代码）**：
+> 1. 回写 `docs/V-AGENT-REVIEWER.md`：§2 Layer 2 改为「一个运行时 + 三张图」，级联改为 P2 口径，§8 阶段计划插入 Stage 0.5。只改受影响段落。
+> 2. 起草策略手册 v1 `docs/agent/policy-v1.md`：平台红线逐条写清「定义、正例、反例、易误杀例、处置档位」，覆盖变相约会、性别年龄筛选、烟酒牌局与深夜陪伴、站外引流、自曝隐私、诈骗、辱骂、提示注入。依据是 `CLAUDE.md` 红线与 `docs/V-AGENT-REVIEWER-JEV-SPIKE.md`。
+> 3. 写标注规范与金标 schema（JSONL 字段：`id / text / labels / severity / route_expected / hard_case_type / source / notes`），存放在 `server/src/agent/eval/gold/`。
+> 4. 首批约 60 条候选样本：只用合成或改写样本，零真实用户数据；明显违规、谐音隐晦、正常易误杀、注入、长文夹带各占一定比例。
+> 5. 交用户逐条确认红线口径后收尾。
+>
+> 不派成员；纯文档与数据文件，无需跑测试。只读本条、`docs/agent/v-agent-reviewer-rethink.md` §2.2–§2.6、`docs/V-AGENT-REVIEWER-JEV-SPIKE.md` §2–§7、`server/src/agent/jevQuestions.ts`。
+
 > **2026-12-10 追加（Claude Code，运行时对照 spike，接棒方不变）**：已完成 `V-AgentReviewer` 运行时对照 spike——自研 TS 图运行时（A）与 LangGraph.js 1.7.8 + PostgresSaver（B）各实现同一张 `audit` 图。业务节点共用，Jev / Xing 为录制回放假模型，用本机 PG 独立库 `gs_agent_spike`，不建迁移。场景包括跨进程 `SIGKILL` 崩溃、拨时钟 2 天、两进程并发审批、慢 worker 被接管、等人期间发版。报告 [reports/agent-runtime-spike.md](../reports/agent-runtime-spike.md)。**负责人建议 A**：A 的运行时 208 行，状态与审计 0 差异，并发审批 15/15 只成功一个；B 默认 15/15 双执行、6/15 处置与 State 相反，崩溃后审计重复，不兼容发版静默丢运行，新增约 61 MB 依赖。spike 中修复了 A 的 1 个 fencing 顺序 bug。代码在 `server/src/agent/spike-runtime/`（独立 package，已从 server tsconfig 排除）。**下一步：用户拍板 A / B**，同时拍板 P2 / P4。拍板后回写 `V-AGENT-REVIEWER.md`、`DECISIONS.md`、`STATUS.md`（插入 Stage 0.5）。验收：`pnpm typecheck` / `pnpm lint` 0 错；未改产品代码，未跑单测 / E2E；`gs_agent_spike` 库可随时 `DROP DATABASE`。
 
 > **2026-12-10 追加（Claude Code，Agent 架构讨论）**：新建 [`docs/agent/`](agent/README.md)（通用《Agent 系统架构与开发框架选型手册》+ `V-AgentReviewer` 复盘提案 P1–P8）。**P1 方向已拍板**：一个持久化图运行时承载三张图（`audit` / `brief` / `ask`，详见复盘 §1.7）。**下一会话（接棒）= 运行时对照 spike**：自研 TS 图运行时 vs LangGraph.js，各实现同一张 `audit` 图（节点用录制回放的假 Jev/Xing，不连真模型、不建迁移），对比代码量、「worker 崩溃后恢复」与「人工 2 天后恢复」行为、执行状态与审计表一致性、依赖体积，产出 `reports/agent-runtime-spike.md` 供用户拍板；spike 代码放 `server/src/agent/spike-runtime/`，不进正式路由。P2–P8 仍待拍板。纯文档，无需跑测试。

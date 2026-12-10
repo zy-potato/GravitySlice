@@ -1,6 +1,6 @@
 # V-AgentReviewer 架构复盘与修订提案（2026-12-10）
 
-> 状态：**讨论稿 / 提案**。**P1 方向已于 2026-12-10 拍板**（一个持久化图运行时 + 三张图）；**运行时对照 spike 已完成（2026-12-10，[reports/agent-runtime-spike.md](../../reports/agent-runtime-spike.md)），负责人建议 A 自研，待用户拍板**，P2–P8 待拍板。在拍板之前，[V-AGENT-REVIEWER.md](../V-AGENT-REVIEWER.md) 仍是现行设计；拍板后把结论回写到该文与 `docs/DECISIONS.md`，再写正式契约 `docs/data/v-agent-reviewer.md`。
+> 状态：**讨论稿 / 提案**。**P1 方向已于 2026-12-10 拍板**（一个持久化图运行时 + 三张图）；运行时对照 spike 后**选 A 自研**（[reports/agent-runtime-spike.md](../../reports/agent-runtime-spike.md)）；**P2、P4 已于 2026-12-10 拍板同意**，P3、P5–P8 待拍板。在拍板之前，[V-AGENT-REVIEWER.md](../V-AGENT-REVIEWER.md) 仍是现行设计；拍板后把结论回写到该文与 `docs/DECISIONS.md`，再写正式契约 `docs/data/v-agent-reviewer.md`。
 > 依据：[V-AGENT-REVIEWER.md](../V-AGENT-REVIEWER.md)、[V-AGENT-REVIEWER-JEV-SPIKE.md](../V-AGENT-REVIEWER-JEV-SPIKE.md)、`server/src/agent/{providers,jevQuestions}.ts`、`server/src/moderation/index.ts`。
 > 通用概念（L1 架构 / L2 底座 / L3 框架）见 [architecture-and-frameworks.md](architecture-and-frameworks.md)。
 
@@ -146,7 +146,7 @@ flowchart TD
 > - 这些都能在框架外补，但补的正是 ⑤–⑦ 加上两份状态对账。
 > - A 在 spike 中暴露并修复了 1 个 fencing 顺序 bug，说明并发场景测试必须随运行时一起进入 Stage 1。
 >
-> **负责人建议 A，待用户拍板。**
+> **2026-12-10 用户拍板：选 A。**
 
 ### 1.6 「这不还是一堆 if-else 吗？」
 
@@ -491,10 +491,10 @@ export interface PolicyPack {
 
 | # | 提案 | 影响面 | 需要用户拍板？ |
 | --- | --- | --- | --- |
-| P1 | 三种模式统一跑在**一个持久化图运行时**上（三张图，见 §1.7）；`agent_runs` 增加 `status / current_node / state_json / graph_version`。运行时选**自研（A）还是 LangGraph.js（B）**，用 §1.5 的对照 spike 决定 | 架构、表结构、依赖 | ✅ **方向已拍板（2026-12-10）**；运行时 spike 已完成，建议 A，待拍板 |
-| P2 | 级联合并规则改为「任一信号升级、一致干净才放行」，放行区间抽检 5–10%，加强制升级名单 | 漏判率和 L2 调用量（费用） | **是**（费用） |
+| P1 | 三种模式统一跑在**一个持久化图运行时**上（三张图，见 §1.7）；`agent_runs` 增加 `status / current_node / state_json / graph_version`。运行时选**自研（A）还是 LangGraph.js（B）**，用 §1.5 的对照 spike 决定 | 架构、表结构、依赖 | ✅ **已拍板（2026-12-10）**：运行时选 A 自研 |
+| P2 | 级联合并规则改为「任一信号升级、一致干净才放行」，放行区间抽检 5–10%，加强制升级名单 | 漏判率和 L2 调用量（费用） | ✅ **已拍板同意（2026-12-10）** |
 | P3 | Jev 问题集补齐平台红线（变相约会、性别年龄筛选、烟酒牌局、站外引流、自曝隐私） | 只改代码 | 否，评测回归即可 |
-| P4 | 新增 **Stage 0.5**（在写契约之前）：策略包 v1 + 金标 v0（约 150 条）+ A/B/C/D 消融基线报告 | 排期 | **是**（排期，以及标注需要你参与） |
+| P4 | 新增 **Stage 0.5**（在写契约之前）：策略包 v1 + 金标 v0（约 150 条）+ A/B/C/D 消融基线报告 | 排期 | ✅ **已拍板同意（2026-12-10）**；标注需要用户参与 |
 | P5 | 建立三类知识资产（策略手册 / 词库表 / 判例表）+ 人工审核入库流程；删帖后语料的处理口径 | 表结构、隐私政策 | **是**（数据结构 + 隐私） |
 | P6 | `core / host` 分层 + import 守卫单测 | 代码组织 | 否 |
 | P7 | 补用户申诉通道、影子模式阶段、多模态边界说明 | 产品、灰度流程 | **是**（产品） |

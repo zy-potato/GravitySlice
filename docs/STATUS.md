@@ -95,6 +95,18 @@
 
 ### 第三段半 · V-AgentReviewer 独立 Agent 项目（2026-12-03 用户定：从 V1.3 单列，V1.3 收口后启动）
 
+> **2026-12-10 进度与新顺序（用户拍板，见 DECISIONS）**：运行时选自研（A），P2 级联改「任一信号升级」，P4 插入 Stage 0.5。执行顺序：
+>
+> | 步骤 | 内容 | 状态 |
+> | --- | --- | --- |
+> | Stage 0 ① | Jev / Xing 摸底 | 测试 key 已打通，9 条明显样本全对；正式 key 渠道待定（P8） |
+> | Stage 0 ② | 两项前置数据遗留 | ✅ 12-08 已发版 |
+> | 运行时 spike | 自研 vs LangGraph.js | ✅ 选 A |
+> | **Stage 0.5-1** | 回写设计文档；策略手册 v1；标注规范；金标 schema 与首批约 60 条候选（只用合成或改写样本，零真实用户数据）→ 用户确认红线口径 | **下一步** |
+> | Stage 0.5-2 | 金标扩到约 150 条；补齐 Jev 问题集（P3）；跑规则 / 云审 / Jev / Xing 消融 → `reports/agent-eval-v0.md` | 待开工（真模型部分需要 key） |
+> | Stage 0 ③ | 据评测报告写正式契约 `docs/data/v-agent-reviewer.md` | 待开工 |
+> | Stage 1 | 进入编码 | 待开工 |
+
 | 小里程碑 | 范围 | 需要什么 | 审查 | 状态 |
 | --- | --- | --- | --- | --- |
 | **V-AgentReviewer 后台运维与内容审计 Agent（秋招核心 Agent 项目，原 `V1.3-5`）** | 设计方案 [V-AGENT-REVIEWER.md](V-AGENT-REVIEWER.md)；独立生产级 Agent 里程碑（由原 §1.2 升级）：自研轻量 ReAct/Plan-and-Execute Tool-Calling Runtime（适配 DeepSeek 等 OpenAI-compatible）、只读脱敏工具集（漏斗/大屏/热榜/机审异常/运维健康/公开帖聚合）、UGC 间接 Prompt Injection 防御与零 PII 沙箱、`/admin/` SSE 实时推理流、Human-in-the-Loop 结构化审批提案（专题/公告/异常工单，绝不直接改业务库）、`agent_sessions`/`agent_runs`/`agent_steps` 持久化审计回放、Vitest 自动化 Eval 评测集（工具准确率/无幻觉引用/防注入/降级） | 本机 + Docker | code | 未开始（V1.3 收口后启动，2026-12-03 用户定单列） |
