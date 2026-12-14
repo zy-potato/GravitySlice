@@ -666,3 +666,29 @@
      - 框架：只做 `Promise.race` 只是 JS 侧不等结果，PG 后端进程仍在执行 SQL 并继续持有行锁/咨询锁与连接槽，甚至可能把结果归还给复用连接池后的下一个请求。正确做法是在 `BEGIN` 后单往返拿到 `pg_backend_pid()` 和微秒精度 `xact_start::text`，监听 `signal` 的 `abort` 事件经独立连接调 `pg_cancel_backend(pid)`（带 `xact_start = $2::timestamptz AND state <> 'idle'` 防止 PID/连接复用误杀），并在 `finally` 中 `client.release(true)` 销毁被取消的底层连接；同时在 `await` 前后强制检查 `signal.aborted` 抛错，杜绝返回假成功。
    - **Q3：在 `pg-pool` 中为什么连接握手参数会覆盖 `ALTER ROLE ... SET` 的数据库角色级配置？你们怎么解决 `gs_agent_ro` 只读池的策略漂移？**
      - 框架：PostgreSQL 参数优先级为「连接启动参数（startup packet / `PGOPTIONS`） > `ALTER ROLE` > `ALTER DATABASE` > `postgresql.conf`」。主库 `createPool` 为防主业务事务空闲默认在连接参数注入 `idle_in_transaction_session_timeout = 30s`，若直接拿来建 `gs_agent_ro` 只读池会静默覆盖 `0014_agent.sql` 的角色级策略。解法是在 `createPool` 中支持 `idleInTransactionSessionTimeoutMs: 0` 省略该启动参数，让 `createAgentReadonlyPool` 显式传 `0`，并在集成测试中直连 `gs_agent_ro` 校验 `current_setting(...)` 与 `ALTER ROLE` 完全一致。
+
+
+
+### V-AgentReviewer Stage 2 Step 5 · Redis Streams 消费组 Worker、PEL 认领与防饥饿兜底扫描（2026-12-14）
+
+1. **必读源码路径（精确到核心片段）**：
+   - [server/src/agent/auditEnqueue.ts](../server/src/agent/auditEnqueue.ts#L38-L150)：`createAuditEnqueuer`（从公开 `auditGraph` 派生起始节点、两段式幂等 `start` + `XADD MAXLEN ~ 50000` 零正文载荷、`onCommit` 非阻塞容错与停机 `flush()`）。
+   - [server/src/agent/auditWorker.ts](../server/src/agent/auditWorker.ts#L70-L155) 与 [L430-L825](../server/src/agent/auditWorker.ts#L430-L825)：`consumerAction`（8 种 `DriveResult` 动作表与 `UNREGISTERED_MAX_DELIVERIES=3`）、`alertThrottle`（`unregistered` 5 分钟按版本节流 vs `dead_letter_failed` 逐条即时告警）、`resolveWorkerConcurrency`（硬封顶 `<= 2 * GS_AGENT_JEV_CONCURRENCY`）、双 Redis 连接隔离（阻塞 `XREADGROUP` vs 非阻塞 `XACK`/`XADD`/`XPENDING`/心跳）、`retry` 先 `XADD` 后 `XACK`、`XAUTOCLAIM min-idle >= leaseMs` 与 5 分钟分布式锁双路兜底扫描。
+   - [server/src/agent/pgRunStore.ts](../server/src/agent/pgRunStore.ts#L901-L958) 与 [server/src/agent/covering.ts](../server/src/agent/covering.ts#L85-L340)：`listReclaimablePartitioned`（已注册版本独立 `LIMIT` + 未注册版本 `GROUP BY` 精确聚合计数防饥饿）与心跳 `mode` 降级 fail-closed 联动。
+2. **核心原理与设计取舍**：
+   - **为什么 `retry` 必须先 `XADD` 再 `XACK`，而 `abandoned`/`lease_lost` 绝不能 `XACK`**：`retry` 是运行时已主动 `release` 交还租约后的干净重试，先 `XADD` 再 `XACK` 保证即使中间进程崩溃也最多出现一次重复投递（`GraphRuntime.drive` 经 `inflight` 与租约原子性幂等返回 `not_runnable`），绝不丢重试；而 `abandoned`/`lease_lost` 发生时后台卡死事务可能仍占着 PG 行锁，不能立即重投也不能 `XACK` 丢弃，必须留给 PEL 在 `XAUTOCLAIM min-idle >= leaseMs` 后于租约过期时再接管。
+   - **滚动发版与回滚时 `unregistered` 为什么设 `UNREGISTERED_MAX_DELIVERIES = 3` 而不是永久不 ACK 或立刻 ACK**：滚动发版窗口内，新版本建的运行可能被老 worker 拿到；若第 1 次就 ACK，新 worker 需等 5 分钟兜底扫描才接手；若永久不 ACK，一旦发版回滚导致所有 worker 都不认识该版本，PEL 会无限膨胀且告警线性放大。经 `XPENDING <stream> <group> <id> <id> 1` 取 Redis 权威 `times_delivered`：`< 3` 不 ACK 给新 worker 抢单，`>= 3` 后 ACK 止血（PG 行经 `relinquish` 保持 `queued` 且 `attempts` 不增，新版本再上线由兜底扫描重投）。
+   - **双 Redis 连接 + 槽位背压（`<= 2 * GS_AGENT_JEV_CONCURRENCY`）**：`XREADGROUP BLOCK` 独占独立连接，避免阻塞共享命令连接（`XACK`/心跳/HTTP API），且停机 `disconnect()` 阻塞读连接不会中断正在收尾的 `XACK` 与 `gsReleaseLock`；每次拉取 `COUNT = concurrency - inFlight.size`，防止过量消息积压在进程内存排队吃干 L1 闸门后的 90s 墙钟。
+   - **兜底扫描 SQL 层防饥饿（审查 H-1 实战）**：若先 `ORDER BY created_at ASC LIMIT 200` 再在内存里用 `partitionReclaimable` 跳过未注册版本，发版回滚遗留超过 200 条未注册 `queued` 运行就会永久占满 `LIMIT` 配额，饿死之后全部现行版本漏投内容与已隐藏未出卡运行。改为 Sub-scan A 在 `WHERE NOT EXISTS` 中直接排除终态/活跃租约/未注册运行，Sub-scan B 分路查询（已注册独立 `LIMIT` + 未注册 `GROUP BY` 精确聚合计数），兼顾配额公平与告警计数精准。
+3. **动手验证命令（可在当前 Docker 容器直接执行）**：
+   - 跑通 Step 5 全套真 PG + Redis 集成测试（发布幂等、8 种动作表、PEL `times_delivered=3` ACK、`dead_letter_failed` 告警与 `abandoned` 恢复、心跳降级 fail-closed、含 `auto_hidden` 兜底扫描与 H-1 防饥饿回归）：
+     `env -u ALIBABA_CLOUD_ACCESS_KEY_ID -u ALIBABA_CLOUD_ACCESS_KEY_SECRET -u ALI_SMS_SIGN_NAME -u ALI_SMS_TEMPLATE_CODE -u GS_JEV_KEY -u GS_JEV_BASE_URL -u GS_JEV_MODEL SMS_MODE=off pnpm exec vitest run --config vitest.api.config.ts tests/api/agent-worker.api.test.ts`
+   - 观察 Redis Stream 消费组状态、PEL 与心跳键：`docker compose exec -T redis redis-cli XINFO GROUPS gs:agent:audit` 与 `docker compose exec -T redis redis-cli GET gs:agent:heartbeat`
+   - 验证生产打包产物双入口启动自检（零外部 `aegis-reviewer` 导入）：`pnpm --filter @gravityslice/server build && node server/dist/index.mjs --check-agent-bootstrap && node server/dist/agent-worker.mjs --check-agent-bootstrap`
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：Redis Streams 消费组里，业务处理失败/超时时为什么要区分「先 XADD 再 XACK」和「不 ACK 留 PEL + XAUTOCLAIM」？`XAUTOCLAIM` 的 `min-idle` 该怎么定？**
+     - 框架：区分「租约是否已安全释放」——可控瞬时错误已归还 PG 租约时，先 `XADD` 后 `XACK` 既可立刻重试又满足 At-Least-Once 崩溃安全；但超时放弃（`abandoned`）或丢租约（`lease_lost`）时，旧事务可能仍持有数据库行锁，必须不 `XACK` 留给 PEL，并将 `XAUTOCLAIM min-idle` 设为 `>= leaseMs`（60s），确保接管时刻旧租约必然已过期、不会产生无效抢单风暴。
+   - **Q2：滚动发布或版本回滚时，如果消息队列里出现当前进程不认识的协议/图版本，怎么避免「既不丢任务，又不把 PEL 撑爆或把告警打挂」？**
+     - 框架：三层协同设计——① 存储层 `relinquish` 归还租约但不计 `attempts`，防毒消息误杀；② 消费层用 `XPENDING` 查 `times_delivered`，`< 3` 不 ACK 让新版本节点经 `XAUTOCLAIM` 迅速接手，`>= 3` 后 ACK 止血防回滚期间 PEL 无界增长，同时按 `(graph, graphVersion)` 做 5 分钟窗口节流告警；③ 兜底扫描层在 SQL 侧将已注册版本与未注册版本隔离分路（已注册独立 `LIMIT` 防饥饿，未注册 `GROUP BY` 聚合告警），待新版本重新上线后自动无损捞回。
+   - **Q3：为什么 Redis Streams 消费者不能和主 HTTP 服务共用一个 `ioredis` 连接做 `XREADGROUP BLOCK`，优雅停机时又有哪些容易漏掉的清理坑？**
+     - 框架：Redis 单连接按 RESP 顺序响应，`BLOCK 2000` 会把同一连接上的 `GET`/`SET`/`XACK` 全卡住 2 秒；因此必须拆分为阻塞读专用连接 `readerRedis` + 非阻塞命令连接 `redis`。停机时常见坑是只 `clearInterval` 就立刻 `pool.end()`/`redis.quit()`，导致在途的定时兜底扫描无法执行 `finally` 里的 Lua `gsReleaseLock`，把分布式锁钉死一个 TTL 周期；正确做法是追踪所有 `inFlight` 与定时器派生的 `bgTasks`，先断 `readerRedis` 唤醒阻塞读，等待 `Promise.allSettled([...inFlight, ...bgTasks])` 收口后再有界 `redis.quit()` + `disconnect()`。

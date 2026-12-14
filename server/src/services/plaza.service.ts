@@ -37,6 +37,7 @@ import { CITIES } from '@/lib/places'
 import { containsSensitive } from '@/lib/sensitive'
 import { extractPostTags, normalizeTagFilter } from '@/lib/tags'
 
+import type { AuditEnqueuer } from '../agent/auditEnqueue'
 import type { ServerConfig } from '../config'
 import { onCommit, withTransaction } from '../db/pool'
 import type { ModerationService } from '../moderation'
@@ -104,10 +105,11 @@ export interface PlazaServiceDeps {
   recommendService: RecommendService
   moderationService?: ModerationService
   funnelService?: FunnelService
+  auditEnqueuer?: AuditEnqueuer
 }
 
 export function createPlazaService(deps: PlazaServiceDeps) {
-  const { pool, redis, s3, config, now, recommendService, moderationService, funnelService } = deps
+  const { pool, redis, s3, config, now, recommendService, moderationService, funnelService, auditEnqueuer } = deps
   const iso = () => new Date(now()).toISOString()
 
   /**
@@ -415,6 +417,12 @@ export function createPlazaService(deps: PlazaServiceDeps) {
           if (!reviewHidden) {
             await emitPostMentionNotification(client, mid, visitorId, postId, nowIso)
           }
+        }
+
+        if (auditEnqueuer) {
+          onCommit(client, () => {
+            auditEnqueuer.enqueueAudit({ type: 'post', id: postId, contentVersion: 0 })
+          })
         }
 
         return { orphanKeys: orphans }
@@ -1020,12 +1028,14 @@ export function createPlazaService(deps: PlazaServiceDeps) {
           }
         }
 
-        await client.query(
+        const editRes = await client.query<{ edit_count: number }>(
           `UPDATE posts
            SET title = $2, text = $3, slice = $4, category = $6, edit_count = edit_count + 1, edited_at = $5::timestamptz
-           WHERE id = $1`,
+           WHERE id = $1
+           RETURNING edit_count`,
           [postId, nextTitle, normalized.text, nextSlice, nowIso, nextCategory],
         )
+        const nextEditCount = Number(editRes.rows[0]?.edit_count ?? post.edit_count + 1)
         if (normalized.text !== post.text) {
           await syncPostTags(client, postId, extractPostTags(normalized.text))
         }
@@ -1042,6 +1052,11 @@ export function createPlazaService(deps: PlazaServiceDeps) {
               await emitPostMentionNotification(client, mid, viewerId, postId, nowIso)
             }
           }
+        }
+        if (auditEnqueuer) {
+          onCommit(client, () => {
+            auditEnqueuer.enqueueAudit({ type: 'post', id: postId, contentVersion: nextEditCount })
+          })
         }
       })
 

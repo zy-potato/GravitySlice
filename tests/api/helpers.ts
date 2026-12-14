@@ -2,7 +2,11 @@ import crypto from 'node:crypto'
 import { createHttpApi, type HttpApiOptions, type HttpDataApi } from '@/data/http'
 import type { AccountView, Visitor } from '@/data'
 
+import type { DecisionClient, ReviewClient, RunEvent } from 'aegis-reviewer'
+
 import { buildServer } from '../../server/src/app'
+import type { AuditEnqueuer } from '../../server/src/agent/auditEnqueue'
+import type { AgentAlertMeta } from '../../server/src/agent/auditWorker'
 import { loadConfig, type ServerConfig } from '../../server/src/config'
 import { runMigrations } from '../../server/src/db/migrate'
 import { createPool } from '../../server/src/db/pool'
@@ -220,6 +224,13 @@ export async function createTestServer(
     mailerOverride?: Mailer
     /** V1.3-5：注入假短信通道，测试手机号发码 / 登录闭环（不真发阿里云） */
     smsSender?: SmsSender
+    /** V-AgentReviewer Stage 2 Step 5：API 测试默认关闭后台 worker，专项测试显式开启 */
+    enableAgentWorker?: boolean
+    auditEnqueuer?: AuditEnqueuer
+    agentL1?: DecisionClient
+    agentL2?: ReviewClient
+    agentOnAlert?: (message: string, meta: AgentAlertMeta) => void
+    agentOnEvent?: (event: RunEvent) => void
   } = {},
 ): Promise<TestServerContext> {
   const config = loadConfig({
@@ -278,6 +289,12 @@ export async function createTestServer(
     logger: false,
     enableMetricsRollup: options.enableMetricsRollup ?? false,
     enableGuestCleanup: options.enableGuestCleanup ?? false,
+    enableAgentWorker: options.enableAgentWorker ?? false,
+    auditEnqueuer: options.auditEnqueuer,
+    agentL1: options.agentL1,
+    agentL2: options.agentL2,
+    agentOnAlert: options.agentOnAlert,
+    agentOnEvent: options.agentOnEvent,
     ...(options.mailerOverride ? { mailer: options.mailerOverride } : {}),
   })
 

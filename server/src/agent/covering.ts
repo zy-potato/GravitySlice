@@ -85,6 +85,28 @@ function parseTimestampMs(raw: string | null): number | null {
   return Number.isFinite(isoMs) ? isoMs : null
 }
 
+function parseHeartbeatPayload(raw: string | null): { tsMs: number | null; mode: AgentAuditMode | null } {
+  const tsMs = parseTimestampMs(raw)
+  if (!raw) return { tsMs: null, mode: null }
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { mode?: unknown }
+      if (
+        parsed.mode === 'off' ||
+        parsed.mode === 'shadow' ||
+        parsed.mode === 'propose' ||
+        parsed.mode === 'enforce'
+      ) {
+        return { tsMs, mode: parsed.mode }
+      }
+    } catch {
+      return { tsMs, mode: null }
+    }
+  }
+  return { tsMs, mode: null }
+}
+
 /** 查询最老一条未审公开内容（含 auto_hidden）的创建/编辑时刻，走 idx_agent_runs_target 部分索引 */
 async function queryOldestUnauditedIso(
   pool: Pool,
@@ -168,11 +190,13 @@ export async function readAgentHealthSnapshot(
   }
   throwIfAborted(signal)
 
-  const hbMs = parseTimestampMs(hbRaw)
+  const { tsMs: hbMs, mode: hbMode } = parseHeartbeatPayload(hbRaw)
   const heartbeatAgeSeconds =
     hbMs !== null ? Math.max(0, Math.floor((nowMs - hbMs) / 1000)) : null
   const heartbeatAlive =
     heartbeatAgeSeconds !== null && heartbeatAgeSeconds <= config.agentHeartbeatStaleS
+  // 若心跳明确报告 worker 已启动降级为 shadow/off，则判定未处于有效接管状态（fail-closed）
+  const workerModeCovering = hbMode === null || hbMode === 'propose' || hbMode === 'enforce'
 
   const enabledSinceMs = parseTimestampMs(enabledSinceRaw)
   const sinceIso = enabledSinceMs !== null ? new Date(enabledSinceMs).toISOString() : null
@@ -249,7 +273,7 @@ export async function readAgentHealthSnapshot(
   const lagHealthy =
     lagCheckOk &&
     (oldestUnauditedLagSeconds === null || oldestUnauditedLagSeconds <= config.agentMaxLagS)
-  const covering = modeActive && heartbeatAlive && lagHealthy
+  const covering = modeActive && heartbeatAlive && workerModeCovering && lagHealthy
 
   return {
     mode: config.agentAuditMode,
@@ -294,8 +318,19 @@ export function createAgentCoveringChecker(deps: AgentCoveringDeps): () => Promi
         redis.get(agentHeartbeatKey(config.agentStreamPrefix)),
         redis.get(agentEnabledSinceKey(config.agentStreamPrefix)),
       ])
-      const hbMs = parseTimestampMs(hbRaw)
+      const { tsMs: hbMs, mode: hbMode } = parseHeartbeatPayload(hbRaw)
       const hbAgeS = hbMs !== null ? Math.max(0, Math.floor((nowMs - hbMs) / 1000)) : null
+      if (hbMode !== null && hbMode !== 'propose' && hbMode !== 'enforce') {
+        if (nowMs - lastWarnAt >= warnIntervalMs) {
+          lastWarnAt = nowMs
+          logger?.warn(
+            { configuredMode: config.agentAuditMode, workerMode: hbMode },
+            'Agent covering unhealthy: worker downgraded out of propose/enforce, falling back to local suspect patterns',
+          )
+        }
+        if (cacheTtlMs > 0) cached = { value: false, at: nowMs }
+        return false
+      }
       if (hbAgeS === null || hbAgeS > config.agentHeartbeatStaleS) {
         if (nowMs - lastWarnAt >= warnIntervalMs) {
           lastWarnAt = nowMs

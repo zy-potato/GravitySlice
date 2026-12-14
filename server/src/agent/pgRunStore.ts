@@ -894,16 +894,91 @@ export class PgRunStore implements RunStore<PgTx> {
   }
 
   async listReclaimable(): Promise<string[]> {
+    const rows = await this.listReclaimableWithVersions()
+    return rows.map((r) => r.id)
+  }
+
+  /**
+   * 供兜底扫描按已注册 `(graph, graphVersion)` 分路查询可回收运行（HOST-INTEGRATION §4.2，收口 H-1）：
+   * - 已注册版本独立享受 `ORDER BY created_at ASC, id ASC LIMIT $limit`，避免发版回滚遗留大量未注册运行
+   *   占满配额导致现行版本永久饥饿；
+   * - 未注册版本以 `GROUP BY graph, graph_version` 精确聚合计数，不被 `LIMIT` 截断。
+   */
+  async listReclaimablePartitioned(
+    registered: ReadonlyArray<{ graph: string; graphVersion: string }>,
+    limit = 500,
+  ): Promise<{
+    registeredRows: Array<{ id: string; graph: string; graphVersion: string }>
+    unknownCounts: Array<{ graph: string; graphVersion: string; count: number }>
+  }> {
+    const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit)))
+    const registeredKeys = registered.map((v) => `${v.graph}@${v.graphVersion}`)
     return this.withScopedTx(async (client) => {
-      // 命中 idx_agent_runs_status_lease(status, lease_until)：回收无租约的 queued 与租约已过期的 running
-      const res = await client.query<{ id: string }>(
-        `SELECT id
+      const registeredRows =
+        registeredKeys.length === 0
+          ? []
+          : (
+              await client.query<{ id: string; graph: string; graph_version: string }>(
+                `SELECT id, graph, graph_version
+                   FROM agent_runs
+                  WHERE status IN ('queued', 'running')
+                    AND (lease_owner IS NULL OR lease_until < clock_timestamp())
+                    AND (graph || '@' || graph_version) = ANY($1::text[])
+                  ORDER BY created_at ASC, id ASC
+                  LIMIT $2`,
+                [registeredKeys, safeLimit],
+              )
+            ).rows.map((r) => ({
+              id: r.id,
+              graph: r.graph,
+              graphVersion: r.graph_version,
+            }))
+
+      const unknownRes = await client.query<{ graph: string; graph_version: string; cnt: number }>(
+        `SELECT graph, graph_version, COUNT(*)::int AS cnt
            FROM agent_runs
           WHERE status IN ('queued', 'running')
             AND (lease_owner IS NULL OR lease_until < clock_timestamp())
-          ORDER BY created_at ASC, id ASC`,
+            AND NOT ((graph || '@' || graph_version) = ANY($1::text[]))
+          GROUP BY graph, graph_version
+          ORDER BY graph ASC, graph_version ASC`,
+        [registeredKeys],
       )
-      return res.rows.map((r) => r.id)
+
+      return {
+        registeredRows,
+        unknownCounts: unknownRes.rows.map((r) => ({
+          graph: r.graph,
+          graphVersion: r.graph_version,
+          count: Number(r.cnt),
+        })),
+      }
+    })
+  }
+
+  /**
+   * 供兜底扫描按 `(graph, graphVersion)` 分拣可回收运行（HOST-INTEGRATION §4.2）：
+   * 命中 `idx_agent_runs_status_lease(status, lease_until)`，返回无租约 `queued` 与租约已过期 `running`。
+   */
+  async listReclaimableWithVersions(
+    limit = 500,
+  ): Promise<Array<{ id: string; graph: string; graphVersion: string }>> {
+    const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit)))
+    return this.withScopedTx(async (client) => {
+      const res = await client.query<{ id: string; graph: string; graph_version: string }>(
+        `SELECT id, graph, graph_version
+           FROM agent_runs
+          WHERE status IN ('queued', 'running')
+            AND (lease_owner IS NULL OR lease_until < clock_timestamp())
+          ORDER BY created_at ASC, id ASC
+          LIMIT $1`,
+        [safeLimit],
+      )
+      return res.rows.map((r) => ({
+        id: r.id,
+        graph: r.graph,
+        graphVersion: r.graph_version,
+      }))
     })
   }
 

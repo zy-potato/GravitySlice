@@ -32,13 +32,19 @@ import {
   systemOneFromEnv,
   type AgentConfig,
   type AskHost,
+  type AskState,
   type AuditHost,
+  type AuditState,
   type BriefHost,
+  type BriefState,
   type EffectiveMode,
+  type GraphDef,
   type ReadonlyToolPort,
   type RunEvent,
   type RunStore,
 } from 'aegis-reviewer'
+
+import type { ServerConfig } from '../config'
 
 export const AGENT_CORE_VERSIONS = {
   policy: POLICY_VERSION,
@@ -77,7 +83,43 @@ export interface AgentRuntimeBundle<Tx> {
   l2: ReviewClient
   limiter: ToolRateLimiter
   runtime: GraphRuntime<Tx>
+  defs: {
+    audit: GraphDef<AuditState, Tx>
+    brief: GraphDef<BriefState, Tx>
+    ask: GraphDef<AskState, Tx>
+  }
   registered: ReadonlyArray<{ graph: string; graphVersion: string }>
+}
+
+/**
+ * 将已解析的 `ServerConfig` 映射为核心 `readAgentConfig` / `effectiveMode` / provider 读取的 env 视图，
+ * 使测试与多实例配置覆盖（`configOverrides`）完全隔离而不污染全局 `process.env`。
+ */
+export function agentEnvFromConfig(config: ServerConfig): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    GS_AGENT_AUDIT_MODE: config.agentAuditMode,
+    GS_AGENT_AUTO_HIDE: config.agentAutoHide ? 'on' : 'off',
+    GS_AGENT_SAMPLE_RATE: String(config.agentSampleRate),
+    GS_AGENT_JEV_CONCURRENCY: String(config.agentJevConcurrency),
+    GS_AGENT_L2_TIMEOUT_MS: String(config.agentL2TimeoutMs),
+    GS_AGENT_HEARTBEAT_STALE_S: String(config.agentHeartbeatStaleS),
+    GS_AGENT_MAX_LAG_S: String(config.agentMaxLagS),
+  }
+  if (config.decisionApiKey) env.GS_DECISION_KEY = config.decisionApiKey
+  if (config.decisionBaseUrl) env.GS_DECISION_BASE_URL = config.decisionBaseUrl
+  if (config.decisionModel) env.GS_DECISION_MODEL = config.decisionModel
+  if (config.llmApiKey) env.GS_LLM_API_KEY = config.llmApiKey
+  if (config.llmBaseUrl) env.GS_LLM_BASE_URL = config.llmBaseUrl
+  if (config.llmModel) env.GS_LLM_MODEL = config.llmModel
+  return env
+}
+
+/** 无网络 I/O 解析当前配置的 L1 / L2 模型名（供独立投递端与 worker 保持一致初始 State） */
+export function resolveAgentModelNames(env: NodeJS.ProcessEnv = process.env): { jev: string; l2: string } {
+  return {
+    jev: systemOneFromEnv(env).model,
+    l2: deepseekFromEnv(env).model,
+  }
 }
 
 export async function createAgentRuntime<Tx>(
@@ -133,6 +175,11 @@ export async function createAgentRuntime<Tx>(
     l2,
     limiter,
     runtime,
+    defs: {
+      audit: auditDef,
+      brief: briefDef,
+      ask: askDef,
+    },
     registered: runtime.registered(),
   }
 }

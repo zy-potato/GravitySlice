@@ -128,6 +128,8 @@ export interface ServerConfig {
   agentMaxLagS: number
   /** Redis Streams 前缀（test 默认 gs:agent:test 与开发库隔离） */
   agentStreamPrefix: string
+  /** 是否在 api 进程内随主服务启动 Agent worker（GS_AGENT_WORKER_ENABLED，默认 true；独立部署 worker 时设 false） */
+  agentWorkerEnabled: boolean
   /** 计算脱敏视图 author_ref 的 HMAC-SHA256 盐（仅存环境变量、按事务注入 PG，严禁落库或进日志） */
   agentAuthorSalt: string
   /** 只读角色 gs_agent_ro 连接串（仅允许 SELECT 5 个 v_agent_* 脱敏视图，对业务表零权限） */
@@ -419,6 +421,10 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     agentStreamPrefix:
       overrides.agentStreamPrefix ??
       (process.env.GS_AGENT_STREAM_PREFIX?.trim() || (nodeEnv === 'test' ? 'gs:agent:test' : 'gs:agent')),
+    agentWorkerEnabled:
+      overrides.agentWorkerEnabled !== undefined
+        ? overrides.agentWorkerEnabled
+        : parseBoolEnv(process.env.GS_AGENT_WORKER_ENABLED, true),
     agentAuthorSalt: overrides.agentAuthorSalt ?? process.env.GS_AGENT_AUTHOR_SALT?.trim() ?? '',
     agentRoDatabaseUrl: overrides.agentRoDatabaseUrl ?? process.env.GS_AGENT_RO_DATABASE_URL?.trim() ?? '',
     decisionApiKey: overrides.decisionApiKey ?? decisionGroup.apiKey,

@@ -28,6 +28,7 @@ import {
 import { DataError } from '@/data/errors'
 import { containsSensitive } from '@/lib/sensitive'
 
+import type { AuditEnqueuer } from '../agent/auditEnqueue'
 import type { ServerConfig } from '../config'
 import { onCommit, withTransaction } from '../db/pool'
 import type { ModerationService } from '../moderation'
@@ -130,10 +131,11 @@ export interface CommentServiceDeps {
   now: () => number
   moderationService?: ModerationService
   funnelService?: FunnelService
+  auditEnqueuer?: AuditEnqueuer
 }
 
 export function createCommentService(deps: CommentServiceDeps) {
-  const { pool, redis, config, now, moderationService, funnelService } = deps
+  const { pool, redis, config, now, moderationService, funnelService, auditEnqueuer } = deps
 
   return {
     async createComment(visitorId: string, input: CreateCommentInput): Promise<CommentView> {
@@ -266,8 +268,8 @@ export function createCommentService(deps: CommentServiceDeps) {
       const commentId = crypto.randomUUID()
       const validMentions: VisitorPublic[] = []
       await withTransaction(pool, async (client) => {
-        const pLock = await client.query<{ id: string; author_id: string }>(
-          `SELECT id, author_id FROM posts WHERE id = $1 FOR UPDATE`,
+        const pLock = await client.query<{ id: string; author_id: string; is_demo: boolean }>(
+          `SELECT id, author_id, is_demo FROM posts WHERE id = $1 FOR UPDATE`,
           [input.postId],
         )
         const lockedPost = pLock.rows[0]
@@ -305,6 +307,11 @@ export function createCommentService(deps: CommentServiceDeps) {
         if (funnelService) {
           onCommit(client, () => {
             void funnelService.recordEvent('interacts', { slice: post.slice, category: post.category })
+          })
+        }
+        if (auditEnqueuer && !lockedPost.is_demo) {
+          onCommit(client, () => {
+            auditEnqueuer.enqueueAudit({ type: 'comment', id: commentId, contentVersion: 0 })
           })
         }
 

@@ -2,13 +2,19 @@ import cookie from '@fastify/cookie'
 import crypto from 'node:crypto'
 import Fastify, { type FastifyInstance } from 'fastify'
 import type { Pool } from 'pg'
+import type { DecisionClient, ReviewClient, RunEvent } from 'aegis-reviewer'
 import { DataError } from '@/data/errors'
 
 import { loadConfig, type ServerConfig } from './config'
 import { createPool } from './db/pool'
 import { createSmsSender, type SmsSender } from './sms'
 import { createMailer, type Mailer, type OtpObserver } from './mailer'
+import { createAuditEnqueuer, type AuditEnqueuer } from './agent/auditEnqueue'
+import type { AgentAlertMeta, AgentWorkerHandle } from './agent/auditWorker'
+import { agentEnvFromConfig, resolveAgentModelNames } from './agent/bootstrap'
 import { createAgentCoveringChecker } from './agent/covering'
+import { PgRunStore } from './agent/pgRunStore'
+import { assembleAgentWorker } from './agent/wiring'
 import { createModerationService } from './moderation'
 import { createSentryReporter } from './observability/sentry'
 import { configureRealtimePublisher } from './realtime/publisher'
@@ -72,6 +78,15 @@ export interface BuildServerDeps {
   enableMetricsRollup?: boolean
   /** V1.4-5 D2 存量游客 30 天到期定时清理；API 测试关闭，改由用例显式触发 */
   enableGuestCleanup?: boolean
+  /** V-AgentReviewer Stage 2 Step 5：是否随 api 启动 Redis Streams 消费组 worker；缺省按 config.agentWorkerEnabled && mode !== 'off' */
+  enableAgentWorker?: boolean
+  /** 可选覆盖发布链路投递器（测试用） */
+  auditEnqueuer?: AuditEnqueuer
+  /** 可选覆盖 Agent Worker 的 L1 / L2 客户端与告警/事件回调（测试或 Step 6 SSE 订阅用） */
+  agentL1?: DecisionClient
+  agentL2?: ReviewClient
+  agentOnAlert?: (message: string, meta: AgentAlertMeta) => void
+  agentOnEvent?: (event: RunEvent) => void
 }
 
 const CODE_TO_STATUS: Record<string, number> = {
@@ -322,6 +337,53 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   const opsService = createOpsService({ pool, redis, config, now })
   const adminService = createAdminService({ pool, redis, config, now, s3 })
   const metricsService = createMetricsService({ pool, redis, now, opsService })
+  const trendingService = createTrendingService({ pool, redis, now })
+
+  // V-AgentReviewer Stage 2 Step 5：按 HOST-INTEGRATION §5 顺序启动嵌入式 worker（含 assertResumable 发版守卫）
+  const shouldStartAgentWorker =
+    deps.enableAgentWorker ?? (config.agentWorkerEnabled && config.agentAuditMode !== 'off')
+  let agentWorker: AgentWorkerHandle | null = null
+  if (shouldStartAgentWorker) {
+    try {
+      agentWorker = await assembleAgentWorker({
+        pool,
+        redis,
+        config,
+        now,
+        metricsService,
+        funnelService,
+        trendingService,
+        opsService,
+        adminService,
+        l1: deps.agentL1,
+        l2: deps.agentL2,
+        onAlert: deps.agentOnAlert,
+        onEvent: deps.agentOnEvent,
+        logger: app.log,
+      })
+    } catch (err) {
+      unbindRealtime()
+      unbindClock()
+      if (ownsS3) await s3.close().catch(() => undefined)
+      if (ownsMailer && mailer) mailer.close()
+      if (ownsRedis) await redis.quit().catch(() => undefined)
+      if (ownsPool) await pool.end().catch(() => undefined)
+      throw err
+    }
+  }
+
+  const auditEnqueuer: AuditEnqueuer =
+    deps.auditEnqueuer ??
+    agentWorker?.enqueuer ??
+    createAuditEnqueuer({
+      mode: config.agentAuditMode,
+      redis,
+      streamPrefix: config.agentStreamPrefix,
+      models: resolveAgentModelNames(agentEnvFromConfig(config)),
+      ...(config.agentAuditMode !== 'off' ? { store: new PgRunStore(pool) } : {}),
+      logger: app.log,
+    })
+
   if (deps.enableMetricsRollup !== false) metricsService.start()
   const accountService = createAccountService({
     pool,
@@ -336,7 +398,15 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     moderationService,
     logger: app.log,
   })
-  const signalService = createSignalService({ pool, redis, config, now, moderationService, funnelService })
+  const signalService = createSignalService({
+    pool,
+    redis,
+    config,
+    now,
+    moderationService,
+    funnelService,
+    auditEnqueuer,
+  })
   const meetService = createMeetService({ pool, redis, now, funnelService })
   const safetyService = createSafetyService({ pool, redis, s3, now })
   const placesService = createPlacesService({ pool, redis, config, now, fetchImpl: deps.amapFetch, logger: app.log })
@@ -351,13 +421,30 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
           logger: app.log,
         })
   const recommendService = createRecommendService({ pool, redis, config, now, funnelService })
-  const plazaService = createPlazaService({ pool, redis, s3, config, now, recommendService, moderationService, funnelService })
-  const commentService = createCommentService({ pool, redis, config, now, moderationService, funnelService })
+  const plazaService = createPlazaService({
+    pool,
+    redis,
+    s3,
+    config,
+    now,
+    recommendService,
+    moderationService,
+    funnelService,
+    auditEnqueuer,
+  })
+  const commentService = createCommentService({
+    pool,
+    redis,
+    config,
+    now,
+    moderationService,
+    funnelService,
+    auditEnqueuer,
+  })
   const socialService = createSocialService({ pool, redis, config, now })
   const notificationService = createNotificationService({ pool, config, now })
   const dmService = createDmService({ pool, redis, config, now, moderationService })
   const searchService = createSearchService({ pool, redis, config, now })
-  const trendingService = createTrendingService({ pool, redis, now })
 
   registerHealthRoutes(app, { pool, redis })
   registerTelemetryRoutes(app, { redis, sentry, config, now })
@@ -420,6 +507,8 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     metricsService.stop()
     unbindRealtime()
     unbindClock()
+    if (agentWorker) await agentWorker.stop().catch(() => undefined)
+    await auditEnqueuer.flush().catch(() => undefined)
     if (videoConsumer) await videoConsumer.stop().catch(() => undefined)
     if (ownsS3) await s3.close().catch(() => undefined)
     if (ownsMailer && mailer) mailer.close()

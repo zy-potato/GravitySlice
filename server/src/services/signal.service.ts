@@ -34,6 +34,7 @@ import { haversineMeters } from '@/lib/haversine'
 import { CITIES, PLACES, nearestCity } from '@/lib/places'
 import { containsSensitive } from '@/lib/sensitive'
 
+import type { AuditEnqueuer } from '../agent/auditEnqueue'
 import type { ServerConfig } from '../config'
 import { onCommit, withTransaction } from '../db/pool'
 import type { ModerationService } from '../moderation'
@@ -151,6 +152,7 @@ export interface SignalServiceDeps {
   now: () => number
   moderationService?: ModerationService
   funnelService?: FunnelService
+  auditEnqueuer?: AuditEnqueuer
 }
 
 /** V1.2-5：信号当前回应者（pending / accepted），用于结束、续时后的实时通知 */
@@ -163,7 +165,7 @@ async function listLiveResponderIds(client: PoolClient, signalId: string): Promi
 }
 
 export function createSignalService(deps: SignalServiceDeps) {
-  const { pool, redis, config, now, moderationService, funnelService } = deps
+  const { pool, redis, config, now, moderationService, funnelService, auditEnqueuer } = deps
   const iso = () => new Date(now()).toISOString()
 
   async function loadSignalView(
@@ -621,6 +623,11 @@ export function createSignalService(deps: SignalServiceDeps) {
                 createdAtIso,
               )
             }
+          }
+          if (auditEnqueuer) {
+            onCommit(client, () => {
+              auditEnqueuer.enqueueAudit({ type: 'signal', id: signalId, contentVersion: 0 })
+            })
           }
           return insRes.rows[0]!
         })
