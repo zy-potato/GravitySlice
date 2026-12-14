@@ -13,12 +13,12 @@ const localProjects: Projects = [
   // local 项目：VITE_DATA_MODE 缺省（本机内存实现），跑 tests/e2e 下除 api 专属用例以外的用例
   {
     name: 'mobile',
-    testIgnore: ['**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/sms-login-api.spec.ts', '**/admin.spec.ts'],
+    testIgnore: ['**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/sms-login-api.spec.ts', '**/admin.spec.ts', '**/api/*.spec.ts'],
     use: { ...devices['iPhone 13'], viewport: { width: 375, height: 812 } },
   },
   {
     name: 'desktop',
-    testIgnore: ['**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/sms-login-api.spec.ts', '**/admin.spec.ts'],
+    testIgnore: ['**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/sms-login-api.spec.ts', '**/admin.spec.ts', '**/api/*.spec.ts'],
     use: { viewport: { width: 1280, height: 800 } },
   },
 ]
@@ -32,7 +32,7 @@ const apiProjects: Projects = [
   },
   {
     name: 'api-desktop',
-    testMatch: ['**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/sms-login-api.spec.ts', '**/admin.spec.ts'],
+    testMatch: ['**/api-smoke.spec.ts', '**/realtime-api.spec.ts', '**/video-api.spec.ts', '**/sms-login-api.spec.ts', '**/admin.spec.ts', '**/api/*.spec.ts'],
     use: { viewport: { width: 1280, height: 800 }, baseURL: 'http://localhost:5199' },
   },
 ]

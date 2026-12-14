@@ -1,12 +1,13 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { clsx as cx } from 'clsx'
-import { Activity, FileCheck2, Flag, Hash, LayoutDashboard, Layers, LogOut, Megaphone, ShieldAlert, Ticket, Users } from 'lucide-react'
+import { Activity, Bot, FileCheck2, Flag, Hash, LayoutDashboard, Layers, LogOut, Megaphone, ShieldAlert, Ticket, Users } from 'lucide-react'
 import type { AdminStatsView } from '../client'
 
 export type AdminModuleKey =
   | 'overview'
   | 'reports'
   | 'moderation'
+  | 'agent'
   | 'users'
   | 'appeals'
   | 'collections'
@@ -23,6 +24,7 @@ const NAV_ITEMS: ReadonlyArray<{
   { key: 'overview', label: '数据总览', icon: LayoutDashboard },
   { key: 'reports', label: '举报队列', icon: Flag },
   { key: 'moderation', label: '机审队列', icon: ShieldAlert },
+  { key: 'agent', label: 'Agent 工作台', icon: Bot },
   { key: 'users', label: '用户管理', icon: Users },
   { key: 'appeals', label: '申诉处理', icon: FileCheck2 },
   { key: 'collections', label: '精选专题', icon: Layers },

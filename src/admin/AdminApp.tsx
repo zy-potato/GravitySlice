@@ -14,6 +14,9 @@ import { AdminLayout, type AdminModuleKey } from './components/AdminLayout'
 import { OverviewPage } from './pages/OverviewPage'
 
 // V1.3-4c：默认首页「数据总览」随入口加载，其余模块按需懒加载，后台首屏只付一页的代价（契约 §5.4）
+const AgentWorkbenchPage = lazy(() =>
+  import('./pages/AgentWorkbenchPage').then((m) => ({ default: m.AgentWorkbenchPage })),
+)
 const AnnouncementPage = lazy(() => import('./pages/AnnouncementPage').then((m) => ({ default: m.AnnouncementPage })))
 const AppealPage = lazy(() => import('./pages/AppealPage').then((m) => ({ default: m.AppealPage })))
 const CollectionAdminPage = lazy(() =>
@@ -288,6 +291,7 @@ export function AdminApp() {
         {activeModule === 'announcements' ? <AnnouncementPage client={client} onToast={showToast} /> : null}
         {activeModule === 'invites' ? <InvitePage client={client} onToast={showToast} /> : null}
         {activeModule === 'moderation' ? <ModerationQueuePage client={client} onToast={showToast} /> : null}
+        {activeModule === 'agent' ? <AgentWorkbenchPage onToast={showToast} onUnauthorized={handleLock} /> : null}
         {activeModule === 'collections' ? <CollectionAdminPage client={client} onToast={showToast} /> : null}
         {activeModule === 'ops' ? <OpsFunnelPage client={client} onToast={showToast} /> : null}
         </Suspense>
