@@ -11,15 +11,17 @@ import { createSmsSender, type SmsSender } from './sms'
 import { createMailer, type Mailer, type OtpObserver } from './mailer'
 import { createAuditEnqueuer, type AuditEnqueuer } from './agent/auditEnqueue'
 import type { AgentAlertMeta, AgentWorkerHandle } from './agent/auditWorker'
-import { agentEnvFromConfig, resolveAgentModelNames } from './agent/bootstrap'
+import { agentEnvFromConfig, createAgentControlPlaneRuntime, resolveAgentModelNames } from './agent/bootstrap'
 import { createAgentCoveringChecker } from './agent/covering'
-import { PgRunStore } from './agent/pgRunStore'
+import { createAgentEventHub } from './agent/eventBus'
+import { PgRunStore, type PgTx } from './agent/pgRunStore'
 import { assembleAgentWorker } from './agent/wiring'
 import { createModerationService } from './moderation'
 import { createSentryReporter } from './observability/sentry'
 import { configureRealtimePublisher } from './realtime/publisher'
 import { attachRedisScripts, createRedisClient, type RedisClient } from './redis/client'
 import { registerAdminRoutes } from './routes/admin'
+import { registerAgentAdminRoutes } from './routes/agentAdmin'
 import { registerAuthRoutes } from './routes/auth'
 import { registerDmRoutes } from './routes/dm'
 import { registerHealthRoutes } from './routes/health'
@@ -36,6 +38,7 @@ import { registerTelemetryRoutes } from './routes/telemetry'
 import { initPasswordSecurity } from './security/password'
 import { createAccountService } from './services/account.service'
 import { createAdminService } from './services/admin.service'
+import { createAgentAdminService } from './services/agentAdmin.service'
 import { createCollectionsService } from './services/collections.service'
 import { createCommentService } from './services/comment.service'
 import { createDmService } from './services/dm.service'
@@ -128,7 +131,10 @@ export const PINO_REDACT_PATHS: readonly string[] = [
   'req.body.rebindTicket',
   'req.body.token',
   'req.body.note',
+  'req.body.notes',
   'req.body.reason',
+  'req.body.question',
+  'req.body.focus',
   'req.body.lat',
   'req.body.lng',
   'req.body.origin',
@@ -147,6 +153,9 @@ export const PINO_REDACT_PATHS: readonly string[] = [
   '*.token',
   '*.ticket',
   '*.note',
+  '*.notes',
+  '*.decisionNote',
+  '*.decision_note',
   '*.reason',
   '*.lat',
   '*.lng',
@@ -339,6 +348,15 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
   const metricsService = createMetricsService({ pool, redis, now, opsService })
   const trendingService = createTrendingService({ pool, redis, now })
 
+  // V-AgentReviewer Stage 2 Step 6：进程级 SSE 脱敏事件总线（单共享 Redis Pub/Sub 连接 + 零原文白名单投影）
+  const agentEventHub = createAgentEventHub({
+    redis,
+    redisUrl: config.redisUrl,
+    streamPrefix: config.agentStreamPrefix,
+    now,
+    logger: app.log,
+  })
+
   // V-AgentReviewer Stage 2 Step 5：按 HOST-INTEGRATION §5 顺序启动嵌入式 worker（含 assertResumable 发版守卫）
   const shouldStartAgentWorker =
     deps.enableAgentWorker ?? (config.agentWorkerEnabled && config.agentAuditMode !== 'off')
@@ -358,10 +376,14 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
         l1: deps.agentL1,
         l2: deps.agentL2,
         onAlert: deps.agentOnAlert,
-        onEvent: deps.agentOnEvent,
+        onEvent: (event) => {
+          agentEventHub.publish(event)
+          deps.agentOnEvent?.(event)
+        },
         logger: app.log,
       })
     } catch (err) {
+      await agentEventHub.close().catch(() => undefined)
       unbindRealtime()
       unbindClock()
       if (ownsS3) await s3.close().catch(() => undefined)
@@ -372,6 +394,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     }
   }
 
+  const sharedAgentStore = new PgRunStore(pool)
   const auditEnqueuer: AuditEnqueuer =
     deps.auditEnqueuer ??
     agentWorker?.enqueuer ??
@@ -380,9 +403,34 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
       redis,
       streamPrefix: config.agentStreamPrefix,
       models: resolveAgentModelNames(agentEnvFromConfig(config)),
-      ...(config.agentAuditMode !== 'off' ? { store: new PgRunStore(pool) } : {}),
+      ...(config.agentAuditMode !== 'off' ? { store: sharedAgentStore } : {}),
       logger: app.log,
     })
+
+  // V-AgentReviewer Stage 2 Step 6：管理后台服务（嵌入式 worker 复用其 runtime；独立 worker 模式走轻量控制面 runtime）
+  const agentControlPlane = agentWorker
+    ? {
+        runtime: agentWorker.runtime,
+        defs: agentWorker.defs,
+        models: agentWorker.models,
+      }
+    : createAgentControlPlaneRuntime<PgTx>(sharedAgentStore, agentEnvFromConfig(config))
+  const agentAdminService = createAgentAdminService({
+    pool,
+    redis,
+    config,
+    now,
+    runtime: agentControlPlane.runtime,
+    defs: agentControlPlane.defs,
+    models: agentControlPlane.models,
+    enqueuer: auditEnqueuer,
+    workerStatus: {
+      embeddedEnabled: Boolean(agentWorker),
+      effectiveMode: agentWorker?.mode.mode ?? null,
+      downgraded: agentWorker?.mode.downgraded ?? null,
+    },
+    logger: app.log,
+  })
 
   if (deps.enableMetricsRollup !== false) metricsService.start()
   const accountService = createAccountService({
@@ -461,6 +509,13 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     config,
     now,
   })
+  registerAgentAdminRoutes(app, {
+    agentAdminService,
+    agentEventHub,
+    redis,
+    config,
+    now,
+  })
   registerSignalRoutes(app, { signalService, placesService, redis, config })
   registerMeetRoutes(app, { meetService, redis, config })
   registerSafetyRoutes(app, { safetyService, redis, config })
@@ -502,12 +557,19 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     guestCleanupTimer.unref()
   }
 
+  // V-AgentReviewer Stage 2 Step 6（收口 High-1）：必须在 preClose（server.close() 之前）主动断开全部
+  // hijacked SSE 长连接与共享 Pub/Sub，防止 Fastify 5 onClose 永远等不到在线 SSE 结束而死锁 SIGTERM
+  app.addHook('preClose', async () => {
+    await agentEventHub.close().catch(() => undefined)
+  })
+
   app.addHook('onClose', async () => {
     if (guestCleanupTimer) clearInterval(guestCleanupTimer)
     metricsService.stop()
     unbindRealtime()
     unbindClock()
     if (agentWorker) await agentWorker.stop().catch(() => undefined)
+    await agentEventHub.close().catch(() => undefined)
     await auditEnqueuer.flush().catch(() => undefined)
     if (videoConsumer) await videoConsumer.stop().catch(() => undefined)
     if (ownsS3) await s3.close().catch(() => undefined)

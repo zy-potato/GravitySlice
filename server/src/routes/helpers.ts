@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import type { ZodSchema } from 'zod'
 import type { DataErrorField } from '@/data/constants'
@@ -5,10 +6,12 @@ import { DataError } from '@/data/errors'
 
 import type { ServerConfig } from '../config'
 import type { RedisClient } from '../redis/client'
+import { hmacSha256Hex } from '../security/crypto'
 import { recordActiveUser } from '../services/metrics.service'
 import {
   assertCsrfToken,
   assertWriteOriginAndHeader,
+  requireAdminToken,
   resolveRequestSession,
   type ActiveSession,
 } from '../security/session'
@@ -106,4 +109,54 @@ export async function requireWriteSession(
   reply.header('X-GS-CSRF-Token', session.csrfToken)
   recordActiveUser(deps.redis, deps.config.authPepper, session.userId, session.isRegistered, Date.now())
   return session
+}
+
+const ADMIN_FAIL_WINDOW_MS = 60_000
+const ADMIN_FAIL_LIMIT = 10
+
+/**
+ * 复用管理后台鉴权 + IP 失败滑窗防猜口令（10 次 / 60s → 429）。
+ * 底层调用 `requireAdminToken`（SHA-256 + `crypto.timingSafeEqual` 常量时间比对 `X-GS-Admin-Token` 头，
+ * 绝不读取 URL query）；IP 取自受 `trustProxy` 保护的 `req.ip`，键名经 HMAC(authPepper) 脱敏。
+ */
+export function createAdminGuard(deps: {
+  redis: RedisClient
+  config: ServerConfig
+  now: () => number
+}): (req: FastifyRequest) => Promise<void> {
+  const { redis, config, now } = deps
+  return async function requireAdmin(req: FastifyRequest): Promise<void> {
+    const nowMs = now()
+    const ipHash = hmacSha256Hex(config.authPepper, `admin-fail:${req.ip || 'unknown'}`)
+    const failKey = `gs:rl:admin_fail:${ipHash}`
+
+    const currentFails = await redis.gsSlidingWindow(
+      failKey,
+      String(nowMs),
+      String(ADMIN_FAIL_WINDOW_MS),
+      String(ADMIN_FAIL_LIMIT),
+      'check',
+      '',
+    )
+    if (currentFails >= ADMIN_FAIL_LIMIT) {
+      throw new DataError('试得太频繁，请稍后再试', 'rate_limited')
+    }
+
+    try {
+      requireAdminToken(req, config)
+    } catch (err) {
+      const afterFails = await redis.gsSlidingWindow(
+        failKey,
+        String(nowMs),
+        String(ADMIN_FAIL_WINDOW_MS),
+        String(ADMIN_FAIL_LIMIT),
+        'record',
+        `${nowMs}:${crypto.randomUUID()}`,
+      )
+      if (afterFails >= ADMIN_FAIL_LIMIT) {
+        throw new DataError('试得太频繁，请稍后再试', 'rate_limited')
+      }
+      throw err
+    }
+  }
 }

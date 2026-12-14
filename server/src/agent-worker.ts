@@ -6,9 +6,11 @@
  *  - 生产：`node server/dist/agent-worker.mjs`（配合 API 设置 `GS_AGENT_WORKER_ENABLED=false` 实现进程解耦）
  *  - 启动自检：`node server/dist/agent-worker.mjs --check-agent-bootstrap`
  */
+import crypto from 'node:crypto'
 import Fastify from 'fastify'
 
 import { verifyAgentBootstrap } from './agent/bootstrap'
+import { publishAgentEventToRedis } from './agent/eventBus'
 import { assembleAgentWorker } from './agent/wiring'
 import { PINO_REDACT_PATHS } from './app'
 import { loadConfig } from './config'
@@ -77,6 +79,8 @@ const cleanupResources = async () => {
   await loggerHost.close().catch(() => undefined)
 }
 
+const workerEventOrigin = crypto.randomUUID()
+
 try {
   worker = await assembleAgentWorker({
     pool,
@@ -88,6 +92,9 @@ try {
     trendingService,
     opsService,
     adminService,
+    onEvent: (event) => {
+      publishAgentEventToRedis(redis, config.agentStreamPrefix, event, workerEventOrigin, now)
+    },
     logger,
   })
   logger.info(

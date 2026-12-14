@@ -692,3 +692,30 @@
      - 框架：三层协同设计——① 存储层 `relinquish` 归还租约但不计 `attempts`，防毒消息误杀；② 消费层用 `XPENDING` 查 `times_delivered`，`< 3` 不 ACK 让新版本节点经 `XAUTOCLAIM` 迅速接手，`>= 3` 后 ACK 止血防回滚期间 PEL 无界增长，同时按 `(graph, graphVersion)` 做 5 分钟窗口节流告警；③ 兜底扫描层在 SQL 侧将已注册版本与未注册版本隔离分路（已注册独立 `LIMIT` 防饥饿，未注册 `GROUP BY` 聚合告警），待新版本重新上线后自动无损捞回。
    - **Q3：为什么 Redis Streams 消费者不能和主 HTTP 服务共用一个 `ioredis` 连接做 `XREADGROUP BLOCK`，优雅停机时又有哪些容易漏掉的清理坑？**
      - 框架：Redis 单连接按 RESP 顺序响应，`BLOCK 2000` 会把同一连接上的 `GET`/`SET`/`XACK` 全卡住 2 秒；因此必须拆分为阻塞读专用连接 `readerRedis` + 非阻塞命令连接 `redis`。停机时常见坑是只 `clearInterval` 就立刻 `pool.end()`/`redis.quit()`，导致在途的定时兜底扫描无法执行 `finally` 里的 Lua `gsReleaseLock`，把分布式锁钉死一个 TTL 周期；正确做法是追踪所有 `inFlight` 与定时器派生的 `bgTasks`，先断 `readerRedis` 唤醒阻塞读，等待 `Promise.allSettled([...inFlight, ...bgTasks])` 收口后再有界 `redis.quit()` + `disconnect()`。
+
+
+### V-AgentReviewer Stage 2 Step 6 · 管理后台控制面、PG `json` vs `jsonb` 录制保真与 Fastify 5 SSE 优雅停机（2026-12-14）
+
+1. **必读源码路径（精确到核心片段）**：
+   - [server/migrations/0016_agent_recording_json.sql](../server/migrations/0016_agent_recording_json.sql#L1-L26) & [server/src/services/agentAdmin.service.ts](../server/src/services/agentAdmin.service.ts#L455-L530)、[L1215-L1295](../server/src/services/agentAdmin.service.ts#L1215-L1295)：录制三列（`initial_state_json` / `update_json` / `raw_json`）`json` 键序保真、两阶段人工裁决 `resumeWithDecision`（先 CAS `runtime.resume()` 防败者覆写 `decision_note`，绝不提前置 `confirmed`）、`REPEATABLE READ READ ONLY` 快照事务导出 JSONL，以及与 `AuditHost` 共用 `AGENT_BREAKER_LOCK_KEY` 的熔断复位事务。
+   - [server/src/agent/eventBus.ts](../server/src/agent/eventBus.ts#L60-L240) & [server/src/routes/agentAdmin.ts](../server/src/routes/agentAdmin.ts#L115-L245)：`projectSafeAgentEvent` 零原文/PII 白名单投影、整进程单共享 `subRedis` 懒连接 + `origin` 去重防泄漏、`openSseStream` 前置断连监听 + `hijacked` 守卫防并发名额泄漏与 `ERR_STREAM_WRITE_AFTER_END`。
+   - [server/src/app.ts](../server/src/app.ts#L555-L580)：Fastify 5 `preClose`（在 `server.close()` 之前主动关闭全部在线 hijacked SSE）防 SIGTERM 滚动发版永久死锁。
+2. **核心原理与设计取舍**：
+   - **PostgreSQL `json` vs `jsonb` 在录制回放中的真实陷阱（实测发现）**：`jsonb` 内部按「键字节长度升序 → 字典序」重排所有对象键；`aegis-reviewer` 的 `brief`/`ask` 在实时 `drive()` 中直接对内存里的工具结果做 `JSON.stringify(r.output)` 求提示词指纹 `inputHash`，若 `agent_steps.update_json` 用 `jsonb` 落库，导出后再走 `replayAny` 必因键序变化报虚假的 `input` 差异。将只作顺序审计/导出的 3 个录制列迁移为 `json`（保留 PG 严格 JSON 语法校验 + 字节级原键序），而需要 `@>`/`->` 查询的运行态 `state_json`/`models`/`tokens` 继续保留 `jsonb`，两全其美。
+   - **人工裁决为什么必须「先 `runtime.resume()` CAS，再写 `decision_note`，且绝不提前改 `agent_proposals.status`」**：① 若先写 `decision_note` 再 CAS，并发双审批中拿 409 的败者会覆盖胜者的备注；② 若在 `execute` 执行前就把 `agent_proposals.status` 提前置 `confirmed`，`BriefHost`/`AskHost.execute` 的幂等守卫 `if (row.status === 'confirmed') continue` 会直接跳过真实业务落库，且审核中途崩溃会导致状态与副作用永久分裂；③ 自由文本 `note` 只落宿主的 `decision_note` 列、绝不进 `agent_steps.raw_json`，保证录制回放纯净。
+   - **Fastify 5 `preClose` vs `onClose` 与 hijacked SSE 死锁（审查 H-1 实战）**：Fastify 5 `app.close()` 的内部顺序是 `preClose → server.close()（等待全部活跃 TCP/HTTP 连接关闭）→ onClose`。SSE 经 `reply.hijack()` 脱离响应周期后仍是活跃 TCP 连接，若把 `agentEventHub.close()` 放在 `onClose`，`server.close()` 会死等 SSE 断开，而 SSE 又在等 `onClose` 主动 `end()`，形成死锁导致 SIGTERM 拖到 SIGKILL；必须在 `preClose` 中先关闭全部 SSE 流。
+   - **单共享 Redis Pub/Sub 连接 + 键集游标微秒保真**：绝不为每个 SSE 客户端建一条 Redis 连接（2C2G 易耗尽连接数），改用进程级单连接 `subRedis` 懒连接 + `status !== 'end'` 复用防断线重连泄漏，并通过 `origin` 令牌兼顾嵌入式 worker 本地 0ms 直推与独立 `agent-worker.mjs` 跨进程扇出；运行/提案列表键集游标直接签名 PG `created_at::text`（保留 6 位微秒精度）并绑定筛选条件 `JSON.stringify(...)`，避免 JS `Date` 毫秒截断导致同毫秒漏行或跨条件误用游标。
+3. **动手验证命令（可在当前 Docker 容器直接执行）**：
+   - 跑通 Step 6 全套真 PG + Redis 集成测试（鉴权/零 query token、并发 409 与两阶段裁决、三图录制 JSONL 导出直过 `replayAny`、`brief`/`ask`/`copilot` 校验、熔断咨询锁复位、SSE 跨进程扇出与 `preClose` 优雅停机回归）：
+     `env -u ALIBABA_CLOUD_ACCESS_KEY_ID -u ALIBABA_CLOUD_ACCESS_KEY_SECRET -u ALI_SMS_SIGN_NAME -u ALI_SMS_TEMPLATE_CODE -u GS_JEV_KEY -u GS_JEV_BASE_URL -u GS_JEV_MODEL SMS_MODE=off pnpm exec vitest run --config vitest.api.config.ts tests/api/agent-admin.api.test.ts`
+   - 核验 `0016` 迁移后录制列与运行态列类型分工（`json` vs `jsonb`）：
+     `docker compose exec -T postgres psql -U gravityslice -d gravityslice_test -c "\d+ agent_runs" -c "\d+ agent_steps"`
+   - 验证双产物打包无外部 `aegis-reviewer` 导入且启动自检通过：
+     `pnpm --filter @gravityslice/server build && node server/dist/index.mjs --check-agent-bootstrap && node server/dist/agent-worker.mjs --check-agent-bootstrap`
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：PostgreSQL 里 `json` 和 `jsonb` 有什么本质区别？什么时候反而不应该无脑选 `jsonb`？**
+     - 框架：从存储形态与查询能力对比——`jsonb` 存二进制分解格式，支持 GIN 索引与 `@>`/`?` 等高效路径查询，但写入时会去重键并按「键长优先 + 字典序」重排键顺序；`json` 存原始文本（仍做严格 JSON 语法校验），写入更快且精确保留键序与空白。当列用于**确定性签名、提示词输入指纹校验或离线录制回放**且无需做 JSON 内部条件查询时（如本项目 `agent_steps.update_json`/`raw_json` 与 `agent_runs.initial_state_json`），必须用 `json` 而运行态检索列 `state_json` 用 `jsonb`。
+   - **Q2：在 Node.js / Fastify 服务端实现管理后台 SSE 实时事件流时，如何同时解决「认证令牌安全、多进程事件同步、连接泄漏与滚动发版 SIGTERM 死锁」？**
+     - 框架：四层工程落地——① 鉴权禁用原生 `EventSource` 的 URL query token（防泄露到反代/浏览器历史/Referer），前端改用 `fetch` + `X-GS-Admin-Token` 头常量时间比对，服务端对 query 中出现的 `token` 主动拒绝；② 跨进程用整进程单共享 `subRedis` 懒订阅 Redis Pub/Sub（绝不每连接开一个 Redis client），配合 `origin` 令牌实现进程内直推 + 跨进程不重不漏；③ 建连阶段在 `await subscribe()` 之前就挂 `req.raw`/`reply.raw` `close` 监听，用 `hijacked` 标志位区分释放路径防泄漏并发名额与 `ERR_STREAM_WRITE_AFTER_END`；④ 优雅停机必须把关闭全部在线 SSE 挂在 `preClose`（`server.close()` 之前）而不是 `onClose`，防止活跃长连接把 `server.close()` 永久卡死。
+   - **Q3：做工作流的人工审批（Human-in-the-Loop）接口时，为什么不能在 HTTP 审批接口里直接把提案表改成 `confirmed` 并落业务表？怎么防并发审批竞态？**
+     - 框架：将「审批意图确认（控制面 CAS）」与「副作用落地（数据面 `execute` 事务）」解耦——HTTP 接口先调 `runtime.resume()` 对运行行做原子 CAS（`WHERE status = 'waiting_human' AND step_count = $seen`），确保并发多管理员审批只有一个 200、其余 409 且绝不覆盖胜者的 `decision_note`；随后仅把自由文本备注写进宿主 `decision_note` 并 `XADD` 重投队列，由 worker 在 `execute` 节点的单个 PG 事务内原子完成「翻转提案状态 + 执行业务副作用 + 推进 checkpoint + 写审计日志」，崩溃前整事务回滚、崩溃后靠 checkpoint 与唯一索引幂等，杜绝状态与业务数据撕裂。

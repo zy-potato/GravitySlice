@@ -1,26 +1,20 @@
 /**
  * V1.2-7 管理后台与无会话申诉路由（docs/data/v1.2-7-admin.md §4）。
  */
-import crypto from 'node:crypto'
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { DataError } from '@/data/errors'
 
 import type { ServerConfig } from '../config'
 import type { ModerationService } from '../moderation'
 import type { RedisClient } from '../redis/client'
-import { hmacSha256Hex } from '../security/crypto'
-import { assertWriteOriginAndHeader, requireAdminToken } from '../security/session'
+import { assertWriteOriginAndHeader } from '../security/session'
 import type { AccountService } from '../services/account.service'
 import type { AdminService } from '../services/admin.service'
 import type { CollectionsService } from '../services/collections.service'
 import type { FunnelService } from '../services/funnel.service'
 import type { MetricsService } from '../services/metrics.service'
 import type { OpsService } from '../services/ops.service'
-import { parseBody } from './helpers'
-
-const ADMIN_FAIL_WINDOW_MS = 60_000
-const ADMIN_FAIL_LIMIT = 10
+import { createAdminGuard, parseBody } from './helpers'
 
 const resolveReportSchema = z.object({
   decision: z.enum(['dismiss', 'remove', 'penalty']),
@@ -108,45 +102,7 @@ export function registerAdminRoutes(
   },
 ): void {
   const { adminService, accountService, redis, config, now } = deps
-
-  /**
-   * 管理员鉴权 + IP 失败滑窗防猜口令（10 次 / 60s → 429）。
-   * IP 取自受 trustProxy 保护的 req.ip，键名经 HMAC(authPepper) 脱敏不存明文 IP。
-   */
-  async function requireAdmin(req: FastifyRequest): Promise<void> {
-    const nowMs = now()
-    const ipHash = hmacSha256Hex(config.authPepper, `admin-fail:${req.ip || 'unknown'}`)
-    const failKey = `gs:rl:admin_fail:${ipHash}`
-
-    const currentFails = await redis.gsSlidingWindow(
-      failKey,
-      String(nowMs),
-      String(ADMIN_FAIL_WINDOW_MS),
-      String(ADMIN_FAIL_LIMIT),
-      'check',
-      '',
-    )
-    if (currentFails >= ADMIN_FAIL_LIMIT) {
-      throw new DataError('试得太频繁，请稍后再试', 'rate_limited')
-    }
-
-    try {
-      requireAdminToken(req, config)
-    } catch (err) {
-      const afterFails = await redis.gsSlidingWindow(
-        failKey,
-        String(nowMs),
-        String(ADMIN_FAIL_WINDOW_MS),
-        String(ADMIN_FAIL_LIMIT),
-        'record',
-        `${nowMs}:${crypto.randomUUID()}`,
-      )
-      if (afterFails >= ADMIN_FAIL_LIMIT) {
-        throw new DataError('试得太频繁，请稍后再试', 'rate_limited')
-      }
-      throw err
-    }
-  }
+  const requireAdmin = createAdminGuard({ redis, config, now })
 
   // 1. GET /api/admin/stats
   app.get('/api/admin/stats', async (req, reply) => {

@@ -177,6 +177,8 @@ export interface AgentWorkerHandle {
   readonly streamKey: string
   readonly groupName: string
   readonly runtime: GraphRuntime<PgTx>
+  readonly defs: AgentRuntimeBundle<PgTx>['defs']
+  readonly models: { jev: string; l2: string }
   readonly enqueuer: AuditEnqueuer
   /** 立即写一次心跳键 `${prefix}:heartbeat` */
   writeHeartbeatOnce(): Promise<void>
@@ -321,17 +323,24 @@ export async function startAgentWorker(options: StartAgentWorkerOptions): Promis
     }
   }
 
+  const activeRunGraphs = new Map<string, string>()
+
   const handleRuntimeEvent = (event: RunEvent) => {
+    // 补齐当前在途运行的图名（aegis-reviewer 核心仅在 unregistered 事件上附带 graph），
+    // 使管理后台 SSE `/events?graph=audit|brief|ask` 可按图名 fail-closed 精确筛选（收口 M-1）
+    const activeGraph = activeRunGraphs.get(event.runId)
+    const enriched: RunEvent =
+      event.graph || !activeGraph ? event : { ...event, graph: activeGraph }
     try {
-      options.onEvent?.(event)
+      options.onEvent?.(enriched)
     } catch {
       // SSE/观测回调抛错吞掉
     }
-    const alertMsg = toAlert(event)
+    const alertMsg = toAlert(enriched)
     if (alertMsg) {
       emitAlert(alertMsg, {
-        kind: event.status === 'dead_letter_failed' ? 'dead_letter_failed' : 'unregistered',
-        event,
+        kind: enriched.status === 'dead_letter_failed' ? 'dead_letter_failed' : 'unregistered',
+        event: enriched,
       })
     }
   }
@@ -454,6 +463,8 @@ export async function startAgentWorker(options: StartAgentWorkerOptions): Promis
     }
 
     let result: DriveResult
+    const runGraph = fields.graph || AUDIT_GRAPH
+    activeRunGraphs.set(runId, runGraph)
     try {
       result = await bundle.runtime.drive(runId)
     } catch (err: unknown) {
@@ -468,6 +479,8 @@ export async function startAgentWorker(options: StartAgentWorkerOptions): Promis
         'Agent runtime.drive threw unexpectedly; leaving entry in PEL',
       )
       return
+    } finally {
+      activeRunGraphs.delete(runId)
     }
 
     const deliveries = result === 'unregistered' ? await readDeliveries(msgId, deliveryHint) : deliveryHint
@@ -849,6 +862,8 @@ export async function startAgentWorker(options: StartAgentWorkerOptions): Promis
     streamKey,
     groupName,
     runtime: bundle.runtime,
+    defs: bundle.defs,
+    models: { jev: bundle.l1.model, l2: bundle.l2.model },
     enqueuer,
     writeHeartbeatOnce,
     reclaimPendingOnce,

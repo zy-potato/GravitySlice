@@ -216,6 +216,65 @@ function createBootstrapProbeTools(): ReadonlyToolPort {
 }
 
 /**
+ * 创建仅用于控制面（`runtime.start` / `runtime.resume` / `runtime.registered`）的轻量运行时束：
+ * 当 API 进程设置 `GS_AGENT_WORKER_ENABLED=false`（独立部署 `agent-worker.mjs`）时，
+ * 管理后台接口仍需调用 `runtime.start()` 发起 `brief`/`ask` 与 `runtime.resume()` 执行人工裁决 CAS，
+ * 但绝不在控制面执行 `drive()`，因此无需 `gs_agent_ro` 只读池或外部模型 Key。
+ */
+export function createAgentControlPlaneRuntime<Tx>(
+  store: RunStore<Tx>,
+  env: NodeJS.ProcessEnv = {},
+): Pick<AgentRuntimeBundle<Tx>, 'runtime' | 'defs' | 'registered'> & { models: { jev: string; l2: string } } {
+  const probeTools = createBootstrapProbeTools()
+  const config = readAgentConfig(env)
+  const mode = effectiveMode(config, env)
+  const l1 = new DecisionClient(systemOneFromEnv(env), { concurrency: config.jevConcurrency })
+  const l2 = new ReviewClient(deepseekFromEnv(env))
+  const limiter = new ToolRateLimiter()
+
+  const auditDef = auditGraph<Tx>({
+    host: {
+      loadTarget: async () => unimplemented('audit.loadTarget'),
+      targetStatus: async () => unimplemented('audit.targetStatus'),
+      authorSignals: async () => unimplemented('audit.authorSignals'),
+      mode: () => ({ mode: mode.mode, hideAllowed: mode.hideAllowed }),
+      breakerAndHide: async () => unimplemented('audit.breakerAndHide'),
+      createProposal: async () => unimplemented('audit.createProposal'),
+      execute: async () => unimplemented('audit.execute'),
+    },
+    l1,
+    l2,
+    sampleRate: config.sampleRate,
+  })
+  const briefDef = briefGraph<Tx>({
+    host: {
+      tools: probeTools,
+      createProposals: async () => unimplemented('brief.createProposals'),
+      execute: async () => unimplemented('brief.execute'),
+    },
+    llm: l2,
+    limiter,
+  })
+  const askDef = askGraph<Tx>({
+    host: {
+      tools: probeTools,
+      createProposals: async () => unimplemented('ask.createProposals'),
+      execute: async () => unimplemented('ask.execute'),
+    },
+    llm: l2,
+    limiter,
+  })
+
+  const runtime = new GraphRuntime<Tx>(store).register(auditDef).register(briefDef).register(askDef)
+  return {
+    runtime,
+    defs: { audit: auditDef, brief: briefDef, ask: askDef },
+    registered: runtime.registered(),
+    models: { jev: l1.model, l2: l2.model },
+  }
+}
+
+/**
  * 生产产物启动自检：验证打包后的 `aegis-reviewer` 可在纯 Node 环境下完成配置解析、
  * 三张图（audit-1 / brief-1 / ask-1）注册与 `assertResumable()`，全程不连网、不读库、不打印密钥。
  */

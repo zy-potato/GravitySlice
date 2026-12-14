@@ -417,7 +417,7 @@ export class PgRunStore implements RunStore<PgTx> {
            models, tokens, first_route, final_route, failed, sampled
          ) VALUES (
            $1, $2, $3, 'queued', $4, 0, 0,
-           $5::jsonb, $5::jsonb, NULL, NULL, NULL,
+           $5::json, $5::jsonb, NULL, NULL, NULL,
            $6, $7, $8,
            $9, $10, $11,
            COALESCE($12::jsonb, '{}'::jsonb), COALESCE($13::jsonb, '{}'::jsonb),
@@ -747,7 +747,7 @@ export class PgRunStore implements RunStore<PgTx> {
       await applyRemainingTimeouts()
       await client.query(
         `INSERT INTO agent_steps (run_id, seq, node, worker, ms, update_json, raw_json, start_seq)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8)`,
+         VALUES ($1, $2, $3, $4, $5, $6::json, $7::json, $8)`,
         [fence.runId, nextSeq, step.node, fence.worker, stepMs, updateJson, rawJson, startSeq],
       )
 
@@ -886,7 +886,7 @@ export class PgRunStore implements RunStore<PgTx> {
       const nextSeq = Number(updateRes.rows[0]!.step_count)
       await client.query(
         `INSERT INTO agent_steps (run_id, seq, node, worker, ms, update_json, raw_json, start_seq)
-         VALUES ($1, $2, $3, $4, 0, $5::jsonb, $6::jsonb, NULL)`,
+         VALUES ($1, $2, $3, $4, 0, $5::json, $6::json, NULL)`,
         [runId, nextSeq, seenRun.currentNode, `human:${by}`, updateJson, rawJson],
       )
       return 'accepted'
