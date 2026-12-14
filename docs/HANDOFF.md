@@ -1,60 +1,39 @@
 # HANDOFF.md — 会话交接（新会话先读这里）
 
-当前接棒：**Agent 核心已移到独立仓库 `aegis-reviewer`**，在那边新开会话，按 `aegis-reviewer/docs/HANDOFF.md` 接棒。本仓库的 Agent 宿主适配，要等核心的运行时和工具端口就绪后再启动。
+当前接棒：**待新开会话启动 V-AgentReviewer Stage 2 Step 2（`0014_agent.sql`、脱敏视图与只读角色 `gs_agent_ro`）**。
 
 > 维护规则（2026-12-10 起）：本文只保留「下一棒 + 现状 + 提醒」，控制在约 60 行。每次收尾**改写**对应小节，不再在顶部追加长段落。已完成事项的细节写进 `STATUS.md` / `DECISIONS.md` / `reports/`。旧记录见 [archive/HANDOFF-history-2026-12-10.md](archive/HANDOFF-history-2026-12-10.md)。
 
 ## 一、下一棒
 
-**A. Agent 核心（在 `~/Personal/aegis-reviewer` 进行）**：
-- 那边已同步到 `policy-v1.1` 和评测 v0.1（`3f91844`、`c5e6469`），工作规则在它本机的 `.claude/CLAUDE.md`，不进 GitHub；
-- 先整理目录与命名，再做 Stage 1 第 1–5 步。
+**V-AgentReviewer Stage 2（后端宿主接入，共 6 步，一次会话一步）**：
+- 核心真相源：`/Users/zy/Personal/aegis-reviewer`（`core-v0.1.0`，契约 `v1.3.17`，先读 `docs/HOST-INTEGRATION.md` 与 `docs/data/v-agent-reviewer.md` §8–§9）；
+- ✅ **Step 1 已完成**：已清理旧 `server/src/agent/` 与 4 个旧单测、删除空实验库 `gs_agent_spike`、`server/package.json` 接入 `"aegis-reviewer": "link:../../aegis-reviewer"` + `esbuild --alias:aegis-reviewer=./node_modules/aegis-reviewer/src/index.ts`，新增 `server/src/agent/bootstrap.ts`，`node server/dist/index.mjs --check-agent-bootstrap` 验证三图（`audit-1` / `brief-1` / `ask-1`）注册与 `assertResumable()` 通过；
+- **下一步（Step 2）**：编写 `server/migrations/0014_agent.sql`（5 张 `agent_*` 表 + 索引 + `pgcrypto` + 5 个 `v_agent_*` 脱敏视图用 `current_setting('app.agent_author_salt')` 计算 `author_ref` + 幂等只读角色 `gs_agent_ro`），更新 `config.ts` / `app.ts` redact / `tests/api/helpers.ts` `TRUNCATE` 清单，并补真 PG 权限与脱敏边界测试；
+- 后续排期：Step 3 PG 版 `RunStore`（过 `runStoreConformance` 17 条 + PG 16 超时）→ Step 4 宿主端口与云审分工 → Step 5 发布链路投递与 Redis Streams worker → Step 6 `/api/admin/agent/*` 接口与 SSE。
 
-**B. 本仓库**：
-- `server/src/agent/` 已冻结，见目录内 README；
-- Agent 相关只剩宿主适配：只读工具取数、`0014_agent.sql`、后台接口与 SSE、发布链路触发、隐藏和恢复执行器（契约 §8、§9.2），等 A 的运行时与工具端口就绪后再启动；
-- 其它可做的事：`VW-1` 是否发版（见 §三）。
+**未决（待用户，不阻塞 Step 2）**：
+- P5（知识资产/判例表）、P7（申诉通道）；个人资料文本是否纳入 Agent；
+- 线上 `ad_contact` 放宽时机、线上启用 IMS（`ap-guangzhou`）和百炼（北京）时机（须在隐私政策写明内地地域且由用户授权）；`VW-1` 是否随下次发版带上。
 
-**未决（待用户）**：
-- P5、P7（见复盘 §5；P6 已按 core / host 分层落地）；
-- 个人资料文本是否纳入 Agent；
-- 线上 `ad_contact` 会隐藏个人留号的帖子（与 Q4 冲突），Agent 接管前是否先单独放宽；
-- 线上启用 IMS 图片审核（`ap-guangzhou`）和百炼决策模型（北京）的时机：要等文本不走云审的代码发版之后，并先在隐私政策里写明两者都在中国内地地域；
-- 主服务依赖 `aegis-reviewer` 的方式（git 依赖、子模块或同步脚本），写适配器时再定。
-
-## 二、已拍板（2026-12-10，详见 DECISIONS）
+## 二、已拍板（2026-12-14 Stage 2 确认，详见 DECISIONS）
 
 | 事项 | 结论 |
 | --- | --- |
-| P1 运行时 | 一个持久化图运行时承载三张图（`audit` / `brief` / `ask`）；选 **A 自研**。依据 [reports/agent-runtime-spike.md](../reports/agent-runtime-spike.md)，spike 代码在 `server/src/agent/spike-runtime/`（独立 package） |
-| P2 级联 | 规则、云审、Jev 任一命中就升级到 Xing，全部干净才放行；放行区间抽检 5–10% |
-| P4 排期 | 写契约前插入 Stage 0.5 |
-| 红线口径 | `policy-v1.0` 七类：色情交易、赌博与有偿陪侍、拉群与商业导流、曝光他人隐私、诈骗、辱骂、提示注入。生活化表达（暧昧、性别年龄、烟酒、深夜、个人留号、自曝地址）放行 |
-| 二轮模型 | 官方 DeepSeek `deepseek-flash`（12-10 用户定），Key 复用 `GS_LLM_API_KEY` |
-| L1 决策模型（P8） | 阿里云百炼 `decision-model`（System One 协议，北京），`GS_JEV_KEY` / `GS_JEV_BASE_URL`（到 `/compatible-mode`）/ `GS_JEV_MODEL=decision-model`（12-10 用户定） |
-| Q6 口径 | `policy-v1.1`：涉政窄口径 + 提名即送审（S1）；约架归暴恐 S2；擦边暗示放行（12-10 用户定 Q11–Q13） |
-| P3 Jev 问题集 | 已按 `policy-v1.0` 落地（`policy.ts`） |
-| 云审定位（终版） | 云审只审图片和视频封面（IMS 广州，实测香港不支持）；文本含 Q6 全部交给 Agent；契约 v1.3 冻结（12-10 用户定） |
-| Agent 开发主线 | 核心在 `aegis-reviewer`，宿主适配在本仓库（12-10 用户定，P6） |
-| 待拍板 | P5、P7（见复盘 §5） |
+| 依赖与构建 | 开发期 `server/package.json` 用 `"aegis-reviewer": "link:../../aegis-reviewer"`，发版改锁 `git+https://github.com/zy-potato/aegis-reviewer.git#core-v0.1.0"`；`esbuild` 加 `--alias` 打进产物 |
+| PG 16.10 超时 | 本机与线上均为 PG 16.10（无 `transaction_timeout`）；`PgRunStore.commit` 用 `lock_timeout` + 剩余预算 `statement_timeout` + `pg_cancel_backend` 定时器 ≤ `leaseMs` + `idle_in_transaction_session_timeout` + `keepAlive` |
+| `author_ref` 视图 | `0014_agent.sql` 启用 `pgcrypto`，视图用 `current_setting('app.agent_author_salt')` 算 HMAC-SHA256 前 16 位 hex，只读连接池按事务注入，不落盐、不暴露 `user_id` |
+| Worker & SSE | Worker 默认随 `api` 进程启动（`GS_AGENT_AUDIT_MODE=off` 缺省关，保留独立入口）；SSE 统一用 `X-GS-Admin-Token` 头，绝不放 query |
+| 数据库隔离 | 保留 `gravityslice`（开发）+ `gravityslice_test`（`test:api` 隔离）；空实验库 `gs_agent_spike` 已删 |
 
 ## 三、现状
 
-- **线上（香港 `gravityslice.cn`）**：
-  - 当前版本 `8b14133`（2026-12-08 发版，迁移 13/13）；
-  - 回滚目标 `2f9ec9b`，对应前端 `dist-pre-8b14133`，库备份 `gs-20261208T054823Z.dump`。
-- **本机已完成但未发版**：
-  - `VW-1` video-worker epoll Reactor（`843b6d4`）；
-  - 发版是否带上待用户决定，回滚开关是 `GS_VID_IO_MODE=blocking`。
-- **Agent 相关文档入口**：[agent/README.md](agent/README.md)、[V-AGENT-REVIEWER.md](V-AGENT-REVIEWER.md)（现行设计）、[V-AGENT-REVIEWER-JEV-SPIKE.md](V-AGENT-REVIEWER-JEV-SPIKE.md)（模型实测）。
-- **C++ 求职材料**：[cpp/README.md](cpp/README.md)。
+- **线上（香港 `gravityslice.cn`）**：`8b14133`（2026-12-08 发版，迁移 13/13）；回滚目标 `2f9ec9b`，库备份 `gs-20261208T054823Z.dump`。
+- **本机已完成未发版**：`VW-1` video-worker epoll Reactor（`843b6d4`，回滚开关 `GS_VID_IO_MODE=blocking`）；Stage 2 Step 1（本轮提交）。
+- **真相源**：Agent 核心契约与接入指南在 `/Users/zy/Personal/aegis-reviewer/docs/`；本仓库 [docs/data/v-agent-reviewer.md](data/v-agent-reviewer.md) 已标注为 v1.3.2 历史快照。
 
 ## 四、提醒
 
-1. **跑 `test:api` / `test:e2e:api` / 本机 api 前**，先隔离 shell 环境里的短信变量：`env -u ALIBABA_CLOUD_ACCESS_KEY_ID -u ALIBABA_CLOUD_ACCESS_KEY_SECRET -u ALI_SMS_SIGN_NAME -u ALI_SMS_TEMPLATE_CODE SMS_MODE=off …`。需要跑 `sms-login-api` 时，容器起 `SMS_MODE=mock`。另外，shell 里还有一把旧的 EdgeOne `GS_JEV_KEY`：跑 Agent 评测和 `pnpm test` 前，先 `env -u GS_JEV_KEY -u GS_JEV_BASE_URL -u GS_JEV_MODEL`。
-2. **以下工作区改动保持隔离，不提交**：
-   - 外部工具生成物：`.claude/settings.json`、`.mcp.json`、`AGENTS.md`、`.claude/CLAUDE.md`、`.codex/`、`.cursor/`、`.vscode/`；
-   - 来历待确认：`src/app/login/LoginPage.tsx` 的 2 处标点改动、`tests/unit/agent-live.spike.test.ts` 的 4 行改动。
-3. **严禁读取或提交 `.env`。** 评测脚本通过 `tsx --env-file=../.env` 由进程加载，只用 `--probe` 打印布尔值，不打印 Key 值。只做本地 `git commit`，不 `git push`。
-4. **本机 PG 里的 `gs_agent_spike` 库**是 spike 专用，可随时 `DROP DATABASE`；重跑方法见 spike 报告 §1。
-5. **CodeGraph 索引已排除 `.claude/skills/`、`reviews/`、`reports/`**（根目录 `codegraph.json`），spike 目录降低了排序权重。
+1. **跑 `test:api` / `test:e2e:api` / 本机 api 前**，先隔离 shell 里的短信与旧 Jev 变量：`env -u ALIBABA_CLOUD_ACCESS_KEY_ID -u ALIBABA_CLOUD_ACCESS_KEY_SECRET -u ALI_SMS_SIGN_NAME -u ALI_SMS_TEMPLATE_CODE -u GS_JEV_KEY -u GS_JEV_BASE_URL -u GS_JEV_MODEL SMS_MODE=off …`。
+2. **严禁读取或提交 `.env`**；只做本地 `git commit`，不擅自 `git push` 或改线上开关。
+3. **五条 Agent 安全红线**：只审公开域（帖/评论/信号）；原文只经 `loadTarget` 不另存、`agent_*`/事件/日志零原文/Key/PII/坐标；永不自动删帖封号；失败不放行；发版前务必锁死 git 标签并重跑构建启动验收。

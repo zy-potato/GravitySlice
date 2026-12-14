@@ -17,7 +17,9 @@
     "types": ["vite/client", "node"],
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "aegis-reviewer": ["./server/node_modules/aegis-reviewer/src/index.ts"],
+      "aegis-reviewer/testing": ["./server/node_modules/aegis-reviewer/src/testing.ts"]
     }
   },
   "include": ["src", "tests", "vite.config.ts", "playwright.config.ts"]

@@ -71,6 +71,8 @@ export default defineConfig({
           ]
         : []),
       { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
+      { find: /^aegis-reviewer\/testing$/, replacement: fileURLToPath(new URL('./server/node_modules/aegis-reviewer/src/testing.ts', import.meta.url)) },
+      { find: /^aegis-reviewer$/, replacement: fileURLToPath(new URL('./server/node_modules/aegis-reviewer/src/index.ts', import.meta.url)) },
     ],
   },
   server: {

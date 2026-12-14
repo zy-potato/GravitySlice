@@ -1,4 +1,3 @@
 {
-  "exclude": [".claude/skills/", "reviews/", "reports/"],
-  "deprioritize": ["server/src/agent/spike-runtime/"]
+  "exclude": [".claude/skills/", "reviews/", "reports/"]
 }

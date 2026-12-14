@@ -1,4 +1,0 @@
-minimumReleaseAgeExclude:
-  - '@langchain/core@1.5.4'
-  - '@langchain/langgraph-sdk@1.17.1'
-  - '@langchain/langgraph@1.7.8'

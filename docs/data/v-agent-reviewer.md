@@ -1,4 +1,11 @@
-# V-AgentReviewer 正式契约（Stage 0 ③）
+# V-AgentReviewer 正式契约（Stage 0 ③ · 历史快照）
+
+> **⚠️ 唯一真相源已迁至独立核心仓库 `aegis-reviewer`**（`core-v0.1.0`，契约已演进至 **v1.3.17**）：
+> - 宿主接入唯一入口：`/Users/zy/Personal/aegis-reviewer/docs/HOST-INTEGRATION.md`
+> - 正式契约（v1.3.17）：`/Users/zy/Personal/aegis-reviewer/docs/data/v-agent-reviewer.md`
+> - 最小接入示例：`/Users/zy/Personal/aegis-reviewer/examples/host-minimal/auditWorker.ts`
+>
+> 本文件停在拆仓前的 **v1.3.2（2026-12-10）**，仅作历史追溯参考；Stage 2 宿主适配与后续改动一律以 `aegis-reviewer` 的文档为准，不再在本文件双写维护。
 
 > 状态：**v1.3.2 已冻结（2026-12-10）**。经 `code-reviewer` 审查与复审（[reviews/code-v-agent-reviewer-contract.md](../../reviews/code-v-agent-reviewer-contract.md)），高严重度问题已全部修复；§11 各项均已由用户确认。Q6 三类口径已在 Stage 1 第 0 步落地为 `policy-v1.1`（§5.4）；L1 决策模型定为阿里云百炼 `decision-model`（§6）。
 > 依据：

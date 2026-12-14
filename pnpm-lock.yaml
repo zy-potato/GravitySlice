@@ -272,6 +272,9 @@ importers:
       '@node-rs/argon2':
         specifier: ^2.0.2
         version: 2.2.2
+      aegis-reviewer:
+        specifier: link:../../aegis-reviewer
+        version: link:../../aegis-reviewer
       fastify:
         specifier: ^5.3.2
         version: 5.12.8

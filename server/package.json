@@ -9,7 +9,7 @@
     "migrate": "tsx src/db/migrate.ts",
     "seed:dev": "tsx src/scripts/seed-local-dev.ts seed",
     "seed:clean": "tsx src/scripts/seed-local-dev.ts clean",
-    "build": "esbuild src/index.ts src/db/migrate.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outdir=dist --entry-names=[name] --out-extension:.js=.mjs",
+    "build": "esbuild src/index.ts src/db/migrate.ts --bundle --platform=node --format=esm --target=node22 --packages=external --alias:aegis-reviewer=./node_modules/aegis-reviewer/src/index.ts --outdir=dist --entry-names=[name] --out-extension:.js=.mjs",
     "start": "node dist/index.mjs"
   },
   "dependencies": {
@@ -19,6 +19,7 @@
     "@aws-sdk/s3-request-presigner": "^3.1178.0",
     "@fastify/cookie": "^11.0.2",
     "@node-rs/argon2": "^2.0.2",
+    "aegis-reviewer": "link:../../aegis-reviewer",
     "fastify": "^5.3.2",
     "ioredis": "^5.6.1",
     "nodemailer": "^6.10.1",
