@@ -369,7 +369,12 @@ export async function createTestServer(
           rec_funnel_daily,
           plaza_collections,
           plaza_collection_posts,
-          admin_daily_metrics
+          admin_daily_metrics,
+          agent_runs,
+          agent_steps,
+          agent_proposals,
+          agent_sessions,
+          agent_breaker_events
          CASCADE`,
       )
       await redis.flushdb()

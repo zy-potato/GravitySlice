@@ -20,7 +20,7 @@ export interface ParsedSentryDsn {
 }
 
 const SENSITIVE_KEY_RE =
-  /(^|[_-])(lat|lng|latitude|longitude|origin|coords?|cookie|authorization|password|pass|secret|token|ticket|phone|email|identifier|dsn|apikey|accesskey|secretkey|smtppass|client_?ip)($|[_-])/i
+  /(^|[_-])(lat|lng|latitude|longitude|origin|coords?|cookie|authorization|password|pass|secret|token|ticket|phone|email|identifier|dsn|api_?key|llm_?api_?key|access_?key|secret_?key|smtp_?pass|client_?ip|salt|author_?salt|agent_?author_?salt|database_?url|ro_?database_?url|agent_?ro_?database_?url|decision_?(?:api_?)?key|jev_?key|connection_?string)($|[_-])|(?:apiKey|secretKey|accessKey|databaseUrl|connectionString|authorSalt|decisionKey|jevKey)$/i
 
 const COORD_RE = /\b-?\d{1,3}\.\d{4,}\b/g
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
@@ -28,6 +28,7 @@ const PHONE_RE = /(?<!\d)1[3-9]\d{9}(?!\d)/g
 const AUTH_SCHEME_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi
 const COOKIE_HDR_RE = /\b(Cookie|Set-Cookie)\s*:\s*[^\r\n;]+/gi
 const SESSION_KV_RE = /\b(gs_session|gs_csrf|access_token|ticket)=[^\s&;,'"}\]]+/gi
+const CONN_CRED_RE = /\b(postgres(?:ql)?|rediss?|amqps?|https?):\/\/[^:\s/@]+:[^@\s/]+@/gi
 const URL_QUERY_RE = /(\?[A-Za-z0-9_.-]+=[^\s#'"}\]]+)/g
 
 export function parseSentryDsn(raw: string): ParsedSentryDsn | null {
@@ -53,6 +54,7 @@ export function scrubSensitiveText(input: string, maxLen = 500): string {
     .replace(AUTH_SCHEME_RE, '$1 [REDACTED]')
     .replace(COOKIE_HDR_RE, '$1: [REDACTED]')
     .replace(SESSION_KV_RE, '$1=[REDACTED]')
+    .replace(CONN_CRED_RE, '$1://[REDACTED]@')
     .replace(URL_QUERY_RE, '?[REDACTED_QUERY]')
     .replace(EMAIL_RE, '[REDACTED_EMAIL]')
     .replace(PHONE_RE, '[REDACTED_PHONE]')

@@ -3,6 +3,7 @@
  * 严禁读取 .env 文件；只读 process.env，本机开发提供安全非生产缺省值。
  */
 export type SmsMode = 'off' | 'mock' | 'local_code'
+export type AgentAuditMode = 'off' | 'shadow' | 'propose' | 'enforce'
 
 export interface ServerConfig {
   nodeEnv: string
@@ -117,6 +118,24 @@ export interface ServerConfig {
   llmBaseUrl: string
   llmModel: string
   llmTimeoutMs: number
+  /** V-AgentReviewer Stage 2：Agent 审核模式与运行参数（HOST-INTEGRATION §5；缺省全关，零破坏性） */
+  agentAuditMode: AgentAuditMode
+  agentAutoHide: boolean
+  agentSampleRate: number
+  agentJevConcurrency: number
+  agentL2TimeoutMs: number
+  agentHeartbeatStaleS: number
+  agentMaxLagS: number
+  /** Redis Streams 前缀（test 默认 gs:agent:test 与开发库隔离） */
+  agentStreamPrefix: string
+  /** 计算脱敏视图 author_ref 的 HMAC-SHA256 盐（仅存环境变量、按事务注入 PG，严禁落库或进日志） */
+  agentAuthorSalt: string
+  /** 只读角色 gs_agent_ro 连接串（仅允许 SELECT 5 个 v_agent_* 脱敏视图，对业务表零权限） */
+  agentRoDatabaseUrl: string
+  /** L1 决策模型配置（GS_DECISION_* 整组优先，任一新变量存在时旧 GS_JEV_* 整组忽略） */
+  decisionApiKey: string
+  decisionBaseUrl: string
+  decisionModel: string
 }
 
 const DEV_AUTH_PEPPER = 'dev-local-auth-pepper-change-in-production-32bytes'
@@ -191,6 +210,31 @@ function parseIntEnv(raw: string | undefined, fallback: number, min: number): nu
   return n
 }
 
+function parseAgentAuditMode(raw: string | undefined): AgentAuditMode {
+  const v = (raw ?? '').trim().toLowerCase()
+  if (v === 'shadow' || v === 'propose' || v === 'enforce') return v
+  return 'off'
+}
+
+function parseRateEnv(raw: string | undefined, fallback: number): number {
+  const trimmed = raw?.trim()
+  if (!trimmed) return fallback
+  const n = Number(trimmed)
+  return Number.isFinite(n) && n >= 0 && n <= 1 ? n : fallback
+}
+
+function readDecisionGroup(env: NodeJS.ProcessEnv): { apiKey: string; baseUrl: string; model: string } {
+  // 与 aegis-reviewer/src/providers/env.ts 口径一致：任一 GS_DECISION_* 存在时旧 GS_JEV_* 整组忽略，
+  // 防止新 Key 混配 shell 中残留的旧地址（例如百炼 Key 发往 EdgeOne）。
+  for (const prefix of ['GS_DECISION', 'GS_JEV'] as const) {
+    const apiKey = env[`${prefix}_KEY`]?.trim() ?? ''
+    const baseUrl = (env[`${prefix}_BASE_URL`]?.trim() ?? '').replace(/\/+$/, '')
+    const model = env[`${prefix}_MODEL`]?.trim() ?? ''
+    if (apiKey || baseUrl || model) return { apiKey, baseUrl, model }
+  }
+  return { apiKey: '', baseUrl: '', model: '' }
+}
+
 function parseOrigins(raw: string): Set<string> {
   const out = new Set<string>()
   for (const part of raw.split(',')) {
@@ -244,6 +288,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
   ).replace(/\/+$/, '')
 
   const allowedOrigins = overrides.allowedOrigins ?? parseOrigins(process.env.GS_ALLOWED_ORIGINS ?? DEFAULT_ORIGINS)
+  const decisionGroup = readDecisionGroup(process.env)
 
   return {
     nodeEnv,
@@ -361,5 +406,23 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     ),
     llmModel: overrides.llmModel ?? (process.env.GS_LLM_MODEL?.trim() || 'deepseek-flash'),
     llmTimeoutMs: overrides.llmTimeoutMs ?? parseIntEnv(process.env.GS_LLM_TIMEOUT_MS, 6000, 1000),
+    agentAuditMode: overrides.agentAuditMode ?? parseAgentAuditMode(process.env.GS_AGENT_AUDIT_MODE),
+    agentAutoHide:
+      overrides.agentAutoHide !== undefined
+        ? overrides.agentAutoHide
+        : (process.env.GS_AGENT_AUTO_HIDE?.trim().toLowerCase() ?? '') === 'on',
+    agentSampleRate: overrides.agentSampleRate ?? parseRateEnv(process.env.GS_AGENT_SAMPLE_RATE, 0.05),
+    agentJevConcurrency: overrides.agentJevConcurrency ?? parseIntEnv(process.env.GS_AGENT_JEV_CONCURRENCY, 1, 1),
+    agentL2TimeoutMs: overrides.agentL2TimeoutMs ?? parseIntEnv(process.env.GS_AGENT_L2_TIMEOUT_MS, 30_000, 1000),
+    agentHeartbeatStaleS: overrides.agentHeartbeatStaleS ?? parseIntEnv(process.env.GS_AGENT_HEARTBEAT_STALE_S, 120, 10),
+    agentMaxLagS: overrides.agentMaxLagS ?? parseIntEnv(process.env.GS_AGENT_MAX_LAG_S, 600, 30),
+    agentStreamPrefix:
+      overrides.agentStreamPrefix ??
+      (process.env.GS_AGENT_STREAM_PREFIX?.trim() || (nodeEnv === 'test' ? 'gs:agent:test' : 'gs:agent')),
+    agentAuthorSalt: overrides.agentAuthorSalt ?? process.env.GS_AGENT_AUTHOR_SALT?.trim() ?? '',
+    agentRoDatabaseUrl: overrides.agentRoDatabaseUrl ?? process.env.GS_AGENT_RO_DATABASE_URL?.trim() ?? '',
+    decisionApiKey: overrides.decisionApiKey ?? decisionGroup.apiKey,
+    decisionBaseUrl: (overrides.decisionBaseUrl ?? decisionGroup.baseUrl).replace(/\/+$/, ''),
+    decisionModel: overrides.decisionModel ?? decisionGroup.model,
   }
 }

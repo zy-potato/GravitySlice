@@ -593,3 +593,28 @@
      - 框架：先说清框架替你做了什么（图执行循环、checkpoint、interrupt / resume、流式输出），以及没做什么（投递、租约、并发审批、副作用原子性、审计）。审计场景最看重「执行状态 = 审计记录只有一份」，用 S3 / S5 / S7 三个实测反例说明。最后说明什么条件下会回到 LangGraph：图数量多、需要子图或并行、拆成多实例独立服务。
    - **Q3：租约和 fencing token 是什么关系？**
      - 框架：租约回答「现在谁该干活」，fencing 回答「这次写入还算不算数」。两者缺一不可，因为 GC 停顿、网络分区都会让一个 worker 以为自己还活着。可以类比 Kafka 的 epoch、ZooKeeper 的 zxid，以及 Martin Kleppmann 对 Redlock 的批评。spike 里 fencing token 就是 `step_count`。
+
+
+### V-AgentReviewer Stage 2 Step 2 · PG 16 脱敏视图、`security_barrier` 与最小权限只读角色 `gs_agent_ro`（2026-12-14）
+
+1. **必读源码路径（精确到核心片段）**：
+   - [server/migrations/0014_agent.sql](../server/migrations/0014_agent.sql#L51-L195)：5 张 `agent_*` 核心表与索引（`agent_runs` 含 `initial_state_json` 与公域 `target_type` 白名单、`agent_steps` 含 `raw_json` / `start_seq`、`agent_proposals` `(run_id, kind)` 唯一索引、`agent_breaker_events` `(run_id) WHERE kind = 'hide'` 部分唯一索引与无外键不可变审计设计）。
+   - [server/migrations/0014_agent.sql](../server/migrations/0014_agent.sql#L198-L558)：`pgcrypto`、`SET search_path = pg_catalog` 的 `gs_agent_assert_salt()` / `gs_agent_author_ref(uuid)`、5 个 `WITH (security_barrier = true)` 脱敏视图（含 `InitPlan` 空表 fail-closed 与 30 天先聚合 `LEFT JOIN` 消 N+1）及 `gs_agent_ro` 最小权限收敛。
+   - [server/src/app.ts](../server/src/app.ts#L94-L205) & [server/src/observability/sentry.ts](../server/src/observability/sentry.ts#L22-L62)：Pino 3 层路径脱敏与 Sentry 环境变量键 + PG 连接串凭据正则脱敏。
+   - [tests/api/agent-schema.api.test.ts](../tests/api/agent-schema.api.test.ts#L596-L718)：独立 `gs_agent_ro` 真连接、`BEGIN READ WRITE` 下 `42501` 攻击验证与连接池复用空盐拦截回归测试。
+2. **核心原理与设计取舍**：
+   - **视图 owner-definer 权限 + `security_barrier = true` vs 直接授表权限 / `security_invoker`**：PG 默认视图以 owner 权限访问底层表，因此只给 `gs_agent_ro` 授予 5 个视图的 `SELECT` 即可在数据库内核层彻底阻断对业务表与 `agent_*` 表的访问；叠加 `WITH (security_barrier = true)` 阻止查询优化器把调用方外层 `WHERE` 谓词下推到视图内层过滤（如 `target_type IN ('post','comment','signal')`、`is_demo = false`）之前，杜绝利用除零/类型转换报错探测私域行的侧信道。
+   - **运行时事务盐 + `InitPlan` 空表 fail-closed + 连接池复用空盐守卫**：盐值只存在 `GS_AGENT_AUTHOR_SALT` 环境变量，通过 `SET LOCAL app.agent_author_salt` 按事务注入，永不落库；把 `gs_agent_assert_salt()` 写成 `WHERE (SELECT public.gs_agent_assert_salt())` 触发 PG `InitPlan`（每条查询扫描前无条件执行 1 次），同时解决「底层表 0 行时跳过 `SELECT` 列表投影导致未设盐静默通过」和「PG 连接池复用时前一个事务 `SET LOCAL` 提交后自定义 GUC 回退为空串 `''` 绕过 `42704`」两大隐蔽生产坑。
+   - **封死 `PUBLIC` 隐式 `TEMP` 权限与 `search_path` 劫持**：PG 的 `NOINHERIT` **不会**阻断角色继承 `PUBLIC`，且 `default_transaction_read_only = on` 属于 `USERSET`（只读连接可执行 `BEGIN READ WRITE` 绕过）；必须显式 `REVOKE TEMP ON DATABASE ... FROM PUBLIC`、`REVOKE CREATE ON SCHEMA public FROM PUBLIC`，同时给视图调用的函数锁死 `SET search_path = pg_catalog`，才能从根源封死 `pg_temp.current_setting(...)` 阴影函数劫持。
+   - **先按 30 天时间窗聚合再 `LEFT JOIN` + 安全 UUID 强转**：`v_agent_author_compliance` 先把近 30 天极少数 `actioned` 举报和 `rejected` / `confirmed` 记录聚合成小结果集再 `LEFT JOIN users`，避免在 `security_barrier` 下对每个用户触发 N+1 相关子查询；并用 `CASE WHEN ar.target_id ~* '<uuid>' THEN ar.target_id::uuid END` 同时命中主键索引并防止脏 `target_id` 抛出 `22P02`。
+3. **动手验证命令（可在当前 Docker PG 容器直接执行）**：
+   - 查看 `0014_agent.sql` 生成的 5 张表、5 个视图与 `security_barrier` 选项：`docker compose exec -T postgres psql -U gravityslice -d gravityslice_test -c "\dt agent_*" -c "\dv v_agent_*" -c "SELECT relname, reloptions FROM pg_class WHERE relname LIKE 'v_agent_%' ORDER BY relname;"`
+   - 验证 `v_agent_public_posts` 的 `InitPlan` 空表 fail-closed 与执行计划：`docker compose exec -T postgres psql -U gravityslice -d gravityslice_test -c "BEGIN; SET LOCAL app.agent_author_salt = 'demo-salt'; EXPLAIN (COSTS OFF) SELECT * FROM v_agent_public_posts ORDER BY created_at DESC LIMIT 10; ROLLBACK;"`
+   - 跑完整真 PG 权限与脱敏边界测试：`env -u ALIBABA_CLOUD_ACCESS_KEY_ID -u ALIBABA_CLOUD_ACCESS_KEY_SECRET -u ALI_SMS_SIGN_NAME -u ALI_SMS_TEMPLATE_CODE -u GS_JEV_KEY -u GS_JEV_BASE_URL -u GS_JEV_MODEL SMS_MODE=off pnpm exec vitest run --config vitest.api.config.ts tests/api/agent-schema.api.test.ts`
+4. **高频秋招面试追问 + 高分回答框架**：
+   - **Q1：PostgreSQL 里给了只读角色 `NOINHERIT` 和 `default_transaction_read_only = on`，为什么它仍然可能建临时表甚至劫持函数？怎么彻底封死？**
+     - 框架：点破 PG 权限模型两个高频盲区——① `NOINHERIT` 只禁止继承其他显式角色的权限，但**所有角色永远隐式继承 `PUBLIC`**，而新建数据库默认把 `TEMP` 授给了 `PUBLIC`；② `default_transaction_read_only` 是 `USERSET` 级 GUC，非超管用户一条 `BEGIN READ WRITE;` 就能在当前事务覆写它，进而创建 `pg_temp` 表或同名函数，若视图/函数未锁 `search_path`，攻击者可借 `SET search_path = pg_temp, pg_catalog` 阴影覆盖 `current_setting()` 等函数。彻底解法三步闭环：`REVOKE TEMP ON DATABASE <db> FROM PUBLIC` + `REVOKE CREATE ON SCHEMA public FROM PUBLIC` + 函数声明 `SET search_path = pg_catalog`，并用真实独立非超管连接在 `BEGIN READ WRITE` 下实测 `42501`。
+   - **Q2：在 PG 视图里用 `current_setting('app.xxx', false)` 做多租户隔离或动态加盐脱敏，有哪些容易踩的生产坑？**
+     - 框架：讲清两个实测踩过的坑——① **空表静默放行**：如果只把 `current_setting` 写在 `SELECT` 投影列表，底层表 0 行时规划器不求值投影，测试环境掩盖漏注入配置，上线有数据才 500；解法是放进 `WHERE (SELECT assert_fn())` 触发 `InitPlan` 在扫描前无条件求值一次。② **连接池复用空串残留**：`SET LOCAL app.xxx = 'val'` 在 `COMMIT`/`ROLLBACK` 后，PG **不会销毁**这个自定义占位 GUC，而是把它重置为 `''`（空字符串），下个复用连接的事务若忘设，不会报 `42704` 而是静默拿到空串！所以必须显式拒绝 `length(btrim(v_salt)) = 0`（抛 `22023`）。
+   - **Q3：PostgreSQL 视图的 `security_barrier = true` 解决了什么攻击？为什么不能给只读视图设 `security_invoker = true`？**
+     - 框架：先区分两者语义——普通视图（`security_invoker = false`）以视图 owner 权限访问底层表，让 `gs_agent_ro` 在对所有业务表零权限的前提下只读脱敏后的 5 个视图；如果改成 `security_invoker = true`，反而必须把底层表权限授给 `gs_agent_ro`，彻底破坏最小权限边界。而 `security_barrier = true` 解决的是**谓词下推侧信道**：不加它时，查询优化器会把外层带报错副作用的便宜谓词（如 `1 / (CASE WHEN text LIKE '%secret%' THEN 0 ELSE 1 END)`）下推到视图内层 `WHERE target_type IN ('post','comment','signal')` 之前执行，让攻击者通过是否报除零错窥探私域行；加上 `security_barrier` 后保证内层过滤严格先执行。
