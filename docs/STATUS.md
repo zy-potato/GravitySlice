@@ -109,12 +109,14 @@
 > | Stage 1 第 1–14 步 | **在独立仓库 `aegis-reviewer` 完成核心**：L0、sanitize、`mergeRoute`、`GraphRuntime`、`audit-1`/`brief-1`/`ask-1` 三张图、只读工具端口、录制回放、一致性套件与宿主接入指南 | ✅ 12-14 已打标签 `core-v0.1.0`（`75c47ed`，契约 `v1.3.17` 冻结） |
 > | Stage 2 Step 1 | 依赖接入（`link:../../aegis-reviewer`）、移除旧 `server/src/agent/` 与 4 个旧单测、`esbuild --alias` 打包与产物启动验收 | ✅ 12-14：`dist/index.mjs` 零外部 `aegis-reviewer` 导入、`node dist/index.mjs --check-agent-bootstrap` 三图注册 + `assertResumable()` 通过；清理空实验库 `gs_agent_spike` |
 > | Stage 2 Step 2 | 幂等迁移 `0014_agent.sql`（5 张 `agent_*` 表 + 索引 + `pgcrypto` + 5 个 `v_agent_*` 脱敏视图 + 只读角色 `gs_agent_ro`）、`config.ts` / `app.ts` Pino redact / `sentry.ts` / `helpers.ts` 更新与真 PG 权限边界测试 | ✅ 12-14：`code-reviewer` 复审 `APPROVE`（[审查](../reviews/code-agent-stage2-step2.md)，2 高 3 中一轮修清）；`typecheck`/`lint` 0 错、`test` 79/79（1,261 过）、`test:api` 19/19（109 过，含 `agent-schema` 5/5）、`smoke` 62/62、`server build` 与 `--check-agent-bootstrap` 通过 |
-> | Stage 2 Step 3–6 | Step 3 PG 版 `PgRunStore`（17 条一致性 + PG 16 超时）→ Step 4 宿主端口与云审分工 → Step 5 发布链路与 Redis Streams worker → Step 6 `/api/admin/agent/*` 接口与 SSE | 进行中（下一步 Step 3） |
+> | Stage 2 Step 3 | PostgreSQL 16.10 版 `server/src/agent/pgRunStore.ts`（原子 `claim`、无锁预检 + 末尾原子 fencing `commit` + `clock_timestamp()` 续期、`PgTx` 句柄失效守卫、`release`/`relinquish`/`resume` CAS、PG 16.10 五层超时护栏 + `pool.ts` TCP `keepAlive`）与 `tests/api/agent-runstore.api.test.ts` | ✅ 12-14：`code-reviewer` 初审 `APPROVE`（[审查](../reviews/code-agent-stage2-step3.md)，0 高，M-1/M-2/L-1/L-3 当轮顺手加固）；`typecheck`/`lint` 0 错、`test` 79/79（1,261 过）、`test:api` 20/20（135 过，含 `agent-runstore` 26/26 = 17 条一致性 + 8 条 PG 16 边界 + 1 计数守卫）、`smoke` 62/62、`server build` 与 `--check-agent-bootstrap` 通过 |
+> | Stage 2 Step 4–6 | Step 4 宿主端口与云审分工 → Step 5 发布链路与 Redis Streams worker → Step 6 `/api/admin/agent/*` 接口与 SSE | 进行中（下一步 Step 4） |
 >
-> **Stage 2 遗留小项（来源 `reviews/code-agent-stage2-step2.md`，Step 4 接入 `briefGraph` / 运维时核对）**：
-> - `M-4`：`agent_proposals` 当前按契约 §8.2 建唯一索引 `(run_id, kind)`；Step 4 接入 `BriefHost.createProposals` 前需确认核心是否允许单次 `brief` 输出多条同 `kind` 提案（若允许，补 `slot int NOT NULL DEFAULT 0` 并调整为 `(run_id, kind, slot)`）；
-> - `L-1`：`v_agent_author_compliance` 按 `author_ref` 查询受限于运行时加盐 HMAC 需扫 `users` 全表，后续随用户量增长需监控 2C2G 耗时；另若人工 `confirm` 未来引入物理删除而非 `auto_hidden`，需补独立归档字段避免 `rejected_content_30d` 漏计；
-> - `L-2（极微小边角）`：`server/src/observability/sentry.ts` 的 `CONN_CRED_RE` 未来若需兼容无用户名连接串（`redis://:pass@host`），可将 `[^:\s/@]+` 放宽为 `*`。
+> **Stage 2 遗留小项（来源 `reviews/code-agent-stage2-step2.md`、`code-agent-stage2-step3.md`，Step 4/5 接入时核对）**：
+> - `Step2 M-4`：`agent_proposals` 当前按契约 §8.2 建唯一索引 `(run_id, kind)`；Step 4 接入 `BriefHost.createProposals` 前需确认核心是否允许单次 `brief` 输出多条同 `kind` 提案（若允许，补 `slot int NOT NULL DEFAULT 0` 并调整为 `(run_id, kind, slot)`）；
+> - `Step2 L-1`：`v_agent_author_compliance` 按 `author_ref` 查询受限于运行时加盐 HMAC 需扫 `users` 全表，后续随用户量增长需监控 2C2G 耗时；另若人工 `confirm` 未来引入物理删除而非 `auto_hidden`，需补独立归档字段避免 `rejected_content_30d` 漏计；
+> - `Step2 L-2（极微小边角）`：`server/src/observability/sentry.ts` 的 `CONN_CRED_RE` 未来若需兼容无用户名连接串（`redis://:pass@host`），可将 `[^:\s/@]+` 放宽为 `*`；
+> - `Step3 L-2`：`server/src/db/pool.ts` 默认在连接握手参数注入 `idle_in_transaction_session_timeout = 30s`（优先级高于 `ALTER ROLE`）；Step 4 创建 `gs_agent_ro` 只读池时须显式传 `idleInTransactionSessionTimeoutMs: 0` 以完全尊重 `0014_agent.sql` 的角色级策略，Step 5 装配 worker 时可按需传入独立 `cancelPool` 并预留连接槽。
 >
 > **契约遗留小项（Stage 1/2 顺手修，来源 `reviews/code-v-agent-reviewer-contract.md` 复审节）**：
 > - ① 帖子隐藏后、等待人工期间被作者编辑，会一直保持隐藏；新版本的审核结论要能触发 `canUnhide`；

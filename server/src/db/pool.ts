@@ -1,12 +1,37 @@
 import { Pool, type PoolClient } from 'pg'
 
-export function createPool(databaseUrl: string): Pool {
-  return new Pool({
+export interface CreatePoolOptions {
+  max?: number
+  idleTimeoutMillis?: number
+  connectionTimeoutMillis?: number
+  /** 是否开启 TCP keepAlive（默认 true），防止半开连接导致查询无限期挂起（HOST-INTEGRATION §2.3） */
+  keepAlive?: boolean
+  /** TCP keepAlive 首次探测延迟（ms，默认 10_000） */
+  keepAliveInitialDelayMillis?: number
+  /**
+   * 会话级事务内空闲超时（ms，默认 30_000；传 0 表示不显式注入，回落 PG 角色/库默认值）。
+   * 兜住应用卡死在事务中不发 SQL 的场景，及时释放行锁与连接槽。
+   */
+  idleInTransactionSessionTimeoutMs?: number
+}
+
+export function createPool(databaseUrl: string, options: CreatePoolOptions = {}): Pool {
+  const idleInTx = options.idleInTransactionSessionTimeoutMs ?? 30_000
+  const pool = new Pool({
     connectionString: databaseUrl,
-    max: 10,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 10_000,
+    max: options.max ?? 10,
+    idleTimeoutMillis: options.idleTimeoutMillis ?? 30_000,
+    connectionTimeoutMillis: options.connectionTimeoutMillis ?? 10_000,
+    // 开启 TCP keepAlive，半开连接不会让调用无限期等待
+    keepAlive: options.keepAlive ?? true,
+    keepAliveInitialDelayMillis: options.keepAliveInitialDelayMillis ?? 10_000,
+    // PG 16.10 无 transaction_timeout，会话级 idle_in_transaction_session_timeout 兜住事务内空闲挂起
+    ...(idleInTx > 0 ? { idle_in_transaction_session_timeout: idleInTx } : {}),
   })
+  // 空闲连接因 TCP keepAlive 探活失败或服务端断开触发异步 error 时，pg-pool 会自动摘除该连接；
+  // 挂载空监听避免 Node 因未监听 EventEmitter error 崩溃整个进程。
+  pool.on('error', () => undefined)
+  return pool
 }
 
 /**
