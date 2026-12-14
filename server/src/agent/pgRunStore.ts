@@ -46,15 +46,19 @@
 import type { Pool, PoolClient, QueryConfig, QueryResult, QueryResultRow } from 'pg'
 import type { Checkpoint, Fence, RunRecord, RunStatus, RunStore, StepRecord } from 'aegis-reviewer'
 
+import { createAbortError } from './pgAbort'
+
 /** `commit(fence, work)` 交给宿主副作用代码的受控事务句柄 */
 export interface PgTx {
   /**
    * 在当前 `commit` 事务内执行 SQL。
    * 事务结束（提交、回滚或超时取消）后再调用立即抛错；每次执行前自动按剩余事务预算收紧 `statement_timeout` / `lock_timeout`。
+   * 传入可选 `signal` 时，信号中止将立刻触发 `pg_cancel_backend` 打断当前阻塞语句并抛出中止错误（HOST-INTEGRATION §3.1）。
    */
   query<R extends QueryResultRow = QueryResultRow>(
     queryTextOrConfig: string | QueryConfig<unknown[]>,
     values?: unknown[],
+    signal?: AbortSignal,
   ): Promise<QueryResult<R>>
   /** 距离本次 `commit` 事务截止时间的剩余预算（ms，最小为 0） */
   remainingMs(): number
@@ -505,6 +509,7 @@ export class PgRunStore implements RunStore<PgTx> {
     let connectionBroken = false
     let txActive = false
     let deadlineExceeded = false
+    let signalCancelled = false
     let backendPid = 0
     let cancelTimer: ReturnType<typeof setTimeout> | undefined
     let cancelPromise: Promise<void> | undefined
@@ -594,6 +599,7 @@ export class PgRunStore implements RunStore<PgTx> {
       }
 
       // 串行化单事务句柄上的并发 tx.query()，确保 (收紧预算 + 用户 SQL) 成对执行且在句柄关闭后绝不触碰底层 PoolClient
+      const triggerCancel = () => this.triggerBackendCancel(backendPid, xactStartText)
       let queryChain: Promise<unknown> = Promise.resolve()
       txActive = true
       const tx: PgTx = {
@@ -606,17 +612,46 @@ export class PgRunStore implements RunStore<PgTx> {
         query<QR extends QueryResultRow = QueryResultRow>(
           queryTextOrConfig: string | QueryConfig<unknown[]>,
           values?: unknown[],
+          signal?: AbortSignal,
         ): Promise<QueryResult<QR>> {
           const closedReason = () =>
             clientFatalError ?? (deadlineExceeded ? createCommitBudgetError(commitBudgetMs) : createTxClosedError())
+          if (signal?.aborted) {
+            return Promise.reject(createAbortError(signal))
+          }
           if (!txActive) {
             return Promise.reject(closedReason())
           }
           const runOne = async (): Promise<QueryResult<QR>> => {
+            if (signal?.aborted) throw createAbortError(signal)
             if (!txActive) throw closedReason()
             await applyRemainingTimeouts()
+            if (signal?.aborted) throw createAbortError(signal)
             if (!txActive) throw closedReason()
-            return executeClientQuery<QR>(client, queryTextOrConfig, values)
+
+            if (!signal) {
+              return executeClientQuery<QR>(client, queryTextOrConfig, values)
+            }
+
+            // 将宿主副作用 AbortSignal 绑定到当前后端 PID：中止即发 pg_cancel_backend，防止等锁/慢 SQL 拖死宽限期
+            const onAbort = () => {
+              signalCancelled = true
+              if (backendPid > 0) {
+                const p = triggerCancel()
+                cancelPromise = cancelPromise ? Promise.all([cancelPromise, p]).then(() => undefined) : p
+              }
+            }
+            signal.addEventListener('abort', onAbort, { once: true })
+            try {
+              const res = await executeClientQuery<QR>(client, queryTextOrConfig, values)
+              if (signal.aborted) throw createAbortError(signal)
+              return res
+            } catch (err) {
+              if (signal.aborted) throw createAbortError(signal)
+              throw err
+            } finally {
+              signal.removeEventListener('abort', onAbort)
+            }
           }
           const next = queryChain.then(runOne, runOne)
           queryChain = next.then(
@@ -736,8 +771,8 @@ export class PgRunStore implements RunStore<PgTx> {
         await raceBounded(cancelPromise, CANCEL_WAIT_CAP_MS)
       }
       client.off('error', onClientError)
-      // 发生致命连接错、回滚失败或触发取消定时器时直接销毁底层连接，绝不放回连接池污染后续调用
-      const destroyClient = Boolean(clientFatalError) || connectionBroken || deadlineExceeded
+      // 发生致命连接错、回滚失败、超时或宿主信号取消时直接销毁底层连接，绝不放回连接池污染后续调用
+      const destroyClient = Boolean(clientFatalError) || connectionBroken || deadlineExceeded || signalCancelled
       client.release(destroyClient)
     }
   }

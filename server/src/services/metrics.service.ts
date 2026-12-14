@@ -347,9 +347,8 @@ export function createMetricsService(deps: {
     }
   }
 
-  async function buildOverview(range: AdminMetricsRange): Promise<AdminMetricsOverview> {
+  async function buildOverviewDays(range: AdminMetricsRange, days: number): Promise<AdminMetricsOverview> {
     const nowMs = now()
-    const days = range === 'today' ? 1 : range === '7d' ? 7 : 30
     const dayList = Array.from({ length: days }, (_, i) => metricsDayOf(nowMs - (days - 1 - i) * DAY_MS))
     const first = dayList[0]!
     const last = dayList[dayList.length - 1]!
@@ -466,9 +465,21 @@ export function createMetricsService(deps: {
       const cachedRaw = await redis.get(cacheKey).catch(() => null)
       if (cachedRaw) return JSON.parse(cachedRaw) as AdminMetricsOverview
       await ensureTodayFresh()
-      const overview = await buildOverview(range)
+      const days = range === 'today' ? 1 : range === '7d' ? 7 : 30
+      const overview = await buildOverviewDays(range, days)
       await redis.set(cacheKey, JSON.stringify(overview), 'EX', OVERVIEW_CACHE_SEC).catch(() => undefined)
       return overview
+    },
+
+    /** 只读工具 `get_overview({ days })` 使用：支持任意 1–30 天聚合窗口，1/7/30 复用既有缓存 */
+    async getOverviewForDays(daysInput: number): Promise<AdminMetricsOverview & { days: number }> {
+      const days = Number.isInteger(daysInput) && daysInput >= 1 && daysInput <= 30 ? daysInput : 7
+      if (days === 1) return { ...(await this.getOverview('today')), days }
+      if (days === 7) return { ...(await this.getOverview('7d')), days }
+      if (days === 30) return { ...(await this.getOverview('30d')), days }
+      await ensureTodayFresh()
+      const overview = await buildOverviewDays(days <= 7 ? '7d' : '30d', days)
+      return { ...overview, days }
     },
 
     /** 后台加精 / 取消加精（契约 §2.2）：写审计日志；帖子不存在、已删除或已隐藏 → 404 */

@@ -8,6 +8,7 @@ import { loadConfig, type ServerConfig } from './config'
 import { createPool } from './db/pool'
 import { createSmsSender, type SmsSender } from './sms'
 import { createMailer, type Mailer, type OtpObserver } from './mailer'
+import { createAgentCoveringChecker } from './agent/covering'
 import { createModerationService } from './moderation'
 import { createSentryReporter } from './observability/sentry'
 import { configureRealtimePublisher } from './realtime/publisher'
@@ -298,7 +299,23 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
 
   const mailer = deps.mailer ?? (deps.otpObserver ? undefined : createMailer(config, app.log))
   const smsSender = deps.smsSender ?? createSmsSender(config, app.log)
-  const moderationService = createModerationService({ pool, config, fetchImpl: deps.moderationFetch, logger: app.log, now })
+  const isAgentCovering = createAgentCoveringChecker({
+    pool,
+    redis,
+    config,
+    now,
+    logger: app.log,
+    cacheTtlMs: 5_000,
+    probeTimeoutMs: 2_000,
+  })
+  const moderationService = createModerationService({
+    pool,
+    config,
+    fetchImpl: deps.moderationFetch,
+    logger: app.log,
+    now,
+    isAgentCovering,
+  })
   const funnelService = createFunnelService({ pool, now })
   const collectionsService = createCollectionsService({ pool, config, now })
   const suggestSignalService = createSuggestSignalService({ pool, redis, config, fetchImpl: deps.llmFetch, logger: app.log, now })

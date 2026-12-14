@@ -1,13 +1,18 @@
 /**
- * 可插拔云端图文机审服务与复审队列（V1.3-2，docs/data/v1.3-2-ops-curation.md §2）。
+ * 可插拔云端图片机审服务与本地文本闸门（V1.3-2 → V-AgentReviewer Stage 2 Step 4 分工）。
  *
  * 设计要点（LEARNING §2）：
- * 1. Provider 抽象零重型 SDK：通过原生 Node fetch + crypto HMAC 分别适配阿里云内容安全 Green 2.0
- *    与腾讯云天御 TMS/IMS；未配云密钥或 local 模式时自动使用本地词表+规则兜底，零额外费用；
- * 2. 超时与故障容错：单次云审强制 AbortSignal.timeout（默认 2500ms），超时或 5xx 按 GS_MODERATION_FAIL_MODE
- *    优雅降级为 review（进人工复审队列不雪崩）或 block；
- * 3. 人工复审闭环：moderation_tasks 以部分唯一索引去重，approve 恢复被机审隐藏的帖子/评论（仍尊重 3 人举报阈值），
- *    reject 下架内容并发送 system 通知，全部写 admin_audit_logs。
+ * 1. 云审与 Agent 职责彻底解耦（契约 v1.3.17 §5）：
+ *    - 云审（阿里云 Green 2.0 ImageModeration / 腾讯云 IMS）只审图片与视频封面，文本通道正式退役；
+ *    - `moderateText` 绝不再发起任何外部云审请求：本地硬敏感词（`containsSensitive`）保持零延迟同步拦截；
+ *      公域文本（post / comment / signal）在 `agentCovering()` 为真时跳过本地 `SUSPECT_PATTERNS` 隐藏
+ *      （消除与 Q4 个人留号的冲突，交由 Agent L0/L1/L2 审核），不健康或私域（dm_message / user_profile）维持兜底；
+ * 2. 超时与故障容错：单次云端图片机审强制 AbortSignal.timeout（默认 2500ms），超时或 5xx 按
+ *    GS_MODERATION_FAIL_MODE 优雅降级为 review（进人工复审队列不雪崩）或 block；
+ * 3. 统一取消隐藏条件 `canUnhide`（契约 §3.5）：
+ *    - `decideTask('approve')` 与 Agent `AuditHost.execute('dismiss')` 共用 `tryUnhideTarget`，
+ *      同时检查举报数 < 3、无其他 pending/rejected 机审任务、无 pending/confirmed 的 Agent 内容审核提案，
+ *      确保双通道绝不互相放出对方隐藏或已确认违规的内容。
  */
 import crypto from 'node:crypto'
 import type { FastifyBaseLogger } from 'fastify'
@@ -15,6 +20,7 @@ import type { Pool, PoolClient } from 'pg'
 import { DataError } from '@/data/errors'
 import { containsSensitive } from '@/lib/sensitive'
 
+import { tryUnhideTarget } from '../agent/canUnhide'
 import type { ServerConfig } from '../config'
 import { withTransaction } from '../db/pool'
 import { scrubSensitiveText } from '../observability/sentry'
@@ -64,18 +70,28 @@ export interface ModerationServiceDeps {
   fetchImpl?: typeof fetch
   logger?: FastifyBaseLogger
   now: () => number
+  /**
+   * 契约 §5.1：`agentCovering()` 健康判定回调（仅用于公域文本 scene 跳过本地 SUSPECT_PATTERNS 隐藏）；
+   * 缺省返回 false，按本地兜底规则运行。
+   */
+  isAgentCovering?: () => Promise<boolean>
 }
 
-// 疑似引流/灰产规则：命中后不直接误杀，送人工复审队列
+const PUBLIC_TEXT_SCENES: ReadonlySet<string> = new Set(['post', 'comment', 'signal'])
+
+// 疑似引流/灰产规则：Agent 未接管或非公域文本时命中送人工复审队列
 const SUSPECT_PATTERNS: ReadonlyArray<{ label: string; re: RegExp; risk: number }> = [
   { label: 'ad_contact', re: /(加我?\s*(vx|v信|微信|qq|电报|tg)|扫码领|兼职日结|高薪日结)/i, risk: 65 },
   { label: 'external_promo', re: /(https?:\/\/[^\s]{6,}|点击链接领取)/i, risk: 55 },
 ]
 
-function evaluateLocalText(text: string): ModerationVerdict {
+function evaluateLocalText(text: string, options: { skipSuspectPatterns?: boolean } = {}): ModerationVerdict {
   const hit = containsSensitive(text)
   if (hit) {
     return { decision: 'block', riskLevel: 95, labels: ['sensitive_word'], provider: 'local', providerRef: null }
+  }
+  if (options.skipSuspectPatterns) {
+    return { decision: 'pass', riskLevel: 0, labels: [], provider: 'local', providerRef: null }
   }
   const labels: string[] = []
   let maxRisk = 0
@@ -91,11 +107,11 @@ function evaluateLocalText(text: string): ModerationVerdict {
   return { decision: 'pass', riskLevel: 0, labels: [], provider: 'local', providerRef: null }
 }
 
-/** 阿里云 ACS3-HMAC-SHA256 轻量签名请求（支持 Green 2.0 TextModerationPlus / ImageModeration） */
+/** 阿里云 ACS3-HMAC-SHA256 轻量签名请求（仅用于 Green 2.0 ImageModeration；文本云审已按契约 §5.1 退役） */
 async function callAliyunGreen(
   config: ServerConfig,
   fetchFn: typeof fetch,
-  action: 'TextModerationPlus' | 'ImageModeration',
+  action: 'ImageModeration',
   payload: Record<string, unknown>,
   nowMs: number,
 ): Promise<ModerationVerdict> {
@@ -176,20 +192,21 @@ async function callAliyunGreen(
   return { decision: 'pass', riskLevel: 0, labels: [], provider: 'aliyun', providerRef: json.RequestId ?? null }
 }
 
-/** 腾讯云 TC3-HMAC-SHA256 轻量签名请求（TMS TextModeration / IMS ImageModeration） */
+/** 腾讯云 TC3-HMAC-SHA256 轻量签名请求（仅用于 IMS ImageModeration；TMS 文本云审已按契约 §5.1 退役） */
 async function callTencentModeration(
   config: ServerConfig,
   fetchFn: typeof fetch,
-  service: 'tms' | 'ims',
+  service: 'ims',
   payload: Record<string, unknown>,
   nowMs: number,
 ): Promise<ModerationVerdict> {
-  const region = config.moderationRegion || 'ap-hongkong'
+  // 契约 §5.2 地域实测：ap-hongkong 返回 UnsupportedRegion，默认使用 ap-guangzhou
+  const region = config.moderationRegion || 'ap-guangzhou'
   const defaultHost = `${service}.tencentcloudapi.com`
   const endpoint = config.moderationEndpoint || `https://${defaultHost}`
   const host = new URL(endpoint).host
-  const action = service === 'tms' ? 'TextModeration' : 'ImageModeration'
-  const version = service === 'tms' ? '2020-12-29' : '2020-12-29'
+  const action = 'ImageModeration'
+  const version = '2020-12-29'
   const timestamp = Math.floor(nowMs / 1000)
   const date = new Date(nowMs).toISOString().slice(0, 10)
   const body = JSON.stringify(payload)
@@ -304,6 +321,7 @@ function toTaskView(row: ModerationTaskRow): ModerationTaskView {
 export function createModerationService(deps: ModerationServiceDeps) {
   const { pool, config, logger, now } = deps
   const fetchFn = deps.fetchImpl ?? fetch
+  const isAgentCovering = deps.isAgentCovering ?? (async () => false)
 
   const hasCloudCreds = Boolean(config.moderationAccessKey && config.moderationSecretKey)
   const effectiveProvider: 'local' | 'aliyun' | 'tencent' =
@@ -316,42 +334,35 @@ export function createModerationService(deps: ModerationServiceDeps) {
     return { decision: 'review', riskLevel: 60, labels: ['provider_unavailable'], provider, providerRef: null }
   }
 
+  /**
+   * 文本同步初审（契约 §5.1）：
+   * - 绝不调用云审文本通道（阿里云 TextModerationPlus / 腾讯云 TMS 已退役，公开文本全权交 Agent）；
+   * - 本地硬敏感词始终同步 block；
+   * - 公域文本在 `agentCovering()` 为真时跳过本地 `SUSPECT_PATTERNS`（避免误隐藏个人留号 Q4），
+   *   Agent 不健康或私域/资料文本保留本地 `SUSPECT_PATTERNS` 兜底。
+   */
   async function moderateText(scene: string, rawText: string): Promise<ModerationVerdict> {
     const text = rawText.trim()
-    if (!text) return { decision: 'pass', riskLevel: 0, labels: [], provider: effectiveProvider, providerRef: null }
+    if (!text) return { decision: 'pass', riskLevel: 0, labels: [], provider: 'local', providerRef: null }
 
-    // 第一道防线：本地实时硬敏感词拦截（零延迟、零成本）
-    const localVerdict = evaluateLocalText(text)
-    if (localVerdict.decision === 'block' || effectiveProvider === 'local') {
-      return localVerdict
+    const hardVerdict = evaluateLocalText(text, { skipSuspectPatterns: true })
+    if (hardVerdict.decision === 'block') {
+      return hardVerdict
     }
 
-    // 第二道防线：云端机审
-    try {
-      const cloudVerdict =
-        effectiveProvider === 'aliyun'
-          ? await callAliyunGreen(
-              config,
-              fetchFn,
-              'TextModerationPlus',
-              { Service: 'comment_detection_pro', ServiceParameters: JSON.stringify({ content: text.slice(0, 2000) }) },
-              now(),
-            )
-          : await callTencentModeration(
-              config,
-              fetchFn,
-              'tms',
-              { Content: Buffer.from(text.slice(0, 2000), 'utf8').toString('base64'), BizType: scene },
-              now(),
-            )
-      if (cloudVerdict.decision === 'pass' && localVerdict.decision === 'review') {
-        return localVerdict
+    if (PUBLIC_TEXT_SCENES.has(scene)) {
+      let covering: boolean
+      try {
+        covering = await isAgentCovering()
+      } catch {
+        covering = false
       }
-      return cloudVerdict
-    } catch {
-      logger?.warn({ provider: effectiveProvider, scene }, 'Cloud text moderation degraded')
-      return failFallback(effectiveProvider)
+      if (covering) {
+        return { decision: 'pass', riskLevel: 0, labels: [], provider: 'local', providerRef: null }
+      }
     }
+
+    return evaluateLocalText(text)
   }
 
   async function moderateImage(scene: string, imageBytes: Buffer): Promise<ModerationVerdict> {
@@ -484,38 +495,29 @@ export function createModerationService(deps: ModerationServiceDeps) {
       )
 
       if (input.decision === 'approve') {
-        // 放行：仅当目标未达 3 人举报阈值、且不存在同目标/关联图片的其他 pending/rejected 复审任务时才恢复可见
+        // 统一取消隐藏条件 canUnhide（契约 §3.5）：与 Agent dismiss 共用同一三条件 SQL，互不放出对方隐藏或已确认违规的内容
         if (task.target_type === 'post' && isUuid(task.target_id)) {
-          await client.query(
-            `UPDATE posts SET auto_hidden = false
-             WHERE id = $1::uuid AND auto_hidden = true
-               AND (SELECT COUNT(*) FROM reports WHERE target_type = 'post' AND target_id = $1::uuid) < 3
-               AND NOT EXISTS (
-                 SELECT 1 FROM moderation_tasks mt
-                 WHERE mt.id <> $2::uuid
-                   AND mt.status IN ('pending', 'rejected')
-                   AND (
-                     (mt.target_type = 'post' AND mt.target_id = $1::text)
-                     OR (mt.target_type = 'post_image' AND mt.target_id IN (SELECT id::text FROM post_images WHERE post_id = $1::uuid))
-                     OR (mt.target_type = 'video_poster' AND mt.target_id IN (SELECT id::text FROM media_videos WHERE post_id = $1::uuid))
-                   )
-               )`,
-            [task.target_id, taskId],
-          )
+          await tryUnhideTarget(client, { type: 'post', id: task.target_id }, { excludeModerationTaskId: taskId })
         } else if (task.target_type === 'comment' && isUuid(task.target_id)) {
-          await client.query(
-            `UPDATE post_comments SET auto_hidden = false
-             WHERE id = $1::uuid AND auto_hidden = true
-               AND (SELECT COUNT(*) FROM reports WHERE target_type = 'comment' AND target_id = $1::uuid) < 3
-               AND NOT EXISTS (
-                 SELECT 1 FROM moderation_tasks mt
-                 WHERE mt.id <> $2::uuid
-                   AND mt.target_type = 'comment'
-                   AND mt.target_id = $1::text
-                   AND mt.status IN ('pending', 'rejected')
-               )`,
-            [task.target_id, taskId],
+          await tryUnhideTarget(client, { type: 'comment', id: task.target_id }, { excludeModerationTaskId: taskId })
+        } else if (task.target_type === 'post_image' && isUuid(task.target_id)) {
+          const pRes = await client.query<{ post_id: string | null }>(
+            `SELECT post_id FROM post_images WHERE id = $1::uuid`,
+            [task.target_id],
           )
+          const postId = pRes.rows[0]?.post_id
+          if (postId && isUuid(postId)) {
+            await tryUnhideTarget(client, { type: 'post', id: postId }, { excludeModerationTaskId: taskId })
+          }
+        } else if (task.target_type === 'video_poster' && isUuid(task.target_id)) {
+          const vRes = await client.query<{ post_id: string | null }>(
+            `SELECT post_id FROM media_videos WHERE id = $1::uuid`,
+            [task.target_id],
+          )
+          const postId = vRes.rows[0]?.post_id
+          if (postId && isUuid(postId)) {
+            await tryUnhideTarget(client, { type: 'post', id: postId }, { excludeModerationTaskId: taskId })
+          }
         }
       } else {
         // 确认违规：覆盖全部目标类型的下架/隔离处置，并给作者发 system 通知

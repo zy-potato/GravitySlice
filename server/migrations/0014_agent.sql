@@ -130,6 +130,8 @@ CREATE TABLE IF NOT EXISTS agent_proposals (
   id uuid PRIMARY KEY,
   run_id text NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
   kind text NOT NULL CHECK (kind IN ('content_moderation', 'collection', 'announcement', 'ops_ticket')),
+  -- 同一次运行内提案序号（从 0 起）：audit 固定 0，brief 最多 3 条且允许同 kind 多提案并存（收口 Step2 M-4）
+  slot integer NOT NULL DEFAULT 0 CHECK (slot >= 0),
   priority text NOT NULL DEFAULT 'normal' CHECK (priority IN ('normal', 'high')),
   payload_json jsonb NOT NULL DEFAULT '{}'::jsonb,
   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'dismissed')),
@@ -141,9 +143,15 @@ CREATE TABLE IF NOT EXISTS agent_proposals (
   decided_at timestamptz
 );
 
--- 契约 §8.2 唯一索引：同一运行同类型提案至多一张，与副作用同事务提交共同兜底幂等
-CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_proposals_run_kind
-  ON agent_proposals (run_id, kind);
+-- 幂等兼容早期 Step 2 库：补齐 slot 列并替换旧 (run_id, kind) 索引为 (run_id, kind, slot)
+ALTER TABLE agent_proposals
+  ADD COLUMN IF NOT EXISTS slot integer NOT NULL DEFAULT 0 CHECK (slot >= 0);
+
+DROP INDEX IF EXISTS idx_agent_proposals_run_kind;
+
+-- 契约 §8.2 唯一索引演进（收口 Step2 M-4）：同一运行同 (kind, slot) 至多一张，兼顾 audit 单卡幂等与 brief 同 kind 多提案
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_proposals_run_kind_slot
+  ON agent_proposals (run_id, kind, slot);
 
 -- 后台待审提案列表部分索引（按 priority 升序时 'high' < 'normal'，高优自动置顶）
 CREATE INDEX IF NOT EXISTS idx_agent_proposals_pending_queue

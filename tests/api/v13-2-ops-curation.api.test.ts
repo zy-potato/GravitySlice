@@ -173,42 +173,54 @@ describe('V1.3-2 CDN offload, cloud moderation, observability, R4 funnel, P7 col
     expect(chatImgRes.headers.get('content-type')).toContain('image/webp')
   })
 
-  it('handles cloud moderation block/review/fail-open and admin approve/reject lifecycle with audit logs & system notification', async () => {
+  it('handles cloud image moderation block/review/fail-open, local text fallback, and admin approve/reject lifecycle with audit logs & system notification', async () => {
     const alice = await registerEmailUser(ctx, 'mod-alice@example.com')
     const bob = await registerEmailUser(ctx, 'mod-bob@example.com')
 
-    // 1. 阿里云返回违规拦截标签（RiskLevel=high + contraband）-> 直接 400 拒绝
-    moderationHandler = async () =>
-      new Response(
+    // 1. 契约 §5.1：云审仅审图片，文本不再发云审请求；阿里云图片机审返回 RiskLevel=high -> 直接 400 拒绝
+    let cloudCalls = 0
+    moderationHandler = async () => {
+      cloudCalls += 1
+      return new Response(
         JSON.stringify({ Code: 200, Data: { RiskLevel: 'high', Result: [{ Label: 'contraband', Confidence: 95 }] } }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
-    await expect(
-      alice.api.createPost(alice.account.id, {
-        slice: 'fresh-air',
-        title: '违规测试',
-        text: '内容会被云审直接拦截',
-      }),
-    ).rejects.toThrow()
+    }
+    const cleanTextPost = await alice.api.createPost(alice.account.id, {
+      slice: 'fresh-air',
+      title: '纯文本发帖',
+      text: '云审只审图片，纯文本发帖不触发云端请求',
+    })
+    expect(cleanTextPost.id).toBeTruthy()
+    expect(cloudCalls).toBe(0)
 
-    // 2. 阿里云超时/5xx + failMode=review -> 优雅降级进人工复审队列且帖子先隐藏（他人不可见）
+    await expect(uploadCleanPostImage(ctx, alice.client, alice.account.id)).rejects.toThrow()
+    expect(cloudCalls).toBe(1)
+
+    // 2. 阿里云图片机审 503 + failMode=review -> 优雅降级进人工复审队列（post_image）
     moderationHandler = async () => new Response('upstream error', { status: 503 })
+    const revImg = await uploadCleanPostImage(ctx, alice.client, alice.account.id)
+    const revMediaId = revImg.ref.split('/').pop()!
+    expect(revMediaId).toBeTruthy()
+
+    // 本地兜底 SUSPECT_PATTERNS（当前测试默认 GS_AGENT_AUDIT_MODE=off，agentCovering=false）进复审队列并先隐藏
     const reviewPost = await alice.api.createPost(alice.account.id, {
       slice: 'fresh-air',
       title: '需要复审的帖',
-      text: '上游超时时应进复审队列而非 500 崩溃 #散步',
+      text: '加我微信聊合作细节 #散步',
     })
 
     // 公开广场对他人不应展示（auto_hidden = true）
     const hiddenFeed = await bob.api.listPosts(bob.account.id, { sort: 'latest' })
     expect(hiddenFeed.items.some((p) => p.id === reviewPost.id)).toBe(false)
 
-    // 管理端读取复审队列并 approve 放行
+    // 管理端读取复审队列（包含图片 503 降级任务与本地规则复审任务）并 approve 放行帖子
     const listRes = await fetch(`${ctx.baseUrl}/api/admin/moderation/tasks?status=pending`, {
       headers: adminHeaders(),
     })
     expect(listRes.status).toBe(200)
-    const listBody = (await listRes.json()) as { items: Array<{ id: string; targetId: string; status: string }> }
+    const listBody = (await listRes.json()) as { items: Array<{ id: string; targetType: string; targetId: string; status: string }> }
+    expect(listBody.items.some((t) => t.targetType === 'post_image' && t.targetId === revMediaId)).toBe(true)
     const task = listBody.items.find((t) => t.targetId === reviewPost.id)
     expect(task).toBeDefined()
 
@@ -226,7 +238,7 @@ describe('V1.3-2 CDN offload, cloud moderation, observability, R4 funnel, P7 col
     const rejectPost = await alice.api.createPost(alice.account.id, {
       slice: 'meal',
       title: '复审驳回测试',
-      text: '管理端驳回后下架并通知作者',
+      text: '点击链接领取今日福利 https://promo.example.com/offer',
     })
     const listRes2 = await fetch(`${ctx.baseUrl}/api/admin/moderation/tasks?status=pending`, {
       headers: adminHeaders(),

@@ -124,7 +124,8 @@ describe('V-AgentReviewer Stage 2 Step 2: 0014_agent.sql schema, views & gs_agen
     expect(idxSet.has('idx_agent_runs_target')).toBe(true)
     expect(idxSet.has('idx_agent_runs_final_route_created')).toBe(true)
     expect(idxSet.has('idx_agent_runs_waiting_versions')).toBe(true)
-    expect(idxSet.has('idx_agent_proposals_run_kind')).toBe(true)
+    expect(idxSet.has('idx_agent_proposals_run_kind_slot')).toBe(true)
+    expect(idxSet.has('idx_agent_proposals_run_kind')).toBe(false)
     expect(idxSet.has('idx_agent_breaker_events_hide_run')).toBe(true)
 
     // 验证 5 个脱敏视图全部启用 security_barrier = true
@@ -184,30 +185,33 @@ describe('V-AgentReviewer Stage 2 Step 2: 0014_agent.sql schema, views & gs_agen
       { seq: 2, raw_json: { ok: true, inputHash: 'abc' }, start_seq: 0 },
     ])
 
-    // 3. agent_proposals 唯一索引 (run_id, kind)
+    // 3. agent_proposals 唯一索引 (run_id, kind, slot)（Step2 M-4 收口：支持同 kind 多槽位并存，同槽位仍 23505）
     const p1 = crypto.randomUUID()
     const p2 = crypto.randomUUID()
     const p3 = crypto.randomUUID()
+    const p4 = crypto.randomUUID()
     await env.pool.query(
-      `INSERT INTO agent_proposals (id, run_id, kind, priority, payload_json)
-       VALUES ($1, $2, 'content_moderation', 'high', '{"route":"high_risk"}'::jsonb)`,
+      `INSERT INTO agent_proposals (id, run_id, kind, slot, priority, payload_json)
+       VALUES ($1, $2, 'content_moderation', 0, 'high', '{"route":"high_risk"}'::jsonb)`,
       [p1, runId],
     )
-    // 同 (run_id, kind) 冲突 → 23505
+    // 同 (run_id, kind, slot) 冲突 → 23505
     expect(
       await pgErrorCode(
         env.pool.query(
-          `INSERT INTO agent_proposals (id, run_id, kind, priority, payload_json)
-           VALUES ($1, $2, 'content_moderation', 'normal', '{}'::jsonb)`,
+          `INSERT INTO agent_proposals (id, run_id, kind, slot, priority, payload_json)
+           VALUES ($1, $2, 'content_moderation', 0, 'normal', '{}'::jsonb)`,
           [p2, runId],
         ),
       ),
     ).toBe('23505')
-    // 不同 kind 允许共存
+    // 不同 kind 及同 kind 不同 slot（brief 多提案场景）均允许共存
     await env.pool.query(
-      `INSERT INTO agent_proposals (id, run_id, kind, priority, payload_json)
-       VALUES ($1, $2, 'ops_ticket', 'normal', '{}'::jsonb)`,
-      [p3, runId],
+      `INSERT INTO agent_proposals (id, run_id, kind, slot, priority, payload_json)
+       VALUES
+         ($1, $3, 'ops_ticket', 0, 'normal', '{}'::jsonb),
+         ($2, $3, 'ops_ticket', 1, 'normal', '{}'::jsonb)`,
+      [p3, p4, runId],
     )
 
     // 4. agent_sessions

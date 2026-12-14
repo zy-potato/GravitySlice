@@ -55,6 +55,7 @@ interface CachedPost {
   excerpt: string
   category: PostCategory
   badge: TrendingBadge
+  heat: number
 }
 
 interface GlobalTrending {
@@ -144,9 +145,16 @@ export function createTrendingService(deps: { pool: Pool; redis: RedisClient; no
       )`
 
     const [postsRes, topicsRes] = await Promise.all([
-      pool.query<{ id: string; title: string | null; text: string; category: PostCategory; created_at: Date | string }>(
+      pool.query<{
+        id: string
+        title: string | null
+        text: string
+        category: PostCategory
+        created_at: Date | string
+        heat: number | string
+      }>(
         `${heatCte}
-         SELECT id, title, text, category, created_at
+         SELECT id, title, text, category, created_at, ROUND(heat::numeric, 2)::float8 AS heat
          FROM eligible
          ORDER BY heat DESC, created_at DESC, id ASC
          LIMIT $3`,
@@ -181,6 +189,7 @@ export function createTrendingService(deps: { pool: Pool; redis: RedisClient; no
         excerpt: clipChars(row.text.replace(/\s+/g, ' ').trim(), TRENDING_EXCERPT_MAX),
         category: row.category,
         badge: badgeOf(rank, isNew(row.created_at)),
+        heat: Number(row.heat ?? 0),
       })),
       topics: topicsRes.rows.map((row, rank) => ({ tag: row.tag, badge: badgeOf(rank, isNew(row.first_seen)) })),
       generatedAt: nowIso,
@@ -249,9 +258,32 @@ export function createTrendingService(deps: { pool: Pool; redis: RedisClient; no
       const posts: TrendingPost[] = global.posts
         .filter((post) => visible.has(post.id))
         .slice(0, TRENDING_POSTS_MAX)
-        .map((post) => ({ ...post, isDemo: false }))
+        .map(({ heat: _heat, ...post }) => ({ ...post, isDemo: false }))
 
       return { topics: global.topics, posts, citySignals, generatedAt: global.generatedAt }
+    },
+
+    /** Agent 只读工具 `get_trending({ limit })` 使用：返回公开非隐藏热榜（含 id/标题/热度，零作者标识与坐标） */
+    async getPublicTrendingForAgent(limitInput: number): Promise<{
+      items: Array<{ id: string; title: string | null; excerpt: string; category: PostCategory; heat: number; badge: TrendingBadge }>
+      topics: Array<{ tag: string; badge: TrendingBadge }>
+      generatedAt: string
+    }> {
+      const limit = Number.isInteger(limitInput) && limitInput >= 1 && limitInput <= 20 ? limitInput : 10
+      const nowMs = now()
+      const global = await cached(KEY_GLOBAL, () => computeGlobal(nowMs))
+      return {
+        items: global.posts.slice(0, limit).map((p) => ({
+          id: p.id,
+          title: p.title,
+          excerpt: p.excerpt,
+          category: p.category,
+          heat: typeof p.heat === 'number' && Number.isFinite(p.heat) ? p.heat : 0,
+          badge: p.badge,
+        })),
+        topics: global.topics,
+        generatedAt: global.generatedAt,
+      }
     },
   }
 }

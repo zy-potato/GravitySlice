@@ -188,9 +188,23 @@ export function createFunnelService(deps: { pool: Pool; now: () => number }) {
         .catch(() => undefined)
     },
 
-    async getSummary(daysInput?: number): Promise<FunnelSummaryView> {
-      const days = daysInput === 14 || daysInput === 30 ? daysInput : 7
+    async getSummary(
+      daysInput?: number,
+      options?: { exactDays?: boolean; slice?: string },
+    ): Promise<FunnelSummaryView> {
+      const days = options?.exactDays
+        ? Number.isInteger(daysInput) && daysInput! >= 1 && daysInput! <= 30
+          ? daysInput!
+          : 7
+        : daysInput === 14 || daysInput === 30
+          ? daysInput
+          : 7
       const startDay = dayString(now() - (days - 1) * 24 * 60 * 60_000)
+      const sliceFilter = typeof options?.slice === 'string' && options.slice.trim() ? options.slice.trim() : null
+      const whereClause = sliceFilter
+        ? `WHERE day >= $1::date AND (slice = $2 OR category = $2)`
+        : `WHERE day >= $1::date`
+      const queryParams = sliceFilter ? [startDay, sliceFilter] : [startDay]
 
       const [splitRes, dailyRes, categoryRes] = await Promise.all([
         pool.query<{
@@ -208,9 +222,9 @@ export function createFunnelService(deps: { pool: Pool; now: () => number }) {
                   COALESCE(SUM(converts), 0)::text AS converts,
                   COALESCE(SUM(meetups), 0)::text AS meetups
            FROM rec_funnel_daily
-           WHERE day >= $1::date
+           ${whereClause}
            GROUP BY personalize_enabled`,
-          [startDay],
+          queryParams,
         ),
         // 显式 day::text 输出 YYYY-MM-DD，避免 pg 驱动按容器本地时区（如 UTC+8）把 DATE 解析为前一天 16:00Z 导致偏移
         pool.query<{
@@ -228,10 +242,10 @@ export function createFunnelService(deps: { pool: Pool; now: () => number }) {
                   COALESCE(SUM(converts), 0)::text AS converts,
                   COALESCE(SUM(meetups), 0)::text AS meetups
            FROM rec_funnel_daily
-           WHERE day >= $1::date
+           ${whereClause}
            GROUP BY day
            ORDER BY day DESC`,
-          [startDay],
+          queryParams,
         ),
         pool.query<{
           category: string
@@ -248,10 +262,10 @@ export function createFunnelService(deps: { pool: Pool; now: () => number }) {
                   COALESCE(SUM(converts), 0)::text AS converts,
                   COALESCE(SUM(meetups), 0)::text AS meetups
            FROM rec_funnel_daily
-           WHERE day >= $1::date
+           ${whereClause}
            GROUP BY category
            ORDER BY category ASC`,
-          [startDay],
+          queryParams,
         ),
       ])
 
